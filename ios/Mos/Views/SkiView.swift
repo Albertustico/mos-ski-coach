@@ -19,7 +19,7 @@ struct SkiView: View {
                 CurveTrail(rolls: model.rolls)
                 SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.edgeLeft,
                             right: model.usesPhone ? model.live.roll : model.live.edgeRight)
-                    .frame(width: 150, height: 170)
+                    .frame(width: 300, height: 170)
                     .scaleEffect(compact ? 0.6 : 1).frame(height: compact ? 104 : 170)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -196,7 +196,10 @@ struct SkierFigure: View {
 
     var body: some View {
         Canvas { ctx, size in
-            let w = size.width, h = size.height
+            // drawn 150 wide in the middle, the rest is room for leaning to the side
+            let w: CGFloat = 150, h = size.height
+            var ctx = ctx
+            ctx.translateBy(x: (size.width - w) / 2, y: 0)
             let lean = max(min(roll, 55), -55)
             var body = ctx
             body.translateBy(x: w / 2, y: h * 0.92)

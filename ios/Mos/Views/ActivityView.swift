@@ -194,7 +194,11 @@ struct RunDetailView: View {
         })
         return Card {
             HStack {
-                Value(title: "Kante L / R", value: "\(Show.int(abs(p.edgeLeft)))° / \(Show.int(abs(p.edgeRight)))°")
+                if run.summary.phone == nil {
+                    Value(title: "Kante L / R", value: "\(Show.int(abs(p.edgeLeft)))° / \(Show.int(abs(p.edgeRight)))°")
+                } else {
+                    Value(title: "Höhe", value: "\(Show.int(p.alt)) m")
+                }
                 Value(title: "Speed", value: Show.speed(p.speed))
                 Value(title: "G", value: Show.decimal(p.g))
             }
