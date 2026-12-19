@@ -1,7 +1,11 @@
-# Starts the app in an iPhone simulator and takes a screenshot. Finds crashes at launch and an empty map.
+# Starts the app in an iPhone and an iPad simulator and takes screenshots. Finds crashes at launch and an empty map.
 name: Simulator
 on:
   workflow_dispatch:
+    inputs:
+      ipad_starts:
+        description: Only measure how long the app needs to show something on the iPad, this many times
+        default: "0"
 
 permissions:
   contents: read
@@ -11,8 +15,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: latest-stable
       - run: brew install xcodegen
@@ -25,30 +29,75 @@ jobs:
           xcodebuild -project Mos.xcodeproj -scheme Mos -sdk iphonesimulator -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
             CODE_SIGNING_ALLOWED=NO build | tee build/sim.log | tail -5
+      - name: Measure the start on the iPad
+        if: inputs.ipad_starts != '0'
+        working-directory: ios
+        env:
+          COUNT: ${{ inputs.ipad_starts }}
+        run: |
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for r,l in sorted(json.load(sys.stdin)['devices'].items()) if 'iOS' in r for d in l if 'iPad' in d['name']][-1])")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b
+          xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
+          for n in $(seq 1 "$COUNT"); do
+            PID=$(xcrun simctl launch --terminate-running-process "$ID" com.mos.suite | awk '{print $2}')
+            T=$(date +%s); SEEN=no
+            while [ $(( $(date +%s) - T )) -lt 60 ]; do
+              xcrun simctl io "$ID" screenshot "build/start_$n.png" >/dev/null 2>&1
+              SIZE=$(stat -f %z "build/start_$n.png"); NOW=$(( $(date +%s) - T ))
+              # an empty screen compresses to a small file
+              if [ "$SIZE" -gt 250000 ]; then SEEN=$NOW; break; fi
+              if [ "$NOW" -ge 8 ] && [ ! -f "build/sample_$n.txt" ]; then
+                cp "build/start_$n.png" "build/blank_$n.png"
+                sample "$PID" 2 -file "build/sample_$n.txt" >/dev/null 2>&1 || true
+              fi
+              sleep 1
+            done
+            echo "start $n: content after $SEEN s, last size $SIZE, cpu $(ps -o %cpu=,time= -p "$PID")" | tee -a build/starts.txt
+            sleep 2
+          done
+          xcrun simctl spawn "$ID" log show --last 10m --style compact --predicate 'process == "Mos"' > build/ipad.log || true
       - name: Start the app
+        if: inputs.ipad_starts == '0'
         working-directory: ios
         run: |
           ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for r,l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in l if 'iPhone' in d['name']][-1])")
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
-          xcrun simctl privacy "$ID" grant location-always com.mos.skicoach
+          xcrun simctl privacy "$ID" grant location-always com.mos.suite
           xcrun simctl location "$ID" set 47.4905,12.1905
-          for tab in activity crew coach; do
-            xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab $tab
-            sleep 8
-            xcrun simctl io "$ID" screenshot build/$tab.png
-          done
-          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach
-          sleep 30
-          xcrun simctl io "$ID" screenshot build/start.png
-          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski -startSession YES
-          sleep 20
-          xcrun simctl io "$ID" screenshot build/ski.png
+          shot() { # name, seconds, launch options
+            N=$1; W=$2; shift 2
+            xcrun simctl launch --terminate-running-process "$ID" com.mos.suite "$@"
+            sleep "$W"
+            xcrun simctl io "$ID" screenshot "build/$N.png"
+          }
+          shot home 10
+          for m in alpine athlete audio academy finance explore life shield cognitive legal operations; do shot "$m" 4 -startModule $m; done
+          for f in run homework markets transit maps flights browser vault reaction terms ideas bridge settings; do shot "f_$f" 6 -startFeature $f; done
+          for t in stealth alpine tactical executive academic athlete; do shot "theme_$t" 4 -startTheme "$t"; done
+          shot jarvis 5 -startTheme stealth -startJarvis YES
+          shot ski_ready 5 -startFeature ski
+          shot ski 40 -startFeature ski -startSession YES -skiDemo YES
+          sleep 20      # the calculated run ends by itself and is saved
+          shot ski_runs 5 -startFeature skihistory
+          shot ski_run 8 -startFeature skihistory -openLastRun YES
+          IPAD=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for r,l in sorted(json.load(sys.stdin)['devices'].items()) if 'iOS' in r for d in l if 'iPad' in d['name']][-1])")
+          xcrun simctl boot "$IPAD" && xcrun simctl bootstatus "$IPAD" -b
+          xcrun simctl install "$IPAD" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
+          PHONE=$ID; ID=$IPAD
+          shot ipad_first 45
+          shot ipad_home 12
+          xcrun simctl uninstall "$ID" com.mos.suite
+          xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
+          shot ipad_reinstalled 12 # first start of the app on a simulator that is already warm
+          shot ipad_finance 5 -startModule finance
+          shot ipad_maps 12 -startFeature maps
+          ID=$PHONE
           xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'process == "Mos"' > build/app.log || true
-          if ! xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach; then
+          if ! xcrun simctl spawn "$ID" launchctl list | grep com.mos.suite; then
             echo "app is not running any more, start it again in the debugger"
-            PID=$(xcrun simctl launch --wait-for-debugger --stderr="$PWD/build/stderr.txt" "$ID" com.mos.skicoach | awk '{print $2}')
+            PID=$(xcrun simctl launch --wait-for-debugger --stderr="$PWD/build/stderr.txt" "$ID" com.mos.suite | awk '{print $2}')
             xcrun lldb --batch -p "$PID" -o "breakpoint set -E objc" -o "process continue" -o "bt 40" \
               -k "bt 40" -k "image lookup -a \$pc" -k "quit" > build/lldb.txt 2>&1 &
             LLDB=$!
@@ -57,12 +106,15 @@ jobs:
             cat build/lldb.txt build/stderr.txt || true
             exit 1
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: simulator
           path: |
             ios/build/*.png
+            ios/build/starts.txt
+            ios/build/sample_*.txt
+            ios/build/ipad.log
             ios/build/app.log
             ios/build/sim.log
             ios/build/lldb.txt

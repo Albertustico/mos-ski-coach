@@ -9,6 +9,10 @@ import MosCoachCore
 public final class MosVoice: NSObject {
     public var muted = false { didSet { if muted { stop() } } }
     public var onMuteToggle: (() -> Void)?
+    /// The app has one owner of the audio session. Without these hooks the voice manages the session itself.
+    public var acquireSession: (() throws -> Void)?
+    public var releaseSession: (() -> Void)?
+    public var isSpeaking: Bool { speaking }
 
     private let folder: URL
     private let book: PhraseBook
@@ -18,6 +22,7 @@ public final class MosVoice: NSObject {
     private var next: AVAudioPlayer?
     private let synthesizer = AVSpeechSynthesizer()
     private var speaking = false
+    private var holdsSession = false
     private var generation = 0      // invalidates delayed steps after stop()
 
     public init(folder: URL) {
@@ -61,9 +66,14 @@ public final class MosVoice: NSObject {
     private func activate(attempt: Int, generation g: Int) {
         let s = AVAudioSession.sharedInstance()
         do {
-            // no .allowBluetooth: it would switch AirPods to the poor call quality
-            try s.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
-            try s.setActive(true)
+            if let acquireSession {
+                try acquireSession()
+            } else {
+                // no .allowBluetooth: it would switch AirPods to the poor call quality
+                try s.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+                try s.setActive(true)
+            }
+            holdsSession = true
             playNextCue()
         } catch {
             guard attempt < 3 else {
@@ -81,7 +91,9 @@ public final class MosVoice: NSObject {
 
     private func release() {
         speaking = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        guard holdsSession else { return }
+        holdsSession = false
+        if let releaseSession { releaseSession() } else { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
     }
 
     // MARK: playback

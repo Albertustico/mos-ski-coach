@@ -12,11 +12,24 @@ struct ActivityView: View {
         return groups.map { Day(id: $0.key, runs: $0.value) }.sorted { $0.id > $1.id }
     }
 
+    #if DEBUG
+    /// Launch option of .github/workflows/simulator.yml.
+    @State private var opensLast = UserDefaults.standard.bool(forKey: "openLastRun")
+    #endif
+
     var body: some View {
-        NavigationStack {
-            Screen(title: "Activity") {
+        #if DEBUG
+        list.navigationDestination(isPresented: $opensLast) { if let r = runs.first { RunDetailView(run: r) } }
+        #else
+        list
+        #endif
+    }
+
+    private var list: some View {
+        Group {
+            Screen(title: "Abfahrten") {
                 if runs.isEmpty {
-                    Card { Text("Noch keine Läufe. Starte mit der Taste „Ski“.").font(MosFont.of(17)) }
+                    Card { Text("Noch keine Läufe. Starte mit „Ski live“.").font(MosFont.of(17)) }
                 }
                 ForEach(days) { day in
                     Text(Show.day(day.id)).font(MosFont.of(20, .bold)).padding(.top, 8)
@@ -26,26 +39,32 @@ struct ActivityView: View {
                     }
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
         }
     }
 
     private func total(_ d: Day) -> String {
         let turns = d.runs.map(\.turnCount).reduce(0, +)
         let height = d.runs.map(\.descent).reduce(0, +)
-        return "\(d.runs.count) Läufe · \(turns) Turns · \(Show.int(height)) Höhenmeter"
+        return "\(d.runs.count) \(d.runs.count == 1 ? "Lauf" : "Läufe") · \(turns) Turns · \(Show.int(height)) Höhenmeter"
     }
 
     private func row(_ r: Run) -> some View {
-        Card {
+        let phone = r.summary.phone
+        return Card {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Lauf \(r.number) · \(Show.clock(r.start))").font(MosFont.of(18, .semibold))
-                    Text("\(r.turnCount) Turns · max. \(Show.int(r.maxEdge))° · \(Show.speed(r.topSpeed))")
+                    Text(phone == nil ? "\(r.turnCount) Turns · max. \(Show.int(r.maxEdge))° · \(Show.speed(r.topSpeed))"
+                        : "\(r.turnCount) Turns · \(Show.int(r.descent)) hm · \(Show.speed(r.topSpeed))")
                         .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
                 }
                 Spacer()
-                Text(r.msi.map { String($0) } ?? "–").font(MosFont.number(32)).foregroundStyle(MosColor.mint)
+                if phone == nil {
+                    Text(r.msi.map { String($0) } ?? "–").font(MosFont.number(32)).foregroundStyle(MosColor.mint)
+                } else {
+                    Image(systemName: "iphone").font(.system(size: 26)).foregroundStyle(MosColor.secondary)
+                        .accessibilityLabel("Mit dem iPhone gemessen")
+                }
             }
             .frame(minHeight: 48)
         }
@@ -61,20 +80,35 @@ struct RunDetailView: View {
     @State private var playing = false
     @State private var video = false
     @State private var confirmDelete = false
+    @State private var bySpeed = false
 
     var body: some View {
         Screen(title: "Lauf \(run.number)") {
-            CreditedMap(track: Array(track.prefix(shown)), fit: true)
+            CreditedMap(track: Array(track.prefix(shown)), fit: true, colour: bySpeed ? .speed : .edge)
                 .frame(height: 340)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            if run.summary.phone == nil {
+                Picker("Farbe der Strecke", selection: $bySpeed) {
+                    Text("Kantenwinkel").tag(false)
+                    Text("Tempo").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
+            TrackLegend(unit: bySpeed ? "km/h" : "Grad")
+            if track.count > 1 { ElevationProfile(points: track.map { ($0.t, $0.alt) }) }
             if track.count > 1 { replay }
-            values(run.summary)
-            subScores(run.summary)
+            if let p = run.summary.phone { phoneValues(run.summary, p) } else {
+                values(run.summary)
+                subScores(run.summary)
+            }
             Button("Video mit Overlay") { video = true }.buttonStyle(BigButtonStyle(filled: true)).disabled(track.isEmpty)
+            ExportButton("Als GPX exportieren") { try RunExport.gpx(run, track) }
+            ExportButton("Als CSV exportieren") { try RunExport.csv(run, track) }
             Button("Lauf löschen", role: .destructive) { confirmDelete = true }.buttonStyle(BigButtonStyle())
         }
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            if run.summary.phone != nil { bySpeed = true }
             track = run.track
             shown = track.count
         }
@@ -116,6 +150,32 @@ struct RunDetailView: View {
         }
     }
 
+    private func phoneValues(_ s: RunSummary, _ p: PhoneSummary) -> some View {
+        let seconds = { (v: Double?) in v.map { "\(Show.decimal($0)) s" } ?? "–" }
+        return Card {
+            HStack {
+                Value(title: "Turns", value: "\(s.turnCount)", size: 34, color: MosColor.mint)
+                Value(title: "Top", value: Show.speed(s.topSpeed))
+                Value(title: "Rhythmus", value: p.rhythm.map { Show.int($0) } ?? "–")
+            }
+            HStack {
+                Value(title: "≈ Schräglage", value: s.turnCount > 0 ? "\(Show.int(p.inclination))°" : "–")
+                Value(title: "≈ maximal", value: s.turnCount > 0 ? "\(Show.int(p.maxInclination))°" : "–")
+                Value(title: "G Median", value: s.turnCount > 0 ? Show.decimal(s.gPeak) : "–")
+            }
+            HStack {
+                Value(title: "Linksschwung", value: seconds(p.leftSeconds))
+                Value(title: "Rechtsschwung", value: seconds(p.rightSeconds))
+            }
+            HStack {
+                Value(title: "Höhenmeter", value: Show.int(s.descent))
+                Value(title: "Distanz", value: Show.km(s.distance))
+                Value(title: "Zeit", value: Show.time(s.end - s.start))
+            }
+            Hint("Mit dem iPhone in der Tasche gemessen. Die Schräglage ist aus Tempo und Kurve geschätzt und kein Kantenwinkel. Kanten, Balance, Parallelität und MSI gibt es nur mit den Sensoren am Schuh.")
+        }
+    }
+
     private func subScores(_ s: RunSummary) -> some View {
         Card {
             Text("Teilwerte").font(MosFont.of(18, .semibold))
@@ -140,7 +200,7 @@ struct RunDetailView: View {
         })
         return Card {
             HStack {
-                Value(title: "Kante L / R", value: "\(Show.int(abs(p.edgeLeft)))° / \(Show.int(abs(p.edgeRight)))°")
+                Value(title: "Kante L / R", value: track.contains { $0.edgeLeft != 0 || $0.edgeRight != 0 } ? "\(Show.int(abs(p.edgeLeft)))° / \(Show.int(abs(p.edgeRight)))°" : "–")
                 Value(title: "Speed", value: Show.speed(p.speed))
                 Value(title: "G", value: Show.decimal(p.g))
             }

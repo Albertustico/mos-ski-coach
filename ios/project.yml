@@ -13,6 +13,9 @@ targets:
     platform: iOS
     sources:
       - path: Mos/App
+      - path: Mos/Core
+      - path: Mos/DesignSystem
+      - path: Mos/Modules
       - path: Mos/Views
       - path: Mos/Assets.xcassets
       - path: Mos/Resources/Maps
@@ -31,6 +34,8 @@ targets:
         buildPhase: resources
     dependencies:
       - package: MosKit
+        product: MosCore
+      - package: MosKit
         product: MosFusion
       - package: MosKit
         product: MosCoachCore
@@ -46,11 +51,11 @@ targets:
         product: MosStore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.mos.skicoach
+        PRODUCT_BUNDLE_IDENTIFIER: com.mos.suite
         PRODUCT_NAME: Mos
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "1"
-        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "2.0"
+        CURRENT_PROJECT_VERSION: "2"
+        TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: targeted
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -59,25 +64,62 @@ targets:
     info:
       path: Mos/Info.plist
       properties:
-        CFBundleDisplayName: "Mo's"
+        CFBundleDisplayName: "MO'S"
         CFBundleDevelopmentRegion: de
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
-        UILaunchScreen: {}
-        UIUserInterfaceStyle: Dark
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UILaunchScreen: {UIColorName: LaunchBackground}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIFileSharingEnabled: false
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true       # Claude Bridge in the home network, its content is encrypted
+          NSAllowsArbitraryLoadsInWebContent: true    # the browser may open http pages
         UIBackgroundModes: [bluetooth-central, audio, location]
         UIAppFonts: [Fonts/Outfit.ttf]
         MosMapDownloadBase: ""      # set by .github/workflows/ios.yml
         NSBluetoothAlwaysUsageDescription: "Mo's verbindet sich per Bluetooth mit den beiden Sensoren am Skischuh."
-        NSLocationWhenInUseUsageDescription: "Mo's zeichnet während der Abfahrt Strecke und Geschwindigkeit auf."
-        NSLocationAlwaysAndWhenInUseUsageDescription: "Mo's zeichnet die Abfahrt weiter auf, wenn das iPhone in der Tasche steckt."
-        NSMotionUsageDescription: "Mo's nutzt das Barometer für Höhenmeter und zum Erkennen von Liften."
+        NSLocationWhenInUseUsageDescription: "MO'S nutzt den Standort für Abfahrten, Läufe, Karten und den Haltestellen-Wecker."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "MO'S zeichnet weiter auf und weckt dich vor deiner Haltestelle, wenn das iPhone in der Tasche steckt."
+        NSMotionUsageDescription: "MO'S nutzt die Bewegungssensoren für Höhenmeter, G-Kraft, Sensorlabor und den Bewegungsalarm."
+        NSCameraUsageDescription: "MO'S nutzt die Kamera zum Scannen von Heft, Dokumenten und Barcodes und für die Bewegungsanalyse."
+        NSMicrophoneUsageDescription: "MO'S nutzt das Mikrofon für Sprachbefehle, Memos, Messungen und die Stimmübungen, wenn du sie startest."
+        NSSpeechRecognitionUsageDescription: "MO'S wandelt deine Sprache in Text um, möglichst direkt auf dem iPhone."
+        NSFaceIDUsageDescription: "Face ID öffnet den Tresor und beendet den Bewegungsalarm."
+        NSCalendarsFullAccessUsageDescription: "MO'S trägt Abgaben und Fristen ein und zeigt Termine in der Tagesplanung."
+        NSLocalNetworkUsageDescription: "MO'S verbindet sich im Heimnetz mit der Claude Bridge auf deinem PC."
         NSPhotoLibraryUsageDescription: "Mo's liest die Aufnahmezeit deines Skivideos, damit die Messwerte passen."
         NSPhotoLibraryAddUsageDescription: "Mo's speichert das fertige Video mit den Messwerten in Fotos."
+  MosTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [MosTests]
+    dependencies:
+      - target: Mos
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+  MosUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [MosUITests]
+    dependencies:
+      - target: Mos
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
 schemes:
   Mos:
     build:
       targets:
         Mos: all
+        MosTests: [test]
+        MosUITests: [test]
+    test:
+      targets: [MosTests, MosUITests]

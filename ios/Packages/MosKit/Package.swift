@@ -1,9 +1,10 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-// The pure targets (MosFusion, MosCoachCore, MosMapCore, protocol part of MosBLE) build on every platform.
+// The pure targets (MosCore, MosFusion, MosCoachCore, MosMapCore, protocol part of MosBLE) build on every platform.
 // Targets that need Apple frameworks or MapLibre exist only when the manifest runs on macOS.
 var products: [Product] = [
+    .library(name: "MosCore", targets: ["MosCore"]),
     .library(name: "MosFusion", targets: ["MosFusion"]),
     .library(name: "MosCoachCore", targets: ["MosCoachCore"]),
     .library(name: "MosBLE", targets: ["MosBLE"]),
@@ -11,10 +12,12 @@ var products: [Product] = [
 ]
 var dependencies: [Package.Dependency] = []
 var targets: [Target] = [
+    .target(name: "MosCore"),
     .target(name: "MosFusion"),
     .target(name: "MosCoachCore", dependencies: ["MosFusion"]),
     .target(name: "MosBLE", dependencies: ["MosFusion"]),
     .target(name: "MosMapCore"),
+    .testTarget(name: "MosCoreTests", dependencies: ["MosCore"]),
     .testTarget(name: "MosFusionTests", dependencies: ["MosFusion", "MosBLE"]),
     .testTarget(name: "MosCoachCoreTests", dependencies: ["MosCoachCore", "MosFusion", "MosMapCore"]),
 ]

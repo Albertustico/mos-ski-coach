@@ -103,8 +103,9 @@ public final class MosStore {
     /// True if the database could not be opened and nothing is kept after closing the app.
     public let isTemporary: Bool
 
-    public init() {
-        let schema = Schema([Session.self, Run.self, TurnRecord.self, CoachProfile.self, DeviceInfo.self])
+    /// `extra`: model types of the app that live in the same database. Adding types is a lightweight migration.
+    public init(extra: [any PersistentModel.Type] = []) {
+        let schema = Schema([Session.self, Run.self, TurnRecord.self, CoachProfile.self, DeviceInfo.self] + extra)
         if let c = try? ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema)]) {
             container = c
             isTemporary = false
@@ -150,6 +151,13 @@ public final class MosStore {
     /// Closes the session. A session without runs is removed again.
     public func finish(_ s: Session, at date: Date) {
         if s.runs.isEmpty { context.delete(s) } else { s.end = date }
+        try? context.save()
+    }
+
+    /// Deletes all recorded skiing and what the coach has learned from it.
+    public func eraseRuns() {
+        func all<T: PersistentModel>(_ t: T.Type) { for m in (try? context.fetch(FetchDescriptor<T>())) ?? [] { context.delete(m) } }
+        all(TurnRecord.self); all(Run.self); all(Session.self); all(CoachProfile.self)
         try? context.save()
     }
 

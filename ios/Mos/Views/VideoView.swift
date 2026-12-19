@@ -74,9 +74,10 @@ struct VideoView: View {
         message = nil
         progress = 0
         let summary = run.summary
+        let focus = summary.phone == nil ? model.focus : .rhythm
         let data = HUDData(track: track, turnEnds: run.turns.map { $0.start + $0.duration }, t0: summary.start,
-                           start: run.start, msi: run.msi, focus: model.focus.title,
-                           focusProgress: share(model.focus, summary.sub))
+                           start: run.start, msi: run.msi, focus: focus.title,
+                           focusProgress: share(focus, summary.sub))
         do {
             // without a recording time the video starts with the first track point
             let date = recorded ?? run.start.addingTimeInterval(first.t - data.t0)

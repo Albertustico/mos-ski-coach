@@ -20,6 +20,8 @@ final class ResourceTests: XCTestCase {
             Cue("shifted", side: .left), Cue("shifted_run", side: .right), Cue("battery", side: .left),
             Cue("ready"), Cue("lost_left"), Cue("lost_right"), Cue("calib_start"), Cue("calib_done"),
             Cue("focus_edges"), Cue("focus_balance"), Cue("focus_parallel"), Cue("focus_rhythm"), Cue("jump", [4]),
+            Cue("phone_start"), Cue("phone_rhythm", [8]), Cue("phone_uneven"), Cue("phone_summary", [1, 24, 52, 38]),
+            Cue("phone_glide", [2, 40]), Cue("phone_asym", side: .left),
         ]
         XCTAssertEqual(Set(cues.map(\.id)), Set(book.phrases.keys))
         for c in cues {
