@@ -4,6 +4,8 @@ Du brauchst: Windows-PC, USB-Kabel, iPhone oder iPad ab iOS 17, eine kostenlose 
 
 MO'S hat eine eigene Kennung (`com.mos.suite`) und soll neben der eigenständigen Ski-App laufen, ohne sie zu ersetzen. Daten aus der Ski-App werden nicht übernommen. MO'S belegt einen weiteren der üblicherweise drei Plätze einer kostenlosen Apple-ID.
 
+Die Datei liegt auf dem PC in `dist` oder hier zum Laden: https://github.com/Albertustico/mos-ski-coach/releases/tag/mos-suite-1 (dort heißt sie `MOS-Suite.ipa`).
+
 1. Lade [Sideloadly](https://sideloadly.io) nur von sideloadly.io. Die Seite nennt auch die passende Version von iTunes und iCloud.
 2. Prüfe die Datei, wenn du magst. Das Ergebnis muss zu `Mos.ipa.sha256` passen:
    ```powershell
