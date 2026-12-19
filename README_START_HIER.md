@@ -56,39 +56,15 @@ Was davon geprüft ist und was nicht, steht in [docs/VERIFICATION.md](docs/VERIF
 
 ## 6. Schritt 5 – App aufs iPhone
 
-Die Datei `Mos.ipa` gibt es noch nicht. Eine iPhone-App lässt sich unter Windows nicht bauen, das macht GitHub kostenlos in der Cloud. Auf diesem PC ist noch niemand bei GitHub angemeldet, darum fehlt dieser Schritt.
+Die fertige App liegt in `ios/out/Mos.ipa`. GitHub hat sie in der Cloud gebaut. Das Projekt ist öffentlich: https://github.com/Albertustico/mos-ski-coach
 
-**A) Einmal anmelden.** Öffne PowerShell. Es geht ein Browserfenster auf, dort meldest du dich selbst an:
+**Neuen Build holen** (nur nach Änderungen am Code):
 
-```powershell
-gh auth login --web --git-protocol https --scopes workflow
-```
+1. Öffne https://github.com/Albertustico/mos-ski-coach/actions und klicke auf den obersten Lauf „iOS“. Warte, bis er grün ist.
+2. Lade unten das Artifact **Mos.ipa** herunter und entpacke die ZIP-Datei. GitHub löscht es nach 14 Tagen.
+3. Ist der Lauf rot, sag Claude Bescheid. Steht dort „not acquired by Runner“, hatte GitHub nur keinen freien Mac: „Re-run jobs“ klicken.
 
-**B) Projekt hochladen.**
-
-```powershell
-cd "C:\DAS STEAM GAME\mos-ski-coach"
-```
-
-```powershell
-gh repo create mos-ski-coach --public --source . --push
-```
-
-`--public` heißt: Jeder kann den Code sehen. Dafür sind die Cloud-Builds kostenlos, und die App kann die Österreich-Karte ohne Anmeldung laden.
-
-**C) Karten für ganz Österreich bauen lassen** (kann mehrere Stunden dauern, läuft ohne dich):
-
-```powershell
-gh workflow run maps.yml
-```
-
-**D) App abholen.**
-
-1. Öffne dein Projekt auf github.com und klicke auf **Actions**. Warte, bis der Lauf „iOS“ grün ist.
-2. Ist er rot, sag Claude Bescheid. Das ist beim ersten Mal wahrscheinlich, weil der Code noch nie kompiliert wurde.
-3. Lade unten im Lauf das Artifact **Mos.ipa** herunter und entpacke die ZIP-Datei.
-
-**E) Installieren mit Sideloadly.**
+**Installieren mit Sideloadly.**
 
 1. Lade Sideloadly von **https://sideloadly.io/**. Achtung: Im ursprünglichen Auftrag stand sideloadly.org. Diese Seite ist **nicht** die offizielle und verweist selbst auf sideloadly.io.
 2. Schließe das iPhone per USB an und tippe am iPhone auf „Vertrauen“.
@@ -100,7 +76,7 @@ gh workflow run maps.yml
 
 ## 7. Schritt 6 – Karten laden
 
-1. App öffnen → **You → Einstellungen und Sensoren → „Österreich-Karte laden“** (einmalig im WLAN, die Größe wird angezeigt). Das geht erst, wenn der Lauf „Karten“ aus Schritt 5 C fertig ist.
+1. App öffnen → **You → Einstellungen und Sensoren → „Österreich-Karte laden“** (einmalig im WLAN, die Größe wird angezeigt). Es sind ca. 324 MB.
 2. Die **SkiWelt Wilder Kaiser – Brixental** ist schon in der App und sofort ohne Netz nutzbar.
 3. Teste vor der Fahrt: Flugmodus an, Bluetooth an. Die Karte muss trotzdem erscheinen.
 
@@ -136,7 +112,7 @@ gh workflow run maps.yml
 
 ## 10. Was noch nicht geprüft ist (ehrlich)
 
-- **Die iOS-App wurde noch nie kompiliert** und lief noch auf keinem iPhone. Geprüft sind die Syntax aller Dateien und die Rechenkerne (Tests unter Windows).
+- **Die iOS-App lief noch auf keinem iPhone.** Sie ist in der Cloud kompiliert, und die Rechenkerne sind getestet (Windows und macOS).
 - **Die Hardware ist nicht getestet:** Die Firmware ist gebaut, lief aber noch auf keinem Board.
 - Kälte, Akkulaufzeit, Wasserdichtheit und die Passform des Gehäuses sind nicht getestet.
 - Die Werte der Metriken und des MSI sind physikalisch begründete **Startwerte**. Sie müssen im Feld nachjustiert werden (Parameter in `ios/Packages/MosKit/Sources/MosFusion/Config.swift` und `ios/Packages/MosKit/Sources/MosCoachCore/Targets.swift`).

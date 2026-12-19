@@ -1,0 +1,48 @@
+# Starts the app in an iPhone simulator and takes a screenshot. Finds crashes at launch and an empty map.
+name: Simulator
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: brew install xcodegen
+      - name: Build for the simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodegen generate
+          mkdir -p build
+          xcodebuild -project Mos.xcodeproj -scheme Mos -sdk iphonesimulator -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO build | tee build/sim.log | tail -5
+      - name: Start the app
+        working-directory: ios
+        run: |
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for r,l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in l if 'iPhone' in d['name']][-1])")
+          xcrun simctl boot "$ID"
+          xcrun simctl bootstatus "$ID" -b
+          xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
+          xcrun simctl launch "$ID" com.mos.skicoach
+          sleep 40
+          xcrun simctl io "$ID" screenshot build/start.png
+          xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'process == "Mos"' > build/app.log || true
+          xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach || { echo "app is not running any more"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator
+          path: |
+            ios/build/start.png
+            ios/build/app.log
+            ios/build/sim.log
+          retention-days: 14

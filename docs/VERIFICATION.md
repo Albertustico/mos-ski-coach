@@ -16,7 +16,7 @@ Stand: 19.12.2026, geprüft auf diesem Windows-PC.
 | 4 | `MOS_LEFT.uf2` und `MOS_RIGHT.uf2`, UF2-Magic | ✅ | Je 287.232 Bytes, Magic 0x0A324655, Familie 0xADA52840. **Auf keinem Board ausgeführt** |
 | 5 | Host-Test der Mahony-Fusion | ✅ | Grün (29,96° statt 30° nach 3 s) |
 | 6 | Python-Referenztests | ✅ | 12 von 12 grün |
-| 7 | iOS-Code vollständig, `ios.yml` vorhanden, Swift-Tests | 🟡 | 25 von 25 Swift-Tests der Rechenkerne unter Windows grün. Alle 32 Swift-Dateien syntaktisch fehlerfrei. **Die App wurde nie kompiliert** |
+| 7 | iOS-Code vollständig, `ios.yml` vorhanden, Swift-Tests | ✅ | 25 von 25 Swift-Tests der Rechenkerne grün, unter Windows und im Cloud-Build. App mit Xcode 26.3 kompiliert. **Sie lief noch auf keinem iPhone** |
 | 8 | SkiWelt-Karten im Bundle, Quellenzeile im Code | ✅ | Karten erzeugt, Stil geprüft und im Browser mit MapLibre GL JS angesehen. In MapLibre für iOS nicht geprüft |
 | 9 | Audio-Pack vollständig, Lautheit und Dauer | ✅ | `gen_audio.py`: „AUDIO OK“. Niemand hat es auf dem iPhone gehört |
 | 10 | `README_START_HIER.md` vollständig, Pfade stimmen | ✅ | Alle genannten Pfade per Skript geprüft |
@@ -24,13 +24,25 @@ Stand: 19.12.2026, geprüft auf diesem Windows-PC.
 | 12 | Kein „Ski:IQ“, keine Carv-Elemente | ✅ | `Select-String` über Code und Dokumente: Treffer nur in `RECHT_HINWEISE.md`, `SPEC.md` und dieser Datei, als Hinweis |
 | 13 | Keine bezahlten Apple-Entitlements | ✅ | Keine Entitlements-Datei, keine der gesperrten Funktionen im Code |
 
-## Nicht erledigt
+## Cloud-Build
+
+Repository: https://github.com/Albertustico/mos-ski-coach
+
+| Lauf | Ergebnis | Korrektur |
+|---|---|---|
+| iOS 1 | ❌ Datei `ios.yml` ungültig | YAML-Fehler behoben (Doppelpunkt in einem Befehl) |
+| iOS 2, erster Versuch | ❌ GitHub hatte 15 Minuten keinen freien Mac | Neu gestartet, keine Änderung am Code |
+| iOS 2, zweiter Versuch | ✅ 25 Tests grün, Archiv erstellt | – |
+| Karten | ✅ 7 Minuten, Release `maps-v1` | – |
+
+`ios/out/Mos.ipa` (34,8 MB) wurde geöffnet und geprüft: Programm, MapLibre, Karten, Schriften, Stimme und Info.plist sind enthalten, keine Entitlements.
+
+## Offen oder nur teilweise geprüft
 
 | Punkt | Status | Grund |
 |---|---|---|
-| Push zu GitHub, Cloud-Build, `ios/out/Mos.ipa` | ❌ | `gh auth status`: auf diesem PC ist niemand bei GitHub angemeldet. Anleitung in der README, Schritt 5 |
-| Karten für ganz Österreich | ❌ | Laufen erst in der Cloud (`maps.yml`). Lokal nur mit einem kleinen Testausschnitt geprüft |
-| Beide GitHub-Workflows | 🟡 | Geschrieben, aber nie ausgeführt |
+| App auf dem iPhone starten und bedienen | 🟡 | Kein iPhone hier angeschlossen |
+| Österreich-Karte in der App | 🟡 | Dateien sind gebaut und öffentlich abrufbar (295 MB und 29 MB), in der App aber nicht geladen |
 | Bluetooth, Sensorwerte, Kalibrierung am Schuh | 🟡 | Keine Hardware vorhanden. Geprüft nur mit simulierten Daten (53 Schwünge, Montageachsen auf 3° und 1° genau) |
 | Kälte, Akkulaufzeit, Ruhestrom, Dichtheit | 🟡 | Keine Hardware vorhanden |
 | Video-Overlay, Musik leiser stellen, Aufzeichnung im Hintergrund | 🟡 | Nur auf dem iPhone testbar |
