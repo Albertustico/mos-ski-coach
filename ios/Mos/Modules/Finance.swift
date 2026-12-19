@@ -353,7 +353,7 @@ struct MarketsView: View {
             SectionTitle("Wechselkurse")
             if rates.isEmpty { Text("Keine Kurse geladen.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary) } else {
                 Card {
-                    ForEach(rates.filter { r in ["USD", "CHF", "GBP", "PLN", "CZK", "JPY"].contains { r.id.uppercased().contains($0) } }) { r in HStack { Text(r.name); Spacer(); Text(String(format: "%.4f €", locale: Locale(identifier: "de_DE"), r.price)).font(MosFont.number(16)) }.font(MosFont.of(16)) }
+                    ForEach(rates.filter { r in ["USD", "CHF", "GBP", "PLN", "CZK", "JPY"].contains { r.id.uppercased().contains($0) } }) { r in HStack { Text(r.name); Spacer(); Text(String(format: "%.4f", locale: Locale(identifier: "de_DE"), r.price)).font(MosFont.number(16)) }.font(MosFont.of(16)) }
                     if let t = rates.first?.time { Text("Referenzkurse der EZB vom \(Show.date(t)), über Frankfurter").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
                 }
             }

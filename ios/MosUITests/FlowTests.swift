@@ -38,9 +38,41 @@ final class FlowTests: XCTestCase {
         any(app, "send").tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '4,80'")).element(boundBy: 1).waitForExistence(timeout: 8))
     }
+    func testEveryModuleOpensFromItsArea() {
+        let app = launch()
+        for (area, modules) in [("activity", ["alpine", "athlete", "cognitive"]), ("explore", ["explore"]), ("life", ["academy", "finance", "life", "legal"]), ("control", ["audio", "shield", "operations"])] {
+            for m in modules {
+                let tab = any(app, "tab-\(area)")
+                XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
+                let e = any(app, "module-\(m)")
+                XCTAssertTrue(e.waitForExistence(timeout: 5), m)
+                for _ in 0..<4 where !e.isHittable { app.swipeUp() }
+                e.tap()
+                XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'feature-'")).firstMatch.waitForExistence(timeout: 5), m)
+                tab.tap()
+            }
+        }
+    }
+    func testThemeCanBeChanged() {
+        let app = launch("-startFeature", "settings")
+        let t = any(app, "theme-executive")
+        XCTAssertTrue(t.waitForExistence(timeout: 15)); t.tap()
+        XCTAssertTrue(t.isSelected)
+        any(app, "theme-stealth").tap()
+    }
+    func testDrillStarts() {
+        let app = launch("-startFeature", "math")
+        let s = any(app, "start-drill")
+        XCTAssertTrue(s.waitForExistence(timeout: 15)); s.tap()
+        XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 5))
+    }
     /// Opens every function once. A crash or a missing screen fails here.
-    func testEveryScreenOpens() {
-        for f in ["ski", "skiday", "skihistory", "run", "strength", "lab", "memos", "homework", "timetable", "grades", "cards", "documents", "bookings", "markets", "transit", "maps", "flights", "sensors", "planner", "wardrobe", "products", "browser", "vault", "alarm", "privacy", "backup", "contacts", "reaction", "math", "reading", "shorttraining", "terms", "knowledge", "ideas", "projects", "bridge", "automation", "settings"] {
+    func testEveryScreenOpens() { open(["ski", "skiday", "skihistory", "run", "strength", "lab", "memos", "homework", "timetable", "grades", "cards", "documents", "bookings", "markets", "transit", "maps", "flights", "sensors", "planner", "wardrobe", "products", "browser", "vault", "alarm", "privacy", "backup", "contacts", "reaction", "math", "reading", "shorttraining", "terms", "knowledge", "ideas", "projects", "bridge", "automation", "settings"]) }
+    func testTheOtherScreensOpen() {
+        open(["skicompare", "skicoach", "skicrew", "skisetup", "runplan", "reps", "pose", "jump", "sportarchive", "monitor", "studio", "translate", "music", "exams", "reader", "pdf", "rhetoric", "notes", "import", "report", "goals", "accounts", "recurring", "paper", "deals", "compass", "hud", "vision", "measure", "tasks", "routines", "meals", "outfits", "care", "posture", "balance", "aim", "memory", "attention", "periphery", "rhythm", "deadlines", "duties", "questions", "talks", "jarvis"])
+    }
+    private func open(_ ids: [String]) {
+        for f in ids {
             let app = launch("-startFeature", f)
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), f)
             XCTAssertTrue(app.staticTexts.firstMatch.waitForExistence(timeout: 10), f)

@@ -149,7 +149,7 @@ struct RunDetailView: View {
         })
         return Card {
             HStack {
-                Value(title: "Kante L / R", value: "\(Show.int(abs(p.edgeLeft)))° / \(Show.int(abs(p.edgeRight)))°")
+                Value(title: "Kante L / R", value: track.contains { $0.edgeLeft != 0 || $0.edgeRight != 0 } ? "\(Show.int(abs(p.edgeLeft)))° / \(Show.int(abs(p.edgeRight)))°" : "–")
                 Value(title: "Speed", value: Show.speed(p.speed))
                 Value(title: "G", value: Show.decimal(p.g))
             }

@@ -50,6 +50,7 @@ jobs:
           xcrun simctl boot "$IPAD" && xcrun simctl bootstatus "$IPAD" -b
           xcrun simctl install "$IPAD" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
           PHONE=$ID; ID=$IPAD
+          shot ipad_first 45
           shot ipad_home 12
           shot ipad_finance 5 -startModule finance
           shot ipad_maps 12 -startFeature maps

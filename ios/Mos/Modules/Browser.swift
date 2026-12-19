@@ -157,7 +157,7 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         guard a.navigationType == .linkActivated else { return nil }        // popups without a tap stay closed
         return owner?.open(nil, secret: secret, configuration: c)?.web
     }
-    func webView(_ w: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { owner?.settings.media == true ? .prompt : .deny }
+    func webView(_ w: WKWebView, decideMediaCapturePermissionsFor o: WKSecurityOrigin, initiatedBy f: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { owner?.settings.media == true ? .prompt : .deny }
     func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo) async { _ = await ask(m, f, cancel: false) }
     func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo) async -> Bool { await ask(m, f, cancel: true) }
     private func ask(_ m: String, _ f: WKFrameInfo, cancel: Bool) async -> Bool {

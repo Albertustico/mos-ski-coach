@@ -31,6 +31,7 @@ struct RootView: View {
     private var phone: some View {
         AreaStack(area: router.area)
             .id(router.area)
+            .overlay(alignment: .bottomTrailing) { jarvis.padding(.trailing, 16).padding(.bottom, 12) }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     RunningBar()
@@ -39,8 +40,11 @@ struct RootView: View {
                         .background(MosColor.card.ignoresSafeArea(edges: .bottom))
                 }
             }
-            .overlay(alignment: .bottomTrailing) { JarvisButton().padding(.trailing, 16).padding(.bottom, 12) }
     }
+
+    private var onSki: Bool { router.paths[router.area]?.last == .feature("ski") }
+    /// Not on the ski screen: the big stop button needs the space there.
+    @ViewBuilder private var jarvis: some View { if !onSki { JarvisButton() } }
 
     private func tab(_ a: Area) -> some View {
         let on = router.area == a
@@ -87,9 +91,9 @@ struct RootView: View {
             .navigationTitle("MO'S")
         } detail: {
             AreaStack(area: router.area).id(router.area)
-                .safeAreaInset(edge: .bottom, spacing: 0) { RunningBar() }
-                .overlay(alignment: .bottomTrailing) { JarvisButton().padding(24) }
         }
+        .overlay(alignment: .bottomTrailing) { jarvis.padding(24) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { RunningBar() }
     }
 
     private func side(_ title: String, _ icon: String, _ tint: Color, on: Bool, _ f: @escaping () -> Void) -> some View {
@@ -176,7 +180,7 @@ struct RunningBar: View {
                     suite.router.open(suite.tracker.mode == .run ? "run" : suite.tracker.mode == .hud ? "hud" : "maps")
                 }
             }
-            if suite.ski.active { bar("figure.skiing.downhill", "Skiaufzeichnung läuft", Show.speed(suite.ski.live.speed), Module.alpine.tint) { suite.router.open("ski") } }
+            if suite.ski.active, suite.router.paths[suite.router.area]?.last != .feature("ski") { bar("figure.skiing.downhill", "Skiaufzeichnung läuft", Show.speed(suite.ski.live.speed), Module.alpine.tint) { suite.router.open("ski") } }
             if let d = suite.reader.doc {
                 HStack(spacing: 4) {
                     bar("headphones", d.title, suite.reader.sentences.isEmpty ? "" : "\(suite.reader.index + 1)/\(suite.reader.sentences.count)", Module.academy.tint) { suite.router.open("reader") }

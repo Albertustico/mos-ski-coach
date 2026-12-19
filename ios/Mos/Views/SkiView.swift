@@ -8,12 +8,18 @@ struct SkiView: View {
     @State private var confirmStop = false
 
     var body: some View {
+        // on a small iPhone the figure and the button shrink, so that STOP is always on the screen
+        GeometryReader { g in content(compact: g.size.height < 640) }
+    }
+
+    private func content(compact: Bool) -> some View {
         VStack(spacing: 12) {
             header
             ZStack {
                 CurveTrail(rolls: model.rolls)
                 SkierFigure(roll: model.live.roll, left: model.live.edgeLeft, right: model.live.edgeRight)
                     .frame(width: 150, height: 170)
+                    .scaleEffect(compact ? 0.6 : 1).frame(height: compact ? 104 : 170)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MosColor.card.opacity(0.5), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -22,7 +28,7 @@ struct SkiView: View {
             if !model.lastCue.isEmpty && model.active {
                 Text(model.lastCue).font(MosFont.of(14)).foregroundStyle(MosColor.secondary).lineLimit(2)
             }
-            startButton
+            startButton(compact: compact)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
@@ -55,8 +61,8 @@ struct SkiView: View {
         let l = model.live
         return VStack(spacing: 12) {
             HStack {
-                Value(title: "Kante L", value: "\(Show.int(abs(l.edgeLeft)))°", size: 44, color: MosColor.mint)
-                Value(title: "Kante R", value: "\(Show.int(abs(l.edgeRight)))°", size: 44, color: MosColor.mint)
+                Value(title: "Kante L", value: edge(l.edgeLeft, .left), size: 44, color: MosColor.mint)
+                Value(title: "Kante R", value: edge(l.edgeRight, .right), size: 44, color: MosColor.mint)
                 Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
                 Value(title: "MSI", value: l.msi.map { String($0) } ?? "–", size: 44)
             }
@@ -71,6 +77,9 @@ struct SkiView: View {
             }
         }
     }
+
+    /// Without a connected sensor there is no angle, and 0° would be an invented value.
+    private func edge(_ v: Double, _ side: Side) -> String { model.sensors[side]?.connected == true ? "\(Show.int(abs(v)))°" : "–" }
 
     private var connected: Int { Side.allCases.filter { model.sensors[$0]?.connected == true }.count }
     private var ready: Bool { connected == 2 && model.problem == nil }
@@ -96,15 +105,15 @@ struct SkiView: View {
         .padding(12)
     }
 
-    private var startButton: some View {
+    private func startButton(compact: Bool) -> some View {
         Button {
             if model.active { confirmStop = true } else { model.toggleSession() }
         } label: {
             Text(model.active ? "STOP" : "START")
                 .font(MosFont.of(26, .bold))
                 .foregroundStyle(MosColor.background)
-                .frame(width: 120, height: 120)
-                .background(model.active ? MosColor.warning : MosColor.mint, in: Circle())
+                .frame(maxWidth: compact ? .infinity : 120, minHeight: compact ? 76 : 120)
+                .background(model.active ? MosColor.warning : MosColor.mint, in: RoundedRectangle(cornerRadius: compact ? 28 : 60, style: .continuous))
         }
     }
 }

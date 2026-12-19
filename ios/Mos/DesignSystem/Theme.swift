@@ -141,7 +141,7 @@ struct Screen<Content: View>: View {
                 content
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 24)
+            .padding(.bottom, 88) // room for the JARVIS button
             .frame(maxWidth: 900)
             .frame(maxWidth: .infinity)
         }
