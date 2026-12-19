@@ -105,14 +105,14 @@ Die fertige App liegt in `ios/out/Mos.ipa`. GitHub hat sie in der Cloud gebaut. 
 | Kalibrierung klappt nicht | Der Sensor sitzt locker: Strap festziehen. Flach und 3 Sekunden ruhig stehen. Einstellungen → „Neu kalibrieren“. |
 | Links und rechts vertauscht | Sensoren an den Schuhen tauschen oder neu flashen. |
 | Keine Ansagen | Stumm-Taste im Ski-Bildschirm, Lautstärke und AirPods prüfen. Einstellungen → „Stimme testen“. |
-| Karte bleibt schwarz | App neu starten. Bleibt es so, sag Claude Bescheid: Die Offline-Karte ist am iPhone noch nicht getestet. |
+| Karte bleibt schwarz | App neu starten. Bleibt es so, sag Claude Bescheid: Im Simulator funktioniert die Karte, am echten iPhone ist sie noch nicht getestet. |
 | Sideloadly-Fehler | Apple-ID prüfen. Grenze von 3 Apps beachten und eine alte App löschen. iPhone entsperren und per USB verbinden. |
 | App startet nach einer Woche nicht mehr | Signatur abgelaufen: mit Sideloadly neu installieren. Nicht vorher löschen, sonst sind die Läufe weg. |
 | CI-Build rot | Logdatei in Claude Code einfügen. Claude behebt es. |
 
 ## 10. Was noch nicht geprüft ist (ehrlich)
 
-- **Die iOS-App lief noch auf keinem iPhone.** Sie ist in der Cloud kompiliert, und die Rechenkerne sind getestet (Windows und macOS).
+- **Die iOS-App lief noch auf keinem echten iPhone.** Sie startet im iPhone-Simulator, und die Rechenkerne sind getestet (Windows und macOS).
 - **Die Hardware ist nicht getestet:** Die Firmware ist gebaut, lief aber noch auf keinem Board.
 - Kälte, Akkulaufzeit, Wasserdichtheit und die Passform des Gehäuses sind nicht getestet.
 - Die Werte der Metriken und des MSI sind physikalisch begründete **Startwerte**. Sie müssen im Feld nachjustiert werden (Parameter in `ios/Packages/MosKit/Sources/MosFusion/Config.swift` und `ios/Packages/MosKit/Sources/MosCoachCore/Targets.swift`).
