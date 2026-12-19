@@ -7,7 +7,10 @@ import MosFusion
 public enum MosClock {
     private static let start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
     private static let startDate = Date()
-    public static var now: Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - start) / 1e9 }
+    public static var now: Double {
+        let s = start       // first: it is created on first use and must not be later than the reading
+        return Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - s) / 1e9
+    }
     public static var milliseconds: UInt32 { UInt32(truncatingIfNeeded: Int64(now * 1000)) }
     public static func date(_ t: Double) -> Date {
         _ = start

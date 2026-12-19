@@ -20,6 +20,20 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) { bar }
         .background(MosColor.background.ignoresSafeArea())
+        #if DEBUG
+        .onAppear {
+            // launch arguments of .github/workflows/simulator.yml
+            let d = UserDefaults.standard
+            switch d.string(forKey: "startTab") {
+            case "activity": tab = .activity
+            case "ski": tab = .ski
+            case "crew": tab = .crew
+            case "coach": tab = .coach
+            default: break
+            }
+            if d.bool(forKey: "startSession"), !model.active { model.toggleSession() }
+        }
+        #endif
     }
 
     private var bar: some View {

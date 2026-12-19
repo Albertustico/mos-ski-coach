@@ -32,9 +32,19 @@ jobs:
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
-          xcrun simctl launch "$ID" com.mos.skicoach
-          sleep 40
+          xcrun simctl privacy "$ID" grant location-always com.mos.skicoach
+          xcrun simctl location "$ID" set 47.4905,12.1905
+          for tab in activity crew coach; do
+            xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab $tab
+            sleep 8
+            xcrun simctl io "$ID" screenshot build/$tab.png
+          done
+          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach
+          sleep 30
           xcrun simctl io "$ID" screenshot build/start.png
+          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski -startSession YES
+          sleep 20
+          xcrun simctl io "$ID" screenshot build/ski.png
           xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'process == "Mos"' > build/app.log || true
           if ! xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach; then
             echo "app is not running any more, start it again in the debugger"
@@ -52,7 +62,7 @@ jobs:
         with:
           name: simulator
           path: |
-            ios/build/start.png
+            ios/build/*.png
             ios/build/app.log
             ios/build/sim.log
             ios/build/lldb.txt
