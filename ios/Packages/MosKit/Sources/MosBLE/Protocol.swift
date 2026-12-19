@@ -1,0 +1,96 @@
+import Foundation
+import MosFusion
+
+/// BLE contract, must match firmware/mos_fw/gatt.h.
+public enum MosProtocol {
+    public static let service = "6D6F7300-5A1E-4C0A-9B7E-2F3C4D5E6F70"
+    public static let imu = "6D6F7301-5A1E-4C0A-9B7E-2F3C4D5E6F70"
+    public static let control = "6D6F7302-5A1E-4C0A-9B7E-2F3C4D5E6F70"
+    public static let status = "6D6F7303-5A1E-4C0A-9B7E-2F3C4D5E6F70"
+    public static let calibration = "6D6F7304-5A1E-4C0A-9B7E-2F3C4D5E6F70"
+    public static let batteryService = "180F"
+    public static let battery = "2A19"
+
+    public enum Command: Equatable, Sendable {
+        case start, stop, timeSync(UInt32), biasCalibration, blink, sleep, liftMode(Bool), outputRate(UInt8)
+        public var data: Data {
+            switch self {
+            case .start: return Data([0x01])
+            case .stop: return Data([0x02])
+            case .timeSync(let ms):
+                return Data([0x03, UInt8(ms & 0xFF), UInt8(ms >> 8 & 0xFF), UInt8(ms >> 16 & 0xFF), UInt8(ms >> 24)])
+            case .biasCalibration: return Data([0x04])
+            case .blink: return Data([0x05])
+            case .sleep: return Data([0x06])
+            case .liftMode(let on): return Data([0x08, on ? 1 : 0])
+            case .outputRate(let hz): return Data([0x10, hz])
+            }
+        }
+    }
+
+    public struct Status: Equatable, Sendable {
+        public var side: Side
+        public var firmware: String
+        public var temperature: Int
+        public var millivolts: Int
+        public var state: Int
+        public var imuError, batteryLow, flashError: Bool
+    }
+
+    public struct ImuPacket: Sendable {
+        public var seq: UInt16
+        public var still, biasKnown, freefall: Bool
+        public var samples: [SensorSample]
+    }
+
+    static let streamPeriod = 2 * 4808e-6
+
+    public static func decodeImu(_ data: Data) -> ImuPacket? {
+        let b = [UInt8](data)
+        guard b.count == 88, b[7] == 4 else { return nil }
+        func i16(_ o: Int) -> Double { Double(Int16(bitPattern: u16(b, o))) }
+        let t = Double(u32(b, 2)) / 1000
+        let flags = b[6]
+        let ka = 0.488e-3 * 9.80665, kg = 0.070 * Double.pi / 180
+        var samples: [SensorSample] = []
+        for i in 0..<4 {
+            let o = 8 + i * 20
+            let q = Quat(i16(o) / 16384, i16(o + 2) / 16384, i16(o + 4) / 16384, i16(o + 6) / 16384)
+            let acc = Vec3(i16(o + 8) * ka, i16(o + 10) * ka, i16(o + 12) * ka)
+            let gyro = Vec3(i16(o + 14) * kg, i16(o + 16) * kg, i16(o + 18) * kg)
+            samples.append(SensorSample(t: t + Double(i) * streamPeriod, q: q, acc: acc, gyro: gyro, still: flags & 1 != 0))
+        }
+        return ImuPacket(seq: u16(b, 0), still: flags & 1 != 0, biasKnown: flags & 2 != 0,
+                         freefall: flags & 4 != 0, samples: samples)
+    }
+
+    public static func decodeStatus(_ data: Data) -> Status? {
+        let b = [UInt8](data)
+        guard b.count == 8 else { return nil }
+        return Status(side: b[0] == 0 ? .left : .right, firmware: "\(b[1]).\(b[2])",
+                      temperature: Int(Int8(bitPattern: b[3])), millivolts: Int(u16(b, 4)), state: Int(b[6]),
+                      imuError: b[7] & 1 != 0, batteryLow: b[7] & 2 != 0, flashError: b[7] & 4 != 0)
+    }
+
+    /// nil for the factory default (identity), which means "not calibrated yet".
+    public static func decodeCalibration(_ data: Data) -> MountCalibration? {
+        let b = [UInt8](data)
+        guard b.count == 40 else { return nil }
+        let f = (0..<10).map { Double(Float(bitPattern: u32(b, $0 * 4))) }
+        guard f.allSatisfy({ $0.isFinite }), let m = Mat3(array: Array(f[0..<9])), m != .identity else { return nil }
+        guard abs(m.r0.norm - 1) < 0.01, abs(m.r2.norm - 1) < 0.01, abs(m.r0.dot(m.r2)) < 0.01 else { return nil }
+        return MountCalibration(rBS: m, theta0: f[9])
+    }
+
+    public static func encode(_ c: MountCalibration) -> Data {
+        var d = Data()
+        for v in c.rBS.array + [c.theta0] {
+            let u = Float(v).bitPattern
+            d.append(contentsOf: [UInt8(u & 0xFF), UInt8(u >> 8 & 0xFF), UInt8(u >> 16 & 0xFF), UInt8(u >> 24)])
+        }
+        return d
+    }
+
+    private static func u16(_ b: [UInt8], _ o: Int) -> UInt16 { UInt16(b[o]) | UInt16(b[o + 1]) << 8 }
+    private static func u32(_ b: [UInt8], _ o: Int) -> UInt32 { UInt32(u16(b, o)) | UInt32(u16(b, o + 2)) << 16 }
+}

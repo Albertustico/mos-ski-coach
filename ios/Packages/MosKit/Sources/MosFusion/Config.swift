@@ -1,0 +1,66 @@
+import Foundation
+
+/// Every threshold of docs/SPEC.md chapter 6. These are physically motivated start values;
+/// tune them here after the first field test.
+public struct FusionConfig: Sendable {
+    public var g = 9.81
+    public var sampleRate = 104.0
+
+    // Calibration
+    public var stillGyro = 3.0            // deg/s
+    public var stillAccel = 0.03          // g
+    public var stillSeconds = 1.5
+    public var axisSamples = 500
+    public var axisRatio = 4.0            // lambda1 / lambda2
+    public var axisMinSpeed = 3.0         // m/s
+    public var refineAlpha = 0.02
+    public var slipAngle = 10.0           // deg
+
+    // Turn segmentation
+    public var hysteresis = 5.0           // deg
+    public var minTurn = 0.6              // s
+    public var maxTurn = 6.0
+
+    // Metrics
+    public var aFrameDiff = 8.0           // deg
+    public var aFrameShare = 0.4
+    public var aFrameMinEdge = 15.0
+    public var backseatAngle = -3.0       // deg
+    public var forwardImpulse = -0.05     // m/s
+    public var gLowPass = 5.0             // Hz
+    /// The pitch formula of the spec compares with the pitch while standing on flat ground. On a
+    /// slope the whole ski tilts forward, which can hide a backseat position. Set to true to
+    /// subtract the slope along the direction of travel. Off by default = formula as specified.
+    public var compensatePitchForSlope = false
+
+    // Slope
+    public var slopeWindow = 100.0        // m along the piste
+    public var slopeMinSpeed = 2.0        // m/s
+    public var pisteMaxDistance = 40.0    // m
+
+    // Jump
+    public var freefallG = 0.3
+    public var landingG = 2.0
+    public var minAirTime = 0.15
+    public var landingWindow = 0.3
+
+    // Index
+    public var minScoredTurns = 8
+    public var maxTurnGap = 3.0           // s without a valid turn ends a scored segment
+    public var roughGStd = 0.45           // g, "Buckel/Tiefschnee"
+    public var roughSpeed = 6.0           // m/s
+
+    // Lift automaton
+    public var liftClimb = 0.5            // m/s
+    public var liftClimbSeconds = 30.0
+    public var liftLineDistance = 30.0    // m
+    public var liftCourse = 25.0          // deg
+    public var runSink = -0.3             // m/s
+    public var runSpeed = 2.5             // m/s
+    public var pauseSpeed = 1.0
+    public var pauseSeconds = 20.0
+    public var stateHold = 10.0           // s
+    public var maxPlausibleSpeed = 150 / 3.6
+
+    public init() {}
+}

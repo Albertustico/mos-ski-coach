@@ -1,0 +1,97 @@
+import Foundation
+
+/// Mo's Ski-Index (MSI), 0...160.
+public enum SkiIndex {
+    public struct SubScores: Codable, Equatable, Sendable {
+        public var edge = 0.0, early = 0.0, similarity = 0.0, parallel = 0.0
+        public var balance = 0.0, dynamics = 0.0, rhythm = 0.0
+        public init() {}
+        public init(edge: Double, early: Double, similarity: Double, parallel: Double,
+                    balance: Double, dynamics: Double, rhythm: Double) {
+            self.edge = edge; self.early = early; self.similarity = similarity; self.parallel = parallel
+            self.balance = balance; self.dynamics = dynamics; self.rhythm = rhythm
+        }
+    }
+
+    public static let weights = SubScores(edge: 0.15, early: 0.12, similarity: 0.10, parallel: 0.18,
+                                          balance: 0.20, dynamics: 0.15, rhythm: 0.10)
+
+    public static func index(score s: Double) -> Int { Int((160 * pow(clamp(s / 100), 0.92)).rounded()) }
+
+    public static func subScores(_ turns: [TurnMetrics]) -> SubScores {
+        guard !turns.isEmpty else { return SubScores() }
+        let n = Double(turns.count)
+        let backseat = Double(turns.filter { $0.backseat }.count) / n
+        let forward = Double(turns.filter { $0.forwardMove }.count) / n
+        let durations = turns.map(\.duration)
+        let cv = standardDeviation(durations) / max(mean(durations), 1e-9)
+        return SubScores(
+            edge: 100 * clamp((median(turns.map(\.maxEdge)) - 15) / 45),
+            early: median(turns.map(\.earlyEdging)),
+            similarity: median(turns.map(\.edgeSimilarity)),
+            parallel: median(turns.map(\.parallelism)),
+            balance: 100 * clamp(1 - backseat / 0.5) * (0.5 + 0.5 * forward),
+            dynamics: 100 * clamp((median(turns.map(\.gPeak)) - 1.0) / 1.2),
+            rhythm: 100 * clamp(1 - cv / 0.5))
+    }
+
+    /// Weighted score 0...100. Rough terrain (moguls, powder) leaves out edge angle and early edging.
+    public static func score(_ s: SubScores, rough: Bool = false) -> Double {
+        let w = weights
+        var sum = w.similarity * s.similarity + w.parallel * s.parallel
+        sum += w.balance * s.balance + w.dynamics * s.dynamics + w.rhythm * s.rhythm
+        var total = w.similarity + w.parallel + w.balance + w.dynamics + w.rhythm
+        if !rough {
+            sum += w.edge * s.edge + w.early * s.early
+            total += w.edge + w.early
+        }
+        return sum / total
+    }
+
+    /// Longest chain of consecutive turns, nil if shorter than the minimum.
+    public static func scoredSegment(_ turns: [TurnMetrics], config: FusionConfig = FusionConfig()) -> [TurnMetrics]? {
+        var best: [TurnMetrics] = [], current: [TurnMetrics] = []
+        for t in turns {
+            if let l = current.last, t.start - l.end > config.maxTurnGap { current = [] }
+            current.append(t)
+            if current.count > best.count { best = current }
+        }
+        return best.count >= config.minScoredTurns ? best : nil
+    }
+}
+
+public struct RunSummary: Codable, Equatable, Sendable {
+    public var start = 0.0, end = 0.0
+    public var turnCount = 0
+    public var medianEdge = 0.0, maxEdge = 0.0
+    public var medianEdgeLeftTurns = 0.0, medianEdgeRightTurns = 0.0
+    public var earlyEdging = 0.0, edgeSimilarity = 0.0, parallelism = 0.0, rollRate = 0.0
+    public var gPeak = 1.0
+    public var backseatShare = 0.0, forwardShare = 0.0
+    public var rough = false
+    public var sub = SkiIndex.SubScores()
+    public var msi: Int?                // nil with fewer than 8 consecutive turns
+    public var topSpeed = 0.0, distance = 0.0, descent = 0.0
+    public init() {}
+
+    public init(turns: [TurnMetrics], config: FusionConfig = FusionConfig()) {
+        guard !turns.isEmpty else { return }
+        let n = Double(turns.count)
+        turnCount = turns.count
+        medianEdge = median(turns.map(\.maxEdge))
+        maxEdge = turns.map(\.maxEdge).max() ?? 0
+        medianEdgeLeftTurns = median(turns.filter { !$0.isRight }.map(\.maxEdge))
+        medianEdgeRightTurns = median(turns.filter { $0.isRight }.map(\.maxEdge))
+        earlyEdging = median(turns.map(\.earlyEdging))
+        edgeSimilarity = median(turns.map(\.edgeSimilarity))
+        parallelism = median(turns.map(\.parallelism))
+        rollRate = median(turns.map(\.rollRate))
+        gPeak = median(turns.map(\.gPeak))
+        backseatShare = Double(turns.filter { $0.backseat }.count) / n
+        forwardShare = Double(turns.filter { $0.forwardMove }.count) / n
+        rough = standardDeviation(turns.map(\.gPeak)) > config.roughGStd && mean(turns.map(\.speed)) < config.roughSpeed
+        let scored = SkiIndex.scoredSegment(turns, config: config)
+        sub = SkiIndex.subScores(scored ?? turns)
+        msi = scored == nil ? nil : SkiIndex.index(score: SkiIndex.score(sub, rough: rough))
+    }
+}

@@ -1,0 +1,254 @@
+#if os(iOS)
+import CoreBluetooth
+import Foundation
+import MosFusion
+
+/// Seconds since the app was started. Keeps counting while the phone sleeps.
+public enum MosClock {
+    private static let start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+    private static let startDate = Date()
+    public static var now: Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - start) / 1e9 }
+    public static var milliseconds: UInt32 { UInt32(truncatingIfNeeded: Int64(now * 1000)) }
+    public static func date(_ t: Double) -> Date {
+        _ = start
+        return startDate.addingTimeInterval(t)
+    }
+    /// Call once at launch so that both start values belong together.
+    public static func prepare() { _ = now; _ = startDate }
+}
+
+public struct SensorInfo: Equatable, Sendable {
+    public var connected = false
+    public var battery: Int?
+    public var firmware: String?
+    public var temperature: Int?
+    public var imuError = false
+    public init() {}
+}
+
+/// Connects MOS_LEFT and MOS_RIGHT. Everything, including the callbacks, runs on `queue`.
+public final class SensorManager: NSObject, @unchecked Sendable {
+    public let queue: DispatchQueue
+    public var onSamples: (([SensorSample], Side) -> Void)?
+    public var onInfo: ((Side, SensorInfo) -> Void)?
+    public var onCalibration: ((Side, MountCalibration) -> Void)?
+    /// Bluetooth switched off or not allowed: German text for the UI, nil when everything is fine.
+    public var onProblem: ((String?) -> Void)?
+
+    private final class Link {
+        var peripheral: CBPeripheral?
+        var characteristics: [CBUUID: CBCharacteristic] = [:]
+        var info = SensorInfo()
+        var attempt = 0
+    }
+
+    private static let service = CBUUID(string: MosProtocol.service)
+    private static let batteryService = CBUUID(string: MosProtocol.batteryService)
+    private static let imu = CBUUID(string: MosProtocol.imu)
+    private static let control = CBUUID(string: MosProtocol.control)
+    private static let status = CBUUID(string: MosProtocol.status)
+    private static let calibration = CBUUID(string: MosProtocol.calibration)
+    private static let battery = CBUUID(string: MosProtocol.battery)
+    private static let backoff: [Double] = [1, 2, 5, 10]
+
+    private var central: CBCentralManager?
+    private let links: [Side: Link] = [.left: Link(), .right: Link()]
+    private var streaming = false
+    private var syncTimer: DispatchSourceTimer?
+
+    public init(queue: DispatchQueue) {
+        self.queue = queue
+        super.init()
+    }
+
+    /// Creates the central. iOS asks for the Bluetooth permission at this point.
+    public func activate() {
+        queue.async { [self] in
+            guard central == nil else { return }
+            central = CBCentralManager(delegate: self, queue: queue,
+                                       options: [CBCentralManagerOptionRestoreIdentifierKey: "mos.central"])
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + 30, repeating: 30)
+            timer.setEventHandler { [weak self] in
+                for side in Side.allCases { self?.syncTime(side) }
+            }
+            timer.resume()
+            syncTimer = timer
+        }
+    }
+
+    public func setStreaming(_ on: Bool) {
+        queue.async { [self] in
+            streaming = on
+            for side in Side.allCases {
+                if on { syncTime(side) }
+                write(on ? .start : .stop, side)
+            }
+        }
+    }
+
+    public func send(_ command: MosProtocol.Command, to side: Side) {
+        queue.async { [self] in write(command, side) }
+    }
+
+    public func store(_ c: MountCalibration, side: Side) {
+        queue.async { [self] in
+            guard let link = links[side], let ch = link.characteristics[Self.calibration] else { return }
+            link.peripheral?.writeValue(MosProtocol.encode(c), for: ch, type: .withResponse)
+        }
+    }
+
+    // MARK: internals
+
+    private func write(_ command: MosProtocol.Command, _ side: Side) {
+        guard let link = links[side], link.info.connected, let ch = link.characteristics[Self.control] else { return }
+        // the time sync must not wait for a confirmation
+        var type = CBCharacteristicWriteType.withResponse
+        if case .timeSync = command { type = .withoutResponse }
+        link.peripheral?.writeValue(command.data, for: ch, type: type)
+    }
+
+    private func syncTime(_ side: Side) { write(.timeSync(MosClock.milliseconds), side) }
+
+    private func side(of p: CBPeripheral, name: String? = nil) -> Side? {
+        if let known = Side.allCases.first(where: { links[$0]?.peripheral?.identifier == p.identifier }) { return known }
+        switch name ?? p.name {
+        case "MOS_LEFT": return .left
+        case "MOS_RIGHT": return .right
+        default: return Side.allCases.first { UserDefaults.standard.string(forKey: Self.key($0)) == p.identifier.uuidString }
+        }
+    }
+
+    private static func key(_ side: Side) -> String { "sensor.\(side.rawValue)" }
+
+    private func adopt(_ p: CBPeripheral, side: Side) {
+        links[side]?.peripheral = p
+        p.delegate = self
+        UserDefaults.standard.set(p.identifier.uuidString, forKey: Self.key(side))
+    }
+
+    private func connect(_ side: Side) {
+        guard let central, central.state == .poweredOn, let p = links[side]?.peripheral else { return }
+        if p.state == .connected {
+            p.discoverServices([Self.service, Self.batteryService])
+        } else {
+            central.connect(p)      // does not time out, iOS waits until the sensor appears
+        }
+    }
+
+    private func scanIfNeeded() {
+        guard let central, central.state == .poweredOn else { return }
+        if links.values.contains(where: { $0.peripheral == nil }) {
+            central.scanForPeripherals(withServices: [Self.service])
+        } else {
+            central.stopScan()
+        }
+    }
+
+    private func lost(_ side: Side) {
+        guard let link = links[side] else { return }
+        link.info.connected = false
+        link.characteristics = [:]
+        onInfo?(side, link.info)
+        let delay = Self.backoff[min(link.attempt, Self.backoff.count - 1)]
+        link.attempt += 1
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.connect(side) }
+    }
+}
+
+extension SensorManager: CBCentralManagerDelegate {
+    public func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        for p in dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? [] {
+            if let s = side(of: p) { adopt(p, side: s) }
+        }
+    }
+
+    public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        switch central.state {
+        case .poweredOn: onProblem?(nil)
+        case .unauthorized: onProblem?("Bluetooth ist für Mo's nicht erlaubt. Einstellungen → Datenschutz → Bluetooth.")
+        case .poweredOff: onProblem?("Bluetooth ist ausgeschaltet.")
+        default: return
+        }
+        guard central.state == .poweredOn else {
+            for side in Side.allCases where links[side]?.info.connected == true {
+                links[side]?.info.connected = false
+                links[side]?.characteristics = [:]
+                if let info = links[side]?.info { onInfo?(side, info) }
+            }
+            return
+        }
+        for side in Side.allCases {
+            if links[side]?.peripheral == nil, let text = UserDefaults.standard.string(forKey: Self.key(side)),
+               let id = UUID(uuidString: text), let p = central.retrievePeripherals(withIdentifiers: [id]).first {
+                adopt(p, side: side)
+            }
+            connect(side)
+        }
+        scanIfNeeded()
+    }
+
+    public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                               advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        guard let s = side(of: peripheral, name: name), links[s]?.peripheral == nil else { return }
+        adopt(peripheral, side: s)
+        connect(s)
+        scanIfNeeded()
+    }
+
+    public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        peripheral.discoverServices([Self.service, Self.batteryService])
+    }
+
+    public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if let s = side(of: peripheral) { lost(s) }
+    }
+
+    public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        if let s = side(of: peripheral) { lost(s) }
+    }
+}
+
+extension SensorManager: CBPeripheralDelegate {
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        for s in peripheral.services ?? [] { peripheral.discoverCharacteristics(nil, for: s) }
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard let side = side(of: peripheral), let link = links[side] else { return }
+        for c in service.characteristics ?? [] {
+            link.characteristics[c.uuid] = c
+            if [Self.imu, Self.status, Self.battery].contains(c.uuid) { peripheral.setNotifyValue(true, for: c) }
+            if [Self.status, Self.battery, Self.calibration].contains(c.uuid) { peripheral.readValue(for: c) }
+        }
+        guard service.uuid == Self.service else { return }
+        link.attempt = 0
+        link.info.connected = true
+        onInfo?(side, link.info)
+        syncTime(side)
+        if streaming { write(.start, side) }
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard error == nil, let data = characteristic.value, let side = side(of: peripheral), let link = links[side] else { return }
+        switch characteristic.uuid {
+        case Self.imu:
+            if let p = MosProtocol.decodeImu(data) { onSamples?(p.samples, side) }
+        case Self.status:
+            guard let s = MosProtocol.decodeStatus(data) else { return }
+            link.info.firmware = s.firmware
+            link.info.temperature = s.temperature
+            link.info.imuError = s.imuError
+            onInfo?(side, link.info)
+        case Self.battery:
+            link.info.battery = data.first.map(Int.init)
+            onInfo?(side, link.info)
+        case Self.calibration:
+            if let c = MosProtocol.decodeCalibration(data) { onCalibration?(side, c) }
+        default:
+            break
+        }
+    }
+}
+#endif

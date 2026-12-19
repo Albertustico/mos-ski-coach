@@ -1,0 +1,180 @@
+import MosCoachCore
+import MosFusion
+import SwiftUI
+
+/// Live screen: dark, large numbers, usable with gloves.
+struct SkiView: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirmStop = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            header
+            ZStack {
+                CurveTrail(rolls: model.rolls)
+                SkierFigure(roll: model.live.roll, left: model.live.edgeLeft, right: model.live.edgeRight)
+                    .frame(width: 150, height: 170)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(MosColor.card.opacity(0.5), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(alignment: .topLeading) { focusTile }
+            numbers
+            if !model.lastCue.isEmpty && model.active {
+                Text(model.lastCue).font(MosFont.of(14)).foregroundStyle(MosColor.secondary).lineLimit(2)
+            }
+            startButton
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .foregroundStyle(MosColor.text)
+        .confirmationDialog("Aufzeichnung beenden?", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("Beenden", role: .destructive) { model.toggleSession() }
+            Button("Weiterfahren", role: .cancel) {}
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.active ? model.live.state.rawValue : "Bereit").font(MosFont.of(24, .bold))
+                Text(status).font(MosFont.of(13)).foregroundStyle(ready ? MosColor.secondary : MosColor.warning)
+            }
+            Spacer()
+            Button { model.muted.toggle() } label: {
+                Image(systemName: model.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(model.muted ? MosColor.warning : MosColor.mint)
+                    .frame(width: 76, height: 76)
+                    .background(MosColor.card, in: Circle())
+            }
+            .accessibilityLabel(model.muted ? "Coach einschalten" : "Coach stumm schalten")
+        }
+    }
+
+    private var numbers: some View {
+        let l = model.live
+        return VStack(spacing: 12) {
+            HStack {
+                Value(title: "Kante L", value: "\(Show.int(abs(l.edgeLeft)))°", size: 44, color: MosColor.mint)
+                Value(title: "Kante R", value: "\(Show.int(abs(l.edgeRight)))°", size: 44, color: MosColor.mint)
+                Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
+                Value(title: "MSI", value: l.msi.map { String($0) } ?? "–", size: 44)
+            }
+            HStack {
+                TimelineView(.periodic(from: .now, by: 1)) { c in
+                    Value(title: "Zeit", value: Show.time(model.started.map { c.date.timeIntervalSince($0) } ?? 0), size: 20)
+                }
+                .frame(height: 44)
+                Value(title: "Turns", value: "\(l.turnsTotal)", size: 20)
+                Value(title: "Höhenm.", value: Show.int(l.descent), size: 20)
+                Value(title: "Distanz", value: Show.km(l.distance), size: 20)
+            }
+        }
+    }
+
+    private var connected: Int { Side.allCases.filter { model.sensors[$0]?.connected == true }.count }
+    private var ready: Bool { connected == 2 && model.problem == nil }
+    private var status: String {
+        if let p = model.problem { return p }
+        guard connected == 2 else { return "\(connected) von 2 Sensoren verbunden" }
+        guard model.active else { return "Beide Sensoren verbunden" }
+        guard let slow = model.live.calibration.values.min(by: { $0.progress < $1.progress }), slow.progress < 1 else {
+            return "Kalibriert"
+        }
+        return "\(slow.text) \(Show.int(slow.progress * 100)) %"
+    }
+
+    private var focusTile: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("FOKUS").font(MosFont.of(11, .medium))
+            Text(model.focus.title).font(MosFont.of(20, .bold))
+        }
+        .foregroundStyle(MosColor.background)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(MosColor.coaching, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(12)
+    }
+
+    private var startButton: some View {
+        Button {
+            if model.active { confirmStop = true } else { model.toggleSession() }
+        } label: {
+            Text(model.active ? "STOP" : "START")
+                .font(MosFont.of(26, .bold))
+                .foregroundStyle(MosColor.background)
+                .frame(width: 120, height: 120)
+                .background(model.active ? MosColor.warning : MosColor.mint, in: Circle())
+        }
+    }
+}
+
+/// Glowing line of the last seconds, newest at the skier, older ones move up.
+struct CurveTrail: View {
+    var rolls: [Double]
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard rolls.count > 1 else { return }
+            let bottom = size.height * 0.75
+            let step = bottom / 120
+            var path = Path()
+            for (i, r) in rolls.reversed().enumerated() {
+                let side = CGFloat(max(min(r, 70), -70) / 70)
+                let p = CGPoint(x: size.width / 2 + side * size.width * 0.4, y: bottom - CGFloat(i) * step)
+                if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+            }
+            let shade = GraphicsContext.Shading.linearGradient(
+                Gradient(colors: [MosColor.mint, MosColor.violet.opacity(0)]),
+                startPoint: CGPoint(x: 0, y: bottom), endPoint: .zero)
+            ctx.drawLayer { glow in
+                glow.addFilter(.blur(radius: 12))
+                glow.stroke(path, with: shade, style: StrokeStyle(lineWidth: 16, lineCap: .round, lineJoin: .round))
+            }
+            ctx.stroke(path, with: shade, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Own simple figure made of rounded bars, seen from behind. Positive roll leans to the right.
+struct SkierFigure: View {
+    var roll: Double
+    var left: Double
+    var right: Double
+
+    private static func limb(_ c: GraphicsContext, _ a: CGPoint, _ b: CGPoint, _ width: CGFloat, _ color: Color) {
+        var p = Path()
+        p.move(to: a)
+        p.addLine(to: b)
+        c.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round))
+    }
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let lean = max(min(roll, 55), -55)
+            var body = ctx
+            body.translateBy(x: w / 2, y: h * 0.92)
+            body.rotate(by: .degrees(lean))
+            body.translateBy(x: -w / 2, y: -h * 0.92)
+            let hip = CGPoint(x: w * 0.5, y: h * 0.52)
+            let chest = CGPoint(x: w * 0.5, y: h * 0.28)
+            for isRight in [false, true] {
+                let sign: CGFloat = isRight ? 1 : -1
+                let foot = CGPoint(x: w * (0.5 + 0.1 * sign), y: h * 0.86)
+                let hand = CGPoint(x: w * (0.5 + 0.28 * sign), y: h * 0.44)
+                Self.limb(body, hip, foot, 13, MosColor.text)
+                Self.limb(body, chest, hand, 9, MosColor.text)
+                var ski = body
+                ski.translateBy(x: foot.x, y: foot.y + 8)
+                ski.rotate(by: .degrees((isRight ? right : left) - lean))
+                Self.limb(ski, CGPoint(x: -13, y: 0), CGPoint(x: 13, y: 0), 6, MosColor.mint)
+            }
+            Self.limb(body, hip, chest, 24, MosColor.text)
+            let head = CGRect(x: w * 0.5 - 14, y: h * 0.06, width: 28, height: 30)
+            body.fill(Path(ellipseIn: head), with: .color(MosColor.turquoise))
+        }
+        .accessibilityHidden(true)
+    }
+}

@@ -1,0 +1,100 @@
+import SwiftUI
+import UIKit
+
+enum MosColor {
+    static let background = Color(hex: 0x0B0E13)
+    static let card = Color(hex: 0x151A22)
+    static let mint = Color(hex: 0x2FFFCF)
+    static let turquoise = Color(hex: 0x19E3C8)
+    static let violet = Color(hex: 0x7B5CFF)
+    static let warning = Color(hex: 0xFF5C7A)
+    static let text = Color(hex: 0xF2F5F7)
+    static let secondary = Color(hex: 0x8A94A6)
+    static let coaching = LinearGradient(colors: [turquoise, violet], startPoint: .topLeading, endPoint: .bottomTrailing)
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+}
+
+/// Outfit if it is in the bundle, otherwise the system font.
+enum MosFont {
+    static let hasOutfit = UIFont(name: "Outfit", size: 12) != nil || !UIFont.fontNames(forFamilyName: "Outfit").isEmpty
+
+    static func of(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        hasOutfit ? Font.custom("Outfit", size: size).weight(weight) : Font.system(size: size, weight: weight, design: .default)
+    }
+    /// Live values must not jump sideways, so they use digits of equal width.
+    static func number(_ size: CGFloat) -> Font { of(size, .bold).monospacedDigit() }
+}
+
+struct Card<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .background(MosColor.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+}
+
+struct Value: View {
+    var title: String
+    var value: String
+    var size: CGFloat = 24
+    var color = MosColor.text
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title.uppercased()).font(MosFont.of(11, .medium)).foregroundStyle(MosColor.secondary)
+            Text(value).font(MosFont.number(size)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.5)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Glove-friendly button, at least 64 pt high.
+struct BigButtonStyle: ButtonStyle {
+    var filled = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(MosFont.of(18, .semibold))
+            .foregroundStyle(filled ? MosColor.background : MosColor.text)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .padding(.horizontal, 12)
+            .background(filled ? MosColor.mint : MosColor.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+struct Screen<Content: View>: View {
+    var title: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(title).font(MosFont.of(34, .bold)).foregroundStyle(MosColor.text)
+                content
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+        .background(MosColor.background)
+        .foregroundStyle(MosColor.text)
+    }
+}
+
+enum Show {
+    static func time(_ s: Double) -> String {
+        let n = max(Int(s), 0)
+        return n >= 3600 ? String(format: "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60) : String(format: "%02d:%02d", n / 60, n % 60)
+    }
+    static func int(_ v: Double) -> String { String(Int(v.rounded())) }
+    static func decimal(_ v: Double) -> String { String(format: "%.1f", locale: Locale(identifier: "de_DE"), v) }
+    static func km(_ m: Double) -> String { String(format: "%.1f km", locale: Locale(identifier: "de_DE"), m / 1000) }
+    static func speed(_ v: Double) -> String { int(v * 3.6) + " km/h" }
+    static func day(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).day().month().locale(Locale(identifier: "de_DE"))) }
+    static func clock(_ d: Date) -> String { d.formatted(.dateTime.hour().minute().locale(Locale(identifier: "de_DE"))) }
+}

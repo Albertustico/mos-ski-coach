@@ -1,0 +1,130 @@
+import Foundation
+import XCTest
+@testable import MosCoachCore
+import MosFusion
+
+final class CoachTests: XCTestCase {
+    private func turn(_ i: Int = 0, _ change: (inout TurnMetrics) -> Void = { _ in }) -> TurnMetrics {
+        var m = TurnMetrics()
+        m.start = Double(i); m.duration = 1; m.isRight = i % 2 == 0
+        m.maxEdge = 40; m.earlyEdging = 75; m.edgeSimilarity = 95; m.parallelism = 95
+        m.rollRate = 130; m.gPeak = 1.8; m.forwardMove = true
+        change(&m)
+        return m
+    }
+    private func run(_ turns: [TurnMetrics]) -> FinishedRun {
+        FinishedRun(summary: RunSummary(turns: turns), turns: turns, jumps: [], track: [])
+    }
+    /// Coach whose focus was chosen by a first run with the given weakness.
+    private func coach(_ weakness: (inout TurnMetrics) -> Void) -> Coach {
+        var c = Coach()
+        _ = c.runFinished(run((0..<12).map { turn($0, weakness) }))
+        _ = c.runStarted(t: 0)
+        return c
+    }
+    private func play(_ c: inout Coach, from t0: Int, count: Int, _ change: (inout TurnMetrics) -> Void) -> [(Int, Cue)] {
+        (t0..<(t0 + count)).compactMap { t in c.turn(turn(t, change), t: Double(t)).map { (t, $0) } }
+    }
+
+    func testBackseatCueAndCooldown() {
+        let back: (inout TurnMetrics) -> Void = { $0.lean = -6; $0.backseat = true; $0.forwardMove = false }
+        var c = coach(back)
+        XCTAssertEqual(c.focus, .balance)
+        let cues = play(&c, from: 1, count: 60, back)
+        XCTAssertEqual(cues.map(\.1.id), ["backseat_run", "backseat_run", "backseat_run"])
+        XCTAssertEqual(cues.map(\.0), [20, 40, 60])
+    }
+
+    func testAFrameWaitsForStraightSection() {
+        let frame: (inout TurnMetrics) -> Void = { $0.aFrame = true; $0.edgeDifference = 14; $0.edgeSimilarity = 30; $0.parallelism = 50 }
+        var c = coach(frame)
+        XCTAssertEqual(c.focus, .parallel)
+        XCTAssertTrue(play(&c, from: 1, count: 21, frame).isEmpty)
+        XCTAssertNil(c.roll(2, t: 22))
+        XCTAssertNil(c.roll(20, t: 22.2))
+        XCTAssertNil(c.roll(2, t: 22.4))
+        XCTAssertEqual(c.roll(1, t: 23)?.id, "aframe_run")
+        XCTAssertNil(c.roll(1, t: 24))
+    }
+
+    func testSlowEdgeFollowsFocus() {
+        let slow: (inout TurnMetrics) -> Void = { $0.maxEdge = 16; $0.earlyEdging = 10; $0.rollRate = 40 }
+        var c = coach(slow)
+        XCTAssertEqual(c.focus, .edges)
+        XCTAssertEqual(play(&c, from: 1, count: 25, slow).map(\.1.id), ["slow_edge_run"])
+        // the same weakness stays silent when the focus is another one
+        var b = coach { $0.lean = -6; $0.backseat = true; $0.forwardMove = false }
+        XCTAssertFalse(play(&b, from: 1, count: 40, slow).map(\.1.id).contains("slow_edge_run"))
+    }
+
+    func testPraise() {
+        var c = Coach()
+        _ = c.runStarted(t: 0)
+        let cues = play(&c, from: 1, count: 60) { _ in }
+        XCTAssertFalse(cues.isEmpty)
+        XCTAssertTrue(cues.allSatisfy { ["streak_run", "good_turn_run"].contains($0.1.id) })
+        for (a, b) in zip(cues, cues.dropFirst()) { XCTAssertGreaterThanOrEqual(b.0 - a.0, 30) }
+    }
+
+    func testLiftAnalysis() {
+        var c = Coach()
+        let turns = (0..<12).map { i in turn(i) { $0.maxEdge = i % 2 == 0 ? 45 : 35; $0.earlyEdging = 30 } }
+        let cues = c.runFinished(run(turns), battery: [.left: 10, .right: 80])
+        XCTAssertEqual(cues.first?.id, "run_summary")
+        XCTAssertEqual(cues.first?.numbers.prefix(2), [1, 12])
+        XCTAssertTrue(cues.contains(Cue("late_edge")))
+        XCTAssertTrue(cues.contains(Cue("asym", [10], side: .left)))
+        XCTAssertTrue(cues.contains(Cue("battery", side: .left)))
+        XCTAssertFalse(c.runFinished(run(turns), battery: [.left: 9]).contains(Cue("battery", side: .left)))
+
+        var w = Coach()
+        let wedge = (0..<12).map { i in turn(i) { $0.maxEdge = 15; $0.parallelism = 55 } }
+        XCTAssertTrue(w.runFinished(run(wedge)).contains(Cue("wedge")))
+    }
+
+    func testTargets() {
+        var t = Target(40, step: 2, low: 15, high: 65)
+        t.record(hitRate: 0.8); XCTAssertEqual(t.value, 40)
+        t.record(hitRate: 0.7); XCTAssertEqual(t.value, 42)
+        t.record(hitRate: 0.8); t.record(hitRate: 0.5); t.record(hitRate: 0.8)
+        XCTAssertEqual(t.value, 42, "good runs must be consecutive")
+        t.record(hitRate: 0.2); XCTAssertEqual(t.value, 41)
+        var b = CoachTargets().backseat
+        b.record(hitRate: 1); b.record(hitRate: 1)
+        XCTAssertEqual(b.value, 2.5, "harder means less tolerance")
+        XCTAssertEqual(CoachTargets(msi: 99).edge.value, 25)
+        XCTAssertEqual(CoachTargets(msi: 100).edge.value, 35)
+        XCTAssertEqual(CoachTargets(msi: 125).edge.value, 35)
+        XCTAssertEqual(CoachTargets(msi: 126).edge.value, 45)
+    }
+
+    func testFocusPlan() {
+        var s = SkiIndex.SubScores(edge: 90, early: 90, similarity: 90, parallel: 90, balance: 20, dynamics: 50, rhythm: 60)
+        var p = FocusPlan()
+        p.record(hitRate: 0, sub: s)
+        XCTAssertEqual(p.focus, .balance)
+        for _ in 0..<2 { p.record(hitRate: 0.75, sub: s) }
+        XCTAssertEqual(p.focus, .balance)
+        p.record(hitRate: 0.75, sub: s)
+        XCTAssertNotEqual(p.focus, .balance, "learned after 3 good runs")
+        s.edge = 0; s.early = 0
+        p = FocusPlan()
+        p.record(hitRate: 0, sub: s)
+        XCTAssertEqual(p.focus, .edges)
+        for _ in 0..<3 { p.record(hitRate: 0, sub: s) }
+        XCTAssertEqual(p.focus, .edges)
+        p.record(hitRate: 0, sub: s)
+        XCTAssertEqual(p.focus, .balance, "stuck for 4 runs")
+    }
+
+    func testChatAndMemory() throws {
+        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [], memory: CoachMemory()).contains("noch keinen Lauf"))
+        let s = RunSummary(turns: (0..<12).map { turn($0) })
+        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: CoachMemory()).contains("12 Schwünge"))
+        XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()).contains("40 Grad"))
+        var m = CoachMemory()
+        m.profile.add(turn())
+        XCTAssertEqual(try JSONDecoder().decode(CoachMemory.self, from: JSONEncoder().encode(m)), m)
+        XCTAssertEqual(m.profile.short.count, 1)
+    }
+}

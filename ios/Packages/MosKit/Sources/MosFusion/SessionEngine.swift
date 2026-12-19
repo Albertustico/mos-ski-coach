@@ -1,0 +1,279 @@
+import Foundation
+
+public struct CalibrationStatus: Equatable, Sendable {
+    public var text = Calibrator.Phase.stand.rawValue
+    public var progress = 0.0
+}
+
+/// Live values for the UI.
+public struct LiveState: Sendable {
+    public var t = 0.0
+    public var edgeLeft = 0.0, edgeRight = 0.0, roll = 0.0, g = 1.0
+    public var speed = 0.0, topSpeed = 0.0, distance = 0.0, descent = 0.0   // day totals
+    public var state = SkiState.pause
+    public var turns = 0        // current run
+    public var turnsTotal = 0
+    public var msi: Int?
+    public var calibration: [Side: CalibrationStatus] = [:]
+    public init() {}
+}
+
+/// One row of the stored track, 10 Hz. Feeds replay and the video HUD.
+public struct TrackPoint: Codable, Equatable, Sendable {
+    public var t, lat, lon, speed, alt, edgeLeft, edgeRight, g: Double
+    public init(t: Double, lat: Double, lon: Double, speed: Double, alt: Double,
+                edgeLeft: Double, edgeRight: Double, g: Double) {
+        self.t = t; self.lat = lat; self.lon = lon; self.speed = speed; self.alt = alt
+        self.edgeLeft = edgeLeft; self.edgeRight = edgeRight; self.g = g
+    }
+}
+
+public struct FinishedRun: Codable, Sendable {
+    public var summary: RunSummary
+    public var turns: [TurnMetrics]
+    public var jumps: [Jump]
+    public var track: [TrackPoint]
+    public init(summary: RunSummary, turns: [TurnMetrics], jumps: [Jump], track: [TrackPoint]) {
+        self.summary = summary; self.turns = turns; self.jumps = jumps; self.track = track
+    }
+}
+
+/// Combines both sensors, GPS and barometer. All times in seconds on the phone's monotonic clock.
+/// Not thread-safe: feed it from one queue.
+public final class SessionEngine {
+    public enum Event {
+        case edgeChange(t: Double)
+        case turn(TurnMetrics)
+        case state(SkiState, previous: SkiState)
+        case runFinished(FinishedRun)
+        case jump(Jump)
+        case calibrated(Side, MountCalibration)
+        case slipped(Side)
+    }
+
+    private struct RollRow { var t: Double; var phi: Double }
+
+    public private(set) var live = LiveState()
+    private let cfg: FusionConfig
+    private let index: PisteIndex?
+    private var calLeft: Calibrator
+    private var calRight: Calibrator
+    private var pairer = SamplePairer()
+    private var segmenter: TurnSegmenter
+    private var jumper: JumpDetector
+    private var lift: LiftDetector
+    private var slope: SlopeEstimator
+    private var slopeNow = SlopeEstimator.Result()
+    private var buffer: [PairedSample] = []
+    private var gl: Double?, gr: Double?
+    private var edgeTimes: [Double] = []
+    private var rolls: [RollRow] = []
+
+    private var fix: LocationFix?
+    private var speeds: [Double] = []
+    private var startedFromStop = false
+    private var altitude: Double?
+    private var runAltitude: Double?
+    private var lastTick: Double?
+    private var lastTrack = -1.0
+
+    private var turns: [TurnMetrics] = [], jumps: [Jump] = [], track: [TrackPoint] = []
+    private var run = RunSummary()
+
+    public init(index: PisteIndex? = nil, config: FusionConfig = FusionConfig()) {
+        cfg = config
+        self.index = index
+        calLeft = Calibrator(config: config)
+        calRight = Calibrator(config: config)
+        segmenter = TurnSegmenter(config: config)
+        jumper = JumpDetector(config: config)
+        lift = LiftDetector(config: config)
+        slope = SlopeEstimator(index: index, config: config)
+        updateCalibrationText()
+    }
+
+    public func restoreCalibration(_ m: MountCalibration, side: Side) {
+        if side == .left { calLeft.restore(m) } else { calRight.restore(m) }
+        updateCalibrationText()
+    }
+
+    public func recalibrate() {
+        calLeft.restart()
+        calRight.restart()
+        updateCalibrationText()
+    }
+
+    // MARK: inputs
+
+    public func sensor(_ samples: [SensorSample], side: Side) -> [Event] {
+        var events: [Event] = []
+        let speed = fix?.speed ?? 0
+        for s in samples {
+            let e: Calibrator.Event?, m: MountCalibration?
+            if side == .left {
+                e = calLeft.process(s, speed: speed, accelerating: startedFromStop)
+                m = calLeft.mount
+            } else {
+                e = calRight.process(s, speed: speed, accelerating: startedFromStop)
+                m = calRight.mount
+            }
+            if e == .calibrated, let m { events.append(.calibrated(side, m)) }
+        }
+        updateCalibrationText()
+        for (l, r) in pairer.add(samples, side: side) {
+            guard let bl = calLeft.body(l), let br = calRight.body(r) else { continue }
+            events += process(t: (l.t + r.t) / 2, bl, br)
+        }
+        return events
+    }
+
+    public func location(_ p: LocationFix) -> [Event] {
+        guard p.speed >= 0, p.speed <= cfg.maxPlausibleSpeed else { return tick(p.t) }
+        if let old = fix {
+            if live.state == .run {
+                let d = Geo.distance(old, p)
+                run.distance += d
+                live.distance += d
+            }
+        }
+        if p.speed < 1 { startedFromStop = true } else if p.speed > 3 { startedFromStop = false }
+        fix = p
+        speeds.append(p.speed)
+        if speeds.count > 3 { speeds.removeFirst() }
+        let v = median(speeds)
+        live.speed = v
+        if live.state == .run {
+            run.topSpeed = max(run.topSpeed, v)
+            live.topSpeed = max(live.topSpeed, v)
+        }
+        slopeNow = slope.update(p, altitude: altitude)
+        return tick(p.t)
+    }
+
+    public func barometer(altitude a: Double, t: Double) -> [Event] {
+        altitude = a
+        if live.state == .run {
+            let old = runAltitude ?? a
+            if a < old {
+                run.descent += old - a
+                live.descent += old - a
+            }
+            runAltitude = min(old, a)
+        }
+        return tick(t)
+    }
+
+    /// Ends the session: closes the open turn and run.
+    public func finish() -> [Event] {
+        var events: [Event] = []
+        if let span = segmenter.finish() { events += closeTurn(span) }
+        events += finishRun(at: live.t)
+        return events
+    }
+
+    // MARK: processing
+
+    /// Entry point for calibrated samples, also used by the tests.
+    public func process(t: Double, _ left: BodySample, _ right: BodySample) -> [Event] {
+        var l = left, r = right
+        var events: [Event] = []
+        if let j = jumper.push(t: t, gLeft: l.g, gRight: r.g) {
+            jumps.append(j)
+            events.append(.jump(j))
+        }
+        let k = 1 - exp(-2 * .pi * cfg.gLowPass / cfg.sampleRate)
+        let fl = (gl ?? l.g) + k * (l.g - (gl ?? l.g))
+        let fr = (gr ?? r.g) + k * (r.g - (gr ?? r.g))
+        gl = fl; gr = fr
+        l.g = fl; r.g = fr
+
+        let s = PairedSample(t: t, left: l, right: r, beta: slopeNow.beta, slopePitch: slopeNow.pitch)
+        buffer.append(s)
+        let before = segmenter.lastEdgeChange
+        let span = segmenter.push(t: t, phi: s.meanRoll)
+        if segmenter.lastEdgeChange != before {
+            edgeTimes.append(t)
+            events.append(.edgeChange(t: t))
+        }
+        if let span { events += closeTurn(span) }
+        if let first = buffer.first, t - first.t > cfg.maxTurn + 2 { buffer.removeAll { t - $0.t > cfg.maxTurn + 1 } }
+
+        live.t = t
+        live.edgeLeft = s.edgeLeft
+        live.edgeRight = s.edgeRight
+        live.roll = s.meanRoll
+        live.g = s.g
+        if t - lastTrack >= 0.1 {
+            lastTrack = t
+            rolls.append(RollRow(t: t, phi: s.meanRoll))
+            rolls.removeAll { t - $0.t > 10 }
+            if live.state == .run, let f = fix {
+                track.append(TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.speed, alt: altitude ?? 0,
+                                        edgeLeft: s.edgeLeft, edgeRight: s.edgeRight, g: s.g))
+            }
+        }
+        return events
+    }
+
+    private func closeTurn(_ span: TurnSpan) -> [Event] {
+        guard var m = TurnAnalyzer.analyze(buffer, span: span, config: cfg) else { return [] }
+        buffer.removeAll { $0.t < span.end - 0.35 }
+        m.speed = live.speed
+        var events: [Event] = [.turn(m)]
+        if calLeft.turnFinished() == .slipped { events.append(.slipped(.left)) }
+        if calRight.turnFinished() == .slipped { events.append(.slipped(.right)) }
+        if live.state == .run {
+            turns.append(m)
+            live.turns = turns.count
+            live.turnsTotal += 1
+            live.msi = RunSummary(turns: turns, config: cfg).msi ?? live.msi
+        }
+        return events
+    }
+
+    private func tick(_ t: Double) -> [Event] {
+        guard let last = lastTick else { lastTick = t; return [] }
+        guard t - last >= 1 else { return [] }
+        lastTick = t
+        edgeTimes.removeAll { t - $0 > 10 }
+        rolls.removeAll { t - $0.t > 10 }
+        let sd = standardDeviation(rolls.map(\.phi))
+        var onLift = false
+        if let f = fix, let index { onLift = index.isOnLift(f, distance: cfg.liftLineDistance, course: cfg.liftCourse) }
+        let old = lift.state
+        let new = lift.step(altitude: altitude, speed: live.speed, rollVariance: sd * sd,
+                            edgeChanges: edgeTimes.count, onLiftLine: onLift, dt: min(t - last, 5))
+        guard new != old else { return [] }
+        live.state = new
+        live.t = max(live.t, t)
+        var events: [Event] = []
+        if new == .lift { events += finishRun(at: t) }
+        if new == .run, run.start == 0 {
+            run.start = t
+            runAltitude = altitude
+        }
+        events.append(.state(new, previous: old))
+        return events
+    }
+
+    private func finishRun(at t: Double) -> [Event] {
+        defer {
+            turns = []; jumps = []; track = []
+            run = RunSummary()
+            live.turns = 0
+        }
+        guard run.start > 0, !turns.isEmpty else { return [] }
+        var s = RunSummary(turns: turns, config: cfg)
+        s.start = run.start
+        s.end = t
+        s.topSpeed = run.topSpeed
+        s.distance = run.distance
+        s.descent = run.descent
+        return [.runFinished(FinishedRun(summary: s, turns: turns, jumps: jumps, track: track))]
+    }
+
+    private func updateCalibrationText() {
+        live.calibration[.left] = CalibrationStatus(text: calLeft.phase.rawValue, progress: calLeft.progress)
+        live.calibration[.right] = CalibrationStatus(text: calRight.phase.rawValue, progress: calRight.progress)
+    }
+}

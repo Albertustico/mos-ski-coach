@@ -1,0 +1,29 @@
+name: Karten
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write     # creates the release maps-v1
+
+concurrency:
+  group: maps
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy requests pillow pmtiles shapely scikit-image pyproj mapbox-vector-tile scipy
+      - run: python maps/build_maps.py --profile all --contours-scope ski-areas
+      - run: ls -lh maps/out
+      - name: Publish as release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view maps-v1 >/dev/null 2>&1 || gh release create maps-v1 --title "Offline-Karten Österreich" \
+            --notes "Daten von OpenSkiData / OpenSkiMap.org, © OpenStreetMap-Mitwirkende (ODbL), Skimap.org, Who's On First, © Mapterhorn · Karten © Protomaps"
+          gh release upload maps-v1 maps/out/at_base.pmtiles maps/out/contours_at.pmtiles --clobber

@@ -1,0 +1,155 @@
+import Foundation
+
+public struct PairedSample: Sendable {
+    public var t: Double
+    public var left: BodySample
+    public var right: BodySample
+    public var beta: Double         // cross slope, deg
+    public var slopePitch: Double   // slope along the direction of travel, deg
+    public init(t: Double, left: BodySample, right: BodySample, beta: Double = 0, slopePitch: Double = 0) {
+        self.t = t; self.left = left; self.right = right; self.beta = beta; self.slopePitch = slopePitch
+    }
+    public var meanRoll: Double { (left.roll + right.roll) / 2 }
+    public var edgeLeft: Double { abs(left.roll - beta) }
+    public var edgeRight: Double { abs(right.roll - beta) }
+    public var g: Double { (left.g + right.g) / 2 }
+}
+
+public struct TurnSpan: Equatable, Sendable {
+    public var start, end: Double
+    public var sign: Int            // +1 right turn, -1 left turn
+}
+
+/// Splits the mean roll angle into turns. Boundaries are interpolated zero crossings.
+public struct TurnSegmenter: Sendable {
+    private let cfg: FusionConfig
+    private var lastT: Double?
+    private var lastPhi = 0.0
+    private var zero: Double?
+    private var start = 0.0
+    private var sign = 0
+    /// Time of the most recent confirmed edge change.
+    public private(set) var lastEdgeChange: Double?
+
+    public init(config: FusionConfig = FusionConfig()) { cfg = config }
+
+    public mutating func push(t: Double, phi: Double) -> TurnSpan? {
+        if let lt = lastT, (lastPhi <= 0 && phi > 0) || (lastPhi >= 0 && phi < 0) {
+            zero = lt + (t - lt) * abs(lastPhi) / (abs(lastPhi) + abs(phi))
+        }
+        lastT = t
+        lastPhi = phi
+        let s = phi > cfg.hysteresis ? 1 : phi < -cfg.hysteresis ? -1 : 0
+        guard s != 0, s != sign else { return nil }
+        let boundary = zero ?? t
+        let turn = close(boundary)
+        sign = s
+        start = boundary
+        lastEdgeChange = boundary
+        return turn
+    }
+
+    public mutating func finish() -> TurnSpan? {
+        guard let t = lastT else { return nil }
+        let turn = close(t)
+        sign = 0
+        return turn
+    }
+
+    private func close(_ end: Double) -> TurnSpan? {
+        guard sign != 0, (cfg.minTurn...cfg.maxTurn).contains(end - start) else { return nil }
+        return TurnSpan(start: start, end: end, sign: sign)
+    }
+}
+
+public struct TurnMetrics: Codable, Equatable, Sendable {
+    public var start = 0.0
+    public var duration = 0.0
+    public var isRight = true
+    public var maxEdge = 0.0            // outside ski, deg
+    public var maxEdgeInside = 0.0
+    public var edgeDifference = 0.0     // outside minus inside at the apex, deg
+    public var timeTo80 = 0.0
+    public var earlyEdging = 0.0
+    public var edgeSimilarity = 0.0
+    public var parallelism = 0.0
+    public var rollRate = 0.0           // deg/s
+    public var aFrame = false
+    public var gPeak = 1.0
+    public var gIntegral = 0.0          // g * s
+    public var lean = 0.0               // mean pitch offset in the steering phase, deg
+    public var backseat = false
+    public var forwardMove = false
+    public var speed = 0.0              // m/s
+    public init() {}
+    public var end: Double { start + duration }
+}
+
+public enum TurnAnalyzer {
+    /// `samples` must also contain 0.3 s before the turn start.
+    public static func analyze(_ samples: [PairedSample], span: TurnSpan,
+                               config cfg: FusionConfig = FusionConfig()) -> TurnMetrics? {
+        let T = span.end - span.start
+        guard let i0 = samples.firstIndex(where: { $0.t >= span.start }),
+              let i1 = samples.lastIndex(where: { $0.t <= span.end }), i1 - i0 > 10 else { return nil }
+        let s = Array(samples[i0...i1])
+        let right = span.sign > 0
+        let outside: [Double] = s.map { right ? $0.edgeLeft : $0.edgeRight }
+        let inside: [Double] = s.map { right ? $0.edgeRight : $0.edgeLeft }
+        let rel: [Double] = s.map { $0.t - span.start }
+
+        var m = TurnMetrics()
+        m.start = span.start
+        m.duration = T
+        m.isRight = right
+        m.maxEdge = outside.max() ?? 0
+        m.maxEdgeInside = inside.max() ?? 0
+        let apex = outside.firstIndex(of: m.maxEdge) ?? 0
+        m.edgeDifference = outside[apex] - inside[apex]
+
+        m.timeTo80 = rel[outside.firstIndex { $0 >= 0.8 * m.maxEdge } ?? 0]
+        m.earlyEdging = 100 * clamp(1 - (m.timeTo80 / T - 0.15) / 0.5)
+
+        var diffSum = 0.0, diffCount = 0.0
+        var yawDiff = 0.0, yawSum = 0.0, rollDiff = 0.0, maxRoll = 0.0
+        var leanSum = 0.0, leanCount = 0.0, aFrameCount = 0
+        for i in s.indices {
+            let p = s[i]
+            if rel[i] >= 0.1 * T && rel[i] <= 0.9 * T {
+                diffSum += abs(outside[i] - inside[i])
+                diffCount += 1
+            }
+            yawDiff += abs(p.left.yawRate - p.right.yawRate)
+            yawSum += (abs(p.left.yawRate) + abs(p.right.yawRate)) / 2
+            rollDiff += abs(p.left.roll - p.right.roll)
+            maxRoll = max(maxRoll, abs(p.meanRoll))
+            if outside[i] - inside[i] > cfg.aFrameDiff { aFrameCount += 1 }
+            if rel[i] >= 0.2 * T && rel[i] <= 0.8 * T {
+                leanSum += (p.left.pitch + p.right.pitch) / 2 - (cfg.compensatePitchForSlope ? p.slopePitch : 0)
+                leanCount += 1
+            }
+            m.gPeak = i == 0 ? p.g : max(m.gPeak, p.g)
+        }
+        m.edgeSimilarity = 100 * clamp(1 - diffSum / max(diffCount, 1) / max(m.maxEdge, 1e-9))
+        let pYaw = 100 * clamp(1 - yawDiff / (yawSum + 1e-9))
+        let pRoll = 100 * clamp(1 - rollDiff / Double(s.count) / max(maxRoll, 15))
+        m.parallelism = 0.6 * pYaw + 0.4 * pRoll
+        m.aFrame = Double(aFrameCount) >= cfg.aFrameShare * Double(s.count) && m.maxEdge > cfg.aFrameMinEdge
+        m.lean = leanSum / max(leanCount, 1)
+        m.backseat = m.lean < cfg.backseatAngle
+
+        for i in 1..<(samples.count - 1) where abs(samples[i].t - span.start) <= 0.3 {
+            let dt = samples[i + 1].t - samples[i - 1].t
+            if dt > 0 { m.rollRate = max(m.rollRate, abs(samples[i + 1].meanRoll - samples[i - 1].meanRoll) / dt) }
+        }
+
+        var impulse = 0.0
+        for i in 1..<s.count {
+            let dt = s[i].t - s[i - 1].t
+            m.gIntegral += s[i].g * dt
+            if rel[i] >= 0.1 && rel[i] <= 0.3 { impulse += (s[i].left.linX + s[i].right.linX) / 2 * dt }
+        }
+        m.forwardMove = impulse < cfg.forwardImpulse
+        return m
+    }
+}

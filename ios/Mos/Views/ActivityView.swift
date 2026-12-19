@@ -1,0 +1,167 @@
+import MosFusion
+import MosStore
+import SwiftData
+import SwiftUI
+
+struct ActivityView: View {
+    @Query(sort: \Run.start, order: .reverse) private var runs: [Run]
+
+    private struct Day: Identifiable { var id: Date; var runs: [Run] }
+    private var days: [Day] {
+        let groups = Dictionary(grouping: runs) { Calendar.current.startOfDay(for: $0.start) }
+        return groups.map { Day(id: $0.key, runs: $0.value) }.sorted { $0.id > $1.id }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Screen(title: "Activity") {
+                if runs.isEmpty {
+                    Card { Text("Noch keine Läufe. Starte mit der Taste „Ski“.").font(MosFont.of(17)) }
+                }
+                ForEach(days) { day in
+                    Text(Show.day(day.id)).font(MosFont.of(20, .bold)).padding(.top, 8)
+                    Text(total(day)).font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                    ForEach(day.runs) { r in
+                        NavigationLink { RunDetailView(run: r) } label: { row(r) }.buttonStyle(.plain)
+                    }
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private func total(_ d: Day) -> String {
+        let turns = d.runs.map(\.turnCount).reduce(0, +)
+        let height = d.runs.map(\.descent).reduce(0, +)
+        return "\(d.runs.count) Läufe · \(turns) Turns · \(Show.int(height)) Höhenmeter"
+    }
+
+    private func row(_ r: Run) -> some View {
+        Card {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Lauf \(r.number) · \(Show.clock(r.start))").font(MosFont.of(18, .semibold))
+                    Text("\(r.turnCount) Turns · max. \(Show.int(r.maxEdge))° · \(Show.speed(r.topSpeed))")
+                        .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                }
+                Spacer()
+                Text(r.msi.map { String($0) } ?? "–").font(MosFont.number(32)).foregroundStyle(MosColor.mint)
+            }
+            .frame(minHeight: 48)
+        }
+    }
+}
+
+struct RunDetailView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    let run: Run
+    @State private var track: [TrackPoint] = []
+    @State private var shown = 0
+    @State private var playing = false
+    @State private var video = false
+    @State private var confirmDelete = false
+
+    var body: some View {
+        Screen(title: "Lauf \(run.number)") {
+            CreditedMap(track: Array(track.prefix(shown)), fit: true)
+                .frame(height: 340)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            if track.count > 1 { replay }
+            values(run.summary)
+            subScores(run.summary)
+            Button("Video mit Overlay") { video = true }.buttonStyle(BigButtonStyle(filled: true)).disabled(track.isEmpty)
+            Button("Lauf löschen", role: .destructive) { confirmDelete = true }.buttonStyle(BigButtonStyle())
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            track = run.track
+            shown = track.count
+        }
+        .task(id: playing) {
+            // three times real time
+            while playing, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                shown = min(shown + 3, track.count)
+                if shown >= track.count { playing = false }
+            }
+        }
+        .sheet(isPresented: $video) { VideoView(run: run, track: track) }
+        .confirmationDialog("Diesen Lauf endgültig löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Löschen", role: .destructive) {
+                dismiss()
+                context.delete(run)
+                try? context.save()
+            }
+        }
+    }
+
+    private func values(_ s: RunSummary) -> some View {
+        Card {
+            HStack {
+                Value(title: "MSI", value: s.msi.map { String($0) } ?? "–", size: 34, color: MosColor.mint)
+                Value(title: "Turns", value: "\(s.turnCount)", size: 34)
+                Value(title: "Top", value: Show.speed(s.topSpeed))
+            }
+            HStack {
+                Value(title: "Kante Median", value: "\(Show.int(s.medianEdge))°")
+                Value(title: "Kante max.", value: "\(Show.int(s.maxEdge))°")
+                Value(title: "G Median", value: Show.decimal(s.gPeak))
+            }
+            HStack {
+                Value(title: "Höhenmeter", value: Show.int(s.descent))
+                Value(title: "Distanz", value: Show.km(s.distance))
+                Value(title: "Zeit", value: Show.time(s.end - s.start))
+            }
+        }
+    }
+
+    private func subScores(_ s: RunSummary) -> some View {
+        Card {
+            Text("Teilwerte").font(MosFont.of(18, .semibold))
+            bar("Kantenwinkel", s.sub.edge)
+            bar("Frühes Aufkanten", s.sub.early)
+            bar("Gleiche Kanten", s.sub.similarity)
+            bar("Parallelität", s.sub.parallel)
+            bar("Balance", s.sub.balance)
+            bar("Dynamik", s.sub.dynamics)
+            bar("Rhythmus", s.sub.rhythm)
+            if s.rough {
+                Text("Unruhiges Gelände: Kantenwerte zählen nicht.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
+        }
+    }
+
+    private var replay: some View {
+        let p = track[max(min(shown, track.count) - 1, 0)]
+        let position = Binding<Double>(get: { Double(shown) }, set: {
+            playing = false
+            shown = Int($0)
+        })
+        return Card {
+            HStack {
+                Value(title: "Kante L / R", value: "\(Show.int(abs(p.edgeLeft)))° / \(Show.int(abs(p.edgeRight)))°")
+                Value(title: "Speed", value: Show.speed(p.speed))
+                Value(title: "G", value: Show.decimal(p.g))
+            }
+            Slider(value: position, in: 1...Double(track.count))
+            Button(playing ? "Pause" : "Replay abspielen") {
+                if shown >= track.count { shown = 1 }
+                playing.toggle()
+            }
+            .buttonStyle(BigButtonStyle())
+        }
+    }
+
+    private func bar(_ title: String, _ v: Double) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(MosFont.of(15))
+                Spacer()
+                Text(Show.int(v)).font(MosFont.number(15))
+            }
+            ProgressView(value: min(max(v, 0), 100), total: 100).tint(MosColor.mint)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

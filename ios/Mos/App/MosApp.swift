@@ -1,0 +1,18 @@
+import MosStore
+import SwiftData
+import SwiftUI
+
+@main
+struct MosApp: App {
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(model)
+                .modelContainer(model.store.container)
+                .preferredColorScheme(.dark)
+                .tint(MosColor.mint)
+        }
+    }
+}

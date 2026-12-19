@@ -1,0 +1,92 @@
+import Foundation
+import MosFusion
+
+/// manifest.json of the voice pack: turns a cue into a list of clips and a readable sentence.
+public struct PhraseBook: Decodable, Sendable {
+    struct Segment: Decodable, Sendable { var clip, slot, left, right: String? }
+    struct Phrase: Decodable, Sendable { var category, text: String; var segments: [Segment] }
+    var focus: [String: String]
+    var phrases: [String: Phrase]
+
+    public static let empty = PhraseBook(focus: [:], phrases: [:])
+    init(focus: [String: String], phrases: [String: Phrase]) { self.focus = focus; self.phrases = phrases }
+    public init(json: Data) throws { self = try JSONDecoder().decode(PhraseBook.self, from: json) }
+
+    /// Clip names in speaking order. nil if something has no clip, e.g. a number above 160: then use the synthesizer.
+    public func clips(for cue: Cue) -> [String]? {
+        guard let p = phrases[cue.id] else { return nil }
+        var numbers = cue.numbers[...]
+        var out: [String] = []
+        for s in p.segments {
+            if let c = s.clip {
+                out.append(c)
+                continue
+            }
+            switch s.slot {
+            case "n":
+                guard let n = numbers.popFirst(), (0...160).contains(n) else { return nil }
+                out.append("num_" + String(repeating: "0", count: 3 - String(n).count) + String(n))
+            case "side":
+                guard let c = cue.side == .left ? s.left : s.right, cue.side != nil else { return nil }
+                out.append(c)
+            case "focus":
+                guard let f = cue.focus, let c = focus[f.rawValue] else { return nil }
+                out.append(c)
+            default:
+                return nil
+            }
+        }
+        return out
+    }
+
+    public func text(for cue: Cue) -> String {
+        var t = phrases[cue.id]?.text ?? ""
+        for n in cue.numbers {
+            if let r = t.range(of: "{n}") { t.replaceSubrange(r, with: String(n)) }
+        }
+        let side = cue.side == .left ? "Links" : "Rechts"
+        t = t.replacingOccurrences(of: "{side} Sensor", with: cue.side == .left ? "Linker Sensor" : "Rechter Sensor")
+        t = t.replacingOccurrences(of: "{side}", with: side)
+        return t.replacingOccurrences(of: "{focus}", with: cue.focus?.title ?? "")
+    }
+}
+
+/// One line of the local crew ranking, exchanged as a JSON file over AirDrop.
+public struct CrewEntry: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var msi: Int
+    public var edge: Int        // best median edge angle of a run
+    public var moguls: Int      // best index on rough terrain
+    public var updated: Date
+    public init(id: UUID, name: String, msi: Int, edge: Int, moguls: Int, updated: Date) {
+        self.id = id; self.name = name; self.msi = msi; self.edge = edge; self.moguls = moguls; self.updated = updated
+    }
+
+    public static func encode(_ e: [CrewEntry]) throws -> Data {
+        let c = JSONEncoder()
+        c.dateEncodingStrategy = .iso8601
+        return try c.encode(e)
+    }
+
+    /// Reads a file from another phone. Implausible values and over-long names are cut.
+    public static func decode(_ data: Data) throws -> [CrewEntry] {
+        let c = JSONDecoder()
+        c.dateDecodingStrategy = .iso8601
+        return try c.decode([CrewEntry].self, from: data).prefix(50).map {
+            var e = $0
+            e.name = String(e.name.prefix(24))
+            e.msi = min(max(e.msi, 0), 160)
+            e.moguls = min(max(e.moguls, 0), 160)
+            e.edge = min(max(e.edge, 0), 90)
+            return e
+        }
+    }
+
+    /// Newest entry per person wins.
+    public static func merge(_ a: [CrewEntry], _ b: [CrewEntry]) -> [CrewEntry] {
+        var all: [UUID: CrewEntry] = [:]
+        for e in a + b where (all[e.id]?.updated ?? .distantPast) <= e.updated { all[e.id] = e }
+        return all.values.sorted { $0.msi > $1.msi }
+    }
+}

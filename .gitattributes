@@ -1,0 +1,8 @@
+* text=auto
+*.pbf binary
+*.pmtiles binary
+*.m4a binary
+*.ttf binary
+*.uf2 binary
+*.stl binary
+*.png binary

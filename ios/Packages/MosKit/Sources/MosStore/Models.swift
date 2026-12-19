@@ -1,0 +1,181 @@
+#if os(iOS)
+import Foundation
+import MosCoachCore
+import MosFusion
+import SwiftData
+
+@Model
+public final class Session {
+    public var start: Date
+    public var end: Date?
+    @Relationship(deleteRule: .cascade, inverse: \Run.session) public var runs: [Run] = []
+    public init(start: Date) { self.start = start }
+    public var sortedRuns: [Run] { runs.sorted { $0.start < $1.start } }
+}
+
+@Model
+public final class Run {
+    public var number: Int
+    public var start: Date
+    public var end: Date
+    public var msi: Int?
+    public var turnCount: Int
+    public var medianEdge: Double
+    public var maxEdge: Double
+    public var topSpeed: Double     // m/s
+    public var distance: Double     // m
+    public var descent: Double      // m
+    public var rough: Bool
+    public var summaryData: Data
+    /// TrackCodec data, LZFSE compressed, 10 Hz.
+    @Attribute(.externalStorage) public var trackData: Data
+    @Relationship(deleteRule: .cascade, inverse: \TurnRecord.run) public var turns: [TurnRecord] = []
+    public var session: Session?
+
+    public init(number: Int, start: Date, end: Date, finished f: FinishedRun) {
+        let s = f.summary
+        self.number = number
+        self.start = start
+        self.end = end
+        msi = s.msi
+        turnCount = s.turnCount
+        medianEdge = s.medianEdge
+        maxEdge = s.maxEdge
+        topSpeed = s.topSpeed
+        distance = s.distance
+        descent = s.descent
+        rough = s.rough
+        summaryData = (try? JSONEncoder().encode(s)) ?? Data()
+        let raw = TrackCodec.encode(f.track)
+        trackData = (try? (raw as NSData).compressed(using: .lzfse)).map { $0 as Data } ?? Data()
+    }
+
+    public var summary: RunSummary { (try? JSONDecoder().decode(RunSummary.self, from: summaryData)) ?? RunSummary() }
+    public var track: [TrackPoint] {
+        guard let raw = try? (trackData as NSData).decompressed(using: .lzfse) else { return [] }
+        return TrackCodec.decode(raw as Data) ?? []
+    }
+}
+
+@Model
+public final class TurnRecord {
+    public var start: Double        // seconds on the session clock
+    public var isRight: Bool
+    public var maxEdge: Double
+    public var duration: Double
+    public var metricsData: Data
+    public var run: Run?
+    public init(_ m: TurnMetrics) {
+        start = m.start
+        isRight = m.isRight
+        maxEdge = m.maxEdge
+        duration = m.duration
+        metricsData = (try? JSONEncoder().encode(m)) ?? Data()
+    }
+}
+
+/// Targets, focus and averages of the coach.
+@Model
+public final class CoachProfile {
+    public var memoryData: Data
+    public init(_ m: CoachMemory) { memoryData = (try? JSONEncoder().encode(m)) ?? Data() }
+    public var memory: CoachMemory {
+        get { (try? JSONDecoder().decode(CoachMemory.self, from: memoryData)) ?? CoachMemory() }
+        set { memoryData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+}
+
+@Model
+public final class DeviceInfo {
+    public var side: String
+    public var firmware: String
+    public var battery: Int
+    public var lastSeen: Date
+    public init(side: Side, firmware: String, battery: Int, lastSeen: Date) {
+        self.side = side.rawValue; self.firmware = firmware; self.battery = battery; self.lastSeen = lastSeen
+    }
+}
+
+@MainActor
+public final class MosStore {
+    public let container: ModelContainer
+    public var context: ModelContext { container.mainContext }
+    /// True if the database could not be opened and nothing is kept after closing the app.
+    public let isTemporary: Bool
+
+    public init() {
+        let schema = Schema([Session.self, Run.self, TurnRecord.self, CoachProfile.self, DeviceInfo.self])
+        if let c = try? ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema)]) {
+            container = c
+            isTemporary = false
+        } else {
+            // swiftlint:disable:next force_try
+            container = try! ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+            isTemporary = true
+        }
+    }
+
+    public func memory() -> CoachMemory {
+        (try? context.fetch(FetchDescriptor<CoachProfile>()))?.first?.memory ?? CoachMemory()
+    }
+
+    public func save(memory: CoachMemory) {
+        if let p = (try? context.fetch(FetchDescriptor<CoachProfile>()))?.first {
+            p.memory = memory
+        } else {
+            context.insert(CoachProfile(memory))
+        }
+        try? context.save()
+    }
+
+    public func beginSession(at date: Date) -> Session {
+        let s = Session(start: date)
+        context.insert(s)
+        try? context.save()
+        return s
+    }
+
+    public func add(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session) {
+        let r = Run(number: number, start: start, end: end, finished: f)
+        context.insert(r)
+        r.session = session
+        for t in f.turns {
+            let rec = TurnRecord(t)
+            context.insert(rec)
+            rec.run = r
+        }
+        try? context.save()
+    }
+
+    /// Closes the session. A session without runs is removed again.
+    public func finish(_ s: Session, at date: Date) {
+        if s.runs.isEmpty { context.delete(s) } else { s.end = date }
+        try? context.save()
+    }
+
+    public func update(side: Side, firmware: String, battery: Int) {
+        let name = side.rawValue
+        let all = (try? context.fetch(FetchDescriptor<DeviceInfo>())) ?? []
+        if let d = all.first(where: { $0.side == name }) {
+            d.firmware = firmware
+            d.battery = battery
+            d.lastSeen = Date()
+        } else {
+            context.insert(DeviceInfo(side: side, firmware: firmware, battery: battery, lastSeen: Date()))
+        }
+        try? context.save()
+    }
+
+    /// All runs as readable JSON, without the track.
+    public func export() throws -> URL {
+        struct Row: Encodable { var start: Date; var end: Date; var number: Int; var summary: RunSummary }
+        let runs = try context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start)]))
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mos_export.json")
+        try e.encode(runs.map { Row(start: $0.start, end: $0.end, number: $0.number, summary: $0.summary) }).write(to: url, options: .atomic)
+        return url
+    }
+}
+#endif

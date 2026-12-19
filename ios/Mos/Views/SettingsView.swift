@@ -1,0 +1,109 @@
+import MosBLE
+import MosFusion
+import MosMap
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var export: URL?
+    @State private var confirmDelete = false
+
+    var body: some View {
+        Screen(title: "Einstellungen") {
+            ForEach(Side.allCases, id: \.self) { side in sensor(side) }
+            Button("Neu kalibrieren") { model.recalibrate() }.buttonStyle(BigButtonStyle())
+            maps
+            voice
+            Card {
+                Text("Video-Overlay").font(MosFont.of(18, .semibold))
+                Text("Activity → Lauf wählen → „Video mit Overlay“.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
+            }
+            data
+            Card {
+                Text("Info").font(MosFont.of(18, .semibold))
+                Text("Mo's Ski Coach, privates Projekt. Die Werte sind Trainingshilfen und keine Sicherheitsangaben.").font(MosFont.of(14))
+                Text(MosMapView.attribution).font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                Text("Höhendaten: Terrain Tiles (Mapzen, AWS Open Data). Schriften: Outfit und Noto Sans (OFL). Karte: MapLibre Native (BSD).")
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
+            Button("Fertig") { dismiss() }.buttonStyle(BigButtonStyle(filled: true))
+        }
+        .padding(.top, 16)
+        .background(MosColor.background)
+    }
+
+    private func sensor(_ side: Side) -> some View {
+        let info = model.sensors[side] ?? SensorInfo()
+        return Card {
+            HStack {
+                Text(side == .left ? "Linker Sensor" : "Rechter Sensor").font(MosFont.of(18, .semibold))
+                Spacer()
+                Text(info.connected ? "Verbunden" : "Wird gesucht")
+                    .font(MosFont.of(15)).foregroundStyle(info.connected ? MosColor.mint : MosColor.warning)
+            }
+            if info.connected {
+                HStack {
+                    Value(title: "Akku", value: info.battery.map { "\($0) %" } ?? "–",
+                          color: (info.battery ?? 100) < 15 ? MosColor.warning : MosColor.text)
+                    Value(title: "Temperatur", value: info.temperature.map { "\($0) °C" } ?? "–")
+                    Value(title: "Firmware", value: info.firmware ?? "–")
+                }
+                if info.imuError {
+                    Text("Der Bewegungssensor meldet einen Fehler.").font(MosFont.of(15)).foregroundStyle(MosColor.warning)
+                }
+                HStack {
+                    Button("LED blinken") { model.blink(side) }.buttonStyle(BigButtonStyle())
+                    Button("Schlafen") { model.sleep(side) }.buttonStyle(BigButtonStyle())
+                }
+            }
+        }
+    }
+
+    private var voice: some View {
+        Card {
+            Toggle("Stimme des Coaches", isOn: Binding(get: { !model.muted }, set: { model.muted = !$0 }))
+                .font(MosFont.of(18, .semibold)).frame(minHeight: 64)
+            Button("Stimme testen") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
+        }
+    }
+
+    private var data: some View {
+        Card {
+            Text("Datenexport").font(MosFont.of(18, .semibold))
+            if let export {
+                ShareLink(item: export) { Text("Exportdatei teilen") }.buttonStyle(BigButtonStyle(filled: true))
+            } else {
+                Button("Export erstellen (JSON)") { export = try? model.store.export() }.buttonStyle(BigButtonStyle())
+            }
+            if model.store.isTemporary {
+                Text("Die Datenbank ließ sich nicht öffnen. Neue Läufe gehen beim Schließen verloren.")
+                    .font(MosFont.of(15)).foregroundStyle(MosColor.warning)
+            }
+        }
+    }
+
+    private var maps: some View {
+        Card {
+            Text("Österreich-Karte").font(MosFont.of(18, .semibold))
+            Text("Die SkiWelt Wilder Kaiser – Brixental ist schon in der App. Die Karte für ganz Österreich lädst du einmal im WLAN.")
+                .font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
+            switch model.maps.state {
+            case .loading(let p, let mb):
+                ProgressView(value: p)
+                Text("\(Show.int(p * 100)) % von \(Show.int(mb)) MB").font(MosFont.number(16))
+            case .done:
+                Text("Geladen: \(Show.int(model.maps.sizeOnDisk)) MB").font(MosFont.of(15)).foregroundStyle(MosColor.mint)
+                Button("Karte löschen", role: .destructive) { confirmDelete = true }.buttonStyle(BigButtonStyle())
+            case .idle:
+                Button("Österreich-Karte laden") { model.maps.start() }.buttonStyle(BigButtonStyle(filled: true))
+            case .failed(let text):
+                Text(text).font(MosFont.of(15)).foregroundStyle(MosColor.warning)
+                Button("Noch einmal versuchen") { model.maps.start() }.buttonStyle(BigButtonStyle(filled: true))
+            }
+        }
+        .confirmationDialog("Österreich-Karte löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Löschen", role: .destructive) { model.maps.delete() }
+        }
+    }
+}

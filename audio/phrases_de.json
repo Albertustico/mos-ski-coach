@@ -1,0 +1,416 @@
+{
+ "words": [
+  "Grad",
+  "Prozent",
+  "Links",
+  "Rechts",
+  "Linker",
+  "Rechter"
+ ],
+ "focus": {
+  "edges": "Kanten",
+  "balance": "Balance",
+  "parallel": "Parallelität",
+  "rhythm": "Rhythmus"
+ },
+ "phrases": [
+  {
+   "id": "aframe",
+   "category": "lift",
+   "text": "Innenski flacher als der Außenski – {n} Grad Differenz. Kipp das Innenknie aktiv mit in die Kurve. Beide Ski auf gleiche Kante.",
+   "segments": [
+    {
+     "text": "Innenski flacher als der Außenski –"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Grad Differenz. Kipp das Innenknie aktiv mit in die Kurve. Beide Ski auf gleiche Kante."
+    }
+   ]
+  },
+  {
+   "id": "aframe_run",
+   "category": "run",
+   "text": "Beide Ski auf gleiche Kante.",
+   "segments": [
+    {
+     "text": "Beide Ski auf gleiche Kante."
+    }
+   ]
+  },
+  {
+   "id": "wedge",
+   "category": "lift",
+   "text": "Du öffnest beim Einleiten noch zum Pflug. Nächster Lauf: Belastungswechsel früher, Ski parallel drehen, nicht ausstemmen.",
+   "segments": [
+    {
+     "text": "Du öffnest beim Einleiten noch zum Pflug. Nächster Lauf: Belastungswechsel früher, Ski parallel drehen, nicht ausstemmen."
+    }
+   ]
+  },
+  {
+   "id": "backseat",
+   "category": "lift",
+   "text": "Rücklage. Schienbein an die Zunge, Druck auf die Schaufel. Hände nach vorn.",
+   "segments": [
+    {
+     "text": "Rücklage. Schienbein an die Zunge, Druck auf die Schaufel. Hände nach vorn."
+    }
+   ]
+  },
+  {
+   "id": "backseat_run",
+   "category": "run",
+   "text": "Rücklage. Hände nach vorn.",
+   "segments": [
+    {
+     "text": "Rücklage. Hände nach vorn."
+    }
+   ]
+  },
+  {
+   "id": "slow_edge",
+   "category": "lift",
+   "text": "Zu träges Umkanten. Körperschwerpunkt nach vorn-innen, Hüfte früher über die Ski kippen.",
+   "segments": [
+    {
+     "text": "Zu träges Umkanten. Körperschwerpunkt nach vorn-innen, Hüfte früher über die Ski kippen."
+    }
+   ]
+  },
+  {
+   "id": "slow_edge_run",
+   "category": "run",
+   "text": "Zu träges Umkanten.",
+   "segments": [
+    {
+     "text": "Zu träges Umkanten."
+    }
+   ]
+  },
+  {
+   "id": "late_edge",
+   "category": "lift",
+   "text": "Deine Kante kommt erst nach dem Scheitel. Im nächsten Lauf: Kippen bereits in der Einleitung – erst Kante, dann Druck.",
+   "segments": [
+    {
+     "text": "Deine Kante kommt erst nach dem Scheitel. Im nächsten Lauf: Kippen bereits in der Einleitung – erst Kante, dann Druck."
+    }
+   ]
+  },
+  {
+   "id": "asym",
+   "category": "lift",
+   "text": "{side}schwünge {n} Grad flacher als die andere Seite. Fokus nächster Lauf: {side}kurven, Außenski früher belasten.",
+   "segments": [
+    {
+     "slot": "side",
+     "left": "Linksschwünge",
+     "right": "Rechtsschwünge"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Grad flacher als die andere Seite. Fokus nächster Lauf:"
+    },
+    {
+     "slot": "side",
+     "left": "Linkskurven",
+     "right": "Rechtskurven"
+    },
+    {
+     "text": "Außenski früher belasten."
+    }
+   ]
+  },
+  {
+   "id": "good_turn",
+   "category": "lift",
+   "text": "Sauber. {n} Grad, beide Ski synchron. Genau so weiter.",
+   "segments": [
+    {
+     "text": "Sauber."
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Grad, beide Ski synchron. Genau so weiter."
+    }
+   ]
+  },
+  {
+   "id": "good_turn_run",
+   "category": "run",
+   "text": "Sauber. {n} Grad.",
+   "segments": [
+    {
+     "text": "Sauber."
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Grad."
+    }
+   ]
+  },
+  {
+   "id": "streak",
+   "category": "lift",
+   "text": "{n} in Folge in der Zielzone. Halte den Rhythmus.",
+   "segments": [
+    {
+     "slot": "n"
+    },
+    {
+     "text": "in Folge in der Zielzone. Halte den Rhythmus."
+    }
+   ]
+  },
+  {
+   "id": "streak_run",
+   "category": "run",
+   "text": "{n} in Folge in der Zielzone.",
+   "segments": [
+    {
+     "slot": "n"
+    },
+    {
+     "text": "in Folge in der Zielzone."
+    }
+   ]
+  },
+  {
+   "id": "run_summary",
+   "category": "lift",
+   "text": "Lauf {n}: {n} Schwünge, {n} in der Zielzone, maximaler Kantenwinkel {n} Grad. Index {n}. Fokus {focus}.",
+   "segments": [
+    {
+     "text": "Lauf"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Schwünge,"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "in der Zielzone, maximaler Kantenwinkel"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Grad. Index"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Fokus"
+    },
+    {
+     "slot": "focus"
+    }
+   ]
+  },
+  {
+   "id": "run_summary_short",
+   "category": "lift",
+   "text": "Lauf {n}: {n} Schwünge, {n} in der Zielzone, maximaler Kantenwinkel {n} Grad. Fokus {focus}.",
+   "segments": [
+    {
+     "clip": "run_summary_0"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "clip": "run_summary_3"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "clip": "run_summary_5"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "clip": "w_grad"
+    },
+    {
+     "clip": "run_summary_9"
+    },
+    {
+     "slot": "focus"
+    }
+   ]
+  },
+  {
+   "id": "shifted",
+   "category": "lift",
+   "text": "{side} Sensor hat sich verschoben. Strap nachziehen, ich kalibriere neu.",
+   "segments": [
+    {
+     "slot": "side",
+     "left": "Linker",
+     "right": "Rechter"
+    },
+    {
+     "text": "Sensor hat sich verschoben. Strap nachziehen, ich kalibriere neu."
+    }
+   ]
+  },
+  {
+   "id": "shifted_run",
+   "category": "run",
+   "text": "{side} Sensor hat sich verschoben.",
+   "segments": [
+    {
+     "slot": "side",
+     "left": "Linker",
+     "right": "Rechter"
+    },
+    {
+     "text": "Sensor hat sich verschoben."
+    }
+   ]
+  },
+  {
+   "id": "battery",
+   "category": "lift",
+   "text": "{side} Sensor unter fünfzehn Prozent. Heute Abend laden – nicht in der Kälte.",
+   "segments": [
+    {
+     "slot": "side",
+     "left": "Linker",
+     "right": "Rechter"
+    },
+    {
+     "text": "Sensor unter fünfzehn Prozent. Heute Abend laden – nicht in der Kälte."
+    }
+   ]
+  },
+  {
+   "id": "ready",
+   "category": "lift",
+   "text": "Mo's bereit. Beide Sensoren verbunden.",
+   "segments": [
+    {
+     "text": "Mo's bereit. Beide Sensoren verbunden."
+    }
+   ]
+  },
+  {
+   "id": "lost_left",
+   "category": "run",
+   "text": "Linker Sensor getrennt.",
+   "segments": [
+    {
+     "text": "Linker Sensor getrennt."
+    }
+   ]
+  },
+  {
+   "id": "lost_right",
+   "category": "run",
+   "text": "Rechter Sensor getrennt.",
+   "segments": [
+    {
+     "text": "Rechter Sensor getrennt."
+    }
+   ]
+  },
+  {
+   "id": "calib_start",
+   "category": "lift",
+   "text": "Kalibrierung gestartet. Steh ruhig.",
+   "segments": [
+    {
+     "text": "Kalibrierung gestartet. Steh ruhig."
+    }
+   ]
+  },
+  {
+   "id": "calib_done",
+   "category": "run",
+   "text": "Kalibrierung abgeschlossen.",
+   "segments": [
+    {
+     "text": "Kalibrierung abgeschlossen."
+    }
+   ]
+  },
+  {
+   "id": "focus_edges",
+   "category": "run",
+   "text": "Fokus: Kanten.",
+   "segments": [
+    {
+     "text": "Fokus: Kanten."
+    }
+   ]
+  },
+  {
+   "id": "focus_balance",
+   "category": "run",
+   "text": "Fokus: Balance.",
+   "segments": [
+    {
+     "text": "Fokus: Balance."
+    }
+   ]
+  },
+  {
+   "id": "focus_parallel",
+   "category": "run",
+   "text": "Fokus: Parallelität.",
+   "segments": [
+    {
+     "text": "Fokus: Parallelität."
+    }
+   ]
+  },
+  {
+   "id": "focus_rhythm",
+   "category": "run",
+   "text": "Fokus: Rhythmus.",
+   "segments": [
+    {
+     "text": "Fokus: Rhythmus."
+    }
+   ]
+  },
+  {
+   "id": "jump",
+   "category": "run",
+   "text": "Sprung. {n} Zehntelsekunden Flugzeit.",
+   "segments": [
+    {
+     "text": "Sprung."
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Zehntelsekunden Flugzeit."
+    }
+   ]
+  }
+ ]
+}

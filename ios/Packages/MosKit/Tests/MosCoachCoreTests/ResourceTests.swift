@@ -1,0 +1,99 @@
+import Foundation
+import XCTest
+@testable import MosCoachCore
+import MosFusion
+import MosMapCore
+
+/// Checks against the real files of the repository.
+final class ResourceTests: XCTestCase {
+    private let repo = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { u, _ in u.deletingLastPathComponent() }
+    private var resources: URL { repo.appendingPathComponent("ios/Mos/Resources") }
+
+    func testEveryCueHasClips() throws {
+        let voice = resources.appendingPathComponent("Voice")
+        let book = try PhraseBook(json: Data(contentsOf: voice.appendingPathComponent("manifest.json")))
+        let cues = [
+            Cue("aframe", [12]), Cue("aframe_run"), Cue("wedge"), Cue("backseat"), Cue("backseat_run"),
+            Cue("slow_edge"), Cue("slow_edge_run"), Cue("late_edge"), Cue("asym", [8], side: .left),
+            Cue("good_turn", [40]), Cue("good_turn_run", [40]), Cue("streak", [5]), Cue("streak_run", [5]),
+            Cue("run_summary", [1, 20, 9, 47, 112], focus: .rhythm), Cue("run_summary_short", [1, 6, 2, 30], focus: .edges),
+            Cue("shifted", side: .left), Cue("shifted_run", side: .right), Cue("battery", side: .left),
+            Cue("ready"), Cue("lost_left"), Cue("lost_right"), Cue("calib_start"), Cue("calib_done"),
+            Cue("focus_edges"), Cue("focus_balance"), Cue("focus_parallel"), Cue("focus_rhythm"), Cue("jump", [4]),
+        ]
+        XCTAssertEqual(Set(cues.map(\.id)), Set(book.phrases.keys))
+        for c in cues {
+            let clips = try XCTUnwrap(book.clips(for: c), c.id)
+            for f in clips {
+                XCTAssertTrue(FileManager.default.fileExists(atPath: voice.appendingPathComponent(f + ".m4a").path), f)
+            }
+            XCTAssertFalse(book.text(for: c).contains("{"), c.id)
+        }
+        XCTAssertEqual(book.clips(for: Cue("streak", [5]))?.first, "num_005")
+        XCTAssertNil(book.clips(for: Cue("streak", [161])))
+        XCTAssertNil(book.clips(for: Cue("shifted")))
+        XCTAssertEqual(book.text(for: Cue("shifted_run", side: .left)).prefix(13), "Linker Sensor")
+        XCTAssertTrue(book.text(for: Cue("asym", [8], side: .right)).hasPrefix("Rechtsschwünge 8 Grad"))
+        XCTAssertNil(PhraseBook.empty.clips(for: Cue("ready")))
+    }
+
+    func testMapStyle() throws {
+        let template = try Data(contentsOf: repo.appendingPathComponent("maps/mos_style.json"))
+        let f = URL(fileURLWithPath: "/a b/x.pmtiles")
+        func layers(_ austria: URL?) throws -> [[String: Any]] {
+            let d = try StyleBuilder.build(template: template, files: .init(base: f, austria: austria, ski: f, contours: f),
+                                           glyphs: "file:///App/Mos.app/Glyphs")
+            let text = String(decoding: d, as: UTF8.self)
+            XCTAssertFalse(text.contains("{{"))
+            let o = try XCTUnwrap(JSONSerialization.jsonObject(with: d) as? [String: Any])
+            XCTAssertEqual(o["glyphs"] as? String, "file:///App/Mos.app/Glyphs/{fontstack}/{range}.pbf")
+            let base = (o["sources"] as? [String: [String: Any]])?["base"]?["url"] as? String
+            XCTAssertTrue(base?.hasPrefix("pmtiles://file:///") == true && base?.contains(" ") == false, base ?? "")
+            return try XCTUnwrap(o["layers"] as? [[String: Any]])
+        }
+        let plain = try layers(nil), both = try layers(f)
+        let base = plain.filter { $0["source"] as? String == "base" }.count
+        XCTAssertEqual(both.count, plain.count + base)
+        XCTAssertEqual(Set(both.compactMap { $0["id"] as? String }).count, both.count)
+        XCTAssertTrue(plain.contains { $0["id"] as? String == "track" })
+    }
+
+    func testPisteFile() throws {
+        let idx = try PisteIndex(json: Data(contentsOf: resources.appendingPathComponent("Maps/ski_lines_at.json")))
+        XCTAssertGreaterThan(idx.counts.runs, 5000)
+        XCTAssertGreaterThan(idx.counts.lifts, 1000)
+    }
+
+    func testTrackCodec() throws {
+        let track = (0..<600).map { i in
+            TrackPoint(t: 5000 + Double(i) * 0.1, lat: 47.47 - Double(i) * 1e-5, lon: 12.28 + Double(i) * 1e-5, speed: 12.5,
+                       alt: 1600 - Double(i) * 0.3, edgeLeft: 33.25, edgeRight: -20, g: 1.75)
+        }
+        let d = TrackCodec.encode(track)
+        let back = try XCTUnwrap(TrackCodec.decode(d))
+        XCTAssertEqual(back.count, 600)
+        for (a, b) in zip(track, back) {
+            XCTAssertEqual(a.t, b.t, accuracy: 1e-3)
+            XCTAssertEqual(a.lat, b.lat, accuracy: 1e-8)
+            XCTAssertEqual(a.alt, b.alt, accuracy: 1e-3)
+            XCTAssertEqual(a.edgeLeft, b.edgeLeft)
+        }
+        XCTAssertEqual(TrackCodec.decode(TrackCodec.encode([])), [])
+        XCTAssertNil(TrackCodec.decode(d.dropLast()))
+        XCTAssertNil(TrackCodec.decode(Data()))
+    }
+
+    func testCrew() throws {
+        let id = UUID(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = CrewEntry(id: id, name: "A", msi: 90, edge: 30, moguls: 0, updated: now)
+        var new = old
+        new.msi = 999
+        new.name = String(repeating: "x", count: 99)
+        new.updated = now.addingTimeInterval(60)
+        let read = try CrewEntry.decode(CrewEntry.encode([new]))
+        XCTAssertEqual(read[0].msi, 160)
+        XCTAssertEqual(read[0].name.count, 24)
+        XCTAssertEqual(CrewEntry.merge([old], read), read)
+        XCTAssertEqual(CrewEntry.merge(read, [old]), read)
+    }
+}
