@@ -32,7 +32,8 @@ final class PhoneTests: XCTestCase {
             for i in 0..<Int(p.seconds * 100) {
                 let t = Double(i) / 100, e = 1e-4
                 let r = pose(t), d = r.transposed * pose(t + e)
-                let gyro = Vec3(d.r2.y - d.r1.z, d.r0.z - d.r2.x, d.r1.x - d.r0.y) * (1 / (2 * e))
+                let twist = Vec3(d.r2.y - d.r1.z, d.r0.z - d.r2.x, d.r1.x - d.r0.y), scale: Double = 1 / (2 * e)
+                let gyro = twist * scale
                 let g = r.transposed * Vec3(0, 0, -1)
                 let pull = p.speed * rate(t) * rad / 9.81
                 let bump = p.speed > 2 ? 0.1 * sin(60 * t) : 0
@@ -118,7 +119,7 @@ final class PhoneTests: XCTestCase {
     func testOldGPSDoesNotMakeTurns() {
         let e = SessionEngine(phone: true)
         _ = e.location(LocationFix(t: 0, lat: 47.5, lon: 12.2, speed: 10, course: 0))
-        let s = { (t: Double) in PhoneSample(t: t, gravity: Vec3(0, 0, -1), rotation: Vec3(0, 0, -1), acceleration: Vec3(0, 0, -1)) }
+        let s: (Double) -> PhoneSample = { t in PhoneSample(t: t, gravity: Vec3(0, 0, -1), rotation: Vec3(0, 0, -1), acceleration: Vec3(0, 0, -1)) }
         for i in 0..<900 { _ = e.phone(s(Double(i) / 100)) }
         XCTAssertEqual(e.live.roll, 45.5, accuracy: 1)      // turning right
         for i in 1001..<1100 { _ = e.phone(s(Double(i) / 100)) }
@@ -143,7 +144,12 @@ final class PhoneTests: XCTestCase {
         for i in 0..<30 { let d = i % 3 == 0 ? 3.0 : 0.8; t += d; if let q = c.turn(turn(t - d, d, right: i % 2 == 0), t: t) { said.append(q) } }
         XCTAssertTrue(said.dropFirst().contains(Cue("phone_uneven")))
 
-        let turns = (0..<20).map { turn(Double($0) * 1.5, $0 % 2 == 0 ? 2 : 1, right: $0 % 2 == 0) }
+        var turns: [TurnMetrics] = []
+        for i in 0..<20 {
+            let right = i % 2 == 0
+            let start = Double(i) * 1.5, seconds: Double = right ? 2 : 1
+            turns.append(turn(start, seconds, right: right))
+        }
         let s = RunSummary.phone(turns: turns, config: FusionConfig())
         let cues = c.runFinished(FinishedRun(summary: s, turns: turns, jumps: [], track: []))
         XCTAssertEqual(cues, [Cue("phone_summary", [1, 20, 0, 30]), Cue("phone_asym", side: .left)])
