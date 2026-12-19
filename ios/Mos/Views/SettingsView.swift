@@ -16,6 +16,11 @@ struct SettingsView: View {
             maps
             voice
             Card {
+                Text("iPhone in der Tasche").font(MosFont.of(18, .semibold))
+                Text("1. Auf „Ski“ tippen, „iPhone in der Tasche“ wählen, START drücken.\n2. Bildschirm mit der Seitentaste sperren und das iPhone in eine enge, geschlossene Tasche am Oberschenkel stecken. Seite und Lage sind egal, es darf nur nicht herumrutschen.\n3. Fahren. Eine Kalibrierung ist nicht nötig. Abfahrt und Lift erkennt die App selbst.").font(MosFont.of(15))
+                Text("Die Schräglage ist geschätzt. Stürze oder Gefahren erkennt die App nicht.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
+            Card {
                 Text("Video-Overlay").font(MosFont.of(18, .semibold))
                 Text("Activity → Lauf wählen → „Video mit Overlay“.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
             }

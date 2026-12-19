@@ -39,6 +39,16 @@ Repository: https://github.com/Albertustico/mos-ski-coach
 
 `ios/out/Mos.ipa` (34,8 MB) wurde geöffnet und geprüft: Programm, MapLibre, Karten, Schriften, Stimme und Info.plist sind enthalten, keine Entitlements.
 
+## Handy-Modus (iPhone in der Oberschenkeltasche)
+
+| Punkt | Status | Was geprüft wurde |
+|---|---|---|
+| Schwünge, Seiten, Lift, Schussfahrt, Gehen | ✅ nur mit berechneten Daten | 7 Tests in `PhoneTests.swift`. 60 gefahrene Schwünge ergeben 61 erkannte, in drei Lagen des iPhones gleich |
+| Geschätzte Schräglage | ✅ nur mit berechneten Daten | 41,8° statt 38,7°. Auf Schnee ist die Abweichung unbekannt |
+| Messen mit gesperrtem Bildschirm, Akku, echte Tasche, Ansagen beim Fahren | 🟡 | Nur auf dem iPhone prüfbar |
+
+Anleitung und Grenzen: [PHONE_MODE.md](PHONE_MODE.md)
+
 ## Offen oder nur teilweise geprüft
 
 | Punkt | Status | Grund |

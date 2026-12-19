@@ -48,7 +48,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mos.skicoach
         PRODUCT_NAME: Mos
-        MARKETING_VERSION: "1.0"
+        MARKETING_VERSION: "1.1"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
@@ -73,7 +73,7 @@ targets:
         NSBluetoothAlwaysUsageDescription: "Mo's verbindet sich per Bluetooth mit den beiden Sensoren am Skischuh."
         NSLocationWhenInUseUsageDescription: "Mo's zeichnet während der Abfahrt Strecke und Geschwindigkeit auf."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Mo's zeichnet die Abfahrt weiter auf, wenn das iPhone in der Tasche steckt."
-        NSMotionUsageDescription: "Mo's nutzt das Barometer für Höhenmeter und zum Erkennen von Liften."
+        NSMotionUsageDescription: "Mo's nutzt Bewegungssensor und Barometer für Schwünge, Höhenmeter und zum Erkennen von Liften."
         NSPhotoLibraryUsageDescription: "Mo's liest die Aufnahmezeit deines Skivideos, damit die Messwerte passen."
         NSPhotoLibraryAddUsageDescription: "Mo's speichert das fertige Video mit den Messwerten in Fotos."
 schemes:

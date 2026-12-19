@@ -23,6 +23,7 @@ public final class MapDownloader: NSObject {
     public init(baseURL: String?) {
         self.baseURL = baseURL.flatMap { $0.isEmpty ? nil : URL(string: $0) }
         super.init()
+        Self.adoptOldFiles()
         if Self.missing.isEmpty { state = .done }
         let c = URLSessionConfiguration.background(withIdentifier: "mos.maps")
         c.allowsCellularAccess = false
@@ -32,6 +33,20 @@ public final class MapDownloader: NSObject {
         session?.getAllTasks { [weak self] tasks in
             guard !tasks.isEmpty else { return }
             Task { @MainActor in self?.state = .loading(progress: 0, megabytes: 0) }
+        }
+    }
+
+    /// Version 1.0 stored finished downloads in a folder that the map never read.
+    private static func adoptOldFiles() {
+        let fm = FileManager.default
+        let old = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("maps", isDirectory: true)
+        for name in missing where fm.fileExists(atPath: old.appendingPathComponent(name).path) {
+            try? fm.createDirectory(at: MapStyleLoader.downloads, withIntermediateDirectories: true)
+            var target = MapStyleLoader.downloads.appendingPathComponent(name)
+            guard (try? fm.moveItem(at: old.appendingPathComponent(name), to: target)) != nil else { continue }
+            var v = URLResourceValues()
+            v.isExcludedFromBackup = true
+            try? target.setResourceValues(v)
         }
     }
 
@@ -114,8 +129,7 @@ private final class Relay: NSObject, URLSessionDownloadDelegate, @unchecked Send
             return
         }
         // the temporary file disappears after this method returns
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("maps", isDirectory: true)
+        let folder = MapStyleLoader.downloads
         var target = folder.appendingPathComponent(name)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

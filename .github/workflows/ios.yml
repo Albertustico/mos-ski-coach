@@ -68,15 +68,15 @@ jobs:
       - name: Pack the IPA
         working-directory: ios
         run: |
-          rm -rf Payload Mos.ipa
+          rm -rf Payload *.ipa
           mkdir Payload
           cp -R build/Mos.xcarchive/Products/Applications/Mos.app Payload/
-          zip -qry Mos.ipa Payload
-          ls -lh Mos.ipa
+          zip -qry MosSkiCoach-Phone.ipa Payload
+          ls -lh *.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Mos.ipa
-          path: ios/Mos.ipa
+          name: MosSkiCoach-Phone.ipa
+          path: ios/MosSkiCoach-Phone.ipa
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4

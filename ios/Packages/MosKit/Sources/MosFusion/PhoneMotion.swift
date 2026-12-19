@@ -1,0 +1,82 @@
+import Foundation
+
+/// One motion sample of the iPhone in the thigh pocket. All vectors in the frame of the phone.
+public struct PhoneSample: Sendable {
+    public var t: Double
+    /// Direction of gravity (points down), length 1.
+    public var gravity: Vec3
+    /// rad/s, bias already removed by iOS.
+    public var rotation: Vec3
+    /// Total acceleration without the rest offset, in g: gravity + user acceleration.
+    public var acceleration: Vec3
+    public init(t: Double, gravity: Vec3, rotation: Vec3, acceleration: Vec3) {
+        self.t = t; self.gravity = gravity; self.rotation = rotation; self.acceleration = acceleration
+    }
+}
+
+/// Results of a run that was recorded with the phone only. They are not edge angles.
+public struct PhoneSummary: Codable, Equatable, Sendable {
+    /// Estimated inclination of the body in degrees, median and maximum over the turns.
+    public var inclination = 0.0, maxInclination = 0.0
+    /// Median duration of the turns to each side in seconds, nil without such turns.
+    public var leftSeconds: Double?, rightSeconds: Double?
+    /// 0...100, nil with fewer than 8 turns in a row.
+    public var rhythm: Double?
+    public init() {}
+}
+
+/// Turns the pocket motion into a signed inclination. How the phone lies in the pocket does not matter: only the
+/// rotation about the vertical axis is used, and gravity shows where the vertical is.
+struct PhoneMotion: Sendable {
+    private let cfg: FusionConfig
+    private var last: Double?
+    private var a = 0.0, b = 0.0        // two low passes in a row, deg/s, right turns positive
+
+    init(config: FusionConfig) { cfg = config }
+
+    /// Roll is the inclination that keeps the balance in a turn with this speed and turn rate: atan(v * w / g).
+    mutating func push(_ s: PhoneSample, speed: Double) -> BodySample {
+        let down = s.gravity.unit
+        // counterclockwise about "up" is a left turn, so the rate about "down" is positive to the right
+        let right = s.rotation.dot(down) * deg
+        let k = 1 - exp(-2 * .pi * cfg.phoneLowPass * clamp(s.t - (last ?? s.t), 0, 0.1))
+        last = s.t
+        a += k * (right - a)
+        b += k * (a - b)
+        return BodySample(roll: Self.inclination(speed, b, cfg), yawRate: -b, g: s.acceleration.norm)
+    }
+
+    private static func inclination(_ speed: Double, _ rate: Double, _ cfg: FusionConfig) -> Double { atan2(speed * rate * rad, cfg.g) * deg }
+
+    /// Largest inclination of a whole turn from its change of direction. Bending and stretching the leg in a turn also
+    /// rotates the thigh about the vertical, but cancels out over the turn, so this is steadier than the highest sample.
+    static func inclination(turn: TurnMetrics, samples: [PairedSample], speed: Double, config cfg: FusionConfig) -> Double {
+        let rates = samples.filter { $0.t >= turn.start && $0.t <= turn.end }.map(\.left.yawRate)
+        // mean to peak of a half sine, then undo the two low passes at the frequency of the turn
+        let f = 1 / (2 * max(turn.duration, 0.1)) / cfg.phoneLowPass
+        return inclination(speed, abs(mean(rates)) * .pi / 2 * (1 + f * f), cfg)
+    }
+}
+
+extension RunSummary {
+    /// Summary of a phone run. Everything that needs the boot sensors stays empty, above all edges and the index.
+    static func phone(turns: [TurnMetrics], config: FusionConfig) -> RunSummary {
+        var s = RunSummary(), p = PhoneSummary()
+        s.turnCount = turns.count
+        if !turns.isEmpty {
+            let lean = turns.compactMap(\.inclination)
+            p.inclination = median(lean)
+            p.maxInclination = lean.max() ?? 0
+            s.gPeak = median(turns.map(\.gPeak))
+            let l = turns.filter { !$0.isRight }.map(\.duration), r = turns.filter(\.isRight).map(\.duration)
+            if !l.isEmpty { p.leftSeconds = median(l) }
+            if !r.isEmpty { p.rightSeconds = median(r) }
+            if let best = SkiIndex.scoredSegment(turns, config: config) {
+                p.rhythm = SkiIndex.subScores(best).rhythm
+                s.sub.rhythm = p.rhythm ?? 0
+            }
+        }
+        s.phone = p
+        return s
+    }
+}

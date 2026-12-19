@@ -56,19 +56,19 @@ Was davon geprüft ist und was nicht, steht in [docs/VERIFICATION.md](docs/VERIF
 
 ## 6. Schritt 5 – App aufs iPhone
 
-Die fertige App liegt in `ios/out/Mos.ipa`. GitHub hat sie in der Cloud gebaut. Das Projekt ist öffentlich: https://github.com/Albertustico/mos-ski-coach
+Die fertige App liegt in `ios/out/MosSkiCoach-Phone.ipa`. Sie misst mit den Sensoren am Schuh oder nur mit dem iPhone in der Oberschenkeltasche, siehe [docs/PHONE_MODE.md](docs/PHONE_MODE.md). GitHub hat sie in der Cloud gebaut. Das Projekt ist öffentlich: https://github.com/Albertustico/mos-ski-coach
 
 **Neuen Build holen** (nur nach Änderungen am Code):
 
 1. Öffne https://github.com/Albertustico/mos-ski-coach/actions und klicke auf den obersten Lauf „iOS“. Warte, bis er grün ist.
-2. Lade unten das Artifact **Mos.ipa** herunter und entpacke die ZIP-Datei. GitHub löscht es nach 14 Tagen.
+2. Lade unten das Artifact **MosSkiCoach-Phone.ipa** herunter und entpacke die ZIP-Datei. GitHub löscht es nach 14 Tagen.
 3. Ist der Lauf rot, sag Claude Bescheid. Steht dort „not acquired by Runner“, hatte GitHub nur keinen freien Mac: „Re-run jobs“ klicken.
 
 **Installieren mit Sideloadly.**
 
 1. Lade Sideloadly von **https://sideloadly.io/**. Achtung: Im ursprünglichen Auftrag stand sideloadly.org. Diese Seite ist **nicht** die offizielle und verweist selbst auf sideloadly.io.
 2. Schließe das iPhone per USB an und tippe am iPhone auf „Vertrauen“.
-3. Ziehe `Mos.ipa` in Sideloadly, gib deine Apple-ID ein (kostenlos reicht) und klicke auf **Start**. Tipp: Nimm dafür eine zweite Apple-ID, weil du das Passwort einem Fremdprogramm gibst.
+3. Ziehe `MosSkiCoach-Phone.ipa` in Sideloadly, gib deine Apple-ID ein (kostenlos reicht) und klicke auf **Start**. Tipp: Nimm dafür eine zweite Apple-ID, weil du das Passwort einem Fremdprogramm gibst.
 4. Am iPhone: **Einstellungen → Allgemein → VPN & Geräteverwaltung → deine Apple-ID → Vertrauen**.
 5. Verlangt das iPhone den **Entwicklermodus**: Einstellungen → Datenschutz & Sicherheit → Entwicklermodus einschalten und neu starten.
 
