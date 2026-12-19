@@ -48,7 +48,8 @@ jobs:
       - name: Show the compiler errors
         if: failure()
         working-directory: ios
-        run: grep -E "error:|warning: unre" build/xcodebuild.log | sort -u | head -60 || true
+        run: |
+          grep -E "error:" build/xcodebuild.log | sort -u | head -60 || true
       - name: Set the map download address
         working-directory: ios
         run: |
