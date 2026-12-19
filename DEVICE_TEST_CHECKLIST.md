@@ -5,6 +5,7 @@ Alles hier ist **DEVICE_TEST_REQUIRED**. Noch nichts davon wurde ausgeführt. Tr
 ## Installation
 - [ ] IPA mit Sideloadly und kostenloser Apple-ID installieren (siehe INSTALLATION_GUIDE.md). Datum: ____ iOS: ____
 - [ ] App öffnen, alle fünf Bereiche antippen, kein Absturz
+- [ ] iPad: App dreimal starten, Zeit bis zum Bild: ____ s, ____ s, ____ s (im Simulator waren einzelne Starts sehr langsam)
 - [ ] iPad: Vollbild, Hoch- und Querformat, geteilter Bildschirm
 - [ ] Eine Aufgabe anlegen, App am nächsten Tag neu signieren, Aufgabe ist noch da
 - [ ] Tresor nach dem neuen Signieren öffnen
