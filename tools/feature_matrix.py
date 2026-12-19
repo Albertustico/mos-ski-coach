@@ -17,9 +17,9 @@ FILES = {"alpine": "Alpine.swift, Views/", "athlete": "Athlete.swift, VideoLab.s
 # tests: K = logic tested automatically in MosKit, A = tested in the app test target, B = compiled and opened only
 D = "Auf dem iPhone prüfen"
 F = {
-    "ski": ("MosBLE, MosFusion, CoreLocation", "ja", "zwei Sensoren für Kantenwinkel, sonst GPS und Höhe", "K", "Ohne Sensoren gibt es keine Kantenwinkel", "Hardware bauen, Feldtest"),
+    "ski": ("MosBLE, MosFusion, CoreLocation", "ja", "iPhone in der Oberschenkeltasche, für Kantenwinkel zwei Sensoren", "K", "Ohne Schuhsensoren nur Schwünge, Rhythmus und geschätzte Schräglage, keine Kantenwinkel", "Feldtest auf Schnee, Hardware bauen"),
     "skiday": ("MosMap, MosCoachCore", "ja", "Sensoren für den MSI", "K", "MSI erst mit Sensordaten", D),
-    "skihistory": ("SwiftData, MosVideo", "ja", "nein", "K", "Videos brauchen Speicher", D),
+    "skihistory": ("SwiftData, MosVideo", "ja", "nein", "K", "Läufe im Handy-Modus ohne Kantenwinkel und MSI", D),
     "skicompare": ("MosCore Tracks", "ja", "Sensoren für Technikwerte", "K", "Vergleich nur mit eigenen Abfahrten", D),
     "skicoach": ("MosCoachCore", "ja", "Sensoren", "K", "Feste Regeln, kein Sprachmodell", "Feldtest mit Referenzvideo"),
     "skicrew": ("Bluetooth, Datei", "ja", "zweites iPhone", "B", "Kein Server, Austausch nur von Hand", D),

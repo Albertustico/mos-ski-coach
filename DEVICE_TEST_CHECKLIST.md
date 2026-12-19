@@ -24,7 +24,14 @@ Alles hier ist **DEVICE_TEST_REQUIRED**. Noch nichts davon wurde ausgeführt. Tr
 - [ ] Wecker bei gesperrtem Bildschirm und bei Stummschaltung
 - [ ] Offline-Karte Österreich laden, Flugmodus an, Karte öffnen
 
-## Alpine (braucht die gebauten Sensoren)
+## Alpine mit dem iPhone in der Oberschenkeltasche
+- [ ] „iPhone in der Tasche“ wählen, START, Bildschirm sperren: Aufzeichnung läuft weiter
+- [ ] Schwünge eines kurzen Laufs mit einem Video vergleichen: gezählt ____ von ____
+- [ ] Lift wird nicht als Abfahrt gezählt
+- [ ] Kein Kantenwinkel und kein Ski-Index werden angezeigt
+- [ ] Akku nach 1 Stunde: ____ %
+
+## Alpine mit Schuhsensoren (braucht die gebauten Sensoren)
 - [ ] Linken und rechten Sensor verbinden und unterscheiden
 - [ ] Kalibrierung, Datenrate ____ Hz, Paketverlust ____ %
 - [ ] Sensor aus und wieder an: verbindet sich neu

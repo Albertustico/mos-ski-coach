@@ -1,4 +1,15 @@
-# Mo's Ski Coach – hier starten
+# MO'S: hier starten
+
+MO'S ist deine private App für iPhone und iPad mit zwölf Sub-Apps. Die Ski-App von früher ist die Sub-App Alpine.
+
+- App installieren: [INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md), die Datei liegt in `dist/Mos.ipa`
+- Alle Funktionen mit Grenzen: [FEATURE_MATRIX.md](FEATURE_MATRIX.md)
+- Stand und Offenes: [PROJECT_STATE.md](PROJECT_STATE.md), [REMAINING_WORK.md](REMAINING_WORK.md)
+- Ideen vom iPhone an den PC schicken: [tools/claude-bridge/README.md](tools/claude-bridge/README.md)
+
+Der Rest dieser Seite beschreibt das Ski-System mit den Sensoren.
+
+# Mo's Ski Coach
 
 Alle Pfade beziehen sich auf den Projektordner `C:\DAS STEAM GAME\mos-ski-coach`.
 
@@ -56,11 +67,11 @@ Was davon geprüft ist und was nicht, steht in [docs/VERIFICATION.md](docs/VERIF
 
 ## 6. Schritt 5 – App aufs iPhone
 
-Die fertige App liegt in `ios/out/Mos.ipa`. GitHub hat sie in der Cloud gebaut. Das Projekt ist öffentlich: https://github.com/Albertustico/mos-ski-coach
+Die fertige App liegt in `dist/Mos.ipa`. GitHub hat sie in der Cloud gebaut. Das Projekt ist öffentlich: https://github.com/Albertustico/mos-ski-coach
 
 **Neuen Build holen** (nur nach Änderungen am Code):
 
-1. Öffne https://github.com/Albertustico/mos-ski-coach/actions und klicke auf den obersten Lauf „iOS“. Warte, bis er grün ist.
+1. Öffne https://github.com/Albertustico/mos-ski-coach/actions und klicke auf den obersten Lauf „Build“. Warte, bis er grün ist.
 2. Lade unten das Artifact **Mos.ipa** herunter und entpacke die ZIP-Datei. GitHub löscht es nach 14 Tagen.
 3. Ist der Lauf rot, sag Claude Bescheid. Steht dort „not acquired by Runner“, hatte GitHub nur keinen freien Mac: „Re-run jobs“ klicken.
 
@@ -76,7 +87,7 @@ Die fertige App liegt in `ios/out/Mos.ipa`. GitHub hat sie in der Cloud gebaut. 
 
 ## 7. Schritt 6 – Karten laden
 
-1. App öffnen → **You → Einstellungen und Sensoren → „Österreich-Karte laden“** (einmalig im WLAN, die Größe wird angezeigt). Es sind ca. 324 MB.
+1. App öffnen → **Explore → Offline-Karte → „Österreich laden“** (einmalig im WLAN, die Größe wird angezeigt). Es sind ca. 324 MB.
 2. Die **SkiWelt Wilder Kaiser – Brixental** ist schon in der App und sofort ohne Netz nutzbar.
 3. Teste vor der Fahrt: Flugmodus an, Bluetooth an. Die Karte muss trotzdem erscheinen.
 

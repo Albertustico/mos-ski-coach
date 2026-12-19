@@ -28,18 +28,17 @@ struct RootView: View {
 
     // MARK: iPhone
 
+    // a stack and not safeAreaInset: that inset does not reach the screens inside the NavigationStack
     private var phone: some View {
-        AreaStack(area: router.area)
-            .id(router.area)
-            .overlay(alignment: .bottomTrailing) { jarvis.padding(.trailing, 16).padding(.bottom, 12) }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    RunningBar()
-                    HStack(spacing: 0) { ForEach(Area.allCases) { tab($0) } }
-                        .padding(.horizontal, 4)
-                        .background(MosColor.card.ignoresSafeArea(edges: .bottom))
-                }
-            }
+        VStack(spacing: 0) {
+            AreaStack(area: router.area)
+                .id(router.area)
+                .overlay(alignment: .bottomTrailing) { jarvis.padding(.trailing, 16).padding(.bottom, 12) }
+            RunningBar()
+            HStack(spacing: 0) { ForEach(Area.allCases) { tab($0) } }
+                .padding(.horizontal, 4)
+                .background(MosColor.card.ignoresSafeArea(edges: .bottom))
+        }
     }
 
     private var onSki: Bool { router.paths[router.area]?.last == .feature("ski") }
@@ -70,6 +69,13 @@ struct RootView: View {
     // MARK: iPad
 
     private var pad: some View {
+        VStack(spacing: 0) {
+            split.overlay(alignment: .bottomTrailing) { jarvis.padding(24) }
+            RunningBar()
+        }
+    }
+
+    private var split: some View {
         NavigationSplitView {
             List {
                 Section {
@@ -92,8 +98,6 @@ struct RootView: View {
         } detail: {
             AreaStack(area: router.area).id(router.area)
         }
-        .overlay(alignment: .bottomTrailing) { jarvis.padding(24) }
-        .safeAreaInset(edge: .bottom, spacing: 0) { RunningBar() }
     }
 
     private func side(_ title: String, _ icon: String, _ tint: Color, on: Bool, _ f: @escaping () -> Void) -> some View {

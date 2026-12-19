@@ -56,6 +56,9 @@ jobs:
           PHONE=$ID; ID=$IPAD
           shot ipad_first 45
           shot ipad_home 12
+          xcrun simctl uninstall "$ID" com.mos.skicoach
+          xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
+          shot ipad_reinstalled 12 # first start of the app on a simulator that is already warm
           shot ipad_finance 5 -startModule finance
           shot ipad_maps 12 -startFeature maps
           ID=$PHONE

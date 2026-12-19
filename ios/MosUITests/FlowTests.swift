@@ -44,14 +44,32 @@ final class FlowTests: XCTestCase {
             for m in modules {
                 let tab = any(app, "tab-\(area)")
                 XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
-                let e = any(app, "module-\(m)")
-                XCTAssertTrue(e.waitForExistence(timeout: 5), m)
-                for _ in 0..<4 where !e.isHittable { app.swipeUp() }
-                e.tap()
+                if modules.count > 1 { // an area with one module shows it at once
+                    let e = any(app, "module-\(m)")
+                    XCTAssertTrue(e.waitForExistence(timeout: 5), m)
+                    for _ in 0..<4 where !e.isHittable { app.swipeUp() }
+                    e.tap()
+                }
                 XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'feature-'")).firstMatch.waitForExistence(timeout: 5), m)
                 tab.tap()
             }
         }
+    }
+    /// The tab bar must not cover the button that ends a recording.
+    func testSkiStopButtonIsReachable() {
+        let app = launch("-startFeature", "ski", "-startSession", "YES")
+        // the recording asks for location and motion the first time
+        let alerts = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
+        for _ in 0..<4 {
+            guard alerts.firstMatch.waitForExistence(timeout: 5) else { break }
+            alerts.firstMatch.buttons.element(boundBy: 0).tap()
+        }
+        let stop = app.buttons["STOP"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 20))
+        let tab = any(app, "tab-home")
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        XCTAssertTrue(stop.isHittable)
+        XCTAssertLessThanOrEqual(stop.frame.maxY, tab.frame.minY)
     }
     func testThemeCanBeChanged() {
         let app = launch("-startFeature", "settings")
