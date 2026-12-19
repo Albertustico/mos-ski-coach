@@ -45,7 +45,7 @@ struct ActivityView: View {
     private func total(_ d: Day) -> String {
         let turns = d.runs.map(\.turnCount).reduce(0, +)
         let height = d.runs.map(\.descent).reduce(0, +)
-        return "\(d.runs.count) Läufe · \(turns) Turns · \(Show.int(height)) Höhenmeter"
+        return "\(d.runs.count) \(d.runs.count == 1 ? "Lauf" : "Läufe") · \(turns) Turns · \(Show.int(height)) Höhenmeter"
     }
 
     private func row(_ r: Run) -> some View {

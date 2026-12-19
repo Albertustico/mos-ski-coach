@@ -26,6 +26,8 @@ final class AppModel {
     /// Without a single connected boot sensor the iPhone measures in any case.
     var usesPhone: Bool { active ? recordsWithPhone : prefersPhone || !Side.allCases.contains { sensors[$0]?.connected == true } }
     private(set) var focus = Focus.balance
+    /// The phone can only judge the rhythm.
+    var shownFocus: Focus { usesPhone ? .rhythm : focus }
     /// Roll angle of the last 12 s for the glowing line, 10 Hz.
     private(set) var rolls: [Double] = []
     /// Track of the running session for the map.

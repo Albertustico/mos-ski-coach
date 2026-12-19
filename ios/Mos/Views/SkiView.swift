@@ -131,7 +131,7 @@ struct SkiView: View {
     private var focusTile: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("FOKUS").font(MosFont.of(11, .medium))
-            Text(model.focus.title).font(MosFont.of(20, .bold))
+            Text(model.shownFocus.title).font(MosFont.of(20, .bold))
         }
         .foregroundStyle(MosColor.background)
         .padding(.horizontal, 16)

@@ -56,8 +56,8 @@ struct SkiDayView: View {
     private var coaching: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Dein Fokus").font(MosFont.of(15, .medium))
-            Text(model.focus.title).font(MosFont.of(30, .bold))
-            Text("Ziel Kantenwinkel: \(Show.int(model.memory.targets.edge.value))°").font(MosFont.of(15))
+            Text(model.shownFocus.title).font(MosFont.of(30, .bold))
+            Text(model.usesPhone ? "Gleichmäßige Schwünge links und rechts" : "Ziel Kantenwinkel: \(Show.int(model.memory.targets.edge.value))°").font(MosFont.of(15))
         }
         .foregroundStyle(MosColor.background)
         .frame(maxWidth: .infinity, alignment: .leading)
