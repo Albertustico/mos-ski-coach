@@ -39,7 +39,7 @@ jobs:
           xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
           for n in $(seq 1 "$COUNT"); do
-            PID=$(xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach | awk '{print $2}')
+            PID=$(xcrun simctl launch --terminate-running-process "$ID" com.mos.suite | awk '{print $2}')
             T=$(date +%s); SEEN=no
             while [ $(( $(date +%s) - T )) -lt 60 ]; do
               xcrun simctl io "$ID" screenshot "build/start_$n.png" >/dev/null 2>&1
@@ -64,11 +64,11 @@ jobs:
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
-          xcrun simctl privacy "$ID" grant location-always com.mos.skicoach
+          xcrun simctl privacy "$ID" grant location-always com.mos.suite
           xcrun simctl location "$ID" set 47.4905,12.1905
           shot() { # name, seconds, launch options
             N=$1; W=$2; shift 2
-            xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach "$@"
+            xcrun simctl launch --terminate-running-process "$ID" com.mos.suite "$@"
             sleep "$W"
             xcrun simctl io "$ID" screenshot "build/$N.png"
           }
@@ -88,16 +88,16 @@ jobs:
           PHONE=$ID; ID=$IPAD
           shot ipad_first 45
           shot ipad_home 12
-          xcrun simctl uninstall "$ID" com.mos.skicoach
+          xcrun simctl uninstall "$ID" com.mos.suite
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
           shot ipad_reinstalled 12 # first start of the app on a simulator that is already warm
           shot ipad_finance 5 -startModule finance
           shot ipad_maps 12 -startFeature maps
           ID=$PHONE
           xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'process == "Mos"' > build/app.log || true
-          if ! xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach; then
+          if ! xcrun simctl spawn "$ID" launchctl list | grep com.mos.suite; then
             echo "app is not running any more, start it again in the debugger"
-            PID=$(xcrun simctl launch --wait-for-debugger --stderr="$PWD/build/stderr.txt" "$ID" com.mos.skicoach | awk '{print $2}')
+            PID=$(xcrun simctl launch --wait-for-debugger --stderr="$PWD/build/stderr.txt" "$ID" com.mos.suite | awk '{print $2}')
             xcrun lldb --batch -p "$PID" -o "breakpoint set -E objc" -o "process continue" -o "bt 40" \
               -k "bt 40" -k "image lookup -a \$pc" -k "quit" > build/lldb.txt 2>&1 &
             LLDB=$!

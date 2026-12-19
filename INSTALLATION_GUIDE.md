@@ -2,7 +2,7 @@
 
 Du brauchst: Windows-PC, USB-Kabel, iPhone oder iPad ab iOS 17, eine kostenlose Apple-ID.
 
-**Vorher lesen:** MO'S hat zurzeit dieselbe Kennung wie die eigenständige Ski-App (`com.mos.skicoach`). Wer MO'S installiert, ersetzt damit die Ski-App und umgekehrt. Beide nebeneinander gehen erst, wenn MO'S eine eigene Kennung bekommt. Ob beim Ersetzen alle Daten bleiben, ist nicht getestet.
+MO'S hat eine eigene Kennung (`com.mos.suite`) und soll neben der eigenständigen Ski-App laufen, ohne sie zu ersetzen. Daten aus der Ski-App werden nicht übernommen. MO'S belegt einen weiteren der üblicherweise drei Plätze einer kostenlosen Apple-ID.
 
 1. Lade [Sideloadly](https://sideloadly.io) nur von sideloadly.io. Die Seite nennt auch die passende Version von iTunes und iCloud.
 2. Prüfe die Datei, wenn du magst. Das Ergebnis muss zu `Mos.ipa.sha256` passen:

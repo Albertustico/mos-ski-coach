@@ -11,7 +11,7 @@
 - Cloud-Build prüft die fertige IPA in 17 Punkten und lässt App- und Bedienungstests im Simulator laufen.
 - Nach den ersten Simulator-Bildern behoben: JARVIS-Knopf verdeckte „Control“, Wechselkurse trugen ein falsches Eurozeichen, Ski zeigte ohne Sensoren 0° statt „–“, der STOP-Knopf war auf kleinen iPhones abgeschnitten.
 - Alpine misst auch ohne Schuhsensoren: iPhone in der Oberschenkeltasche, siehe [docs/PHONE_MODE.md](docs/PHONE_MODE.md).
-- Die Bundle-ID `com.mos.skicoach` bleibt gleich.
+- MO'S hat die eigene Bundle-ID `com.mos.suite` und läuft neben der eigenständigen Ski-App (`com.mos.skicoach`).
 
 ## Davor
 Siehe Git-Verlauf bis 6c0565c (Tag `backup/pre-suite-2026-12-19`, nur lokal).

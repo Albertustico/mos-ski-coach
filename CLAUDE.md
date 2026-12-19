@@ -4,7 +4,7 @@ MO'S ist eine private iOS- und iPadOS-App. Sie enthält die Ski-App „Mo's Ski 
 
 ## Feste Regeln
 - Genau ein App-Target, keine App-Extension, keine Entitlements. Die App muss mit einer kostenlosen Apple-ID über Sideloadly installierbar bleiben.
-- Bundle-ID `com.mos.skicoach` nie ändern, sonst gehen Daten und Schlüssel auf dem iPhone verloren.
+- Bundle-ID `com.mos.suite` nie ändern, sonst gehen Daten und Schlüssel auf dem iPhone verloren. `com.mos.skicoach` gehört der eigenständigen Ski-App auf `claude/ski-phone`.
 - `cad/`, `firmware/`, `maps/` und `audio/` nicht löschen, überschreiben oder vereinfachen.
 - Keine erfundenen Daten: Fehlt ein Sensor oder eine Quelle, zeigt die App das. Beispielwerte nur in Tests.
 - Keine API-Schlüssel, keine kostenpflichtigen Dienste, keine Analyse-SDKs.

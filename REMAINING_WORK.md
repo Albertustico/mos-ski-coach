@@ -3,8 +3,7 @@
 ## Braucht Moritz
 1. **Installation mit Sideloadly** und danach die Punkte in [DEVICE_TEST_CHECKLIST.md](DEVICE_TEST_CHECKLIST.md). Ohne sie ist nichts am Gerät bestätigt.
 2. **Ski-Sensoren** bauen (Einkaufsliste, cad, firmware). Ohne sie gibt es keine Kantenwinkel und keinen Ski-Index. Der Handy-Modus zählt Schwünge und schätzt die Schräglage, siehe [docs/PHONE_MODE.md](docs/PHONE_MODE.md).
-3. **Entscheidung zur Kennung:** MO'S und die eigenständige Ski-App haben dieselbe Bundle-ID und ersetzen sich gegenseitig. Am einfachsten vor der ersten Installation zu ändern, später gehen Daten verloren.
-4. **Entscheidung zum Pull Request:** Er ist ein Entwurf. Zusammenführen nur auf deine Ansage.
+3. **Entscheidung zum Pull Request:** Er ist ein Entwurf. Zusammenführen nur auf deine Ansage.
 
 ## Grenzen, die bleiben
 | Wunsch | Grund | Was die App stattdessen macht |

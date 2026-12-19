@@ -45,7 +45,7 @@ def check(path):
         ids = info.get("CFBundleIdentifier")
         facts.update({"Bundle-ID": ids, "Version": f'{info.get("CFBundleShortVersionString")} ({info.get("CFBundleVersion")})', "Name": info.get("CFBundleDisplayName"),
                       "Xcode": info.get("DTXcode"), "SDK": info.get("DTSDKName")})
-        add("Bundle-ID com.mos.skicoach", ids == "com.mos.skicoach", ids)
+        add("Bundle-ID com.mos.suite", ids == "com.mos.suite", ids)
         add("Name MO'S", info.get("CFBundleDisplayName") == "MO'S")
         add("Programm für arm64", m["arch"] == "arm64", m["arch"])
         add("Gebaut für iOS-Geräte, nicht Simulator", m["platform"] == 2, m["platform"])

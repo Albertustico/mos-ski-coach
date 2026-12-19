@@ -5,7 +5,7 @@
 | App-Targets | genau eines, dazu zwei Test-Targets, die nicht in der IPA sind | `ios/project.yml`, `verify_ipa.py` |
 | Extensions (.appex) | keine | Build-Schritt und `verify_ipa.py` |
 | Entitlements | keine Datei, keine in der App | Build-Schritt mit `codesign` |
-| Bundle-ID | `com.mos.skicoach` | `verify_ipa.py` |
+| Bundle-ID | `com.mos.suite` | `verify_ipa.py` |
 | Geräte | iPhone und iPad, ab iOS 17.0, arm64 | `verify_ipa.py` |
 | Signatur | keine, Sideloadly signiert | `verify_ipa.py` |
 | WidgetKit, FamilyControls, NetworkExtension, App Groups, Push, iCloud, Siri | nicht enthalten | Suche im Projekt |

@@ -51,7 +51,7 @@ targets:
         product: MosStore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.mos.skicoach
+        PRODUCT_BUNDLE_IDENTIFIER: com.mos.suite
         PRODUCT_NAME: Mos
         MARKETING_VERSION: "2.0"
         CURRENT_PROJECT_VERSION: "2"
