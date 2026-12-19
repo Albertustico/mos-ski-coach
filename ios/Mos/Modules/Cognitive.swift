@@ -87,7 +87,7 @@ struct ReactionView: View {
             if times.count >= rounds && !running {
                 Card {
                     StatGrid(stats: [Stat("Median", s.median.map { "\(Show.int($0)) ms" } ?? "–"), Stat("Schnellste", s.best.map { "\(Show.int($0)) ms" } ?? "–"), Stat("Fehlstarts", "\(s.falseStarts)"), Stat("Verpasst", "\(s.misses)")], size: 22)
-                    Chart(Array(s.valid.enumerated()), id: \.offset) { _, v in BarMark(x: .value("ms", (v / 25).rounded(.down) * 25, width: 14), y: .value("Anzahl", 1)).foregroundStyle(MosColor.mint) }.frame(height: 110)
+                    Chart(Array(s.valid.enumerated()), id: \.offset) { _, v in BarMark(x: .value("ms", (v / 25).rounded(.down) * 25), y: .value("Anzahl", 1), width: 14).foregroundStyle(MosColor.mint) }.frame(height: 110)
                 }
             }
             if !running { Button(times.isEmpty ? "Start, \(rounds) Versuche" : "Noch eine Runde") { begin() }.buttonStyle(BigButtonStyle(filled: true)).accessibilityIdentifier("start-drill") }

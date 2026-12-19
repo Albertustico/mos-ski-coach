@@ -252,7 +252,10 @@ struct BallMap: View {
                 var p = Path()
                 p.addLines(b.points.map { CGPoint(x: $0.x * s.width, y: (1 - $0.y) * s.height) })
                 ctx.stroke(p, with: .color(c.opacity(b.confidence)), lineWidth: 3)
-                if let e = b.points.last { ctx.fill(Path(ellipseIn: CGRect(x: e.x * s.width - 5, y: (1 - e.y) * s.height - 5, width: 10, height: 10)), with: .color(c)) }
+                if let e = b.points.last {
+                    let x = CGFloat(e.x) * s.width, y = CGFloat(1 - e.y) * s.height
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - 5, y: y - 5, width: 10, height: 10)), with: .color(c))
+                }
             }
         }
         .frame(height: 200).background(MosColor.elevated, in: RoundedRectangle(cornerRadius: 14))

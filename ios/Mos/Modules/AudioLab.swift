@@ -539,7 +539,8 @@ final class Looper {
     private(set) var name: String?
     private(set) var length = 0.0
     private(set) var problem: String?
-    var a = 0.0, b = 0.0
+    var a = 0.0
+    var b = 0.0
     var rate = 1.0 { didSet { shift.rate = Float(rate) } }
     var pitch = 0.0 { didSet { shift.pitch = Float(pitch * 100) } }
     @ObservationIgnored private let engine = AVAudioEngine()

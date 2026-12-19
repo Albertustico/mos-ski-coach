@@ -154,6 +154,13 @@ public final class MosStore {
         try? context.save()
     }
 
+    /// Deletes all recorded skiing and what the coach has learned from it.
+    public func eraseRuns() {
+        func all<T: PersistentModel>(_ t: T.Type) { for m in (try? context.fetch(FetchDescriptor<T>())) ?? [] { context.delete(m) } }
+        all(TurnRecord.self); all(Run.self); all(Session.self); all(CoachProfile.self)
+        try? context.save()
+    }
+
     public func update(side: Side, firmware: String, battery: Int) {
         let name = side.rawValue
         let all = (try? context.fetch(FetchDescriptor<DeviceInfo>())) ?? []

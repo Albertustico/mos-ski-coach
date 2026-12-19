@@ -256,9 +256,9 @@ struct MapsView: View {
             Text("Freier Speicher: \(ByteCountFormatter.string(fromByteCount: Files.free, countStyle: .file))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
         }
     }
-    private func pin(_ i: Item) -> MapPin? {
+    private func pin(_ i: Item) -> MosMap.MapPin? {
         guard let a = Double(i["lat"]), let o = Double(i["lon"]) else { return nil }
-        return MapPin(id: i.id.uuidString, title: i.title, lat: a, lon: o)
+        return MosMap.MapPin(id: i.id.uuidString, title: i.title, lat: a, lon: o)
     }
     private func press(_ lat: Double, _ lon: Double) {
         if drawing { route.append(GeoPoint(lat: lat, lon: lon, alt: nil, time: 0, speed: -1, accuracy: 0, course: -1)); return }

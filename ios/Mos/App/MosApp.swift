@@ -26,7 +26,8 @@ struct MosApp: App {
         }
         .onChange(of: phase) { _, p in
             switch p {
-            case .active: suite.fire(.appOpened)
+            case .active: suite.fire(.tick)
+                Task { await suite.syncBridge() }
             case .background:
                 suite.vault.lock()
                 try? suite.db.save()
