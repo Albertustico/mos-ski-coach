@@ -111,6 +111,9 @@ public struct TrackBuilder: Sendable {
         stats.top = max(stats.top, v)
     }
 
+    /// After a pause: the next point starts a new piece of the track.
+    public mutating func breakTrack() { last = nil }
+
     public static func stats(_ points: [GeoPoint]) -> TrackStats {
         var b = TrackBuilder()
         for p in points { b.add(p) }

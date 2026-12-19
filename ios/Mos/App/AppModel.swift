@@ -36,11 +36,17 @@ final class AppModel {
         didSet { UserDefaults.standard.set(userName, forKey: "name") }
     }
 
-    let store = MosStore()
+    let store = MosStore(extra: AppSchema.models)
     let maps = MapDownloader(baseURL: Bundle.main.object(forInfoDictionaryKey: "MosMapDownloadBase") as? String)
     @ObservationIgnored private let voice: MosVoice
     @ObservationIgnored private let ski = SkiSession()
     @ObservationIgnored private var session: Session?
+    // the other parts of the app listen here
+    @ObservationIgnored var onRunSaved: ((RunSummary, Int) -> Void)?
+    @ObservationIgnored var onLive: ((LiveState) -> Void)?
+    @ObservationIgnored var onSession: ((Bool) -> Void)?
+    @ObservationIgnored var onSensorLost: (() -> Void)?
+    var coachSpeaking: Bool { voice.isSpeaking }
     @ObservationIgnored private let userID: UUID
 
     init() {
@@ -57,6 +63,8 @@ final class AppModel {
         focus = memory.plan.focus
         crew = d.data(forKey: "crew").flatMap { try? CrewEntry.decode($0) } ?? []
         voice.muted = muted
+        voice.acquireSession = { try AudioHub.shared.acquire(.announce) }
+        voice.releaseSession = { AudioHub.shared.release(.announce) }
         voice.onMuteToggle = { [weak self] in self?.muted.toggle() }
         ski.onLive = { [weak self] l, p in self?.show(l, p) }
         ski.onSay = { [weak self] cues in self?.say(cues) }
@@ -81,6 +89,7 @@ final class AppModel {
         UIApplication.shared.isIdleTimerDisabled = true
         voice.enableRemoteCommands()
         ski.start(memory: memory)
+        onSession?(true)
     }
 
     private func stop() {
@@ -96,6 +105,7 @@ final class AppModel {
             DispatchQueue.main.async { MainActor.assumeIsolated { if let s { self.finish(s) } } }
         }
         closing = s
+        onSession?(false)
     }
     @ObservationIgnored private var closing: Session?
     private func finish(_ s: Session) {
@@ -112,6 +122,7 @@ final class AppModel {
 
     private func show(_ l: LiveState, _ p: TrackPoint?) {
         live = l
+        onLive?(l)
         guard active else { return }
         rolls.append(l.roll)
         if rolls.count > 120 { rolls.removeFirst(rolls.count - 120) }
@@ -129,9 +140,11 @@ final class AppModel {
         guard let s = closing ?? session else { return }
         store.add(r.run, number: r.number, start: MosClock.date(r.run.summary.start), end: MosClock.date(r.run.summary.end), to: s)
         updateCrew()
+        onRunSaved?(r.run.summary, r.number)
     }
 
     private func update(_ side: Side, _ info: SensorInfo) {
+        if active, sensors[side]?.connected == true, !info.connected { onSensorLost?() }
         sensors[side] = info
         if info.connected, let f = info.firmware, let b = info.battery { store.update(side: side, firmware: f, battery: b) }
     }

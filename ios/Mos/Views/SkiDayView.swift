@@ -4,7 +4,7 @@ import MosStore
 import SwiftData
 import SwiftUI
 
-struct HomeView: View {
+struct SkiDayView: View {
     @Environment(AppModel.self) private var model
     @Query(sort: \Run.start, order: .reverse) private var runs: [Run]
     @State private var settings = false
@@ -16,7 +16,7 @@ struct HomeView: View {
     }
 
     var body: some View {
-        Screen(title: "Mo's") {
+        Screen(title: "Skitag") {
             CreditedMap(track: model.track, follow: model.active)
                 .frame(height: 340)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -25,7 +25,7 @@ struct HomeView: View {
             }
             indexCard(points)
             coaching
-            Button("Einstellungen und Sensoren") { settings = true }.buttonStyle(BigButtonStyle())
+            Button("Sensoren und Karte") { settings = true }.buttonStyle(BigButtonStyle())
         }
         .sheet(isPresented: $settings) { SettingsView() }
     }

@@ -13,10 +13,10 @@ struct ActivityView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Screen(title: "Activity") {
+        Group {
+            Screen(title: "Abfahrten") {
                 if runs.isEmpty {
-                    Card { Text("Noch keine Läufe. Starte mit der Taste „Ski“.").font(MosFont.of(17)) }
+                    Card { Text("Noch keine Läufe. Starte mit „Ski live“.").font(MosFont.of(17)) }
                 }
                 ForEach(days) { day in
                     Text(Show.day(day.id)).font(MosFont.of(20, .bold)).padding(.top, 8)
@@ -26,7 +26,6 @@ struct ActivityView: View {
                     }
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
         }
     }
 
@@ -61,16 +60,26 @@ struct RunDetailView: View {
     @State private var playing = false
     @State private var video = false
     @State private var confirmDelete = false
+    @State private var bySpeed = false
 
     var body: some View {
         Screen(title: "Lauf \(run.number)") {
-            CreditedMap(track: Array(track.prefix(shown)), fit: true)
+            CreditedMap(track: Array(track.prefix(shown)), fit: true, colour: bySpeed ? .speed : .edge)
                 .frame(height: 340)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            Picker("Farbe der Strecke", selection: $bySpeed) {
+                Text("Kantenwinkel").tag(false)
+                Text("Tempo").tag(true)
+            }
+            .pickerStyle(.segmented)
+            TrackLegend(unit: bySpeed ? "km/h" : "Grad")
+            if track.count > 1 { ElevationProfile(points: track.map { ($0.t, $0.alt) }) }
             if track.count > 1 { replay }
             values(run.summary)
             subScores(run.summary)
             Button("Video mit Overlay") { video = true }.buttonStyle(BigButtonStyle(filled: true)).disabled(track.isEmpty)
+            ExportButton("Als GPX exportieren") { try RunExport.gpx(run, track) }
+            ExportButton("Als CSV exportieren") { try RunExport.csv(run, track) }
             Button("Lauf löschen", role: .destructive) { confirmDelete = true }.buttonStyle(BigButtonStyle())
         }
         .navigationBarTitleDisplayMode(.inline)

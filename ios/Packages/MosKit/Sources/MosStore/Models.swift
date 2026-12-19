@@ -103,8 +103,9 @@ public final class MosStore {
     /// True if the database could not be opened and nothing is kept after closing the app.
     public let isTemporary: Bool
 
-    public init() {
-        let schema = Schema([Session.self, Run.self, TurnRecord.self, CoachProfile.self, DeviceInfo.self])
+    /// `extra`: model types of the app that live in the same database. Adding types is a lightweight migration.
+    public init(extra: [any PersistentModel.Type] = []) {
+        let schema = Schema([Session.self, Run.self, TurnRecord.self, CoachProfile.self, DeviceInfo.self] + extra)
         if let c = try? ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema)]) {
             container = c
             isTemporary = false

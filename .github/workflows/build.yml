@@ -1,0 +1,146 @@
+# Tests, builds and checks the unsigned app. Order of the steps: see ARCHITECTURE.md, section Build.
+name: Build
+on:
+  push:
+    paths-ignore: ["**.md", "docs/**", "cad/**", "firmware/**", "tools/claude-bridge/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-tests:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest-stable
+      - run: swift --version
+      - name: Unit tests of the package
+        run: swift test --package-path ios/Packages/MosKit --filter "MosCoreTests|MosFusionTests|MosCoachCoreTests"
+
+  simulator-tests:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest-stable
+      - run: brew install xcodegen
+      - name: Build for the simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodegen generate
+          mkdir -p build
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for r,l in sorted(json.load(sys.stdin)['devices'].items()) if 'iOS' in r for d in l if 'iPhone' in d['name']][-1])")
+          echo "SIM=$ID" >> "$GITHUB_ENV"
+          xcodebuild build-for-testing -project Mos.xcodeproj -scheme Mos -destination "id=$ID" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO | tee build/sim.log | tail -3
+      - name: Unit and interface tests
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project Mos.xcodeproj -scheme Mos -destination "id=$SIM" -derivedDataPath build/dd \
+            -resultBundlePath build/tests.xcresult -parallel-testing-enabled NO | tee build/test.log | grep -E "Test Case|error:|Executed|\*\*"
+      - name: Show the errors
+        if: failure()
+        working-directory: ios
+        run: grep -hE "error:|failed" build/sim.log build/test.log | sort -u | head -80 || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: simulator-tests
+          path: |
+            ios/build/*.log
+            ios/build/tests.xcresult
+          retention-days: 7
+
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check the offline resources
+        run: |
+          for f in ios/Mos/Resources/Maps ios/Mos/Resources/Glyphs ios/Mos/Resources/Voice ios/Mos/Resources/Fonts maps/mos_style.json; do test -e "$f" || { echo "missing: $f"; exit 1; }; done
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest-stable
+      - run: xcodebuild -version
+      - run: swift --version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Check the project
+        working-directory: ios
+        run: |
+          xcodebuild -list -project Mos.xcodeproj
+          ! grep -iE "app-extension|CODE_SIGN_ENTITLEMENTS" Mos.xcodeproj/project.pbxproj
+      - name: Resolve the packages
+        working-directory: ios
+        run: xcodebuild -resolvePackageDependencies -project Mos.xcodeproj -scheme Mos -derivedDataPath build/dd
+      - name: Build for devices without signing
+        working-directory: ios
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild -project Mos.xcodeproj -scheme Mos -sdk iphoneos -configuration Release -derivedDataPath build/dd \
+            -archivePath build/Mos.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive \
+            | tee build/xcodebuild.log | tail -3
+      - name: Show the compiler errors
+        if: failure()
+        working-directory: ios
+        run: grep -E "error:" build/xcodebuild.log | sort -u | head -150 || true
+      - name: Set the map download address
+        working-directory: ios
+        run: |
+          APP=build/Mos.xcarchive/Products/Applications/Mos.app
+          /usr/libexec/PlistBuddy -c "Set :MosMapDownloadBase https://github.com/${{ github.repository }}/releases/download/maps-v1/" "$APP/Info.plist"
+          plutil -lint "$APP/Info.plist"
+      - name: Check architecture, entitlements and extensions
+        working-directory: ios
+        run: |
+          APP=build/Mos.xcarchive/Products/Applications/Mos.app
+          ls build/Mos.xcarchive/Products/Applications
+          test "$(lipo -archs "$APP/Mos")" = arm64
+          test -z "$(find "$APP" -name '*.appex' -o -name '*.mobileprovision' -o -name '*.xcent')"
+          if codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "<key>"; then echo "entitlements found"; exit 1; fi
+      - name: Pack the IPA
+        working-directory: ios
+        run: |
+          rm -rf Payload Mos.ipa
+          mkdir Payload
+          cp -R build/Mos.xcarchive/Products/Applications/Mos.app Payload/
+          zip -qry Mos.ipa Payload
+          shasum -a 256 Mos.ipa | tee Mos.ipa.sha256
+      - name: Check the IPA and write the report
+        run: |
+          python3 tools/verify_ipa.py ios/Mos.ipa --report ios/BUILD_REPORT.md --info "Commit=$GITHUB_SHA" "Lauf=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "Warnungen=$(grep -c 'warning:' ios/build/xcodebuild.log || true)"
+          cat ios/BUILD_REPORT.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Mos.ipa
+          path: |
+            ios/Mos.ipa
+            ios/Mos.ipa.sha256
+            ios/BUILD_REPORT.md
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: xcodebuild-log
+          path: ios/build/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
