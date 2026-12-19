@@ -36,6 +36,8 @@ jobs:
           sleep 40
           xcrun simctl io "$ID" screenshot build/start.png
           xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'process == "Mos"' > build/app.log || true
+          cp ~/Library/Logs/DiagnosticReports/Mos*.ips build/ 2>/dev/null || true
+          python3 ../tools/crash_summary.py build || true
           xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach || { echo "app is not running any more"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -45,4 +47,5 @@ jobs:
             ios/build/start.png
             ios/build/app.log
             ios/build/sim.log
+            ios/build/*.ips
           retention-days: 14
