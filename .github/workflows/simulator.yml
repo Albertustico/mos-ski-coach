@@ -36,9 +36,17 @@ jobs:
           sleep 40
           xcrun simctl io "$ID" screenshot build/start.png
           xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'process == "Mos"' > build/app.log || true
-          cp ~/Library/Logs/DiagnosticReports/Mos*.ips build/ 2>/dev/null || true
-          python3 ../tools/crash_summary.py build || true
-          xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach || { echo "app is not running any more"; exit 1; }
+          if ! xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach; then
+            echo "app is not running any more, start it again in the debugger"
+            PID=$(xcrun simctl launch --wait-for-debugger --stderr="$PWD/build/stderr.txt" "$ID" com.mos.skicoach | awk '{print $2}')
+            xcrun lldb --batch -p "$PID" -o "breakpoint set -E objc" -o "process continue" -o "bt 40" \
+              -k "bt 40" -k "image lookup -a \$pc" -k "quit" > build/lldb.txt 2>&1 &
+            LLDB=$!
+            sleep 45
+            kill $LLDB 2>/dev/null || true
+            cat build/lldb.txt build/stderr.txt || true
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -47,5 +55,6 @@ jobs:
             ios/build/start.png
             ios/build/app.log
             ios/build/sim.log
-            ios/build/*.ips
+            ios/build/lldb.txt
+            ios/build/stderr.txt
           retention-days: 14
