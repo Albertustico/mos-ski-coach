@@ -183,21 +183,23 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--voice", default="de-DE-ConradNeural")
     ap.add_argument("--check-only", action="store_true")
+    ap.add_argument("--new-only", action="store_true", help="keep the clips that exist, make only the missing ones")
     a = ap.parse_args()
     clips, manifest = plan(json.loads((HERE / "phrases_de.json").read_text(encoding="utf-8")))
     VOICE_DIR.mkdir(parents=True, exist_ok=True)
     if not a.check_only:
+        todo = {c: t for c, t in clips.items() if not (a.new_only and (VOICE_DIR / f"{c}.m4a").exists())}
         raw = OUT / "raw" / a.voice
         raw.mkdir(parents=True, exist_ok=True)
         try:
-            asyncio.run(synth(clips, a.voice, raw))
+            asyncio.run(synth(todo, a.voice, raw))
         except Exception as e:
             print(f"edge-tts failed: {e}\nWriting an empty manifest, the app then uses AVSpeechSynthesizer.")
             manifest["phrases"] = {}
             (VOICE_DIR / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             return 2
         with ThreadPoolExecutor(8) as ex:
-            list(ex.map(lambda c: process(raw / f"{c}.mp3", VOICE_DIR / f"{c}.m4a"), clips))
+            list(ex.map(lambda c: process(raw / f"{c}.mp3", VOICE_DIR / f"{c}.m4a"), todo))
         for f in VOICE_DIR.glob("*.m4a"):
             if f.stem not in clips:
                 f.unlink()

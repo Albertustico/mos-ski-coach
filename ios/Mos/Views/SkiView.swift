@@ -17,14 +17,16 @@ struct SkiView: View {
             header
             ZStack {
                 CurveTrail(rolls: model.rolls)
-                SkierFigure(roll: model.live.roll, left: model.live.edgeLeft, right: model.live.edgeRight)
+                SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.edgeLeft,
+                            right: model.usesPhone ? model.live.roll : model.live.edgeRight)
                     .frame(width: 150, height: 170)
                     .scaleEffect(compact ? 0.6 : 1).frame(height: compact ? 104 : 170)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MosColor.card.opacity(0.5), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(alignment: .topLeading) { focusTile }
-            numbers
+            if model.usesPhone { phoneNumbers } else { numbers }
+            if !model.active { source }
             if !model.lastCue.isEmpty && model.active {
                 Text(model.lastCue).font(MosFont.of(14)).foregroundStyle(MosColor.secondary).lineLimit(2)
             }
@@ -78,13 +80,46 @@ struct SkiView: View {
         }
     }
 
+    private var phoneNumbers: some View {
+        let l = model.live
+        return VStack(spacing: 12) {
+            HStack {
+                Value(title: "≈ Schräglage", value: model.active ? "\(Show.int(abs(l.roll)))°" : "–", size: 44, color: MosColor.mint)
+                Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
+                Value(title: "Turns", value: "\(l.turnsTotal)", size: 44)
+            }
+            HStack {
+                TimelineView(.periodic(from: .now, by: 1)) { c in
+                    Value(title: "Zeit", value: Show.time(model.started.map { c.date.timeIntervalSince($0) } ?? 0), size: 20)
+                }
+                .frame(height: 44)
+                Value(title: "G", value: model.active ? Show.decimal(l.g) : "–", size: 20)
+                Value(title: "Höhenm.", value: Show.int(l.descent), size: 20)
+                Value(title: "Distanz", value: Show.km(l.distance), size: 20)
+            }
+        }
+    }
+
+    private var source: some View {
+        Picker("Messen mit", selection: Binding(get: { model.prefersPhone }, set: { model.prefersPhone = $0 })) {
+            Text("iPhone in der Tasche").tag(true)
+            Text("Sensoren am Schuh").tag(false)
+        }
+        .pickerStyle(.segmented)
+    }
+
     /// Without a connected sensor there is no angle, and 0° would be an invented value.
     private func edge(_ v: Double, _ side: Side) -> String { model.sensors[side]?.connected == true ? "\(Show.int(abs(v)))°" : "–" }
 
     private var connected: Int { Side.allCases.filter { model.sensors[$0]?.connected == true }.count }
-    private var ready: Bool { connected == 2 && model.problem == nil }
+    private var ready: Bool { model.problem == nil && (model.usesPhone ? model.prefersPhone || model.active : connected == 2 && model.sensorProblem == nil) }
     private var status: String {
         if let p = model.problem { return p }
+        if model.usesPhone {
+            if model.active { return "iPhone misst. Bildschirm sperren und einstecken." }
+            return model.prefersPhone ? "iPhone in die Oberschenkeltasche, START drücken" : "Kein Sensor verbunden, das iPhone misst"
+        }
+        if let p = model.sensorProblem { return p }
         guard connected == 2 else { return "\(connected) von 2 Sensoren verbunden" }
         guard model.active else { return "Beide Sensoren verbunden" }
         guard let slow = model.live.calibration.values.min(by: { $0.progress < $1.progress }), slow.progress < 1 else {

@@ -17,6 +17,14 @@ final class AppModel {
     private(set) var active = false
     private(set) var started: Date?
     private(set) var problem: String?
+    /// Bluetooth switched off or not allowed. Does not matter for the phone mode.
+    private(set) var sensorProblem: String?
+    /// The running session uses the iPhone in the pocket.
+    private(set) var recordsWithPhone = false
+    /// What the user has chosen for the next session.
+    var prefersPhone: Bool { didSet { UserDefaults.standard.set(!prefersPhone, forKey: "skiBootSensors") } }
+    /// Without a single connected boot sensor the iPhone measures in any case.
+    var usesPhone: Bool { active ? recordsWithPhone : prefersPhone || !Side.allCases.contains { sensors[$0]?.connected == true } }
     private(set) var focus = Focus.balance
     /// Roll angle of the last 12 s for the glowing line, 10 Hz.
     private(set) var rolls: [Double] = []
@@ -55,6 +63,7 @@ final class AppModel {
         let resources = Bundle.main.resourceURL ?? Bundle.main.bundleURL
         voice = MosVoice(folder: resources.appendingPathComponent("Voice"))
         muted = d.bool(forKey: "muted")
+        prefersPhone = !d.bool(forKey: "skiBootSensors")
         userName = d.string(forKey: "name") ?? "Ich"
         userID = d.string(forKey: "userID").flatMap(UUID.init(uuidString:)) ?? UUID()
         memory = CoachMemory()
@@ -71,6 +80,7 @@ final class AppModel {
         ski.onRun = { [weak self] r in self?.save(r) }
         ski.onFocus = { [weak self] f in self?.focus = f }
         ski.onProblem = { [weak self] p in self?.problem = p }
+        ski.onSensorProblem = { [weak self] p in self?.sensorProblem = p }
         ski.onInfo = { [weak self] side, info in self?.update(side, info) }
         ski.sensors.activate()
     }
@@ -80,17 +90,34 @@ final class AppModel {
     func toggleSession() { active ? stop() : start() }
 
     private func start() {
+        recordsWithPhone = usesPhone
         active = true
+        problem = nil
         let now = Date()
         started = now
         track = []
         rolls = []
         session = store.beginSession(at: now)
-        UIApplication.shared.isIdleTimerDisabled = true
+        // in the pocket the screen has to switch off, otherwise the leg presses buttons
+        UIApplication.shared.isIdleTimerDisabled = !recordsWithPhone
         voice.enableRemoteCommands()
-        ski.start(memory: memory)
+        ski.start(memory: memory, phone: recordsWithPhone)
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "skiDemo") { playDemo() }
+        #endif
         onSession?(true)
     }
+
+    #if DEBUG
+    /// Screenshots of the simulator workflow: a calculated run that ends by itself.
+    private func playDemo() {
+        ski.playDemo()
+        Task {
+            try? await Task.sleep(for: .seconds(50))
+            if active { stop() }
+        }
+    }
+    #endif
 
     private func stop() {
         active = false
@@ -144,7 +171,7 @@ final class AppModel {
     }
 
     private func update(_ side: Side, _ info: SensorInfo) {
-        if active, sensors[side]?.connected == true, !info.connected { onSensorLost?() }
+        if active, !recordsWithPhone, sensors[side]?.connected == true, !info.connected { onSensorLost?() }
         sensors[side] = info
         if info.connected, let f = info.firmware, let b = info.battery { store.update(side: side, firmware: f, battery: b) }
     }

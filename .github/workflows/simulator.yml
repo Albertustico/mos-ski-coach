@@ -45,7 +45,11 @@ jobs:
           for f in run homework markets transit maps flights browser vault reaction terms ideas bridge settings; do shot "f_$f" 6 -startFeature $f; done
           for t in stealth alpine tactical executive academic athlete; do shot "theme_$t" 4 -startTheme "$t"; done
           shot jarvis 5 -startTheme stealth -startJarvis YES
-          shot ski 25 -startFeature ski -startSession YES
+          shot ski_ready 5 -startFeature ski
+          shot ski 40 -startFeature ski -startSession YES -skiDemo YES
+          sleep 20      # the calculated run ends by itself and is saved
+          shot ski_runs 5 -startFeature skihistory
+          shot ski_run 8 -startFeature skihistory -openLastRun YES
           IPAD=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for r,l in sorted(json.load(sys.stdin)['devices'].items()) if 'iOS' in r for d in l if 'iPad' in d['name']][-1])")
           xcrun simctl boot "$IPAD" && xcrun simctl bootstatus "$IPAD" -b
           xcrun simctl install "$IPAD" build/dd/Build/Products/Debug-iphonesimulator/Mos.app

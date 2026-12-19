@@ -36,10 +36,13 @@ public struct Coach: Sendable {
     private var pendingAFrame: Double?          // waits for a straight section
     private var straightSince: Double?
     private var batteryWarned: Set<Side> = []
+    /// iPhone in the pocket: only rhythm, sides, speed and inclination are known. Targets and focus plan stay untouched.
+    public let usesPhone: Bool
+    private var lastUneven = -1e9
 
-    public init(memory: CoachMemory = CoachMemory()) { self.memory = memory }
+    public init(memory: CoachMemory = CoachMemory(), phone: Bool = false) { self.memory = memory; usesPhone = phone }
 
-    public var focus: Focus { memory.plan.focus }
+    public var focus: Focus { usesPhone ? .rhythm : memory.plan.focus }
 
     // MARK: while skiing
 
@@ -56,6 +59,7 @@ public struct Coach: Sendable {
     public mutating func turn(_ m: TurnMetrics, t: Double) -> Cue? {
         recent.append(m)
         if recent.count > 6 { recent.removeFirst() }
+        if usesPhone { return phoneTurn(m, t: t) }
         memory.profile.add(m)
         streak = memory.targets.edgeInZone(m) ? streak + 1 : 0
 
@@ -115,6 +119,7 @@ public struct Coach: Sendable {
     public mutating func runFinished(_ run: FinishedRun, battery: [Side: Int] = [:]) -> [Cue] {
         let turns = run.turns, s = run.summary
         runNumber += 1
+        if usesPhone { return phoneRunFinished(s) }
         memory.runsTotal += 1
         if memory.runsTotal == 1, let msi = s.msi { memory.targets = CoachTargets(msi: msi) }
         let inZone = turns.filter { memory.targets.edgeInZone($0) }.count
@@ -159,6 +164,36 @@ public struct Coach: Sendable {
         return out.filter { $0.0 == focus }.map(\.1) + out.filter { $0.0 != focus }.map(\.1)
     }
 
+    // MARK: iPhone in the pocket
+
+    private mutating func phoneTurn(_ m: TurnMetrics, t: Double) -> Cue? {
+        let before = recent.dropLast().suffix(4).map(\.duration)
+        let usual = mean(before)
+        streak = before.count >= 2 && abs(m.duration - usual) <= 0.25 * usual ? streak + 1 : 0
+        guard t - lastCue >= Self.cueInterval else { return nil }
+        if streak >= 8, t - lastPraise >= Self.praiseInterval {
+            let n = streak
+            streak = 0
+            lastPraise = t
+            return say(Cue("phone_rhythm", [n]), t)
+        }
+        let d = recent.map(\.duration)
+        if d.count == 6, standardDeviation(d) > 0.4 * mean(d), t - lastUneven >= 60 {
+            lastUneven = t
+            return say(Cue("phone_uneven"), t)
+        }
+        return nil
+    }
+
+    private func phoneRunFinished(_ s: RunSummary) -> [Cue] {
+        guard let p = s.phone, s.turnCount > 0 else { return [Cue("phone_glide", [runNumber, Int((s.topSpeed * 3.6).rounded())])] }
+        var cues = [Cue("phone_summary", [runNumber, s.turnCount, Int((s.topSpeed * 3.6).rounded()), Int(p.maxInclination.rounded())])]
+        if s.turnCount >= 10, let l = p.leftSeconds, let r = p.rightSeconds, abs(l - r) > 0.25 * max(l, r) {
+            cues.append(Cue("phone_asym", side: l < r ? .left : .right))
+        }
+        return cues
+    }
+
     // MARK: rules
 
     private var isBackseat: Bool {
@@ -200,6 +235,7 @@ public enum CoachChat {
         let q = question.lowercased()
         func has(_ w: String...) -> Bool { w.contains { q.contains($0) } }
         guard let last = runs.last else { return "Heute gibt es noch keinen Lauf. Fahr los, danach analysiere ich ihn." }
+        if let p = last.phone, let a = phoneAnswer(q, last, p) { return a }
         let t = memory.targets
         let focus = memory.plan.focus
         if has("fokus", "üben", "ueben", "tipp", "verbesser") {
@@ -229,6 +265,19 @@ public enum CoachChat {
             text += " Für den Index brauche ich mindestens 8 Schwünge am Stück."
         }
         return text + " Als Nächstes: \(focus.title). \(advice(focus))"
+    }
+
+    /// Questions about technique after a run with the phone only. nil: the general answers fit.
+    private static func phoneAnswer(_ q: String, _ s: RunSummary, _ p: PhoneSummary) -> String? {
+        func has(_ w: String...) -> Bool { w.contains { q.contains($0) } }
+        if has("schnell", "geschwindigkeit", "tempo", "km") { return nil }
+        if has("kante", "kantenwinkel", "aufkant", "rücklage", "ruecklage", "balance", "vorlage", "parallel", "pflug", "innenski") {
+            return "Das kann ich mit dem iPhone in der Tasche nicht messen. Dafür brauche ich die Sensoren an beiden Schuhen."
+        }
+        var text = "Letzte Abfahrt: \(s.turnCount) Schwünge, \(i(s.descent)) Höhenmeter, Spitze \(i(s.topSpeed * 3.6)) km/h."
+        if s.turnCount > 0 { text += " Schräglage geschätzt bis \(i(p.maxInclination)) Grad." }
+        if let r = p.rhythm { text += " Rhythmus \(i(r)) von 100. \(advice(.rhythm))" } else { text += " Für den Rhythmus brauche ich mindestens 8 Schwünge am Stück." }
+        return text
     }
 
     static func advice(_ f: Focus) -> String {

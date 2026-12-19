@@ -56,6 +56,11 @@ public final class SessionEngine {
     public private(set) var live = LiveState()
     private let cfg: FusionConfig
     private let index: PisteIndex?
+    /// Only the iPhone in the thigh pocket, no boot sensors.
+    public let usesPhone: Bool
+    private var motion: PhoneMotion
+    private var glide = 0.0
+    private var lowest = (t: 0.0, distance: 0.0)        // last time the run still went down
     private var calLeft: Calibrator
     private var calRight: Calibrator
     private var pairer = SamplePairer()
@@ -80,8 +85,10 @@ public final class SessionEngine {
     private var turns: [TurnMetrics] = [], jumps: [Jump] = [], track: [TrackPoint] = []
     private var run = RunSummary()
 
-    public init(index: PisteIndex? = nil, config: FusionConfig = FusionConfig()) {
+    public init(index: PisteIndex? = nil, config: FusionConfig = FusionConfig(), phone: Bool = false) {
         cfg = config
+        usesPhone = phone
+        motion = PhoneMotion(config: config)
         self.index = index
         calLeft = Calibrator(config: config)
         calRight = Calibrator(config: config)
@@ -127,6 +134,13 @@ public final class SessionEngine {
         return events
     }
 
+    /// Motion of the iPhone, only with `phone: true`.
+    public func phone(_ s: PhoneSample) -> [Event] {
+        let speed = fix.map { s.t - $0.t < cfg.phoneSpeedAge } == true ? live.speed : 0
+        let b = motion.push(s, speed: speed)
+        return process(t: s.t, b, b)
+    }
+
     public func location(_ p: LocationFix) -> [Event] {
         guard p.speed >= 0, p.speed <= cfg.maxPlausibleSpeed else { return tick(p.t) }
         if let old = fix {
@@ -157,6 +171,7 @@ public final class SessionEngine {
             if a < old {
                 run.descent += old - a
                 live.descent += old - a
+                lowest = (t, run.distance)
             }
             runAltitude = min(old, a)
         }
@@ -187,7 +202,8 @@ public final class SessionEngine {
         gl = fl; gr = fr
         l.g = fl; r.g = fr
 
-        let s = PairedSample(t: t, left: l, right: r, beta: slopeNow.beta, slopePitch: slopeNow.pitch)
+        let s = PairedSample(t: t, left: l, right: r, beta: usesPhone ? 0 : slopeNow.beta, slopePitch: slopeNow.pitch)
+        let edges = usesPhone ? (0, 0) : (s.edgeLeft, s.edgeRight)     // the phone knows nothing about the edges
         buffer.append(s)
         let before = segmenter.lastEdgeChange
         let span = segmenter.push(t: t, phi: s.meanRoll)
@@ -199,8 +215,8 @@ public final class SessionEngine {
         if let first = buffer.first, t - first.t > cfg.maxTurn + 2 { buffer.removeAll { t - $0.t > cfg.maxTurn + 1 } }
 
         live.t = t
-        live.edgeLeft = s.edgeLeft
-        live.edgeRight = s.edgeRight
+        live.edgeLeft = edges.0
+        live.edgeRight = edges.1
         live.roll = s.meanRoll
         live.g = s.g
         if t - lastTrack >= 0.1 {
@@ -209,7 +225,7 @@ public final class SessionEngine {
             rolls.removeAll { t - $0.t > 10 }
             if live.state == .run, let f = fix {
                 track.append(TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.speed, alt: altitude ?? 0,
-                                        edgeLeft: s.edgeLeft, edgeRight: s.edgeRight, g: s.g))
+                                        edgeLeft: edges.0, edgeRight: edges.1, g: s.g))
             }
         }
         return events
@@ -217,7 +233,17 @@ public final class SessionEngine {
 
     private func closeTurn(_ span: TurnSpan) -> [Event] {
         guard var m = TurnAnalyzer.analyze(buffer, span: span, config: cfg) else { return [] }
+        let inTurn = buffer
         buffer.removeAll { $0.t < span.end - 0.35 }
+        if usesPhone {
+            // the lift is recognised after half a minute, leg movements on the chair are no turns
+            if lift.climbRate > 0 { return [] }
+            var p = TurnMetrics()
+            p.start = m.start; p.duration = m.duration; p.isRight = m.isRight
+            p.gPeak = m.gPeak; p.gIntegral = m.gIntegral
+            p.inclination = PhoneMotion.inclination(turn: m, samples: inTurn, speed: live.speed, config: cfg)
+            m = p
+        }
         m.speed = live.speed
         var events: [Event] = [.turn(m)]
         if calLeft.turnFinished() == .slipped { events.append(.slipped(.left)) }
@@ -226,7 +252,7 @@ public final class SessionEngine {
             turns.append(m)
             live.turns = turns.count
             live.turnsTotal += 1
-            live.msi = RunSummary(turns: turns, config: cfg).msi ?? live.msi
+            if !usesPhone { live.msi = RunSummary(turns: turns, config: cfg).msi ?? live.msi }
         }
         return events
     }
@@ -241,8 +267,17 @@ public final class SessionEngine {
         var onLift = false
         if let f = fix, let index { onLift = index.isOnLift(f, distance: cfg.liftLineDistance, course: cfg.liftCourse) }
         let old = lift.state
-        let new = lift.step(altitude: altitude, speed: live.speed, rollVariance: sd * sd,
-                            edgeChanges: edgeTimes.count, onLiftLine: onLift, dt: min(t - last, 5))
+        var changes = edgeTimes.count, variance = sd * sd
+        if usesPhone {
+            // a leg moves on the chair as well, but nobody skis uphill for half a minute
+            if lift.climbRate > cfg.liftClimb { changes = 0; variance = 0 }
+            // straight gliding is a run too, riding a lift down is not
+            let sinking = lift.climbRate < cfg.runSink && live.speed > cfg.runSpeed && !onLift
+            glide = sinking ? glide + min(t - last, 5) : 0
+            if glide >= cfg.phoneGlide { changes = max(changes, 2) }
+        }
+        let new = lift.step(altitude: altitude, speed: live.speed, rollVariance: variance,
+                            edgeChanges: changes, onLiftLine: onLift, dt: min(t - last, 5))
         guard new != old else { return [] }
         live.state = new
         live.t = max(live.t, t)
@@ -251,6 +286,7 @@ public final class SessionEngine {
         if new == .run, run.start == 0 {
             run.start = t
             runAltitude = altitude
+            lowest = (t, 0)
         }
         events.append(.state(new, previous: old))
         return events
@@ -262,10 +298,21 @@ public final class SessionEngine {
             run = RunSummary()
             live.turns = 0
         }
-        guard run.start > 0, !turns.isEmpty else { return [] }
-        var s = RunSummary(turns: turns, config: cfg)
+        var end = t
+        if usesPhone, run.start > 0 {
+            // the way to the lift and its first half minute do not belong to the run
+            let before = turns.count
+            end = min(t, lowest.t + 2)
+            turns.removeAll { $0.end > end }
+            track.removeAll { $0.t > end }
+            live.turnsTotal -= before - turns.count
+            live.distance -= run.distance - lowest.distance
+            run.distance = lowest.distance
+        }
+        guard run.start > 0, !turns.isEmpty || (usesPhone && run.descent >= cfg.phoneMinDescent) else { return [] }
+        var s = usesPhone ? RunSummary.phone(turns: turns, config: cfg) : RunSummary(turns: turns, config: cfg)
         s.start = run.start
-        s.end = t
+        s.end = end
         s.topSpeed = run.topSpeed
         s.distance = run.distance
         s.descent = run.descent

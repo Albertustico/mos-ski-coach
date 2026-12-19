@@ -20,7 +20,7 @@ struct SkiDayView: View {
             CreditedMap(track: model.track, follow: model.active)
                 .frame(height: 340)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            if let problem = model.problem {
+            if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem) {
                 Card { Text(problem).font(MosFont.of(16, .medium)).foregroundStyle(MosColor.warning) }
             }
             indexCard(points)
@@ -47,7 +47,7 @@ struct SkiDayView: View {
                 Text("Letzte \(points.count) gewertete Läufe, Skala 0 bis 160").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             } else {
                 Text("Noch kein Index").font(MosFont.of(26, .bold))
-                Text("Er erscheint nach dem ersten Lauf mit mindestens 8 Schwüngen am Stück.")
+                Text("Er erscheint nach dem ersten Lauf mit den Sensoren am Schuh und mindestens 8 Schwüngen am Stück. Mit dem iPhone in der Tasche gibt es keinen Index.")
                     .font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
             }
         }

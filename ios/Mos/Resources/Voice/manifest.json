@@ -376,6 +376,101 @@
      "clip": "jump_2"
     }
    ]
+  },
+  "phone_start": {
+   "category": "lift",
+   "text": "Handy-Modus läuft. Sperr den Bildschirm und steck das iPhone fest in die Oberschenkeltasche.",
+   "segments": [
+    {
+     "clip": "phone_start"
+    }
+   ]
+  },
+  "phone_rhythm": {
+   "category": "run",
+   "text": "{n} gleichmäßige Schwünge.",
+   "segments": [
+    {
+     "slot": "n"
+    },
+    {
+     "clip": "phone_rhythm_1"
+    }
+   ]
+  },
+  "phone_uneven": {
+   "category": "run",
+   "text": "Halte die Schwünge gleich lang.",
+   "segments": [
+    {
+     "clip": "phone_uneven"
+    }
+   ]
+  },
+  "phone_summary": {
+   "category": "lift",
+   "text": "Lauf {n}: {n} Schwünge, Spitze {n} Kilometer pro Stunde, Schräglage geschätzt bis {n} Grad.",
+   "segments": [
+    {
+     "clip": "run_summary_0"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "clip": "phone_summary_3"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "clip": "phone_summary_5"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "clip": "w_grad"
+    }
+   ]
+  },
+  "phone_glide": {
+   "category": "lift",
+   "text": "Lauf {n}: keine Schwünge erkannt, Spitze {n} Kilometer pro Stunde.",
+   "segments": [
+    {
+     "clip": "run_summary_0"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "clip": "phone_glide_2"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "clip": "phone_glide_4"
+    }
+   ]
+  },
+  "phone_asym": {
+   "category": "lift",
+   "text": "{side}schwünge sind deutlich kürzer als die andere Seite.",
+   "segments": [
+    {
+     "slot": "side",
+     "left": "w_linksschwuenge",
+     "right": "w_rechtsschwuenge"
+    },
+    {
+     "clip": "phone_asym_1"
+    }
+   ]
   }
  }
 }

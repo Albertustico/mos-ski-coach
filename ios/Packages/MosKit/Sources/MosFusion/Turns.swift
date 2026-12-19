@@ -81,6 +81,8 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var backseat = false
     public var forwardMove = false
     public var speed = 0.0              // m/s
+    /// Largest estimated inclination of the body, only with the phone in the pocket. Then all edge values are 0.
+    public var inclination: Double?
     public init() {}
     public var end: Double { start + duration }
 }

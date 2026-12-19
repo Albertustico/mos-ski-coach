@@ -58,8 +58,9 @@ enum RunExport {
         return u
     }
     static func csv(_ run: Run, _ track: [TrackPoint]) throws -> URL {
+        let edge = { (v: Double) in run.summary.phone == nil ? String(format: "%.1f", locale: Locale(identifier: "de_DE"), v) : "" }
         var s = "Zeit_s;Breite;Laenge;Hoehe_m;Tempo_kmh;Kante_links;Kante_rechts;G\n"
-        for p in track { s += String(format: "%.2f;%.6f;%.6f;%.1f;%.1f;%.1f;%.1f;%.2f\n", locale: Locale(identifier: "de_DE"), p.t, p.lat, p.lon, p.alt, p.speed * 3.6, p.edgeLeft, p.edgeRight, p.g) }
+        for p in track { s += String(format: "%.2f;%.6f;%.6f;%.1f;%.1f;%@;%@;%.2f\n", locale: Locale(identifier: "de_DE"), p.t, p.lat, p.lon, p.alt, p.speed * 3.6, edge(p.edgeLeft), edge(p.edgeRight), p.g) }
         return try Files.write(s, as: "Abfahrt-\(run.number).csv")
     }
 }
@@ -125,11 +126,17 @@ struct SkiCompareView: View {
 
     private func values(_ a: Run, _ b: Run) -> some View {
         let x = a.summary, y = b.summary
-        let technique = x.turnCount > 0 && y.turnCount > 0
+        let turns = x.turnCount > 0 && y.turnCount > 0
+        let technique = turns && x.phone == nil && y.phone == nil
         var rows: [(String, String, String)] = [("Zeit", Show.time(x.end - x.start), Show.time(y.end - y.start)), ("Höhenmeter", Show.int(x.descent), Show.int(y.descent)), ("Top", Show.speed(x.topSpeed), Show.speed(y.topSpeed))]
         if technique {
             rows += [("MSI", x.msi.map(String.init) ?? "–", y.msi.map(String.init) ?? "–"), ("Schwünge", "\(x.turnCount)", "\(y.turnCount)"), ("Rhythmus", Show.int(x.sub.rhythm), Show.int(y.sub.rhythm)),
                      ("Kante Median", "\(Show.int(x.medianEdge))°", "\(Show.int(y.medianEdge))°"), ("Parallelität", Show.int(x.sub.parallel), Show.int(y.sub.parallel)), ("Frühes Aufkanten", Show.int(x.sub.early), Show.int(y.sub.early))]
+        }
+        if turns && !technique {
+            rows.append(("Schwünge", "\(x.turnCount)", "\(y.turnCount)"))
+            let r = [x, y].map { s in s.phone.map { $0.rhythm } ?? s.sub.rhythm }
+            rows.append(("Rhythmus", r[0].map { Show.int($0) } ?? "–", r[1].map { Show.int($0) } ?? "–"))
         }
         return Card {
             HStack { Text("Wert"); Spacer(); Text("Referenz").frame(width: 92, alignment: .trailing); Text("Du").frame(width: 92, alignment: .trailing) }.font(MosFont.of(13, .medium)).foregroundStyle(MosColor.secondary)
@@ -161,8 +168,14 @@ struct SkiSetupView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-                Hint("Ohne Sensoren zeichnet das iPhone Strecke, Tempo, Höhenmeter und Lift auf. Kantenwinkel, Schwünge und MSI gibt es nur mit beiden Sensoren.")
+                Hint("Ohne Sensoren misst das iPhone in der Oberschenkeltasche: Strecke, Tempo, Höhenmeter, Lift, Schwünge, Rhythmus und geschätzte Schräglage. Kantenwinkel, Balance, Parallelität und MSI gibt es nur mit beiden Sensoren.")
                 Button("Verbinden, Kalibrieren, Karte") { sensors = true }.buttonStyle(SmallButtonStyle(filled: true))
+            }
+            Card {
+                Text("iPhone in der Tasche").font(MosFont.of(18, .semibold))
+                Text("1. Enge, geschlossene Tasche vorn oder seitlich am Oberschenkel, links oder rechts. Die Lage in der Tasche ist egal, das iPhone darf nur nicht herumrutschen.\n2. „Ski live“ öffnen, „iPhone in der Tasche“ wählen, START drücken.\n3. Bildschirm mit der Seitentaste sperren und das iPhone einstecken.\n4. Fahren. Eine Kalibrierung ist nicht nötig. Abfahrt und Lift erkennt MO'S selbst.")
+                    .font(MosFont.of(15))
+                Hint("Die Schräglage ist geschätzt. Stürze oder Gefahren erkennt MO'S nicht.")
             }
             Card {
                 Text("Briefing nach der Abfahrt").font(MosFont.of(18, .semibold))

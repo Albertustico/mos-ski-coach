@@ -177,10 +177,10 @@ final class Suite {
             // without boot sensors there are no turns, and nothing is said about technique
             if r.turnCount > 0 {
                 s.append("\(r.turnCount) erkannte Schwünge.")
-                if let p = previous, p.turnCount > 0, abs(r.sub.rhythm - p.sub.rhythm) >= 5 {
+                if let p = previous, p.turnCount > 0, r.sub.rhythm > 0, p.sub.rhythm > 0, (r.phone == nil) == (p.phone == nil), abs(r.sub.rhythm - p.sub.rhythm) >= 5 {
                     s.append(r.sub.rhythm > p.sub.rhythm ? "Dein Rhythmus war gleichmäßiger als zuvor." : "Dein Rhythmus war unruhiger als zuvor.")
                 }
-                if mode != .short { s.append("Kantenwinkel im Mittel \(Show.int(r.medianEdge)) Grad.") }
+                if mode != .short, r.phone == nil { s.append("Kantenwinkel im Mittel \(Show.int(r.medianEdge)) Grad.") }
             } else if mode == .technique { s.append("Ohne Sensoren am Schuh gibt es keine Technikwerte.") }
         }
         return s.joined(separator: " ")
