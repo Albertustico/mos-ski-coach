@@ -100,9 +100,13 @@ final class AppModel {
         ski.onEnd = { [weak self] c, r in self?.ended = (c, r) }
         ski.onSensorProblem = { [weak self] p in self?.sensorProblem = p }
         ski.onInfo = { [weak self] side, info in self?.update(side, info) }
-        coaching = CoachingFocus(rawValue: d.string(forKey: "bootFocus") ?? "") ?? .automatic
-        sensitivity = d.object(forKey: "iceSensitivity") as? Double ?? 1
-        edgeOffset = d.double(forKey: "edgeOffset")
+        // Snapshot all three values before any observable setter can write defaults.
+        let savedSensitivity = d.object(forKey: "iceSensitivity") as? Double ?? 1
+        let savedOffset = d.double(forKey: "edgeOffset")
+        let savedFocus = CoachingFocus(rawValue: d.string(forKey: "bootFocus") ?? "") ?? .automatic
+        coaching = savedFocus
+        sensitivity = clamp(savedSensitivity, 0.6, 1.4)
+        edgeOffset = clamp(savedOffset, -4, 4)
         ping = d.bool(forKey: "carvePing")
         ski.onPing = { [weak self] angle in
             guard let self, self.ping, self.active else { return }

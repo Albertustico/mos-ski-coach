@@ -173,6 +173,16 @@ final class QualityTests: XCTestCase {
         XCTAssertEqual(a.snow,.grip)
     }
 
+    func testNoPingWithOnlyMomentaryAlignment() {
+        var detector = ApexDetector()
+        for i in 0...100 {
+            let a = BodySample(roll: 40*sin(Double(i)*Double.pi/100),g: 1.4)
+            var b = a
+            if i < 50 { b.yawRate = 30 }
+            XCTAssertNil(detector.push(PairedSample(t: Double(i)/100,left: a,right: b)))
+        }
+    }
+
     func testSinglePingAndRearm() {
         var detector = ApexDetector()
         var hits: [Double] = []

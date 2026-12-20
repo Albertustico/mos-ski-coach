@@ -154,6 +154,7 @@ struct SnowNormalizer: Sendable {
 struct ApexDetector: Sendable {
     private var peak = 0.0, last = -1.0, previousY = 0.0
     private var sent = false
+    private var cleanTime = 0.0
     mutating func push(_ s: PairedSample) -> Double? {
         let angle = abs(s.meanRoll - s.beta)
         let dt = s.t-last
@@ -161,12 +162,18 @@ struct ApexDetector: Sendable {
         let jerk = abs(y-previousY)/max(dt,0.001)
         last = s.t
         previousY = y
-        if angle < 6 || dt > 0.06 || dt <= 0 { peak = 0; sent = false; return nil }
+        if angle < 6 || dt > 0.06 || dt <= 0 {
+            peak = 0
+            sent = false
+            cleanTime = 0
+            return nil
+        }
+        let aligned = abs(s.left.roll-s.right.roll) < 6 && abs(s.left.yawRate-s.right.yawRate) < 12
+        cleanTime = aligned && jerk < 24 && s.g > 1.08 ? cleanTime + dt : 0
         peak = max(peak,angle)
         guard !sent, peak >= 25, peak-angle >= 0.35 else { return nil }
         sent = true
-        guard peak-angle < 4, abs(s.left.roll-s.right.roll) < 6, s.g > 1.08,
-              abs(s.left.yawRate-s.right.yawRate) < 12, jerk < 24,
+        guard peak-angle < 4, cleanTime >= 0.08,
               (s.left.pitch+s.right.pitch)/2 > -3 else { return nil }
         return peak
     }
