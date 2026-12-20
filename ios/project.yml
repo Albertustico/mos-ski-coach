@@ -48,8 +48,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mos.skicoach
         PRODUCT_NAME: Mos
-        MARKETING_VERSION: "2.5"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "2.6"
+        CURRENT_PROJECT_VERSION: "8"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: targeted
@@ -65,7 +65,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
-        UIUserInterfaceStyle: Dark
+        UIUserInterfaceStyle: Light
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [bluetooth-central, audio, location]
         UIAppFonts: [Fonts/Outfit.ttf]

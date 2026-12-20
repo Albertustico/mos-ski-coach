@@ -20,65 +20,34 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
-          xcodegen generate
+          xcodegen generate --spec visual.yml
           mkdir -p build
-          xcodebuild -project Mos.xcodeproj -scheme Mos -sdk iphonesimulator -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=NO build | tee build/sim.log | tail -5
-      - name: Start the app
-        working-directory: ios
-        run: |
-          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for r,l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in l if 'iPhone' in d['name']][-1])")
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; ds=[d for r,l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in l if 'iPhone' in d['name']]; print(min(ds,key=lambda d: ['iPhone 13 mini','iPhone 13','iPhone 16e','iPhone 16'].index(d['name']) if d['name'] in ['iPhone 13 mini','iPhone 13','iPhone 16e','iPhone 16'] else 5)['udid'])")
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
+          xcrun simctl list devices | grep "$ID" | tee build/device.txt
+          xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -derivedDataPath build/dd build-for-testing | tee build/sim.log | tail -6
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
           xcrun simctl privacy "$ID" grant location-always com.mos.skicoach
           xcrun simctl location "$ID" set 47.4905,12.1905
-          for tab in activity analysis; do
-            xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab $tab
-            sleep 8
-            xcrun simctl io "$ID" screenshot build/$tab.png
+          xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO -derivedDataPath build/dd test-without-building | tee build/motion.log
+          echo "ID=$ID" >> "$GITHUB_ENV"
+      - name: Capture 22 views
+        working-directory: ios
+        run: |
+          for i in {0..21}; do
+            xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -review "$i"
+            sleep 5
+            xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach
+            xcrun simctl io "$ID" screenshot "build/view$i.png"
           done
-          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach
-          sleep 30
-          xcrun simctl io "$ID" screenshot build/start.png
-          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski -startSession YES -skiDemo YES
-          sleep 40
-          xcrun simctl io "$ID" screenshot build/ski.png
-          sleep 20      # the calculated run ends by itself and is saved
-          # at home: no descent, the report appears after 13 s and is saved after 24 s
-          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski -startSession YES -skiStill YES
-          sleep 19
-          xcrun simctl io "$ID" screenshot build/report.png
-          sleep 12
-          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski
-          sleep 6
-          xcrun simctl io "$ID" screenshot build/ski_ready.png
-          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab activity
-          sleep 6
-          xcrun simctl io "$ID" screenshot build/ski_runs.png
-          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab activity -openLastRun YES
-          sleep 10
-          xcrun simctl io "$ID" screenshot build/ski_run.png
-          xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'process == "Mos"' > build/app.log || true
-          if ! xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach; then
-            echo "app is not running any more, start it again in the debugger"
-            PID=$(xcrun simctl launch --wait-for-debugger --stderr="$PWD/build/stderr.txt" "$ID" com.mos.skicoach | awk '{print $2}')
-            xcrun lldb --batch -p "$PID" -o "breakpoint set -E objc" -o "process continue" -o "bt 40" \
-              -k "bt 40" -k "image lookup -a \$pc" -k "quit" > build/lldb.txt 2>&1 &
-            LLDB=$!
-            sleep 45
-            kill $LLDB 2>/dev/null || true
-            cat build/lldb.txt build/stderr.txt || true
-            exit 1
-          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: simulator
           path: |
             ios/build/*.png
-            ios/build/app.log
+            ios/build/device.txt\n            ios/build/motion.log
             ios/build/sim.log
             ios/build/lldb.txt
             ios/build/stderr.txt

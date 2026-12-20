@@ -11,8 +11,8 @@ struct MosApp: App {
             RootView()
                 .environment(model)
                 .modelContainer(model.store.container)
-                .preferredColorScheme(.dark)
-                .tint(MosColor.text)
+                .preferredColorScheme(.light)
+                .tint(Color(hex:0x096CCA))
         }
     }
 }

@@ -1,0 +1,22 @@
+include:
+  - project.yml
+targets:
+  MotionTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [VisualTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mos.skicoach.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Mos
+    dependencies:
+      - target: Mos
+schemes:
+  Visual:
+    build:
+      targets:
+        Mos: all
+        MotionTests: [test]
+    test:
+      targets: [MotionTests]

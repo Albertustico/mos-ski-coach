@@ -16,7 +16,7 @@ public enum MapStyleLoader {
         return d
     }
 
-    public static func styleURL(bundle: Bundle = .main) -> URL? {
+    public static func styleURL(bundle: Bundle = .main, daylight: Bool = false) -> URL? {
         guard let resources = bundle.resourceURL,
               let template = bundle.url(forResource: "mos_style", withExtension: "json"),
               let data = try? Data(contentsOf: template) else { return nil }
@@ -32,8 +32,16 @@ public enum MapStyleLoader {
             contours: downloaded("contours_at.pmtiles") ?? maps.appendingPathComponent("contours_skiwelt.pmtiles"))
         // file:// instead of asset://, so that map files and fonts are loaded in the same way
         let glyphs = resources.absoluteURL.absoluteString + (resources.absoluteString.hasSuffix("/") ? "" : "/") + "Glyphs"
-        guard let style = try? StyleBuilder.build(template: data, files: files, glyphs: glyphs) else { return nil }
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("mos_style_\(files.austria == nil ? "sw" : "at").json")
+        var templateData = data
+        if daylight, var text = String(data:data,encoding:.utf8) {
+            let colors = ["#0F141B":"#F9FAFC","#12201A":"#E3EDF0","#0A2A3A":"#9DDFF7",
+                          "#2A3646":"#E5E9EC","#3C4B60":"#CEDCE4","#232B36":"#D9D5C9",
+                          "#1B222C":"#EAE5E1","#FFFFFF":"#384657","#090B0E":"#FEFEFE","#AAB7C5":"#677888"]
+            for (from,to) in colors { text = text.replacingOccurrences(of:from,with:to) }
+            templateData = Data(text.utf8)
+        }
+        guard let style = try? StyleBuilder.build(template: templateData, files: files, glyphs: glyphs) else { return nil }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("mos_style_\(daylight ? "day" : "night")_\(files.austria == nil ? "sw" : "at").json")
         do { try style.write(to: out, options: .atomic) } catch { return nil }
         return out
     }
@@ -60,6 +68,8 @@ public struct MosMapView: UIViewRepresentable {
     var tilted: Bool
     var follow: Bool
     var fitTrack: Bool
+    private var daylight = false
+    public func dayStyle(_ enabled:Bool) -> MosMapView { var v = self; v.daylight = enabled; return v }
     var styleVersion: Int
     var pins: [MapPin] = []
     var colour = TrackColour.edge
@@ -87,7 +97,7 @@ public struct MosMapView: UIViewRepresentable {
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
     public func makeUIView(context: Context) -> MLNMapView {
-        let v = MLNMapView(frame: .zero, styleURL: MapStyleLoader.styleURL())
+        let v = MLNMapView(frame: .zero, styleURL: MapStyleLoader.styleURL(daylight:daylight))
         v.delegate = context.coordinator
         v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         v.logoView.isHidden = true
@@ -104,7 +114,7 @@ public struct MosMapView: UIViewRepresentable {
         let c = context.coordinator
         if c.styleVersion != styleVersion {
             c.styleVersion = styleVersion
-            v.styleURL = MapStyleLoader.styleURL()
+            v.styleURL = MapStyleLoader.styleURL(daylight:daylight)
         }
         if v.showsUserLocation != follow {
             v.showsUserLocation = follow
