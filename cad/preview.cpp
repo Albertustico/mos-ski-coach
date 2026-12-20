@@ -93,13 +93,13 @@ V randomDir(){
 }
 V pixel(double x,double y,int view){
     omit=view==0?3:1;
-    V forward=(view==0?V{0,0,1}:V{.34,.16,1}).unit();
+    V forward=(view==0?V{-1.45,.49,1}:V{.84,.32,-1}).unit();
     V right=V{0,1,0}.cross(forward).unit(),up=forward.cross(right);
-    V center=V{0,-1.75,15}+right*x+up*y;
+    V center=V{0,0,12}+right*x+up*y;
     Ray ray(center+forward*100,forward*(-1),200);ray.trace();
     if(ray.hit<0){
         double r=exp(-pow((x-2)/18,2)-pow((y+36)/4.3,2));
-        double lum=238+0.12*y-42*r;
+        double lum=40+28*exp(-.00065*(x*x+y*y))-22*r+.14*y;
         return {lum-4,lum,lum+2};
     }
     auto &s=ts[ray.hit];V n=s.n,p=ray.p+ray.d*ray.t;
@@ -108,7 +108,7 @@ V pixel(double x,double y,int view){
         V q=p+forward*((29.85-p.z)/forward.z);
         double a=q.x*.94552-(q.y+23.25)*.325568;
         double b=q.x*.325568+(q.y+23.25)*.94552;
-        if(abs(a)<.775 && abs(b)<2.80) return {209,246,242};
+        if(abs(a)<.775 && abs(b)<2.80) return {255,192,103};
         if(abs(q.x)<5.5 && abs(q.y-23.3)<.725) return {138,159,165};
     }
     V key=(right*(-.8)+up*.95+forward*.42).unit();
@@ -123,7 +123,7 @@ V pixel(double x,double y,int view){
     double l=23+32*max(0.,n.dot(key))+12*n.dot(forward)+13*max(0.,n.dot(rim));
     l+=70*pow(max(0.,n.dot((key+forward).unit())),14)+45*pow(max(0.,n.dot((rim+forward).unit())),17);
     if((s.mat==1||s.mat==3) && p.z>29.9) l+=7+0.21*p.y-0.18*p.x;
-    if((s.mat==1||s.mat==3)&&fabs(p.z-29.4)<.001)l*=.52;
+    if((s.mat==1||s.mat==3)&&fabs(p.z-29.45)<.001)l*=.52;
     if(s.mat==2)l*=.78;
     if(s.mat==0 && p.z<1.6) l+=17;
     if(s.mat==0 && p.z>7.47 && p.z<7.53) l*=.40;

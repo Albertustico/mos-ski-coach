@@ -21,3 +21,8 @@ if ($LASTEXITCODE) { throw 'CAD-Pruefung fehlgeschlagen' }
 foreach ($part in 'top_left','top_right','bottom','usb_flap') {
   Copy-Item "$out/$part.stl" "$PSScriptRoot/$part.stl"
 }
+
+$files = foreach ($part in 'bottom','top_left','top_right','usb_flap') {
+  Join-Path $PSScriptRoot "$part.stl"
+}
+Compress-Archive -LiteralPath $files -DestinationPath (Join-Path $PSScriptRoot 'MAL_JLC3DP.zip') -Force

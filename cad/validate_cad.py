@@ -47,24 +47,38 @@ for name, lo, hi in (("bottom", 15000, 60000), ("top_left", 3000, 20000), ("top_
         check(min(2 * p.area / p.length for p in polys) > 0.2, "Innere Nutwand ist durchgehend vorhanden")
 
 lid = meshes["top_left"]
-mark = box(7,13,14,21)
-left = mark.difference(slice_xy(lid,29.7))
-right = mark.difference(slice_xy(meshes["top_right"],29.7))
-check(left.area>4 and right.area>left.area and len(right.interiors)==1, "Randgravuren L und R")
-check(slice_xy(meshes["top_right"],29.7).symmetric_difference(slice_xy(lid,29.7)).difference(mark).area < 0.001, "Deckel unterscheiden sich nur in der Markierung")
+def side_mark(m):
+    side = m.copy()
+    side.vertices = side.vertices[:,[2,1,0]]
+    return box(27.61,10,29.39,14).difference(slice_xy(side,-17.35))
+left, right = map(side_mark, [lid,meshes["top_right"]])
+check(left.area>1 and right.area>left.area and len(right.interiors)==1, "Seitengravuren L und R")
 face = slice_xy(lid,29.7)
 letters = box(-5,-19.5,5,19.5).difference(face)
-check(len(letters.geoms)==6, "Sechs getrennte Buchstaben")
+check(len(letters.geoms)==3, "Drei getrennte Buchstaben")
 floor = lid.triangles_center
 floor = floor[(abs(floor[:,0])<5) & (abs(floor[:,1])<19.5) & (floor[:,2]>29.1)]
-check(abs(P["depth"]-floor[:,2].min()-0.6)<0.001 and slice_xy(lid,29.35).covers(letters), "Gravurtiefe 0,60 mm mit geschlossenem Boden")
+check(abs(P["depth"]-floor[:,2].min()-0.55)<0.001 and slice_xy(lid,29.35).covers(letters), "Gravurtiefe 0,55 mm mit geschlossenem Boden")
 check(all(slice_xy(lid,z).intersection(box(-0.2,y-0.2,0.2,y+0.2)).is_empty
           for z in (28.3,29.7) for y in (23.3,-23.25)), "Lichtfenster oben und unten offen")
 base = meshes["bottom"]
 check(slice_xy(base,18.5).covers(box(18.21,8,18.99,21)) and slice_xy(base,18.5).covers(box(12.86,14,18.9,15)), "Geschlossene Membran und Druckstift")
-check(all(not slice_xy(base,z).intersects(box(-12.5,-24,12.5,24)) for z in (11.55,14.4,18.55,22.3,24.99))
-      and lid.bounds[0,2] > 25.0, "Freiraum 25 x 48 x 13,5 an den Auflagen")
-check(all(not slice_xy(base,z).intersects(box(-20,-22.5,20,22.5)) for z in (2.1,4.5,7.1)), "Durchzug 45 x 5 mm")
+def empty_envelope(mesh, lower, upper):
+    # Clip the entire triangle surface against the six faces of the envelope.
+    # A fully buried envelope also needs a cross-section containment check.
+    inside = mesh.copy()
+    for axis in np.eye(3):
+        for normal, origin in [(axis, lower), (-axis, upper)]:
+            inside = inside.slice_plane(origin, normal)
+            if inside.is_empty:
+                return not slice_xy(mesh, (lower[2]+upper[2])/2).intersects(
+                    box(lower[0], lower[1], upper[0], upper[1]))
+    return False
+
+check(empty_envelope(base, [-12.5,-24,11.501], [12.5,24,25.0])
+      and lid.bounds[0,2] > 25.0, "Freiraum 25 x 48 x 13,5 an den Auflagen (1 Mikrometer Kontaktspiel)")
+check(empty_envelope(base, [-20,-22.5,2.1], [20,22.5,7.1]), "Gurtvolumen 45 x 5 mm frei")
+check(all(not slice_xy(base,z).intersects(box(-20,-22.5,20,22.5)) for z in np.linspace(2.1,7.1,21)), "Durchzug 45 x 5 mm")
 check(all(slice_xy(base,z).intersection(slice_xy(lid,z)).area < 0.001 for z in (25.6,26.8,27.5)),
       "Deckel und Boden an den Pruefschnitten kollisionsfrei")
 plug = meshes["usb_flap"].copy()
@@ -72,13 +86,13 @@ plug.apply_transform(np.array([[1,0,0,0],[0,0,-1,P["length"]/2],[0,1,0,P["usb_z_
 check(all(slice_xy(base,z).intersection(slice_xy(plug,z)).area < 0.001 for z in (17.5,18.6,20.5,21.9,24.9,26.2)),
       "USB-Stopfen an den Pruefschnitten kollisionsfrei")
 a = trimesh.load_mesh(OUT / "assembly.stl").extents
-check(all(abs(v - w) <= 0.05 for v, w in zip(a, (38.75, 75.5, 30.0))), f"Bounding-Box {a.round(3).tolist()} = 38,75 x 75,5 x 30,0")
+check(all(abs(v - w) <= 0.05 for v, w in zip(a, (38.75, 72, 38))), f"Bounding-Box {a.round(3).tolist()} = 38,75 x 72 x 38,0")
 
 h = P["cav_z1"] - P["cav_z0"]
 check(h >= P["board_t"] + 2*P["air"], f"Innenraumhoehe {h} >= Module + Luft")
 check(P["cav_x"] >= P["stick_w"] + 2*P["air"] and P["cav_y1"]-P["cav_y0"] >= P["stick_l"]+2*P["air"], "Luftkammer ohne Auflager")
 check(P["chan_y"] >= P["strap_w"] + 1.5, f"Kanalbreite {P['chan_y']} >= Strap {P['strap_w']} + 1,5")
-check(P["chan_z"] - P["rib_h"] >= P["strap_t"] + 0.5, f"Kanalhoehe {P['chan_z']} minus Rippen >= Strap {P['strap_t']} + 0,5")
+check(P["chan_z"] >= P["strap_t"] + 0.5, f"Kanalhoehe {P['chan_z']} nominal >= Strap {P['strap_t']} + 0,5")
 check(min(P["back_skin"], P["front_wall"], P["chan_z0"], P["depth"] - P["cav_z1"]) >= 1.5, "Grundwaende >= 1,5 mm ohne Membran, Gravuren und Nuten")
 check(abs(P["cav_z0"] - P["chan_z0"] - P["chan_z"] - P["bridge"]) < 1e-9 and P["bridge"] == 2.5, "Bruecke 2,5")
 check(P["usb_z_center"] + P["usb_h"] / 2 < P["split_z"] - P["groove_d"], "USB-Bohrung beruehrt die Klebenut nicht")

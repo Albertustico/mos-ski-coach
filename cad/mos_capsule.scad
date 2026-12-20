@@ -22,9 +22,7 @@ strap_t = 5;
 chan_y = 47.0;
 chan_z = 6.0;
 chan_z0 = 1.5;
-chan_chamfer = 0.8;
-rib_h = 0.4;
-rib_w = 1.2;
+
 
 // ---- cavity
 bridge = 2.5;
@@ -68,9 +66,8 @@ tether_depth = 3.4; // blind hole: a through hole would cut the O-ring groove
 
 // ---- LED window and logo
 
-logo_depth = 0.6;
-logo_h = 7.8;
-logo_y = 0;
+logo_depth = 0.55;
+
 
 $fn = 96;
 eps = 0.01;
@@ -84,10 +81,10 @@ module outline() {
 
 // convex outline: the edge radius is a hull over inset slices
 module body() {
-  hull() for (a = [0:10:90]) {
+  hull() for (a = [0:360/$fn:90]) {
     inset = edge_r * (1 - sin(a));
     z = edge_r * (1 - cos(a));
-    translate([0, 0, z]) linear_extrude(eps) offset(delta = -inset) outline();
+    translate([0, 0, chan_z0+chan_z+z]) linear_extrude(eps) offset(delta = -inset) outline();
     translate([0, 0, depth - z - eps]) linear_extrude(eps) offset(delta = -inset) outline();
   }
 }
@@ -101,22 +98,6 @@ module cavity_2d() {
   }
 }
 module cavity() { translate([0, 0, cav_z0]) linear_extrude(cav_z1 - cav_z0) cavity_2d(); }
-
-module channel() {
-  difference() {
-    union() {
-      translate([-50, -chan_y / 2, chan_z0]) cube([100, chan_y, chan_z]);
-      for (s = [-1, 1]) hull() {
-        translate([s * (width / 2 - chan_chamfer), 0, chan_z0 + chan_z / 2]) cube([eps, chan_y, chan_z], center = true);
-        translate([s * (width / 2 + eps), 0, chan_z0 + chan_z / 2])
-          cube([eps, chan_y + 2 * chan_chamfer, chan_z + 2 * chan_chamfer], center = true);
-      }
-    }
-    // clamp ribs along Y, across the pulling direction (X)
-    for (x = [-9, 0, 9]) translate([x, 0, chan_z0]) rotate([90, 0, 0])
-      linear_extrude(chan_y + 2, center = true) polygon([[-rib_w / 2, -1], [-rib_w / 2, 0], [-0.2, rib_h], [0.2, rib_h], [rib_w / 2, 0], [rib_w / 2, -1]]);
-  }
-}
 
 module ring(inset, w) {
   difference() {
@@ -150,14 +131,32 @@ module seats() {
   for (x=[-10,10], side=[-1,1])
     translate([x,side*25.1,17]) cube([3,1.8,12],center=true);
 }
-// A narrower rear guide with two elongated relief slots and a rounded lead-in.
-module strap_tab() {
-  hull() for (x=[-8,8],y=[-38,-31],z=[1.6,3.8])
-    translate([x,y,z]) sphere(r=1.5,$fn=32);
+// Curved cantilever with a rolled toe. Clear strap envelope Y +/-22.5, Z 2..7.
+module web(w,r) {
+  rotate([90,0,90]) linear_extrude(w,center=true)
+    offset(r=r) offset(delta=-r) polygon([[32,12],[32,1],[29,-2],[21,-2.8],
+      [10,-4],[0,-4.4],[-10,-4],[-22,-2.8],[-29,-3.6],[-34,-7],
+      [-36,-4],[-30,1],[-25,3.8],[-23,1.5],[-10,0],[0,-0.4],[10,0],
+      [chan_y/2,chan_z0],[chan_y/2,12]]);
 }
-module strap_relief() {
-  for (side=[-1,1]) translate([side*25,0,2]) cube([29,90,11.02],center=true);
-  for (y=[-12,12]) translate([0,y,-1]) linear_extrude(4) rrect(4.5,16,2.2);
+module strap_tab() {
+  difference() {
+    union() {
+      web(18,1.45);
+      // Raised saddle ribs with open triangular side windows
+      for (y=[-14,11]) translate([0,y,0]) rotate([90,0,90])
+        linear_extrude(17,center=true) difference() {
+          offset(r=1) polygon([[-8,-2],[-3,-7],[3,-7],[8,-2]]);
+          offset(r=0.6) polygon([[-3.4,-4.45],[-2,-5.7],[2,-5.7],[3.4,-4.45]]);
+        }
+      hull() {
+        translate([0,27.8,7.6]) rotate([0,90,0]) cylinder(h=19,r=4.2,center=true);
+        translate([0,27.8,10]) rotate([0,90,0]) cylinder(h=23,r=4.1,center=true);
+      }
+    }
+    for (y=[-12,12]) translate([0,y,-10]) linear_extrude(14) rrect(5,19,2.4);
+    for (x=[-6,6]) translate([x,0,-12]) linear_extrude(9.4) rrect(1.3,44,0.6);
+  }
 }
 // PLUS2 display outward, USB toward +Y. Button C on +X.
 // Integral diaphragm, raised pad and plunger. Fit-check on the actual stick.
@@ -172,13 +171,16 @@ module bottom() {
   button_axis(pin_tip) cylinder(h=width/2-skin-pin_tip+0.15,d=3.6);
   button_axis(17.25) cylinder(h=1.1,d1=3.6,d2=5);
   button_axis(18.9) cylinder(h=0.85,d1=6.4,d2=5.1);
-  strap_tab();
+  intersection() { strap_tab(); slab(-12,cav_z0-0.5); }
   seats();
   difference() {
     intersection() { body(); slab(-1, split_z); }
     cavity();
-    channel();
-    strap_relief();
+    // Shallow annular pivot detail, outside the electronics cavity.
+    translate([-20,23,14.4]) rotate([0,90,0]) difference() {
+      cylinder(h=2,d=4.6);
+      cylinder(h=2.2,d=3.1);
+    }
     usb_bore();
     button_axis(13.9) cylinder(h=width/2-skin-13.9,d=14);
 
@@ -197,13 +199,14 @@ module top(mark="L") {
     }
     // Perimeter reveal around a solid front. The type reads from +Y to -Y.
     translate([0,0,depth-0.42]) linear_extrude(1) ring(3.6,0.65);
-    translate([0,logo_y,depth-logo_depth]) rotate([0,0,-90])
-      linear_extrude(logo_depth+eps)
-        resize([38,logo_h]) text("MORITZ",size=8,spacing=1.09,
-          font="Arial:style=Bold",halign="center",valign="center",$fn=48);
-
-    translate([10.6,17,depth-logo_depth]) linear_extrude(logo_depth+eps)
-      text(mark,size=4.8,font="Arial:style=Bold",halign="center",valign="center",$fn=48);
+    translate([0,0,depth-logo_depth]) linear_extrude(logo_depth+eps) {
+      translate([0,12]) polygon([[-4,-3.8],[-4,3.8],[-3,3.8],[0,-0.65],[3,3.8],[4,3.8],
+        [4,-3.8],[2.95,-3.8],[2.95,1.85],[0,-2.5],[-2.95,1.85],[-2.95,-3.8]]);
+      polygon([[-4,-3.8],[-0.55,3.8],[0.55,3.8],[4,-3.8],[2.8,-3.8],[0,2.45],[-2.8,-3.8]]);
+      translate([0,-12]) polygon([[-3,3.8],[-1.9,3.8],[-1.9,-2.75],[3,-2.75],[3,-3.8],[-3,-3.8]]);
+    }
+    translate([-17.25,12,28.5]) rotate([0,-90,0]) linear_extrude(3)
+      resize([1.7,2.7]) text(mark,size=4,font="Arial:style=Bold",halign="center",valign="center");
     // Separate clear infill or optical insert required for black PA12.
     translate([0,23.3,split_z-1]) linear_extrude(5) rrect(11,1.45,0.7);
     translate([0,-23.25,split_z-1]) rotate([0,0,-19])
