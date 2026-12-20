@@ -6,6 +6,8 @@ import SwiftData
 import SwiftUI
 
 struct ActivityView: View {
+    @Environment(AppModel.self) private var model
+    @State private var liveCamera = false
     @Query(sort: \Run.start, order: .reverse) private var runs: [Run]
 
     private struct Day: Identifiable { var id: Date; var runs: [Run] }
@@ -32,6 +34,10 @@ struct ActivityView: View {
     private var list: some View {
         Group {
             Screen(title: "Analyse") {
+                if model.active {
+                    Button { liveCamera = true } label: { Label("Live-Telemetrie filmen",systemImage:"video.fill") }
+                        .buttonStyle(BigButtonStyle(filled:true))
+                }
                 NavigationLink("Videostudio") { AnalysisStudio() }.buttonStyle(BigButtonStyle())
                 if !runs.isEmpty { records }
                 if runs.isEmpty {
@@ -45,6 +51,7 @@ struct ActivityView: View {
                     }
                 }
             }
+            .fullScreenCover(isPresented:$liveCamera) { TelemetryCamera() }
             .toolbar(.hidden, for: .navigationBar)
         }
     }

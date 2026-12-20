@@ -32,7 +32,6 @@ struct IQDetail: View {
     @Query private var runs: [Run]
     @State private var best: [Double] = []
     @State private var high: Int?
-    @State private var previous: [Double] = []
     @State private var recordMetrics: [TurnMetrics] = []
     private func scores(_ q: TurnQuality) -> [Double] { [q.balance,q.edging,q.rotary,q.rhythm] }
 

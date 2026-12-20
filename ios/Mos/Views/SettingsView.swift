@@ -18,6 +18,7 @@ struct SettingsView: View {
 
     var body: some View {
         Screen(title: "Einstellungen") {
+            HealthSettings()
             bootCoaching
             Card {
                 Toggle("Sperrbildschirm & AirPods",isOn:Binding(get:{model.useRemote},set:{model.useRemote=$0}))

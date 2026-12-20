@@ -10,6 +10,7 @@ public struct HUDData: Sendable {
     public var turnEnds: [Double]       // same clock as the track
     public var t0: Double
     public var start: Date
+    public var scores: [Int?] = []
     public var msi: Int?
     public var focus: String
     public var focusProgress: Double    // 0...1
@@ -106,6 +107,7 @@ private enum HUDLayer {
         let count = max(Int(seconds * 10), 1)
         var row = 0
         var rows: [TrackPoint?] = []
+        var scoreFrames: [String] = []
         var distance: [Double] = []
         var sum = 0.0
         var last: TrackPoint?
@@ -120,6 +122,8 @@ private enum HUDLayer {
             } else {
                 rows.append(nil)
             }
+            let iq = data.scores.indices.contains(row) ? data.scores[row] : data.msi
+            scoreFrames.append(abs(p.t-t) < 1 ? iq.map(String.init) ?? "–" : "–")
             distance.append(sum)
         }
 
@@ -146,7 +150,7 @@ private enum HUDLayer {
             ("KANTE RECHTS", { i in rows[i].map { "\(Int(abs($0.edgeRight).rounded()))°" } ?? "–" }),
             ("KM/H", { i in rows[i].map { "\(Int(($0.speed * 3.6).rounded()))" } ?? "–" }),
             ("G", { i in rows[i].map { String(format: "%.1f", $0.g) } ?? "–" }),
-            ("Ski:IQ", { _ in data.msi.map { String($0) } ?? "–" }),
+            ("Ski:IQ", { i in scoreFrames[i] }),
             ("TURNS", { i in "\(data.turnEnds.filter { $0 <= first + Double(i) / 10 }.count)" }),
             ("DISTANZ M", { i in "\(Int(distance[i] / 10) * 10)" }),
         ]

@@ -361,8 +361,7 @@ final class AppModel {
             let query = FetchDescriptor<Run>()
             let previous = ((try? store.context.fetch(query)) ?? []).sorted { $0.start < $1.start }
             for run in previous where run.summary.phone == nil {
-                latestTurn = m
-        let pm = Calendar.current.component(.hour,from: run.start) >= 13
+                let pm = Calendar.current.component(.hour,from: run.start) >= 13
                 for record in run.turns.sorted(by: { $0.start < $1.start }) {
                     if let m = try? JSONDecoder().decode(TurnMetrics.self,from: record.metricsData), m.quality != nil {
                         _ = agent.observe(m,afternoon: pm)
@@ -450,6 +449,7 @@ final class AppModel {
         let runs = s.runs, start = s.start
         let totals = (runs.count, runs.map(\.turnCount).reduce(0, +), runs.map(\.descent).reduce(0, +), runs.map(\.topSpeed).max() ?? 0)
         store.finish(s, at: Date())
+        HealthExport.finish(s)
         closing = nil
         guard let (check, whole) = ended else { return }
         ended = nil
