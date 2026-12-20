@@ -2,15 +2,15 @@
 
 ## Stand der Auslieferung
 
-Eigenständiges Projekt Albertustico/mos-ski-coach auf codex/ski-coach-atom. Basis 53b0d60. Software b34c487, Version 2.1, Build 3. Keine Änderungen an der Suite oder an dist/. Die alten UF2-Dateien und die historische Einkaufsliste gelten für andere Hardware.
+Eigenständiges Projekt Albertustico/mos-ski-coach auf codex/ski-coach-atom. Basis 53b0d60. Software c17178a, Version 2.2, Build 4. Keine Änderungen an der Suite oder an dist/. Die alten UF2-Dateien und die historische Einkaufsliste gelten für andere Hardware.
 
-[GitHub Actions 50634182941](https://github.com/Albertustico/mos-ski-coach/actions/runs/50634182941) erfolgreich. 67 Swift-Tests auf macOS ohne Fehler einschließlich WAL-Lesetest über 20 Wiederöffnungen und 20 synthetische Paketdecoder-Neustarts. 66 lokale Windows-Tests ohne Fehler. Windows überspringt SQLite3. Kein erneuter Simulatorlauf für diese Version. Der reine Dokumentationscommit überspringt CI.
+[GitHub Actions 50661410837](https://github.com/Albertustico/mos-ski-coach/actions/runs/50661410837) erfolgreich. 74 Swift-Tests auf macOS ohne Fehler einschließlich WAL-Lesetest über 20 Wiederöffnungen und 20 synthetische Paketdecoder-Neustarts. 72 lokale Windows-Tests ohne Fehler. Windows überspringt SQLite3. Kein erneuter Simulatorlauf für diese Version. Der folgende CAD- und Dokumentationscommit überspringt CI.
 
-Lokale unsignierte IPA für Sideloadly unter ios/out/Mos.ipa, 35.326.364 Bytes, com.mos.skicoach, Gerätefamilien 1 und 2. Lokales Archiv und Download sind bytegleich. ZIP-Integrität, Datenschutztexte, drei PMTiles-Dateien und Einbindung von SQLite, AVAudioEngine, Vision und FFT geprüft. SHA-256 f91f9dfc9d7f4c6e0db20f54bf231bc9fc86b840dcd563070a98be2bcde0c61f.
+Lokale unsignierte IPA für Sideloadly unter ios/out/Mos.ipa, 35.326.799 Bytes, com.mos.skicoach, Gerätefamilien 1 und 2. Lokales Archiv und Download sind bytegleich. ZIP-Integrität, Datenschutztexte, drei PMTiles-Dateien und Einbindung von SQLite, AVAudioEngine, Vision und FFT geprüft. SHA-256 877c5ef8e2e6c7260fdf80f66ed2b1c7f1940d86c84a59776d306603a4faabdd.
 
 ## Hardware und CAD
 
-Zwei K016-P2 mit integriertem Akku. [Herstellerangaben](https://docs.m5stack.com/en/core/StickC-Plus2) und Annahmen zu den abweichenden Bestellmaßen stehen in [cad/README.md](cad/README.md). Je ein STL-Satz pro Schuh. Geprüfte Geometrie 38 × 66 × 29 mm, ein geschlossener Körper je Teil. Für die offenen Front- und Seitenfenster werden separate flexible Membranen benötigt. Freigabe für die Serie erst nach Passprobe, USB-Reichweite, Bewegung der Tasten und Dichtheitsversuch am leeren Gehäuse.
+Zwei K016-P2 mit integriertem Akku. [Herstellerangaben](https://docs.m5stack.com/en/core/StickC-Plus2) und Annahmen zu den abweichenden Bestellmaßen stehen in [cad/README.md](cad/README.md). MORITZ links/rechts mit 0,6 mm Gravurtiefe, 38,75 × 75,5 × 30 mm einschließlich Lasche und Taster. In cad/MORITZ_JLC3DP.zip liegen vier geprüfte Teile. Zweimal bottom und usb_flap und je einmal top_left und top_right drucken. Die alte top.stl ist unmarkiert. Beide Frontschlitze brauchen transparente Einsätze. Die seitliche LED muss optisch angekoppelt werden. Das TFT ist bei montiertem Deckel verdeckt. Die 0,8-mm-Membran über Taste C hat einen integrierten Druckstift. Position anhand der Herstelleransichten geschätzt. Druckweg und Betätigungskraft am Original auch bei Kälte messen. Freigabe für die Serie erst nach Passprobe, USB-Reichweite, Bewegung der Tasten und Dichtheitsversuch am leeren Gehäuse.
 
 Arduino CLI mit esp32:esp32:m5stack_stickc_plus2 und M5GFX, Build über firmware/build.ps1. C++-Tests für Mahony, Bias, Energiesparstufen, Schwingungsindex und Paketlayout bestanden. Vollständige Images mit 8.388.608 Bytes ab 0x0, Bootloader und Applikation geprüft. SHA-256 der BIN-Dateien in firmware/out:
 
@@ -18,6 +18,10 @@ Arduino CLI mit esp32:esp32:m5stack_stickc_plus2 und M5GFX, Build über firmware
 - MOS_RIGHT.bin · 47eee728255f85c8352bccbfe150f46073c57a4ea405cd36844883eb7bb2b69a
 
 GPIO4 hält die Versorgung. Die MPU6886 an 0x68 nutzt SDA21/SCL22, ±16 g und ±2000 °/s. Der Sensor läuft mit 1 kHz Quellrate. Der ESP32 liest ihn planmäßig alle 2.500 µs aus. Keine native 400-Hz-Registereinstellung. Effektive Rate und Jitter unter BLE-Last messen. Das TFT zeigt Seite, Verbindung und Akku fünf Sekunden. Danach gehen Hintergrundbeleuchtung und Display aus. Nach 12 s unter 0,15 g Dynamik sinkt die Übertragung auf 10 Hz. Nach 180 s ohne Bewegung folgen BLE-Abmeldung und Light-Sleep mit 80-ms-Timer zur Beschleunigungsabfrage, dann Neustart bei Bewegung oder Taste. Die tatsächliche Laufzeit und Wiederverbindungszeit sind offen.
+
+## Änderungen in Version 2.2
+
+Die App verwendet #090B0E, #FFFFFF und #38BDF8 mit #0EA5E9. Farbcodierte GPS-Spur, 3D-Ansicht und Video-Overlay übernehmen die neue Palette. In Analyse zeigt die Karte für 0, 30, 50 und 70 Grad zunehmende Helligkeit. Im Geschwindigkeitsmodus gilt dieselbe Skala für km/h. Schmale Displays verkleinern die monospazierten Zahlen bei Bedarf. Breite Anzeigen begrenzen die Cockpitspalte auf 760 pt. Referenzwerte werden je Programm getrennt gespeichert. Vorherige Läufe bleiben erhalten, die neue Vergleichsreihe startet je Modus neu.
 
 ## Bedienung
 
@@ -93,15 +97,24 @@ Byte 0 Seite (0 links, 1 rechts), 1 Major, 2 Minor, 3 Temperatur als Int8, 4–5
 
 - `HANDOVER_TO_CLAUDE.md`
 - `README_START_HIER.md`
+- `cad/MORITZ_JLC3DP.zip`
 - `cad/README.md`
 - `cad/bottom.stl`
+- `cad/export.ps1`
 - `cad/mos_capsule.scad`
 - `cad/out/assembly.stl`
 - `cad/out/bottom.stl`
 - `cad/out/report.json`
 - `cad/out/top.stl`
+- `cad/out/top_left.stl`
+- `cad/out/top_right.stl`
 - `cad/out/usb_flap.stl`
+- `cad/preview.cpp`
+- `cad/preview.ps1`
+- `cad/preview_moritz.png`
 - `cad/top.stl`
+- `cad/top_left.stl`
+- `cad/top_right.stl`
 - `cad/usb_flap.stl`
 - `cad/validate_cad.py`
 - `firmware/build.ps1`
@@ -110,13 +123,20 @@ Byte 0 Seite (0 links, 1 rechts), 1 Major, 2 Minor, 3 Temperatur als Int8, 4–5
 - `firmware/out/MOS_LEFT.bin`
 - `firmware/out/MOS_RIGHT.bin`
 - `ios/Mos/App/AppModel.swift`
+- `ios/Mos/App/MosApp.swift`
 - `ios/Mos/App/SkiSession.swift`
+- `ios/Mos/App/Theme.swift`
 - `ios/Mos/Views/ActivityView.swift`
 - `ios/Mos/Views/AnalysisStudio.swift`
+- `ios/Mos/Views/CoachView.swift`
+- `ios/Mos/Views/CrewView.swift`
+- `ios/Mos/Views/HomeView.swift`
+- `ios/Mos/Views/ReportView.swift`
 - `ios/Mos/Views/RevisionView.swift`
 - `ios/Mos/Views/RootView.swift`
 - `ios/Mos/Views/SettingsView.swift`
 - `ios/Mos/Views/SkiView.swift`
+- `ios/Mos/Views/TrackRelief.swift`
 - `ios/Packages/MosKit/Sources/MosBLE/Protocol.swift`
 - `ios/Packages/MosKit/Sources/MosBLE/SensorManager.swift`
 - `ios/Packages/MosKit/Sources/MosCoach/MosVoice.swift`
@@ -130,9 +150,13 @@ Byte 0 Seite (0 links, 1 rechts), 1 Major, 2 Minor, 3 Temperatur als Int8, 4–5
 - `ios/Packages/MosKit/Sources/MosFusion/Score.swift`
 - `ios/Packages/MosKit/Sources/MosFusion/SessionEngine.swift`
 - `ios/Packages/MosKit/Sources/MosFusion/Turns.swift`
+- `ios/Packages/MosKit/Sources/MosMap/MosMapView.swift`
 - `ios/Packages/MosKit/Sources/MosStore/Models.swift`
+- `ios/Packages/MosKit/Sources/MosVideo/VideoOverlay.swift`
 - `ios/Packages/MosKit/Tests/MosCoachCoreTests/CoachTests.swift`
 - `ios/Packages/MosKit/Tests/MosCoachCoreTests/ProgramTests.swift`
+- `ios/Packages/MosKit/Tests/MosCoachCoreTests/ResourceTests.swift`
 - `ios/Packages/MosKit/Tests/MosFusionTests/AIClassifierTests.swift`
 - `ios/Packages/MosKit/Tests/MosFusionTests/StickTests.swift`
 - `ios/project.yml`
+- `maps/mos_style.json`
