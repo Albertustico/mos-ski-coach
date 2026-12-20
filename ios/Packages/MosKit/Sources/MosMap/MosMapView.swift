@@ -200,6 +200,8 @@ public struct MosMapView: UIViewRepresentable {
                 sw.latitude = min(sw.latitude, p.lat); sw.longitude = min(sw.longitude, p.lon)
                 ne.latitude = max(ne.latitude, p.lat); ne.longitude = max(ne.longitude, p.lon)
             }
+            // somebody who stands still has a track without size
+            sw.latitude -= 0.0005; sw.longitude -= 0.0005; ne.latitude += 0.0005; ne.longitude += 0.0005
             v.setVisibleCoordinateBounds(MLNCoordinateBounds(sw: sw, ne: ne),
                                          edgePadding: UIEdgeInsets(top: 40, left: 40, bottom: 40, right: 40),
                                          animated: false, completionHandler: nil)
