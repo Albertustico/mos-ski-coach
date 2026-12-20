@@ -18,9 +18,17 @@ final class SkiSession: NSObject, @unchecked Sendable {
     var onFocus: (@MainActor (Focus) -> Void)?
     var onInfo: (@MainActor (Side, SensorInfo) -> Void)?
     var onProblem: (@MainActor (String?) -> Void)?
+    /// After STOP with the phone: what arrived, and the whole session in case no descent was recognised.
+    var onEnd: (@MainActor (PhoneCheck, FinishedRun?) -> Void)?
+    var onSensorProblem: (@MainActor (String?) -> Void)?
 
     private let location = CLLocationManager()
     private let altimeter = CMAltimeter()
+    private let motion = CMMotionManager()
+    private let motionQueue = OperationQueue()
+    private var accuracy: Double?         // best of the session in m, on `queue`
+    private var begin = 0.0
+    private var phone = false             // main thread only
     private var index: PisteIndex?
     private var engine: SessionEngine?
     private var coach = Coach()
@@ -38,13 +46,14 @@ final class SkiSession: NSObject, @unchecked Sendable {
         queue = DispatchQueue(label: "mos.engine", qos: .userInitiated)
         sensors = SensorManager(queue: queue)
         super.init()
+        motionQueue.underlyingQueue = queue
         location.delegate = self
         location.desiredAccuracy = kCLLocationAccuracyBest
         location.activityType = .otherNavigation
         location.pausesLocationUpdatesAutomatically = false
         sensors.onSamples = { [weak self] samples, side in self?.samples(samples, side) }
         sensors.onInfo = { [weak self] side, info in self?.update(side, info) }
-        sensors.onProblem = { [weak self] text in self?.main { $0.onProblem?(text) } }
+        sensors.onProblem = { [weak self] text in self?.main { $0.onSensorProblem?(text) } }
         queue.async { [self] in
             // about 14000 pistes, takes a moment
             if let u = Bundle.main.resourceURL?.appendingPathComponent("Maps/ski_lines_at.json"), let d = try? Data(contentsOf: u) {
@@ -59,23 +68,28 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     // MARK: control, called from the main thread
 
-    func start(memory: CoachMemory) {
+    /// `phone`: the iPhone is in the thigh pocket and replaces the boot sensors.
+    func start(memory: CoachMemory, phone: Bool) {
+        self.phone = phone
         wantsLocation = true
         if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
         location.allowsBackgroundLocationUpdates = true
         location.showsBackgroundLocationIndicator = true
         location.startUpdatingLocation()
+        warnAboutAccuracy()
         queue.async { [self] in
-            let e = SessionEngine(index: index)
-            coach = Coach(memory: memory)
+            let e = SessionEngine(index: index, phone: phone)
+            coach = Coach(memory: memory, phone: phone)
             calibrated = []
             runOpen = false
             altitudeBase = nil
+            accuracy = nil
+            begin = MosClock.now
             relativeAltitude = nil
             fix = nil
             saidReady = false
             // the mounting of the last hours is probably still right, an older one is not
-            for side in Side.allCases {
+            for side in Side.allCases where !phone {
                 if let m = Self.recentMount(side) {
                     e.restoreCalibration(m, side: side)
                     calibrated.insert(side)
@@ -84,11 +98,19 @@ final class SkiSession: NSObject, @unchecked Sendable {
             engine = e
             let focus = coach.focus
             main { $0.onFocus?(focus) }
-            if calibrated.count < 2 { say([Cue("calib_start")]) }
-            announceReady()
+            if phone {
+                say([Cue("phone_start")])
+            } else {
+                if calibrated.count < 2 { say([Cue("calib_start")]) }
+                announceReady()
+            }
         }
-        sensors.setStreaming(true)
-        for side in Side.allCases { sensors.send(.liftMode(false), to: side) }
+        if phone {
+            startMotion()
+        } else {
+            sensors.setStreaming(true)
+            for side in Side.allCases { sensors.send(.liftMode(false), to: side) }
+        }
         if CMAltimeter.isRelativeAltitudeAvailable() {
             altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, _ in
                 guard let self, let h = data?.relativeAltitude.doubleValue else { return }
@@ -98,15 +120,45 @@ final class SkiSession: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Keeps running while the screen is locked, because the location keeps the app awake.
+    private func startMotion() {
+        guard motion.isDeviceMotionAvailable else {
+            onMotionMissing()
+            return
+        }
+        motion.deviceMotionUpdateInterval = 0.01
+        motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: motionQueue) { [weak self] d, _ in
+            guard let self, let d, let engine = self.engine else { return }
+            // the sensor clock stops while the phone sleeps, the session clock does not
+            let t = MosClock.now - max(ProcessInfo.processInfo.systemUptime - d.timestamp, 0)
+            let g = d.gravity, a = d.userAcceleration, w = d.rotationRate
+            self.handle(engine.phone(PhoneSample(t: t, gravity: Vec3(g.x, g.y, g.z), rotation: Vec3(w.x, w.y, w.z),
+                                                 acceleration: Vec3(g.x + a.x, g.y + a.y, g.z + a.z))))
+            self.publish()
+        }
+    }
+
+    private func onMotionMissing() {
+        main { $0.onProblem?("Dieses Gerät liefert keine Bewegungsdaten. Schwünge werden nicht erkannt.") }
+    }
+
     func stop() {
+        motion.stopDeviceMotionUpdates()
         wantsLocation = false
         location.stopUpdatingLocation()
         location.allowsBackgroundLocationUpdates = false
         altimeter.stopRelativeAltitudeUpdates()
-        sensors.setStreaming(false)
+        if !phone { sensors.setStreaming(false) }
         queue.async { [self] in
             guard let e = engine else { return }
             handle(e.finish())
+            if e.usesPhone {
+                var c = e.phoneCheck
+                c.accuracy = accuracy
+                c.barometer = relativeAltitude != nil
+                let all = e.wholeSession()
+                main { $0.onEnd?(c, all) }
+            }
             engine = nil
             let live = LiveState()
             main { $0.onLive?(live, nil) }
@@ -126,7 +178,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     // MARK: inputs, on `queue`
 
     private func samples(_ s: [SensorSample], _ side: Side) {
-        guard let engine else { return }
+        guard let engine, !engine.usesPhone else { return }
         handle(engine.sensor(s, side: side))
         let live = engine.live
         if live.state == .run, let cue = coach.roll(live.roll, t: live.t) { say([cue]) }
@@ -144,7 +196,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         let wasConnected = info[side]?.connected == true
         info[side] = new
         main { $0.onInfo?(side, new) }
-        guard engine != nil else { return }
+        guard let engine, !engine.usesPhone else { return }
         if wasConnected && !new.connected { say([Cue(side == .left ? "lost_left" : "lost_right")]) }
         announceReady()
     }
@@ -181,7 +233,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             case .jump(let j):
                 if engine?.live.state == .run, let cue = coach.jump(j, t: t) { say([cue]) }
             case .state(let new, _):
-                for side in Side.allCases { sensors.send(.liftMode(new == .lift), to: side) }
+                if engine?.usesPhone == false { for side in Side.allCases { sensors.send(.liftMode(new == .lift), to: side) } }
                 if new == .run && !runOpen {
                     runOpen = true
                     if let cue = coach.runStarted(t: t) { say([cue]) }
@@ -227,15 +279,55 @@ final class SkiSession: NSObject, @unchecked Sendable {
     }
 }
 
+#if DEBUG
+extension SkiSession {
+    /// Only for .github/workflows/simulator.yml: the simulator has no motion sensors. Feeds a calculated run in real time.
+    /// `still`: at home, only the leg turns left and right.
+    func playDemo(still: Bool) {
+        location.stopUpdatingLocation()
+        motion.stopDeviceMotionUpdates()
+        main { $0.onProblem?(nil) }         // the simulator has no motion sensor, the calculated run replaces it
+        let begin = MosClock.now
+        var step = 0
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 0.05)
+        timer.setEventHandler { [self] in
+            guard let engine else { timer.cancel(); return }
+            while begin + Double(step) / 100 < MosClock.now {
+                let s = Double(step) / 100, t = begin + s
+                let right = 45 * sin(Double.pi * s / 1.2) * .pi / 180, pull = 11 * right / 9.81
+                handle(engine.phone(PhoneSample(t: t, gravity: Vec3(0, -1, 0), rotation: Vec3(0, -right, 0), acceleration: Vec3(still ? 0 : pull, -1, 0))))
+                if step % 100 == 0 {
+                    altitudeBase = 0
+                    let height = still ? 600 : 1500 - 3 * s
+                    accuracy = still ? 14 : 5
+                    relativeAltitude = height
+                    handle(engine.barometer(altitude: height, t: t))
+                    let f = still ? LocationFix(t: t, lat: 47.4905, lon: 12.1905, speed: 0, course: -1)
+                        : LocationFix(t: t, lat: 47.4905 - s * 9e-5, lon: 12.1905 + sin(Double.pi * s / 1.2) * 1e-4, speed: 11, course: 180)
+                    fix = f
+                    handle(engine.location(f))
+                }
+                step += 1
+            }
+            publish()
+        }
+        timer.resume()
+    }
+}
+#endif
+
 extension SkiSession: CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let now = MosClock.now
         queue.async { [self] in
             guard let engine else { return }
+            for l in locations where l.horizontalAccuracy >= 0 { accuracy = min(accuracy ?? .infinity, l.horizontalAccuracy) }
             for l in locations where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 {
                 let t = now + l.timestamp.timeIntervalSinceNow
                 let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, course: l.course)
-                if altitudeBase == nil, let r = relativeAltitude, l.verticalAccuracy > 0, l.verticalAccuracy < 20 {
+                if altitudeBase == nil, let r = relativeAltitude, l.verticalAccuracy > 0, l.verticalAccuracy < 20 || now - begin > 20 {
+                    // without a base there is no height and no descent, so after 20 s a rough one has to do
                     altitudeBase = l.altitude - r
                 }
                 fix = f
@@ -248,6 +340,14 @@ extension SkiSession: CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         // the answer to the permission question can come after the start
         if wantsLocation, manager.authorizationStatus != .notDetermined { manager.startUpdatingLocation() }
+        warnAboutAccuracy()
+    }
+
+    /// An approximate location is off by kilometres and gives neither speed nor turns.
+    private func warnAboutAccuracy() {
+        let s = location.authorizationStatus
+        guard wantsLocation, s == .authorizedWhenInUse || s == .authorizedAlways, location.accuracyAuthorization == .reducedAccuracy else { return }
+        main { $0.onProblem?("„Genauer Standort“ ist aus. Einstellungen → Datenschutz → Ortungsdienste → Mo's einschalten.") }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

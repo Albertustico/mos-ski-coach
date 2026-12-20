@@ -62,5 +62,12 @@ public struct FusionConfig: Sendable {
     public var stateHold = 10.0           // s
     public var maxPlausibleSpeed = 150 / 3.6
 
+    // iPhone in the thigh pocket
+    public var phoneLowPass = 1.0         // Hz
+    public var phoneSpeedAge = 10.0       // s, an older GPS speed does not count any more
+    public var phoneGlide = 10.0          // s of fast sinking start a run even without turns
+    public var phoneSwing = 20.0          // deg/s, rotation that counts as a swing in the sensor check
+    public var phoneMinDescent = 30.0     // m, a run without turns must be at least this high
+
     public init() {}
 }

@@ -34,7 +34,7 @@ jobs:
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
           xcrun simctl privacy "$ID" grant location-always com.mos.skicoach
           xcrun simctl location "$ID" set 47.4905,12.1905
-          for tab in activity crew coach; do
+          for tab in crew coach; do
             xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab $tab
             sleep 8
             xcrun simctl io "$ID" screenshot build/$tab.png
@@ -42,9 +42,24 @@ jobs:
           xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach
           sleep 30
           xcrun simctl io "$ID" screenshot build/start.png
-          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski -startSession YES
-          sleep 20
+          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski -startSession YES -skiDemo YES
+          sleep 40
           xcrun simctl io "$ID" screenshot build/ski.png
+          sleep 20      # the calculated run ends by itself and is saved
+          # at home: no descent, the report appears after 13 s and is saved after 24 s
+          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski -startSession YES -skiStill YES
+          sleep 19
+          xcrun simctl io "$ID" screenshot build/report.png
+          sleep 12
+          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski
+          sleep 6
+          xcrun simctl io "$ID" screenshot build/ski_ready.png
+          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab activity
+          sleep 6
+          xcrun simctl io "$ID" screenshot build/ski_runs.png
+          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab activity -openLastRun YES
+          sleep 10
+          xcrun simctl io "$ID" screenshot build/ski_run.png
           xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'process == "Mos"' > build/app.log || true
           if ! xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach; then
             echo "app is not running any more, start it again in the debugger"

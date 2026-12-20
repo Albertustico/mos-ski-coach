@@ -72,6 +72,8 @@ public struct RunSummary: Codable, Equatable, Sendable {
     public var sub = SkiIndex.SubScores()
     public var msi: Int?                // nil with fewer than 8 consecutive turns
     public var topSpeed = 0.0, distance = 0.0, descent = 0.0
+    /// Set if the run was recorded with the phone in the pocket: edges, technique and index are then not measured.
+    public var phone: PhoneSummary?
     public init() {}
 
     public init(turns: [TurnMetrics], config: FusionConfig = FusionConfig()) {

@@ -1,6 +1,6 @@
 {
- "clips": 211,
- "size_mb": 2.58,
+ "clips": 219,
+ "size_mb": 2.75,
  "lufs_min": -17.2,
  "lufs_max": -15.6,
  "lufs_out_of_range": {},
@@ -34,7 +34,13 @@
   "focus_balance": 1.5,
   "focus_parallel": 1.86,
   "focus_rhythm": 1.42,
-  "jump": 3.45
+  "jump": 3.45,
+  "phone_start": 5.96,
+  "phone_rhythm": 2.53,
+  "phone_uneven": 1.56,
+  "phone_summary": 10.26,
+  "phone_glide": 6.34,
+  "phone_asym": 3.47
  },
  "run_too_long": {}
 }

@@ -8,21 +8,29 @@ struct SkiView: View {
     @State private var confirmStop = false
 
     var body: some View {
+        // on a small iPhone the figure and the button shrink, so that STOP is always on the screen
+        GeometryReader { g in content(compact: g.size.height < 640) }
+    }
+
+    private func content(compact: Bool) -> some View {
         VStack(spacing: 12) {
             header
             ZStack {
                 CurveTrail(rolls: model.rolls)
-                SkierFigure(roll: model.live.roll, left: model.live.edgeLeft, right: model.live.edgeRight)
-                    .frame(width: 150, height: 170)
+                SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.edgeLeft,
+                            right: model.usesPhone ? model.live.roll : model.live.edgeRight)
+                    .frame(width: 300, height: 170)
+                    .scaleEffect(compact ? 0.6 : 1).frame(height: compact ? 104 : 170)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MosColor.card.opacity(0.5), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(alignment: .topLeading) { focusTile }
-            numbers
+            if model.usesPhone { phoneNumbers } else { numbers }
+            if !model.active { source }
             if !model.lastCue.isEmpty && model.active {
                 Text(model.lastCue).font(MosFont.of(14)).foregroundStyle(MosColor.secondary).lineLimit(2)
             }
-            startButton
+            startButton(compact: compact)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
@@ -31,6 +39,7 @@ struct SkiView: View {
             Button("Beenden", role: .destructive) { model.toggleSession() }
             Button("Weiterfahren", role: .cancel) {}
         }
+        .sheet(item: Binding(get: { model.report }, set: { model.report = $0 })) { ReportView(report: $0) }
     }
 
     private var header: some View {
@@ -55,8 +64,8 @@ struct SkiView: View {
         let l = model.live
         return VStack(spacing: 12) {
             HStack {
-                Value(title: "Kante L", value: "\(Show.int(abs(l.edgeLeft)))°", size: 44, color: MosColor.mint)
-                Value(title: "Kante R", value: "\(Show.int(abs(l.edgeRight)))°", size: 44, color: MosColor.mint)
+                Value(title: "Kante L", value: edge(l.edgeLeft, .left), size: 44, color: MosColor.mint)
+                Value(title: "Kante R", value: edge(l.edgeRight, .right), size: 44, color: MosColor.mint)
                 Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
                 Value(title: "MSI", value: l.msi.map { String($0) } ?? "–", size: 44)
             }
@@ -72,10 +81,46 @@ struct SkiView: View {
         }
     }
 
+    private var phoneNumbers: some View {
+        let l = model.live
+        return VStack(spacing: 12) {
+            HStack {
+                Value(title: "≈ Schräglage", value: model.active ? "\(Show.int(abs(l.roll)))°" : "–", size: 44, color: MosColor.mint)
+                Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
+                Value(title: "Turns", value: "\(l.turnsTotal)", size: 44)
+            }
+            HStack {
+                TimelineView(.periodic(from: .now, by: 1)) { c in
+                    Value(title: "Zeit", value: Show.time(model.started.map { c.date.timeIntervalSince($0) } ?? 0), size: 20)
+                }
+                .frame(height: 44)
+                Value(title: "G", value: model.active ? Show.decimal(l.g) : "–", size: 20)
+                Value(title: "Höhenm.", value: Show.int(l.descent), size: 20)
+                Value(title: "Distanz", value: Show.km(l.distance), size: 20)
+            }
+        }
+    }
+
+    private var source: some View {
+        Picker("Messen mit", selection: Binding(get: { model.prefersPhone }, set: { model.prefersPhone = $0 })) {
+            Text("iPhone in der Tasche").tag(true)
+            Text("Sensoren am Schuh").tag(false)
+        }
+        .pickerStyle(.segmented)
+    }
+
+    /// Without a connected sensor there is no angle, and 0° would be an invented value.
+    private func edge(_ v: Double, _ side: Side) -> String { model.sensors[side]?.connected == true ? "\(Show.int(abs(v)))°" : "–" }
+
     private var connected: Int { Side.allCases.filter { model.sensors[$0]?.connected == true }.count }
-    private var ready: Bool { connected == 2 && model.problem == nil }
+    private var ready: Bool { model.problem == nil && (model.usesPhone ? model.prefersPhone || model.active : connected == 2 && model.sensorProblem == nil) }
     private var status: String {
         if let p = model.problem { return p }
+        if model.usesPhone {
+            if model.active { return "iPhone misst. Bildschirm sperren und einstecken." }
+            return model.prefersPhone ? "iPhone in die Oberschenkeltasche, START drücken" : "Kein Sensor verbunden, das iPhone misst"
+        }
+        if let p = model.sensorProblem { return p }
         guard connected == 2 else { return "\(connected) von 2 Sensoren verbunden" }
         guard model.active else { return "Beide Sensoren verbunden" }
         guard let slow = model.live.calibration.values.min(by: { $0.progress < $1.progress }), slow.progress < 1 else {
@@ -87,7 +132,7 @@ struct SkiView: View {
     private var focusTile: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("FOKUS").font(MosFont.of(11, .medium))
-            Text(model.focus.title).font(MosFont.of(20, .bold))
+            Text(model.shownFocus.title).font(MosFont.of(20, .bold))
         }
         .foregroundStyle(MosColor.background)
         .padding(.horizontal, 16)
@@ -96,15 +141,15 @@ struct SkiView: View {
         .padding(12)
     }
 
-    private var startButton: some View {
+    private func startButton(compact: Bool) -> some View {
         Button {
             if model.active { confirmStop = true } else { model.toggleSession() }
         } label: {
             Text(model.active ? "STOP" : "START")
                 .font(MosFont.of(26, .bold))
                 .foregroundStyle(MosColor.background)
-                .frame(width: 120, height: 120)
-                .background(model.active ? MosColor.warning : MosColor.mint, in: Circle())
+                .frame(maxWidth: compact ? .infinity : 120, minHeight: compact ? 76 : 120)
+                .background(model.active ? MosColor.warning : MosColor.mint, in: RoundedRectangle(cornerRadius: compact ? 28 : 60, style: .continuous))
         }
     }
 }
@@ -152,7 +197,10 @@ struct SkierFigure: View {
 
     var body: some View {
         Canvas { ctx, size in
-            let w = size.width, h = size.height
+            // drawn 150 wide in the middle, the rest is room for leaning to the side
+            let w: CGFloat = 150, h = size.height
+            var ctx = ctx
+            ctx.translateBy(x: (size.width - w) / 2, y: 0)
             let lean = max(min(roll, 55), -55)
             var body = ctx
             body.translateBy(x: w / 2, y: h * 0.92)

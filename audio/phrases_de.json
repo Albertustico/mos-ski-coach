@@ -411,6 +411,107 @@
      "text": "Zehntelsekunden Flugzeit."
     }
    ]
+  },
+  {
+   "id": "phone_start",
+   "category": "lift",
+   "text": "Handy-Modus läuft. Sperr den Bildschirm und steck das iPhone fest in die Oberschenkeltasche.",
+   "segments": [
+    {
+     "text": "Handy-Modus läuft. Sperr den Bildschirm und steck das iPhone fest in die Oberschenkeltasche."
+    }
+   ]
+  },
+  {
+   "id": "phone_rhythm",
+   "category": "run",
+   "text": "{n} gleichmäßige Schwünge.",
+   "segments": [
+    {
+     "slot": "n"
+    },
+    {
+     "text": "gleichmäßige Schwünge."
+    }
+   ]
+  },
+  {
+   "id": "phone_uneven",
+   "category": "run",
+   "text": "Halte die Schwünge gleich lang.",
+   "segments": [
+    {
+     "text": "Halte die Schwünge gleich lang."
+    }
+   ]
+  },
+  {
+   "id": "phone_summary",
+   "category": "lift",
+   "text": "Lauf {n}: {n} Schwünge, Spitze {n} Kilometer pro Stunde, Schräglage geschätzt bis {n} Grad.",
+   "segments": [
+    {
+     "clip": "run_summary_0"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Schwünge, Spitze"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Kilometer pro Stunde, Schräglage geschätzt bis"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "clip": "w_grad"
+    }
+   ]
+  },
+  {
+   "id": "phone_glide",
+   "category": "lift",
+   "text": "Lauf {n}: keine Schwünge erkannt, Spitze {n} Kilometer pro Stunde.",
+   "segments": [
+    {
+     "clip": "run_summary_0"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "keine Schwünge erkannt, Spitze"
+    },
+    {
+     "slot": "n"
+    },
+    {
+     "text": "Kilometer pro Stunde."
+    }
+   ]
+  },
+  {
+   "id": "phone_asym",
+   "category": "lift",
+   "text": "{side}schwünge sind deutlich kürzer als die andere Seite.",
+   "segments": [
+    {
+     "slot": "side",
+     "left": "Linksschwünge",
+     "right": "Rechtsschwünge"
+    },
+    {
+     "text": "sind deutlich kürzer als die andere Seite."
+    }
+   ]
   }
  ]
 }

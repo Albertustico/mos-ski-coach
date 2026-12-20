@@ -39,6 +39,19 @@ public enum MapStyleLoader {
     }
 }
 
+/// A place on the map. `color` is 0xRRGGBB, `symbol` an SF Symbol.
+public struct MapPin: Equatable, Sendable, Identifiable {
+    public var id: String, title: String, lat: Double, lon: Double, color: UInt32, symbol: String
+    public init(id: String, title: String, lat: Double, lon: Double, color: UInt32 = 0x2FFFCF, symbol: String = "mappin") {
+        self.id = id; self.title = title; self.lat = lat; self.lon = lon; self.color = color; self.symbol = symbol
+    }
+}
+
+/// What the colour of the track shows.
+public enum TrackColour: Sendable { case edge, speed }
+
+final class PinAnnotation: MLNPointAnnotation { var pin = MapPin(id: "", title: "", lat: 0, lon: 0) }
+
 public struct MosMapView: UIViewRepresentable {
     public static let attribution = "Daten von OpenSkiData / OpenSkiMap.org, © OpenStreetMap-Mitwirkende (ODbL), Skimap.org, Who's On First, © Mapterhorn · Karten © Protomaps"
     public static let skiwelt = CLLocationCoordinate2D(latitude: 47.475, longitude: 12.22)
@@ -48,11 +61,24 @@ public struct MosMapView: UIViewRepresentable {
     var follow: Bool
     var fitTrack: Bool
     var styleVersion: Int
+    var pins: [MapPin] = []
+    var colour = TrackColour.edge
+    var onPress: ((Double, Double) -> Void)?
+    var center: CLLocationCoordinate2D?
 
     /// Increase `styleVersion` after a download to load the new map files.
     public init(track: [TrackPoint] = [], tilted: Bool = false, follow: Bool = false, fitTrack: Bool = false, styleVersion: Int = 0) {
         self.track = track; self.tilted = tilted; self.follow = follow; self.fitTrack = fitTrack; self.styleVersion = styleVersion
     }
+
+    /// Long press on the map gives the coordinate back.
+    public func pins(_ p: [MapPin], onPress f: ((Double, Double) -> Void)? = nil) -> MosMapView {
+        var v = self
+        v.pins = p; v.onPress = f
+        return v
+    }
+    public func colour(_ c: TrackColour) -> MosMapView { var v = self; v.colour = c; return v }
+    public func center(lat: Double, lon: Double) -> MosMapView { var v = self; v.center = CLLocationCoordinate2D(latitude: lat, longitude: lon); return v }
 
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -64,7 +90,8 @@ public struct MosMapView: UIViewRepresentable {
         v.attributionButton.isHidden = true     // the app shows its own attribution line
         v.minimumZoomLevel = 5
         v.maximumZoomLevel = 17
-        v.setCenter(Self.skiwelt, zoomLevel: 11, animated: false)
+        v.setCenter(center ?? Self.skiwelt, zoomLevel: center == nil ? 11 : 13, animated: false)
+        v.addGestureRecognizer(UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.press(_:))))
         context.coordinator.styleVersion = styleVersion
         return v
     }
@@ -87,6 +114,9 @@ public struct MosMapView: UIViewRepresentable {
         }
         c.tilted = tilted
         c.fitTrack = fitTrack
+        c.onPress = onPress
+        if c.colour != colour { c.colour = colour; c.redraw() }
+        c.show(pins, on: v)
         c.track = track
         c.draw(on: v)
     }
@@ -97,8 +127,47 @@ public struct MosMapView: UIViewRepresentable {
         var fitTrack = false
         var tilted = false
         var styleVersion = 0
+        var colour = TrackColour.edge
+        var onPress: ((Double, Double) -> Void)?
         private var drawn = -1
         private var fitted = false
+        private var shown: [MapPin] = []
+
+        func redraw() { drawn = -1 }
+
+        @objc func press(_ g: UILongPressGestureRecognizer) {
+            guard g.state == .began, let v = g.view as? MLNMapView, let onPress else { return }
+            let c = v.convert(g.location(in: v), toCoordinateFrom: v)
+            onPress(c.latitude, c.longitude)
+        }
+
+        func show(_ pins: [MapPin], on v: MLNMapView) {
+            guard pins != shown else { return }
+            shown = pins
+            v.removeAnnotations((v.annotations ?? []).filter { $0 is PinAnnotation })
+            v.addAnnotations(pins.map {
+                let a = PinAnnotation()
+                a.pin = $0
+                a.title = $0.title
+                a.coordinate = CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)
+                return a
+            })
+        }
+
+        public func mapView(_ mapView: MLNMapView, viewFor annotation: MLNAnnotation) -> MLNAnnotationView? {
+            guard let p = (annotation as? PinAnnotation)?.pin else { return nil }
+            let v = MLNAnnotationView(annotation: annotation, reuseIdentifier: nil)
+            v.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
+            v.layer.cornerRadius = 17
+            v.backgroundColor = UIColor(red: CGFloat(p.color >> 16 & 0xFF) / 255, green: CGFloat(p.color >> 8 & 0xFF) / 255, blue: CGFloat(p.color & 0xFF) / 255, alpha: 1)
+            let i = UIImageView(image: UIImage(systemName: p.symbol))
+            i.tintColor = .black
+            i.contentMode = .scaleAspectFit
+            i.frame = v.bounds.insetBy(dx: 8, dy: 8)
+            v.addSubview(i)
+            return v
+        }
+        public func mapView(_ mapView: MLNMapView, annotationCanShowCallout annotation: MLNAnnotation) -> Bool { annotation is PinAnnotation }
 
         public func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             drawn = -1
@@ -119,7 +188,8 @@ public struct MosMapView: UIViewRepresentable {
                 var line = [CLLocationCoordinate2D(latitude: a.lat, longitude: a.lon),
                             CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)]
                 let f = MLNPolylineFeature(coordinates: &line, count: UInt(line.count))
-                f.attributes = ["ea": max(abs(p.edgeLeft), abs(p.edgeRight))]
+                // the style has one colour ramp from 0 to 70, so speed uses km/h on the same scale
+                f.attributes = ["ea": colour == .speed ? p.speed * 3.6 : max(abs(p.edgeLeft), abs(p.edgeRight))]
                 features.append(f)
             }
             source.shape = MLNShapeCollectionFeature(shapes: features)
@@ -130,6 +200,8 @@ public struct MosMapView: UIViewRepresentable {
                 sw.latitude = min(sw.latitude, p.lat); sw.longitude = min(sw.longitude, p.lon)
                 ne.latitude = max(ne.latitude, p.lat); ne.longitude = max(ne.longitude, p.lon)
             }
+            // somebody who stands still has a track without size
+            sw.latitude -= 0.0005; sw.longitude -= 0.0005; ne.latitude += 0.0005; ne.longitude += 0.0005
             v.setVisibleCoordinateBounds(MLNCoordinateBounds(sw: sw, ne: ne),
                                          edgePadding: UIEdgeInsets(top: 40, left: 40, bottom: 40, right: 40),
                                          animated: false, completionHandler: nil)

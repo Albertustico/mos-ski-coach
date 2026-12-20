@@ -141,7 +141,7 @@ private enum HUDLayer {
         }
 
         // two rows of four values at the bottom
-        let values: [(String, (Int) -> String)] = [
+        var values: [(String, (Int) -> String)] = [
             ("KANTE LINKS", { i in rows[i].map { "\(Int(abs($0.edgeLeft).rounded()))°" } ?? "–" }),
             ("KANTE RECHTS", { i in rows[i].map { "\(Int(abs($0.edgeRight).rounded()))°" } ?? "–" }),
             ("KM/H", { i in rows[i].map { "\(Int(($0.speed * 3.6).rounded()))" } ?? "–" }),
@@ -150,6 +150,8 @@ private enum HUDLayer {
             ("TURNS", { i in "\(data.turnEnds.filter { $0 <= first + Double(i) / 10 }.count)" }),
             ("DISTANZ M", { i in "\(Int(distance[i] / 10) * 10)" }),
         ]
+        // recorded with the phone only: there are no edge angles, and 0° would be an invented value
+        if data.track.allSatisfy({ $0.edgeLeft == 0 && $0.edgeRight == 0 }) { values.removeFirst(2) }
         let columns = 4, w = (size.width - 96 * u) / CGFloat(columns), h = 150 * u
         let area = CGRect(x: 48 * u, y: size.height - 48 * u - 2 * h, width: size.width - 96 * u, height: 2 * h)
         root.addSublayer(box(area, radius: 40 * u))
