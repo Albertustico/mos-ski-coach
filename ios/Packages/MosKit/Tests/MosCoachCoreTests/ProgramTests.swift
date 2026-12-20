@@ -47,6 +47,47 @@ final class ProgramTests: XCTestCase {
         for _ in 0..<500 { w.record(true) }
         XCTAssertEqual(w.level,20)
     }
+    func testExactlySixteenAndUnknown() {
+        var w = LevelWindow()
+        for i in 0..<19 { w.record(i<15); w.record(nil) }
+        XCTAssertEqual(w.level,1)
+        XCTAssertEqual(w.window.count,19)
+        w.record(true)
+        XCTAssertEqual(w.level,2)
+        XCTAssertEqual(w.hits,0)
+    }
+    func testBeatTimingShiftResetsAcquisition() {
+        var b = BeatSession()
+        for _ in 0..<5 { b.turn(1.25) }
+        b.turn(0.5)
+        XCTAssertEqual(b.phase,.paused)
+        XCTAssertNil(b.period)
+        for _ in 0..<5 { b.turn(0.8) }
+        XCTAssertEqual(b.period,0.8)
+    }
+    func testContextMismatchAndSurfaceConfidence() throws {
+        var turns = (0..<12).map(turn)
+        let grip = try XCTUnwrap(RunReference(turns))
+        for i in turns.indices { turns[i].prediction?.surface = .ice }
+        let ice = try XCTUnwrap(RunReference(turns))
+        XCTAssertFalse(ice.brief(previous:grip).contains("Zuletzt"))
+        for i in turns.indices { turns[i].prediction?.surfaceConfidence = 10 }
+        XCTAssertNil(RunReference(turns))
+    }
+    func testMonitorMissingTimingStaysSilent() {
+        var t = turn(0)
+        t.syncMS = nil
+        XCTAssertNil(Metric.sync.message(t))
+        XCTAssertNil(Exercise.leapers.check(t,level:5))
+        XCTAssertNotNil(Metric.rotation.message(t))
+    }
+    func testChallengeRejectsSparseWindow() {
+        var c = Consistency()
+        c.begin(0)
+        for i in 4...7 { _ = c.tick(Double(i),duration:1) }
+        _ = c.tick(33)
+        XCTAssertEqual(c.score,0)
+    }
     func testBeat() throws {
         var b = BeatSession()
         XCTAssertEqual(b.phase,.idle)
@@ -84,6 +125,17 @@ final class ProgramTests: XCTestCase {
         XCTAssertEqual(try d.decode(RunExport.self,from:item.data("json")).track,points)
     }
     #if canImport(SQLite3)
+    func testSnapshotIncludesCommittedTail() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let j = try RunJournal(url)
+        try j.begin(epoch:Date(),phone:false)
+        try j.append(.init(turn:turn(3)))
+        try j.flush()
+        let copy = try RunJournal(j.snapshot())
+        try j.flush(end:true)
+        XCTAssertTrue(try j.recover().isEmpty)
+        XCTAssertEqual(try copy.recover().first?.run.turns.first?.start,3)
+    }
     func testWALRecoveryAndAtomicRun() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         for i in 0..<20 {

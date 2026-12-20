@@ -2,15 +2,15 @@ import SwiftUI
 import UIKit
 
 enum MosColor {
-    static let background = Color(hex: 0x0B0E13)
-    static let card = Color(hex: 0x151A22)
-    static let mint = Color(hex: 0x2FFFCF)
-    static let turquoise = Color(hex: 0x19E3C8)
-    static let violet = Color(hex: 0x7B5CFF)
-    static let warning = Color(hex: 0xFF5C7A)
-    static let text = Color(hex: 0xF2F5F7)
-    static let secondary = Color(hex: 0x8A94A6)
-    static let coaching = LinearGradient(colors: [turquoise, violet], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let background = Color(hex: 0x090B0E)
+    static let card = Color(hex: 0x141920)
+    static let iceBlue = Color(hex: 0x38BDF8)
+    static let glacier = Color(hex: 0x0EA5E9)
+    static let frost = Color(hex: 0xE0F5FF)
+    static let warning = Color(hex: 0xFF8892)
+    static let text = Color(hex: 0xFFFFFF)
+    static let secondary = Color(hex: 0xAAB7C5)
+    static let coaching = LinearGradient(colors: [glacier, frost], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
 extension Color {
@@ -27,7 +27,7 @@ enum MosFont {
         hasOutfit ? Font.custom("Outfit", size: size).weight(weight) : Font.system(size: size, weight: weight, design: .default)
     }
     /// Live values must not jump sideways, so they use digits of equal width.
-    static func number(_ size: CGFloat) -> Font { of(size, .bold).monospacedDigit() }
+    static func number(_ size: CGFloat) -> Font { Font.system(size:size, weight:.bold, design:.monospaced) }
 }
 
 struct Card<Content: View>: View {
@@ -47,7 +47,7 @@ struct Value: View {
     var color = MosColor.text
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title.uppercased()).font(MosFont.of(11, .medium)).foregroundStyle(MosColor.secondary)
+            Text(title.uppercased()).font(MosFont.of(12, .semibold)).tracking(0.7).foregroundStyle(MosColor.secondary)
             Text(value).font(MosFont.number(size)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.5)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -64,7 +64,7 @@ struct BigButtonStyle: ButtonStyle {
             .foregroundStyle(filled ? MosColor.background : MosColor.text)
             .frame(maxWidth: .infinity, minHeight: 64)
             .padding(.horizontal, 12)
-            .background(filled ? MosColor.mint : MosColor.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(filled ? MosColor.iceBlue : MosColor.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
@@ -80,6 +80,8 @@ struct Screen<Content: View>: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
+            .frame(maxWidth:760)
+            .frame(maxWidth:.infinity)
         }
         .background(MosColor.background)
         .foregroundStyle(MosColor.text)

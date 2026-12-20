@@ -13,15 +13,15 @@ struct Markup: View {
                     let group = Array(pixels[i..<min(i+3,pixels.count)])
                     var path = Path()
                     path.addLines(group)
-                    context.stroke(path,with:.color(.yellow),lineWidth:3)
+                    context.stroke(path,with:.color(MosColor.text),lineWidth:3)
                     for p in group {
-                        context.fill(Path(ellipseIn:CGRect(x:p.x-4,y:p.y-4,width:8,height:8)),with:.color(.yellow))
+                        context.fill(Path(ellipseIn:CGRect(x:p.x-4,y:p.y-4,width:8,height:8)),with:.color(MosColor.text))
                     }
                     if group.count == 3 {
                         let b = group[1]
                         func angle(_ a: CGPoint) -> Double { atan2(Double(a.y-b.y),Double(a.x-b.x)) }
                         let value = acos(cos(angle(group[0])-angle(group[2]))) * 180 / Double.pi
-                        context.draw(Text("\(Int(value.rounded()))°").foregroundColor(.yellow),at:CGPoint(x:b.x,y:b.y-18))
+                        context.draw(Text("\(Int(value.rounded()))°").foregroundColor(MosColor.text),at:CGPoint(x:b.x,y:b.y-18))
                     }
                 }
             }.contentShape(Rectangle()).onTapGesture { p in

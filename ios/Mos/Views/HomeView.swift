@@ -34,12 +34,12 @@ struct HomeView: View {
         Card {
             Text("Mo's Ski-Index").font(MosFont.of(15, .medium)).foregroundStyle(MosColor.secondary)
             if let last = points.last {
-                Text("MSI \(last.msi)").font(MosFont.number(48)).foregroundStyle(MosColor.mint)
+                Text("MSI \(last.msi)").font(MosFont.number(48)).foregroundStyle(MosColor.iceBlue)
                 Chart(points) { p in
                     AreaMark(x: .value("Lauf", p.id), y: .value("MSI", p.msi))
-                        .foregroundStyle(LinearGradient(colors: [MosColor.mint.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom))
+                        .foregroundStyle(LinearGradient(colors: [MosColor.iceBlue.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom))
                     LineMark(x: .value("Lauf", p.id), y: .value("MSI", p.msi))
-                        .foregroundStyle(MosColor.mint)
+                        .foregroundStyle(MosColor.iceBlue)
                 }
                 .chartXAxis(.hidden)
                 .chartYScale(domain: 0...160)

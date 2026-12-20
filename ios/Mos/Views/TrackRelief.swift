@@ -55,7 +55,8 @@ struct TrackRelief: View {
                 section.move(to: screen(path[i-1]))
                 section.addLine(to: end)
                 let value = speed ? p.speed*3.6 : max(abs(p.edgeLeft),abs(p.edgeRight))
-                let color = Color(hue: 0.48*(1-clamp(value/70)),saturation: 0.82,brightness: 1)
+                let ratio = clamp(value/70)
+                let color = Color(red:0.055+0.82*ratio*ratio,green:0.47+0.49*ratio,blue:0.81+0.19*ratio)
                 context.stroke(section,with: .color(color),style: StrokeStyle(lineWidth: 4,lineCap: .round))
             }
             context.stroke(trace,with: .color(.white.opacity(0.22)),lineWidth: 2)

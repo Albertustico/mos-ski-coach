@@ -71,7 +71,7 @@ struct SettingsView: View {
                 Text(side == .left ? "Linker Sensor" : "Rechter Sensor").font(MosFont.of(18, .semibold))
                 Spacer()
                 Text(info.connected ? "Verbunden" : "Wird gesucht")
-                    .font(MosFont.of(15)).foregroundStyle(info.connected ? MosColor.mint : MosColor.warning)
+                    .font(MosFont.of(15)).foregroundStyle(info.connected ? MosColor.iceBlue : MosColor.warning)
             }
             if info.connected {
                 HStack {
@@ -148,7 +148,7 @@ struct SettingsView: View {
                 ProgressView(value: p)
                 Text("\(Show.int(p * 100)) % von \(Show.int(mb)) MB").font(MosFont.number(16))
             case .done:
-                Text("Geladen: \(Show.int(model.maps.sizeOnDisk)) MB").font(MosFont.of(15)).foregroundStyle(MosColor.mint)
+                Text("Geladen: \(Show.int(model.maps.sizeOnDisk)) MB").font(MosFont.of(15)).foregroundStyle(MosColor.iceBlue)
                 Button("Karte löschen", role: .destructive) { confirmDelete = true }.buttonStyle(BigButtonStyle())
             case .idle:
                 Button("Österreich-Karte laden") { model.maps.start() }.buttonStyle(BigButtonStyle(filled: true))

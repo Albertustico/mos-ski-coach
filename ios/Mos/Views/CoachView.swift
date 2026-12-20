@@ -51,7 +51,7 @@ struct CoachView: View {
                 Image(systemName: "arrow.up").font(.system(size: 24, weight: .bold))
                     .foregroundStyle(MosColor.background)
                     .frame(width: 64, height: 64)
-                    .background(MosColor.mint, in: Circle())
+                    .background(MosColor.iceBlue, in: Circle())
             }
             .accessibilityLabel("Senden")
         }
@@ -64,7 +64,7 @@ struct CoachView: View {
             .font(MosFont.of(17))
             .foregroundStyle(m.mine ? MosColor.background : MosColor.text)
             .padding(14)
-            .background(m.mine ? MosColor.mint : MosColor.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(m.mine ? MosColor.iceBlue : MosColor.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .frame(maxWidth: .infinity, alignment: m.mine ? .trailing : .leading)
     }
 

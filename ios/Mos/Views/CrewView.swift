@@ -71,7 +71,7 @@ struct CrewView: View {
             Text("\(place)").font(MosFont.number(20)).foregroundStyle(MosColor.secondary).frame(width: 34)
             Text(e.name).font(MosFont.of(18, model.isMe(e) ? .bold : .regular))
             Spacer()
-            Text(scoreText(e)).font(MosFont.number(26)).foregroundStyle(MosColor.mint)
+            Text(scoreText(e)).font(MosFont.number(26)).foregroundStyle(MosColor.iceBlue)
             if !model.isMe(e) {
                 Button { model.removeFromCrew(e) } label: { Image(systemName: "xmark").frame(width: 64, height: 64) }
                     .foregroundStyle(MosColor.secondary)

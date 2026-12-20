@@ -478,7 +478,7 @@ final class AppModel {
         let reference = run.summary.phone == nil && run.summary.hasGap != true ? RunReference(run.turns,restart:mode == .restart) : nil
         var brief = "Für dieses Gelände habe ich keine zuverlässige Technikbewertung."
         if let reference {
-            let key = reference.context
+            let key = mode.rawValue + "." + reference.context
             let d = UserDefaults.standard
             let previous = d.data(forKey:key).flatMap { try? PropertyListDecoder().decode(RunReference.self,from:$0) }
             run.summary.moIQ = reference.iq
@@ -491,8 +491,9 @@ final class AppModel {
             indexed = false; problem = "Lauf konnte nicht gespeichert werden."; return
         }
         if let reference {
-            UserDefaults.standard.set(run.summary.baselineIQ,forKey:"base."+reference.context)
-            UserDefaults.standard.set(try? PropertyListEncoder().encode(reference),forKey:reference.context)
+            let key = mode.rawValue + "." + reference.context
+            UserDefaults.standard.set(run.summary.baselineIQ,forKey:"base."+key)
+            UserDefaults.standard.set(try? PropertyListEncoder().encode(reference),forKey:key)
         }
         voice.stopBeat()
         if mode == .beat {

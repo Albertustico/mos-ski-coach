@@ -105,7 +105,7 @@ private struct PosePane: View {
                                     context.fill(Path(ellipseIn: CGRect(x:q.x-3,y:q.y-3,width:6,height:6)),with:.color(.white))
                                 }
                                 context.stroke(path,with:.color(.black.opacity(0.65)),lineWidth: 5)
-                                context.stroke(path,with:.color(i == 0 ? .yellow : MosColor.mint),lineWidth: 2.5)
+                                context.stroke(path,with:.color(i == 0 ? MosColor.text : MosColor.iceBlue),lineWidth: 2.5)
                             }
                         }
                     }
@@ -114,7 +114,7 @@ private struct PosePane: View {
             if enabled {
                 if let pose {
                     Text("Hüfte \(pose.hip)°\nSchultern \(pose.shoulders)°\nKnieachsen Δ \(pose.knees)°")
-                        .font(MosFont.number(14)).foregroundStyle(MosColor.mint)
+                        .font(MosFont.number(14)).foregroundStyle(MosColor.iceBlue)
                 } else {
                     Text("Keine sichere Pose").font(MosFont.of(14))
                 }
@@ -227,7 +227,7 @@ struct AnalysisStudio: View {
                     .buttonStyle(BigButtonStyle())
             } else {
                 Card {
-                    Image(systemName: "figure.skiing.downhill").font(.system(size: 54)).foregroundStyle(MosColor.mint)
+                    Image(systemName: "figure.skiing.downhill").font(.system(size: 54)).foregroundStyle(MosColor.iceBlue)
                     Text("Schwünge im Vergleich").font(MosFont.of(23,.bold))
                     Text("Wähle ein lokales Video mit einer Person, die von den Schultern bis zu den Skischuhen sichtbar ist.")
                 }

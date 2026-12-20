@@ -9,6 +9,14 @@ final class ResourceTests: XCTestCase {
     private let repo = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { u, _ in u.deletingLastPathComponent() }
     private var resources: URL { repo.appendingPathComponent("ios/Mos/Resources") }
 
+    func testOfflineEdgePalette() throws {
+        let file = repo.appendingPathComponent("maps/mos_style.json")
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf:file)) as? [String:Any])
+        let layers = try XCTUnwrap(root["layers"] as? [[String:Any]])
+        let paint = try XCTUnwrap(layers.first { $0["id"] as? String == "track" }?["paint"] as? [String:Any])
+        let stops = try XCTUnwrap(paint["line-color"] as? [Any])
+        XCTAssertEqual(stops.compactMap { $0 as? String }.suffix(3),["#0EA5E9","#38BDF8","#E0F5FF"])
+    }
     func testEveryCueHasClips() throws {
         let voice = resources.appendingPathComponent("Voice")
         let book = try PhraseBook(json: Data(contentsOf: voice.appendingPathComponent("manifest.json")))

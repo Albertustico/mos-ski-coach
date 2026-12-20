@@ -25,8 +25,8 @@ struct RootView: View {
                             Text(item.rawValue).font(MosFont.of(14,.bold))
                         }
                         .frame(maxWidth: .infinity, minHeight: 66)
-                        .foregroundStyle(tab == item ? MosColor.mint : MosColor.text)
-                        .background(tab == item ? MosColor.mint.opacity(0.10) : Color.clear,
+                        .foregroundStyle(tab == item ? MosColor.iceBlue : MosColor.text)
+                        .background(tab == item ? MosColor.iceBlue.opacity(0.10) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 18))
                         .contentShape(Rectangle())
                     }

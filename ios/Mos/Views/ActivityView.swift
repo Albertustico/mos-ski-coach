@@ -51,7 +51,7 @@ struct ActivityView: View {
     private var records: some View {
         let best = PersonalRecords(runs.map(\.summary))
         return Card {
-            Label("Persönliche Rekorde",systemImage: "trophy.fill").font(MosFont.of(19,.bold)).foregroundStyle(MosColor.mint)
+            Label("Persönliche Rekorde",systemImage: "trophy.fill").font(MosFont.of(19,.bold)).foregroundStyle(MosColor.iceBlue)
             HStack {
                 Value(title: "Mo:IQ",value: best.iq.map { String($0) } ?? "–",size: 22)
                 Value(title: "Kante",value: best.edge > 0 ? "\(Show.int(best.edge))°" : "–",size: 22)
@@ -75,7 +75,7 @@ struct ActivityView: View {
                     Text("\(phone?.manual == true ? "Aufzeichnung" : "Lauf \(r.number)") · \(Show.clock(r.start))").font(MosFont.of(18, .semibold))
                     if let grade = RunGeometry.grade(descent: r.descent,distance: r.distance) {
                         Text("\(Show.int(r.descent)) hm · Ø Gefälle \(Show.decimal(grade))°")
-                            .font(MosFont.of(15,.medium)).foregroundStyle(MosColor.mint)
+                            .font(MosFont.of(15,.medium)).foregroundStyle(MosColor.iceBlue)
                     }
                     Text(phone == nil ? "\(r.turnCount) Turns · max. \(Show.int(r.maxEdge))° · \(Show.speed(r.topSpeed))"
                         : "\(r.turnCount) Turns · \(Show.int(r.descent)) hm · \(Show.speed(r.topSpeed))")
@@ -83,7 +83,7 @@ struct ActivityView: View {
                 }
                 Spacer()
                 if phone == nil {
-                    Text(r.summary.quality.map { String($0.iq) } ?? "–").font(MosFont.number(32)).foregroundStyle(MosColor.mint)
+                    Text(r.summary.quality.map { String($0.iq) } ?? "–").font(MosFont.number(32)).foregroundStyle(MosColor.iceBlue)
                 } else {
                     Image(systemName: "iphone").font(.system(size: 26)).foregroundStyle(MosColor.secondary)
                         .accessibilityLabel("Mit dem iPhone gemessen")
@@ -142,7 +142,7 @@ struct RunDetailView: View {
                 Text("Farbe der Strecke: Tempo von 0 bis 70 km/h").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             if run.summary.phone == nil && !speedColour {
-                Text("Farbe der Strecke · geschätzter Kantenwinkel von 0 bis 70°").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                Text("Dunkelblau bis Eisweiß · geschätzte Kante 0–70°").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             if track.count > 1 {
                 profile
@@ -221,7 +221,7 @@ struct RunDetailView: View {
     private func values(_ s: RunSummary) -> some View {
         Card {
             HStack {
-                Value(title: "MSI", value: s.msi.map { String($0) } ?? "–", size: 34, color: MosColor.mint)
+                Value(title: "MSI", value: s.msi.map { String($0) } ?? "–", size: 34, color: MosColor.iceBlue)
                 Value(title: "Turns", value: "\(s.turnCount)", size: 34)
                 Value(title: "Top", value: Show.speed(s.topSpeed))
             }
@@ -242,7 +242,7 @@ struct RunDetailView: View {
         let seconds = { (v: Double?) in v.map { "\(Show.decimal($0)) s" } ?? "–" }
         return Card {
             HStack {
-                Value(title: "Turns", value: "\(s.turnCount)", size: 34, color: MosColor.mint)
+                Value(title: "Turns", value: "\(s.turnCount)", size: 34, color: MosColor.iceBlue)
                 Value(title: "Top", value: Show.speed(s.topSpeed))
                 Value(title: "Rhythmus", value: p.rhythm.map { Show.int($0) } ?? "–")
             }
@@ -292,7 +292,7 @@ struct RunDetailView: View {
             HStack {
                 Text("Höhenprofil").font(MosFont.of(18,.bold))
                 Spacer()
-                Text("\(Show.int(track[current].alt)) m").font(MosFont.number(18)).foregroundStyle(MosColor.mint)
+                Text("\(Show.int(track[current].alt)) m").font(MosFont.number(18)).foregroundStyle(MosColor.iceBlue)
             }
             GeometryReader { geo in
                 Canvas { ctx,size in
@@ -303,7 +303,7 @@ struct RunDetailView: View {
                         let pt = CGPoint(x: CGFloat(i)*step,y: 5+CGFloat(y)*(size.height-10))
                         if i == 0 { line.move(to: pt) } else { line.addLine(to: pt) }
                     }
-                    ctx.stroke(line,with: .color(MosColor.mint),lineWidth: 3)
+                    ctx.stroke(line,with: .color(MosColor.iceBlue),lineWidth: 3)
                     let x = CGFloat(current)*step
                     ctx.fill(Path(CGRect(x:x-1,y:0,width:2,height:size.height)),with: .color(.white))
                 }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged { value in
@@ -349,7 +349,7 @@ struct RunDetailView: View {
                 Spacer()
                 Text(Show.int(v)).font(MosFont.number(15))
             }
-            ProgressView(value: min(max(v, 0), 100), total: 100).tint(MosColor.mint)
+            ProgressView(value: min(max(v, 0), 100), total: 100).tint(MosColor.iceBlue)
         }
         .accessibilityElement(children: .combine)
     }

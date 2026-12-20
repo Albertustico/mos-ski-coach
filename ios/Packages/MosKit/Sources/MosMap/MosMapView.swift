@@ -42,7 +42,7 @@ public enum MapStyleLoader {
 /// A place on the map. `color` is 0xRRGGBB, `symbol` an SF Symbol.
 public struct MapPin: Equatable, Sendable, Identifiable {
     public var id: String, title: String, lat: Double, lon: Double, color: UInt32, symbol: String
-    public init(id: String, title: String, lat: Double, lon: Double, color: UInt32 = 0x2FFFCF, symbol: String = "mappin") {
+    public init(id: String, title: String, lat: Double, lon: Double, color: UInt32 = 0x38BDF8, symbol: String = "mappin") {
         self.id = id; self.title = title; self.lat = lat; self.lon = lon; self.color = color; self.symbol = symbol
     }
 }

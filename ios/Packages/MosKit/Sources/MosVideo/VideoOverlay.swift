@@ -91,8 +91,8 @@ public enum VideoOverlay {
 /// Text cannot be animated in an export, so every distinct text becomes one image and the images are switched at 10 Hz.
 @MainActor
 private enum HUDLayer {
-    static let mint = UIColor(red: 0x2F / 255, green: 1, blue: 0xCF / 255, alpha: 1)
-    static let panel = UIColor(red: 0x0B / 255, green: 0x0E / 255, blue: 0x13 / 255, alpha: 0.72)
+    static let iceBlue = UIColor(red: 0x38 / 255, green: 0xBD / 255, blue: 0xF8 / 255, alpha: 1)
+    static let panel = UIColor(red: 0x09 / 255, green: 0x0B / 255, blue: 0x0E / 255, alpha: 0.72)
 
     /// Layout is written top-down, Core Animation in an export counts from the bottom.
     static var height: CGFloat = 0
@@ -126,9 +126,9 @@ private enum HUDLayer {
         // speech bubble with the focus and the progress ring
         let bubble = CGRect(x: 48 * u, y: 48 * u, width: 470 * u, height: 150 * u)
         root.addSublayer(box(bubble, radius: 40 * u))
-        root.addSublayer(still("ECHTZEIT", 26 * u, mint, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 26 * u, width: 300 * u, height: 36 * u)))
+        root.addSublayer(still("ECHTZEIT", 26 * u, iceBlue, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 26 * u, width: 300 * u, height: 36 * u)))
         root.addSublayer(still(data.focus.uppercased(), 46 * u, .white, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 66 * u, width: 310 * u, height: 60 * u)))
-        for (end, color) in [(1.0, UIColor.white.withAlphaComponent(0.15)), (min(max(data.focusProgress, 0), 1), mint)] {
+        for (end, color) in [(1.0, UIColor.white.withAlphaComponent(0.15)), (min(max(data.focusProgress, 0), 1), iceBlue)] {
             let ring = CAShapeLayer()
             ring.frame = up(CGRect(x: bubble.minX + 30 * u, y: bubble.minY + 30 * u, width: 90 * u, height: 90 * u))
             ring.path = UIBezierPath(arcCenter: CGPoint(x: 45 * u, y: 45 * u), radius: 38 * u, startAngle: .pi / 2, endAngle: -1.5 * .pi, clockwise: false).cgPath
@@ -158,7 +158,7 @@ private enum HUDLayer {
         for (n, v) in values.enumerated() {
             let cell = CGRect(x: area.minX + CGFloat(n % columns) * w, y: area.minY + CGFloat(n / columns) * h, width: w, height: h)
             root.addSublayer(still(v.0, 22 * u, UIColor.white.withAlphaComponent(0.7), CGRect(x: cell.minX + 24 * u, y: cell.minY + 18 * u, width: w - 30 * u, height: 30 * u)))
-            root.addSublayer(animated((0..<count).map(v.1), 64 * u, n < 2 ? mint : .white,
+            root.addSublayer(animated((0..<count).map(v.1), 64 * u, n < 2 ? iceBlue : .white,
                                       CGRect(x: cell.minX + 24 * u, y: cell.minY + 50 * u, width: w - 30 * u, height: 80 * u), seconds))
         }
         return root

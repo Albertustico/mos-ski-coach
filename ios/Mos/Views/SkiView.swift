@@ -51,13 +51,14 @@ struct SkiView: View {
                 Button { model.listen() } label: {
                     Image(systemName: model.assistant.listening ? "waveform" : "mic.fill")
                         .font(.system(size: 29,weight: .semibold)).frame(width: 82,height: 76)
-                        .foregroundStyle(model.assistant.listening ? MosColor.background : MosColor.mint)
-                        .background(model.assistant.listening ? MosColor.mint : MosColor.card,
+                        .foregroundStyle(model.assistant.listening ? MosColor.background : MosColor.iceBlue)
+                        .background(model.assistant.listening ? MosColor.iceBlue : MosColor.card,
                                     in: RoundedRectangle(cornerRadius: 24))
                 }.accessibilityLabel(model.assistant.listening ? "Frage abschließen" : "Coach fragen")
                 startButton(compact: true)
             }
         }
+        .frame(maxWidth:760)
         .padding(.horizontal,16).padding(.bottom,8)
         .foregroundStyle(MosColor.text)
         .onDisappear { model.assistant.finish(cancel: true) }
@@ -88,7 +89,7 @@ struct SkiView: View {
             Button { model.muted.toggle() } label: {
                 Image(systemName: model.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 28))
-                    .foregroundStyle(model.muted ? MosColor.warning : MosColor.mint)
+                    .foregroundStyle(model.muted ? MosColor.warning : MosColor.iceBlue)
                     .frame(width: 60, height: 60)
                     .background(MosColor.card, in: Circle())
             }
@@ -100,8 +101,8 @@ struct SkiView: View {
         let l = model.live
         return VStack(spacing: 12) {
             HStack {
-                Value(title: "≈ Kante L", value: edge(l.edgeLeft, .left), size: 44, color: MosColor.mint)
-                Value(title: "≈ Kante R", value: edge(l.edgeRight, .right), size: 44, color: MosColor.mint)
+                Value(title: "≈ Kante L", value: edge(l.edgeLeft, .left), size: 44, color: MosColor.iceBlue)
+                Value(title: "≈ Kante R", value: edge(l.edgeRight, .right), size: 44, color: MosColor.iceBlue)
                 Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
                 Value(title: "Mo:IQ", value: l.quality.map { String($0.iq) } ?? "–", size: 44)
             }
@@ -128,7 +129,7 @@ struct SkiView: View {
         let l = model.live
         return VStack(spacing: 12) {
             HStack {
-                Value(title: "≈ Schräglage", value: model.active ? "\(Show.int(abs(l.roll)))°" : "–", size: 44, color: MosColor.mint)
+                Value(title: "≈ Schräglage", value: model.active ? "\(Show.int(abs(l.roll)))°" : "–", size: 44, color: MosColor.iceBlue)
                 Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
                 Value(title: "Turns", value: "\(l.turnsTotal)", size: 44)
             }
@@ -160,7 +161,7 @@ struct SkiView: View {
                     VStack(alignment: .leading,spacing: 3) {
                         Text(model.mode.rawValue).font(MosFont.of(20,.bold))
                         Text(model.usesPhone ? "iPhone · Rhythmus" : model.liveAudio ? "Übung · Live" : "Nur Lift")
-                            .font(MosFont.of(15)).foregroundStyle(MosColor.mint)
+                            .font(MosFont.of(15)).foregroundStyle(MosColor.iceBlue)
                     }
                     Spacer()
                     Image(systemName: "slider.horizontal.3").font(.title2)
@@ -210,7 +211,7 @@ struct SkiView: View {
                 .font(MosFont.of(26, .bold))
                 .foregroundStyle(MosColor.background)
                 .frame(maxWidth: compact ? .infinity : 120, minHeight: compact ? 76 : 120)
-                .background(model.active ? MosColor.warning : MosColor.mint, in: RoundedRectangle(cornerRadius: compact ? 28 : 60, style: .continuous))
+                .background(model.active ? MosColor.warning : MosColor.iceBlue, in: RoundedRectangle(cornerRadius: compact ? 28 : 60, style: .continuous))
         }
     }
 }
@@ -231,7 +232,7 @@ struct CurveTrail: View {
                 if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
             }
             let shade = GraphicsContext.Shading.linearGradient(
-                Gradient(colors: [MosColor.mint, MosColor.violet.opacity(0)]),
+                Gradient(colors: [MosColor.iceBlue, MosColor.frost.opacity(0)]),
                 startPoint: CGPoint(x: 0, y: bottom), endPoint: .zero)
             ctx.drawLayer { glow in
                 glow.addFilter(.blur(radius: 12))
@@ -278,11 +279,11 @@ struct SkierFigure: View {
                 var ski = body
                 ski.translateBy(x: foot.x, y: foot.y + 8)
                 ski.rotate(by: .degrees((isRight ? right : left) - lean))
-                Self.limb(ski, CGPoint(x: -13, y: 0), CGPoint(x: 13, y: 0), 6, MosColor.mint)
+                Self.limb(ski, CGPoint(x: -13, y: 0), CGPoint(x: 13, y: 0), 6, MosColor.iceBlue)
             }
             Self.limb(body, hip, chest, 24, MosColor.text)
             let head = CGRect(x: w * 0.5 - 14, y: h * 0.06, width: 28, height: 30)
-            body.fill(Path(ellipseIn: head), with: .color(MosColor.turquoise))
+            body.fill(Path(ellipseIn: head), with: .color(MosColor.glacier))
         }
         .accessibilityHidden(true)
     }
@@ -296,7 +297,9 @@ extension AppModel {
         case .monitor: return metric.rawValue
         case .pro: return "\(exercise.rawValue) · Stufe \(window.level)/20 · \(window.hits) Treffer in \(window.window.count) Kurven"
         case .beat: return beat.period.map { String(format:"Takt %.2f s",$0) } ?? "Fünf gleichmäßige Kurven zum Einstieg"
-        case .challenge: return "30 Sekunden · Bestwert \(bestConsistency) % gleichmäßig"
+        case .challenge:
+            if let result = challenge.score { return "Gleichmäßigkeit \(result) % · Bestwert \(bestConsistency) %" }
+            return "30 Sekunden · Bestwert \(bestConsistency) % gleichmäßig"
         }
     }
 }
@@ -306,7 +309,7 @@ struct ProgramView: View {
     var body: some View {
         @Bindable var model = model
         Screen(title:"Coach") {
-            Text(model.programDetail).foregroundStyle(MosColor.mint)
+            Text(model.programDetail).foregroundStyle(MosColor.iceBlue)
             if model.usesPhone { Text("Für die sechs Technikprogramme beide Skischuhsensoren verbinden und Skischuhe wählen. Das iPhone allein zeichnet den Lauf auf.") }
             ForEach(SkiMode.allCases,id:\.self) { mode in
                 Button(mode.rawValue) {
@@ -337,6 +340,6 @@ struct ProgramView: View {
             Toggle("Stumm",isOn:$model.muted).frame(minHeight:48)
             Text("Mo:IQ ist experimentell. Alle Winkel sind Schätzungen aus der Schuhbewegung. Kein Drucksensor.")
             Button("Letzte Fahrt zusammenfassen") { model.respond(to:.lastRun) }.buttonStyle(BigButtonStyle())
-        }.tint(MosColor.mint)
+        }.tint(MosColor.iceBlue)
     }
 }
