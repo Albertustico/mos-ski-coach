@@ -35,13 +35,6 @@ Der Ping ist ab Werk aus. Er benötigt mindestens 25° mittlere Aufkantung, 80 m
 
 Nach einer Sensorabfahrt verlangt der Lift-Detektor mehr als 15 s zusammenhängenden Anstieg über 0,5 und unter 8 m/s mit geringer Rollvarianz und ohne Kantenwechsel im Auswertefenster. Ein Zustandswechsel schließt den Lauf einmal ab. Der Kurztext nennt Ski-IQ, besten Außenski und Winkel sowie einen Schwerpunkt. Die tatsächliche Länge hängt von der deutschen Systemstimme ab. Die bisherige Zusammenfassung bleibt für manuelles Stoppen verfügbar.
 
-## Gerätetest für Mittwoch
-
-1. Im Sensormodus die Montage bei 0° und ±3° gegen eine externe Referenz prüfen. Messungen mit kaltem und warmem Schuh wiederholen und ungewollte Nullpunktverschiebung am Hang beobachten.
-2. Fokus, Regler und Ping während einer Aufzeichnung wechseln und anschließend die gespeicherten Werte nach Neustart kontrollieren. Auf den Zeitversatz zwischen Scheitelpunkt, Ton und AirPods-Ausgabe achten.
-3. Pro Abfahrt genau eine kurze Liftbilanz prüfen. Die Zielzeit liegt bei etwa zehn Sekunden. Bei langsamen oder unruhigen Liften die Erkennungszeit protokollieren.
-4. Eine Sensoraufnahme mit künstlich entfernten Einzelpaketen erneut auswerten. IQ, Winkelspitzen und Wechselzeiten mit der vollständigen Referenz vergleichen.
-
 ## Projektbasis
 
 Eigenständige App auf `codex/ski-coach-atom`, Basis `origin/claude/ski-phone` bei `aa7eaca`. Der Ausgangsordner stand auf `claude/mos-suite` bei `7f1f21b`. Dieser Branch und main blieben unverändert. `backup_pre_98.zip` sichert den lokalen Zustand vor dem Branchwechsel inklusive Git und lokaler Ausgaben. CRC-Test bestanden. Das Archiv bleibt lokal. Vorhandenes `dist/` gehört zum früheren Arbeitsstand und ist keine Quelle für diese IPA.
@@ -93,7 +86,7 @@ BMI270 an SDA 25, SCL 21, Adresse 0x68. Mahony bei nominell 400 Hz. Nach mehr al
 2. Links und rechts einzeln identifizieren, Firmware installieren und mit beiden Geräten die Nutzdatenlänge, Zeitabweichung, Sequenzlücken und tatsächliche 400/104/10-Hz-Raten messen. Stillstand, Aufwachen, TailBat-Abschaltung und Wiederverbindung testen. Energieverbrauch und Temperatur bis −10 °C unter kontrollierten Bedingungen protokollieren. Der 1,5-mm-Luftspalt garantiert keinen Schutz vor Spannungseinbruch.
 3. IPA über Sideloadly signieren. Auf iPhone und iPad Start, Kalibrierung, Offlinekarte und Wiedergabe prüfen. Spotify mit AirPods bei gesperrtem Display testen, einschließlich Lautstärkerückkehr und Unterbrechungen.
 4. Mit definierter Halterung 0°, ±3° und größere Schrägstellungen bei Raumtemperatur und Kälte durchlaufen. Ruhige Schrägfahrten gegen unbeabsichtigtes Nachnullen prüfen. Einzelne BLE-Pakete im aufgezeichneten Strom entfernen und Übergänge mit und ohne Rekonstruktion vergleichen.
-5. Fokuswechsel und Regler während einer Testaufzeichnung und nach Neustart verifizieren. Ping bei sauberem und gedriftetem Schwung, stummem Coach und paralleler Spotify-Wiedergabe prüfen. Sprachdauer und einmalige Liftbilanz bei unterbrochenem und durchgehendem Anstieg messen.
+5. Fokuswechsel und Regler während einer Testaufzeichnung und nach Neustart verifizieren. Ping bei sauberem und gedriftetem Schwung, stummem Coach und paralleler Spotify-Wiedergabe prüfen. Sprachdauer (Ziel etwa zehn Sekunden) und einmalige Liftbilanz bei unterbrochenem und durchgehendem Anstieg messen.
 6. Über mehrere Geschwindigkeiten und Schneearten synchronisierte Sensor- und Videoreferenzen sammeln. Wechselzeiten, Symmetrie und Fehlklassifikationen getrennt auswerten. Vor einer Prozentangabe Vergleichsmetrik und unabhängige Testfahrten definieren.
 
 ## Änderungen seit 6b96721
