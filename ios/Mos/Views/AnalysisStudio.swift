@@ -229,7 +229,7 @@ struct AnalysisStudio: View {
                 if t.isFinite { time = t }
                 if time >= limit-0.04 { pause(); return }
                 if let b = second, abs(b.player.currentTime().seconds-time-offset) > 0.12 {
-                    b.player.seek(to: stamp(time+offset),toleranceBefore: .zero,toleranceAfter: .zero)
+                    _ = await b.player.seek(to: stamp(time+offset),toleranceBefore: .zero,toleranceAfter: .zero)
                 }
                 try? await Task.sleep(for: .milliseconds(80))
             }

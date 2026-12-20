@@ -55,8 +55,8 @@ final class AppModel {
     private var lastSpeech = Date.distantPast
     private var lastCritical = Date.distantPast
     private var history: [RunSummary] {
-        let request = FetchDescriptor<Run>(sortBy: [SortDescriptor(\Run.start,order: .reverse)])
-        return ((try? store.context.fetch(request)) ?? []).map(\.summary)
+        let request = FetchDescriptor<Run>()
+        return ((try? store.context.fetch(request)) ?? []).sorted { $0.start > $1.start }.map(\.summary)
     }
     var mode = SkiMode.pro {
         didSet {
@@ -201,8 +201,9 @@ final class AppModel {
             profileRuns = learned.runs
         }
         else if d.data(forKey: Self.profileKey) == nil {
-            let query = FetchDescriptor<Run>(sortBy: [SortDescriptor(\Run.start)])
-            for run in (try? store.context.fetch(query)) ?? [] where run.summary.phone == nil {
+            let query = FetchDescriptor<Run>()
+            let previous = ((try? store.context.fetch(query)) ?? []).sorted { $0.start < $1.start }
+            for run in previous where run.summary.phone == nil {
                 let pm = Calendar.current.component(.hour,from: run.start) >= 13
                 for record in run.turns.sorted(by: { $0.start < $1.start }) {
                     if let m = try? JSONDecoder().decode(TurnMetrics.self,from: record.metricsData), m.quality != nil {
