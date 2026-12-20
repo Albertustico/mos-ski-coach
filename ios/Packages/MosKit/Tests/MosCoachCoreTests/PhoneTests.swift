@@ -116,6 +116,28 @@ final class PhoneTests: XCTestCase {
         XCTAssertFalse(states(e).contains(.run))
     }
 
+    /// At home: 40 s, the leg turns left and right, no speed.
+    func testSessionWithoutDescentCanBeSaved() throws {
+        let e = SessionEngine(phone: true)
+        XCTAssertNil(e.wholeSession())
+        for i in 0..<4000 {
+            let t = Double(i) / 100
+            let w = 1.5 * sin(Double.pi * t)
+            _ = e.phone(PhoneSample(t: t, gravity: Vec3(0, 0, -1), rotation: Vec3(0, 0, w), acceleration: Vec3(0, 0, -1)))
+            if i % 100 == 0 { _ = e.location(LocationFix(t: t, lat: 47.5, lon: 12.2, speed: 0, course: -1)) }
+        }
+        XCTAssertTrue(runs(e.finish()).isEmpty)
+        XCTAssertEqual(e.phoneCheck.samples, 4000)
+        XCTAssertEqual(e.phoneCheck.seconds, 40, accuracy: 0.1)
+        XCTAssertEqual(Double(e.phoneCheck.swings), 39, accuracy: 1)
+        let r = try XCTUnwrap(e.wholeSession())
+        XCTAssertEqual(r.summary.phone?.manual, true)
+        XCTAssertEqual(r.summary.turnCount, 0)
+        XCTAssertEqual(r.summary.distance, 0)
+        XCTAssertEqual(r.summary.end - r.summary.start, 40, accuracy: 0.1)
+        XCTAssertEqual(Double(r.track.count), 400, accuracy: 50)
+    }
+
     func testOldGPSDoesNotMakeTurns() {
         let e = SessionEngine(phone: true)
         _ = e.location(LocationFix(t: 0, lat: 47.5, lon: 12.2, speed: 10, course: 0))

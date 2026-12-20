@@ -12,6 +12,10 @@ Für Skitage ohne Sensoren am Schuh. Das iPhone misst allein, mit Bewegungssenso
 6. Abfahrt und Lift erkennt die App selbst. Nach der Abfahrt steht der Lauf unter „Activity“.
 7. Am Ende des Tages STOP drücken.
 
+## Zuhause testen
+
+START drücken, das Bein etwa 30 Sekunden lang nach links und rechts drehen, STOP drücken. Danach erscheint „Keine Abfahrt erkannt“ mit einer Prüfung von Bewegungssensor, Standort und Barometer. Mit „Trotzdem speichern“ landet die Aufzeichnung unter „Activity“. Schwünge bleiben dabei auf 0, weil sie Tempo brauchen.
+
 ## Was gemessen wird
 
 | Wert | Herkunft |

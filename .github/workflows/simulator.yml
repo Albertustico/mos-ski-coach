@@ -46,6 +46,11 @@ jobs:
           sleep 40
           xcrun simctl io "$ID" screenshot build/ski.png
           sleep 20      # the calculated run ends by itself and is saved
+          # at home: no descent, the report appears after 13 s and is saved after 24 s
+          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski -startSession YES -skiStill YES
+          sleep 19
+          xcrun simctl io "$ID" screenshot build/report.png
+          sleep 12
           xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab ski
           sleep 6
           xcrun simctl io "$ID" screenshot build/ski_ready.png

@@ -39,6 +39,7 @@ struct SkiView: View {
             Button("Beenden", role: .destructive) { model.toggleSession() }
             Button("Weiterfahren", role: .cancel) {}
         }
+        .sheet(item: Binding(get: { model.report }, set: { model.report = $0 })) { ReportView(report: $0) }
     }
 
     private var header: some View {

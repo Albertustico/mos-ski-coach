@@ -21,6 +21,16 @@ final class AppModel {
     private(set) var sensorProblem: String?
     /// The running session uses the iPhone in the pocket.
     private(set) var recordsWithPhone = false
+    /// Summary after STOP in the phone mode.
+    struct Report: Identifiable {
+        let id = UUID()
+        var start: Date
+        var runs: Int, turns: Int, descent: Double, topSpeed: Double
+        var check: PhoneCheck
+        var whole: FinishedRun?
+    }
+    var report: Report?
+    @ObservationIgnored private var ended: (PhoneCheck, FinishedRun?)?
     /// What the user has chosen for the next session.
     var prefersPhone: Bool { didSet { UserDefaults.standard.set(!prefersPhone, forKey: "skiBootSensors") } }
     /// Without a single connected boot sensor the iPhone measures in any case.
@@ -74,6 +84,7 @@ final class AppModel {
         ski.onRun = { [weak self] r in self?.save(r) }
         ski.onFocus = { [weak self] f in self?.focus = f }
         ski.onProblem = { [weak self] p in self?.problem = p }
+        ski.onEnd = { [weak self] c, r in self?.ended = (c, r) }
         ski.onSensorProblem = { [weak self] p in self?.sensorProblem = p }
         ski.onInfo = { [weak self] side, info in self?.update(side, info) }
         ski.sensors.activate()
@@ -87,6 +98,8 @@ final class AppModel {
         recordsWithPhone = usesPhone
         active = true
         problem = nil
+        report = nil
+        ended = nil
         let now = Date()
         started = now
         track = []
@@ -97,17 +110,21 @@ final class AppModel {
         voice.enableRemoteCommands()
         ski.start(memory: memory, phone: recordsWithPhone)
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "skiDemo") { playDemo() }
+        if UserDefaults.standard.bool(forKey: "skiDemo") { playDemo(still: false, seconds: 50) }
+        if UserDefaults.standard.bool(forKey: "skiStill") { playDemo(still: true, seconds: 12) }
         #endif
     }
 
     #if DEBUG
     /// Screenshots of the simulator workflow: a calculated run that ends by itself.
-    private func playDemo() {
-        ski.playDemo()
+    private func playDemo(still: Bool, seconds: Double) {
+        ski.playDemo(still: still)
         Task {
-            try? await Task.sleep(for: .seconds(50))
+            try? await Task.sleep(for: .seconds(seconds))
             if active { stop() }
+            guard still else { return }
+            try? await Task.sleep(for: .seconds(12))
+            saveWhole()
         }
     }
     #endif
@@ -128,8 +145,27 @@ final class AppModel {
     }
     @ObservationIgnored private var closing: Session?
     private func finish(_ s: Session) {
+        let runs = s.runs, start = s.start
+        let totals = (runs.count, runs.map(\.turnCount).reduce(0, +), runs.map(\.descent).reduce(0, +), runs.map(\.topSpeed).max() ?? 0)
         store.finish(s, at: Date())
         closing = nil
+        guard let (check, whole) = ended else { return }
+        ended = nil
+        Task {
+            // the STOP dialog has to be gone before the next sheet can appear
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !active else { return }
+            report = Report(start: start, runs: totals.0, turns: totals.1, descent: totals.2, topSpeed: totals.3, check: check, whole: whole)
+        }
+    }
+
+    /// Keeps the session of the report although no descent was recognised.
+    func saveWhole() {
+        guard let r = report, r.runs == 0, let f = r.whole else { return }
+        let s = store.beginSession(at: r.start)
+        store.add(f, number: 1, start: MosClock.date(f.summary.start), end: MosClock.date(f.summary.end), to: s)
+        store.finish(s, at: Date())
+        report = nil
     }
 
     func recalibrate() { ski.recalibrate() }

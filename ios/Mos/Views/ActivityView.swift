@@ -56,7 +56,7 @@ struct ActivityView: View {
         return Card {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Lauf \(r.number) · \(Show.clock(r.start))").font(MosFont.of(18, .semibold))
+                    Text("\(phone?.manual == true ? "Aufzeichnung" : "Lauf \(r.number)") · \(Show.clock(r.start))").font(MosFont.of(18, .semibold))
                     Text(phone == nil ? "\(r.turnCount) Turns · max. \(Show.int(r.maxEdge))° · \(Show.speed(r.topSpeed))"
                         : "\(r.turnCount) Turns · \(Show.int(r.descent)) hm · \(Show.speed(r.topSpeed))")
                         .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
@@ -85,7 +85,7 @@ struct RunDetailView: View {
     @State private var confirmDelete = false
 
     var body: some View {
-        Screen(title: "Lauf \(run.number)") {
+        Screen(title: run.summary.phone?.manual == true ? "Aufzeichnung" : "Lauf \(run.number)") {
             CreditedMap(track: Array(track.prefix(shown)), fit: true, colour: run.summary.phone == nil ? .edge : .speed)
                 .frame(height: 340)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -164,6 +164,9 @@ struct RunDetailView: View {
                 Value(title: "Höhenmeter", value: Show.int(s.descent))
                 Value(title: "Distanz", value: Show.km(s.distance))
                 Value(title: "Zeit", value: Show.time(s.end - s.start))
+            }
+            if p.manual == true {
+                Text("Ohne erkannte Abfahrt gespeichert.").font(MosFont.of(15, .medium))
             }
             Text("Mit dem iPhone in der Tasche gemessen. Die Schräglage ist aus Tempo und Kurve geschätzt und kein Kantenwinkel. Kanten, Balance, Parallelität und MSI gibt es nur mit den Sensoren am Schuh.")
                 .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)

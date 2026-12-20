@@ -18,12 +18,16 @@ final class SkiSession: NSObject, @unchecked Sendable {
     var onFocus: (@MainActor (Focus) -> Void)?
     var onInfo: (@MainActor (Side, SensorInfo) -> Void)?
     var onProblem: (@MainActor (String?) -> Void)?
+    /// After STOP with the phone: what arrived, and the whole session in case no descent was recognised.
+    var onEnd: (@MainActor (PhoneCheck, FinishedRun?) -> Void)?
     var onSensorProblem: (@MainActor (String?) -> Void)?
 
     private let location = CLLocationManager()
     private let altimeter = CMAltimeter()
     private let motion = CMMotionManager()
     private let motionQueue = OperationQueue()
+    private var accuracy: Double?         // best of the session in m, on `queue`
+    private var begin = 0.0
     private var phone = false             // main thread only
     private var index: PisteIndex?
     private var engine: SessionEngine?
@@ -79,6 +83,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
             calibrated = []
             runOpen = false
             altitudeBase = nil
+            accuracy = nil
+            begin = MosClock.now
             relativeAltitude = nil
             fix = nil
             saidReady = false
@@ -146,6 +152,13 @@ final class SkiSession: NSObject, @unchecked Sendable {
         queue.async { [self] in
             guard let e = engine else { return }
             handle(e.finish())
+            if e.usesPhone {
+                var c = e.phoneCheck
+                c.accuracy = accuracy
+                c.barometer = relativeAltitude != nil
+                let all = e.wholeSession()
+                main { $0.onEnd?(c, all) }
+            }
             engine = nil
             let live = LiveState()
             main { $0.onLive?(live, nil) }
@@ -269,7 +282,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
 #if DEBUG
 extension SkiSession {
     /// Only for .github/workflows/simulator.yml: the simulator has no motion sensors. Feeds a calculated run in real time.
-    func playDemo() {
+    /// `still`: at home, only the leg turns left and right.
+    func playDemo(still: Bool) {
         location.stopUpdatingLocation()
         motion.stopDeviceMotionUpdates()
         main { $0.onProblem?(nil) }         // the simulator has no motion sensor, the calculated run replaces it
@@ -282,12 +296,15 @@ extension SkiSession {
             while begin + Double(step) / 100 < MosClock.now {
                 let s = Double(step) / 100, t = begin + s
                 let right = 45 * sin(Double.pi * s / 1.2) * .pi / 180, pull = 11 * right / 9.81
-                handle(engine.phone(PhoneSample(t: t, gravity: Vec3(0, -1, 0), rotation: Vec3(0, -right, 0), acceleration: Vec3(pull, -1, 0))))
+                handle(engine.phone(PhoneSample(t: t, gravity: Vec3(0, -1, 0), rotation: Vec3(0, -right, 0), acceleration: Vec3(still ? 0 : pull, -1, 0))))
                 if step % 100 == 0 {
                     altitudeBase = 0
-                    relativeAltitude = 1500 - 3 * s
-                    handle(engine.barometer(altitude: 1500 - 3 * s, t: t))
-                    let f = LocationFix(t: t, lat: 47.4905 - s * 9e-5, lon: 12.1905 + sin(Double.pi * s / 1.2) * 1e-4, speed: 11, course: 180)
+                    let height = still ? 600 : 1500 - 3 * s
+                    accuracy = still ? 14 : 5
+                    relativeAltitude = height
+                    handle(engine.barometer(altitude: height, t: t))
+                    let f = still ? LocationFix(t: t, lat: 47.4905, lon: 12.1905, speed: 0, course: -1)
+                        : LocationFix(t: t, lat: 47.4905 - s * 9e-5, lon: 12.1905 + sin(Double.pi * s / 1.2) * 1e-4, speed: 11, course: 180)
                     fix = f
                     handle(engine.location(f))
                 }
@@ -305,10 +322,12 @@ extension SkiSession: CLLocationManagerDelegate {
         let now = MosClock.now
         queue.async { [self] in
             guard let engine else { return }
+            for l in locations where l.horizontalAccuracy >= 0 { accuracy = min(accuracy ?? .infinity, l.horizontalAccuracy) }
             for l in locations where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 {
                 let t = now + l.timestamp.timeIntervalSinceNow
                 let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, course: l.course)
-                if altitudeBase == nil, let r = relativeAltitude, l.verticalAccuracy > 0, l.verticalAccuracy < 20 {
+                if altitudeBase == nil, let r = relativeAltitude, l.verticalAccuracy > 0, l.verticalAccuracy < 20 || now - begin > 20 {
+                    // without a base there is no height and no descent, so after 20 s a rough one has to do
                     altitudeBase = l.altitude - r
                 }
                 fix = f

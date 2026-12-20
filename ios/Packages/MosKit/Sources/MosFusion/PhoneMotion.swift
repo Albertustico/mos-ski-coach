@@ -22,6 +22,20 @@ public struct PhoneSummary: Codable, Equatable, Sendable {
     public var leftSeconds: Double?, rightSeconds: Double?
     /// 0...100, nil with fewer than 8 turns in a row.
     public var rhythm: Double?
+    /// The user saved the whole recording, because no descent was recognised.
+    public var manual: Bool?
+    public init() {}
+}
+
+/// What arrived during a session with the phone. Shows after STOP whether the sensors work, also at home.
+public struct PhoneCheck: Equatable, Sendable {
+    public var seconds = 0.0
+    public var samples = 0
+    /// Changes of the direction of rotation, with or without speed. Not the same as ski turns.
+    public var swings = 0
+    /// Best accuracy of the location in metres, nil without a location.
+    public var accuracy: Double?
+    public var barometer = false
     public init() {}
 }
 
@@ -30,6 +44,8 @@ public struct PhoneSummary: Codable, Equatable, Sendable {
 struct PhoneMotion: Sendable {
     private let cfg: FusionConfig
     private var last: Double?
+    private(set) var swings = 0
+    private var side = 0.0
     private var a = 0.0, b = 0.0        // two low passes in a row, deg/s, right turns positive
 
     init(config: FusionConfig) { cfg = config }
@@ -43,6 +59,10 @@ struct PhoneMotion: Sendable {
         last = s.t
         a += k * (right - a)
         b += k * (a - b)
+        if abs(b) > cfg.phoneSwing, (b > 0) != (side > 0) || side == 0 {
+            if side != 0 { swings += 1 }
+            side = b
+        }
         return BodySample(roll: Self.inclination(speed, b, cfg), yawRate: -b, g: s.acceleration.norm)
     }
 

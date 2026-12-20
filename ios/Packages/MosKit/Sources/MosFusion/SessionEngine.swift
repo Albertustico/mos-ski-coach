@@ -84,6 +84,9 @@ public final class SessionEngine {
 
     private var turns: [TurnMetrics] = [], jumps: [Jump] = [], track: [TrackPoint] = []
     private var run = RunSummary()
+    // the whole session with the phone, in case no descent is recognised
+    private var all = RunSummary(), allTurns: [TurnMetrics] = [], allTrack: [TrackPoint] = []
+    private var samples = 0, highest: Double?
 
     public init(index: PisteIndex? = nil, config: FusionConfig = FusionConfig(), phone: Bool = false) {
         cfg = config
@@ -138,7 +141,27 @@ public final class SessionEngine {
     public func phone(_ s: PhoneSample) -> [Event] {
         let speed = fix.map { s.t - $0.t < cfg.phoneSpeedAge } == true ? live.speed : 0
         let b = motion.push(s, speed: speed)
+        if samples == 0 { all.start = s.t }
+        samples += 1
+        all.end = s.t
         return process(t: s.t, b, b)
+    }
+
+    /// What the phone has measured since the start. Location and barometer are known only to the app.
+    public var phoneCheck: PhoneCheck {
+        var c = PhoneCheck()
+        c.seconds = all.end - all.start; c.samples = samples; c.swings = motion.swings
+        return c
+    }
+
+    /// The whole session as one run, also without a descent. nil without motion data.
+    public func wholeSession() -> FinishedRun? {
+        guard usesPhone, samples > 0 else { return nil }
+        var s = RunSummary.phone(turns: allTurns, config: cfg)
+        s.start = all.start; s.end = all.end
+        s.topSpeed = all.topSpeed; s.distance = all.distance; s.descent = all.descent
+        s.phone?.manual = true
+        return FinishedRun(summary: s, turns: allTurns, jumps: [], track: allTrack)
     }
 
     public func location(_ p: LocationFix) -> [Event] {
@@ -149,6 +172,7 @@ public final class SessionEngine {
                 run.distance += d
                 live.distance += d
             }
+            if p.speed > 1 { all.distance += Geo.distance(old, p) }      // standing still the position wanders
         }
         if p.speed < 1 { startedFromStop = true } else if p.speed > 3 { startedFromStop = false }
         fix = p
@@ -156,6 +180,7 @@ public final class SessionEngine {
         if speeds.count > 3 { speeds.removeFirst() }
         let v = median(speeds)
         live.speed = v
+        all.topSpeed = max(all.topSpeed, v)
         if live.state == .run {
             run.topSpeed = max(run.topSpeed, v)
             live.topSpeed = max(live.topSpeed, v)
@@ -166,6 +191,8 @@ public final class SessionEngine {
 
     public func barometer(altitude a: Double, t: Double) -> [Event] {
         altitude = a
+        highest = max(highest ?? a, a)
+        all.descent = max(all.descent, (highest ?? a) - a)
         if live.state == .run {
             let old = runAltitude ?? a
             if a < old {
@@ -223,9 +250,11 @@ public final class SessionEngine {
             lastTrack = t
             rolls.append(RollRow(t: t, phi: s.meanRoll))
             rolls.removeAll { t - $0.t > 10 }
-            if live.state == .run, let f = fix {
-                track.append(TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.speed, alt: altitude ?? 0,
-                                        edgeLeft: edges.0, edgeRight: edges.1, g: s.g))
+            if let f = fix {
+                let p = TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.speed, alt: altitude ?? 0,
+                                   edgeLeft: edges.0, edgeRight: edges.1, g: s.g)
+                if live.state == .run { track.append(p) }
+                if usesPhone, allTrack.count < 36000 { allTrack.append(p) }     // one hour
             }
         }
         return events
@@ -245,6 +274,7 @@ public final class SessionEngine {
             m = p
         }
         m.speed = live.speed
+        if usesPhone { allTurns.append(m) }
         var events: [Event] = [.turn(m)]
         if calLeft.turnFinished() == .slipped { events.append(.slipped(.left)) }
         if calRight.turnFinished() == .slipped { events.append(.slipped(.right)) }
