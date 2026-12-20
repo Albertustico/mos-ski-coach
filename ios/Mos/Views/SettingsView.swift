@@ -1,4 +1,5 @@
 import MosBLE
+import MosCoachCore
 import MosFusion
 import MosMap
 import SwiftUI
@@ -11,6 +12,7 @@ struct SettingsView: View {
 
     var body: some View {
         Screen(title: "Einstellungen") {
+            bootCoaching
             ForEach(Side.allCases, id: \.self) { side in sensor(side) }
             Button("Neu kalibrieren") { model.recalibrate() }.buttonStyle(BigButtonStyle())
             maps
@@ -61,6 +63,25 @@ struct SettingsView: View {
                     Button("LED blinken") { model.blink(side) }.buttonStyle(BigButtonStyle())
                     Button("Schlafen") { model.sleep(side) }.buttonStyle(BigButtonStyle())
                 }
+            }
+        }
+    }
+
+    private var bootCoaching: some View {
+        @Bindable var settings = model
+        return Card {
+            Text("Skischuh-Sensoren").font(MosFont.of(18, .semibold))
+            Picker("Coaching-Fokus", selection: $settings.coaching) {
+                ForEach(CoachingFocus.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Toggle("Carve-Ping am Scheitelpunkt", isOn: $settings.ping)
+            Text("Eis-Empfindlichkeit · \(Show.int(model.sensitivity * 100)) %")
+            Slider(value: $settings.sensitivity, in: 0.6...1.4, step: 0.05)
+            Text("Kanten-Offset · \(Show.decimal(model.edgeOffset))°")
+            Slider(value: $settings.edgeOffset, in: -4...4, step: 0.1)
+            Button("Feinabstimmung zurücksetzen") {
+                model.sensitivity = 1
+                model.edgeOffset = 0
             }
         }
     }

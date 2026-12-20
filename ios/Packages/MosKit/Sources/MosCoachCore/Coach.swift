@@ -23,7 +23,18 @@ public struct CoachMemory: Codable, Equatable, Sendable {
 
 /// Trigger matrix of docs/SPEC.md 7.5. Returns what to say, never plays audio itself.
 /// While skiing the short "_run" versions are used (at most 3.5 s), the full sentences follow in the lift.
+public enum CoachingFocus: String, CaseIterable, Codable, Sendable {
+    case automatic = "Auto-Fokus"
+    case angle = "Kantenwinkel"
+    case parallel = "Parallelität"
+    case transition = "Kantenwechsel"
+    case rhythm = "Rhythmus"
+}
+
 public struct Coach: Sendable {
+    public var selection = CoachingFocus.automatic {
+        didSet { pendingAFrame = nil; straightSince = nil }
+    }
     public static let cueInterval = 20.0
     public static let praiseInterval = 30.0
 
@@ -53,6 +64,7 @@ public struct Coach: Sendable {
         lastCue = t
         let id: [Focus: String] = [.edges: "focus_edges", .balance: "focus_balance",
                                    .parallel: "focus_parallel", .rhythm: "focus_rhythm"]
+        if !usesPhone && selection != .automatic { return Cue("select_" + selection.rawValue) }
         return Cue(id[focus]!)
     }
 
@@ -73,11 +85,13 @@ public struct Coach: Sendable {
                 let aligned = (m.edgeReversal ?? .infinity) <= 6 && m.edgeSimilarity >= 85 && !m.aFrame && !m.backseat
                 return say(Cue(aligned ? "ice_clean" : "ice_hold"), t)
             }
+            if selection != .automatic { return focused(m, t) }
             let limit = motion.snow == .soft ? 550 : 350
             if let duration = motion.transitionMS, duration > limit && !m.backseat {
                 return say(Cue("change_early"), t)
             }
         }
+        if selection != .automatic { return focused(m, t) }
         // corrections follow the focus of the run
         switch focus {
         case .balance where isBackseat:
@@ -104,6 +118,35 @@ public struct Coach: Sendable {
             return say(Cue("good_turn_run", [Int(m.maxEdge.rounded())]), t)
         }
         return nil
+    }
+
+    private mutating func focused(_ m: TurnMetrics, _ t: Double) -> Cue? {
+        switch selection {
+        case .automatic: return nil
+        case .angle:
+            return say(Cue("angle_result", [Int(m.maxEdge.rounded())], side: m.isRight ? .left : .right), t)
+        case .parallel:
+            let aligned = !m.aFrame && m.wedge != true && m.parallelism >= 80
+            return say(Cue(aligned ? "parallel_ok" : "parallel_fix"), t)
+        case .transition:
+            guard let ms = m.transitionMS else { return nil }
+            return say(Cue("transition_result", [ms]), t)
+        case .rhythm:
+            guard recent.count >= 3, let q = m.quality else { return nil }
+            return say(Cue(q.rhythm >= 75 ? "rhythm_ok" : "rhythm_fix"), t)
+        }
+    }
+
+    public static func liftCue(_ run: FinishedRun) -> Cue? {
+        guard let q = run.summary.quality,
+              let best = run.turns.max(by: { $0.maxEdge < $1.maxEdge }) else { return nil }
+        let left = run.turns.filter { !$0.isRight && $0.backseat }.count
+        let right = run.turns.filter { $0.isRight && $0.backseat }.count
+        let issue: Int
+        if max(left,right) > 0 { issue = left == right ? 3 : (left > right ? 1 : 2) }
+        else if min(q.balance,q.edging,q.rotary,q.rhythm) >= 85 { issue = 0 }
+        else { issue = 4 + ([q.balance,q.edging,q.rotary,q.rhythm].enumerated().min { $0.element < $1.element }?.offset ?? 0) }
+        return Cue("lift_iq", [q.iq, Int(best.maxEdge.rounded()), issue], side: best.isRight ? .left : .right)
     }
 
     /// Call regularly with the mean roll angle: detects straight sections.

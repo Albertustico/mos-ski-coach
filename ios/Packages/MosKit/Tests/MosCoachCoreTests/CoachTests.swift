@@ -4,6 +4,36 @@ import XCTest
 @testable import MosFusion
 
 final class CoachTests: XCTestCase {
+    func testManualSelectionAndLiftSummary() throws {
+        var c = Coach()
+        c.selection = .transition
+        _ = c.runStarted(t: 0)
+        var m = turn { $0.maxEdge = 52 }
+        m.transitionMS = 245
+        let book = PhraseBook.empty
+        let first = try XCTUnwrap(c.turn(m,t: 20))
+        XCTAssertTrue(book.text(for: first).contains("245"))
+        c.selection = .parallel
+        m.aFrame = true
+        XCTAssertNil(c.turn(m,t: 30))
+        XCTAssertEqual(c.turn(m,t: 40)?.id,"parallel_fix")
+        c.selection = .angle
+        XCTAssertEqual(c.turn(m,t: 60)?.numbers,[52])
+        m.quality = TurnQuality(balance: 65,edging: 95,rotary: 80,rhythm: 90)
+        c.selection = .rhythm
+        XCTAssertEqual(c.turn(m,t: 80)?.id,"rhythm_ok")
+        var other = m
+        other.isRight = false
+        other.maxEdge = 42
+        other.backseat = true
+        let cue = try XCTUnwrap(Coach.liftCue(run([m,other])))
+        let text = book.text(for: cue)
+        XCTAssertTrue(text.contains("links 52 Grad"))
+        XCTAssertTrue(text.contains("Rücklage bei Linksschwüngen"))
+        XCTAssertTrue(text.contains("Ski-IQ"))
+        XCTAssertNil(Coach.liftCue(run([])))
+    }
+
     func testIcePriorityAndSpacing() {
         var motion = MotionAnalyzer()
         for i in 0...60 { motion.sample(Double(i)/100, 25, 0x9835, 0x9835) }

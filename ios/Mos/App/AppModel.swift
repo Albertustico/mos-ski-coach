@@ -46,6 +46,19 @@ final class AppModel {
     private(set) var memory: CoachMemory
     private(set) var crew: [CrewEntry] = []
 
+    var coaching = CoachingFocus.automatic { didSet { updateCoaching() } }
+    var sensitivity = 1.0 { didSet { updateCoaching() } }
+    var edgeOffset = 0.0 { didSet { updateCoaching() } }
+    var ping = false { didSet { UserDefaults.standard.set(ping, forKey: "carvePing") } }
+
+    private func updateCoaching() {
+        let d = UserDefaults.standard
+        d.set(coaching.rawValue, forKey: "bootFocus")
+        d.set(sensitivity, forKey: "iceSensitivity")
+        d.set(edgeOffset, forKey: "edgeOffset")
+        ski.configure(coaching, sensitivity: sensitivity, offset: edgeOffset)
+    }
+
     var muted: Bool {
         didSet {
             voice.muted = muted
@@ -87,6 +100,15 @@ final class AppModel {
         ski.onEnd = { [weak self] c, r in self?.ended = (c, r) }
         ski.onSensorProblem = { [weak self] p in self?.sensorProblem = p }
         ski.onInfo = { [weak self] side, info in self?.update(side, info) }
+        coaching = CoachingFocus(rawValue: d.string(forKey: "bootFocus") ?? "") ?? .automatic
+        sensitivity = d.object(forKey: "iceSensitivity") as? Double ?? 1
+        edgeOffset = d.double(forKey: "edgeOffset")
+        ping = d.bool(forKey: "carvePing")
+        ski.onPing = { [weak self] angle in
+            guard let self, self.ping, self.active else { return }
+            self.voice.ping(angle: angle)
+        }
+        updateCoaching()
         ski.sensors.activate()
     }
 

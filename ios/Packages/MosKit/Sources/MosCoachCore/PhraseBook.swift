@@ -41,6 +41,19 @@ public struct PhraseBook: Decodable, Sendable {
 
     public func text(for cue: Cue) -> String {
         switch cue.id {
+        case "lift_iq":
+            let tips = ["Stark gefahren!", "Rücklage bei Linksschwüngen.", "Rücklage bei Rechtsschwüngen.",
+                        "Achte auf Rücklage.", "Bleib mittig.", "Kante früher auf.", "Führe die Ski parallel.", "Halte den Takt."]
+            guard cue.numbers.count == 3, tips.indices.contains(cue.numbers[2]) else { return "" }
+            let ski = cue.side == .left ? "links" : "rechts"
+            return "Abfahrt beendet. Ski-IQ \(cue.numbers[0]). Beste Kante \(ski) \(cue.numbers[1]) Grad. \(tips[cue.numbers[2]])"
+        case "angle_result": return "Kante \(cue.side == .left ? "links" : "rechts"), \(cue.numbers.first ?? 0) Grad."
+        case "parallel_ok": return "Sehr schön parallel geführt!"
+        case "parallel_fix": return "Führe beide Knie gleichmäßig in die Kurve."
+        case "transition_result": return "Kantenwechsel in \(cue.numbers.first ?? 0) Millisekunden."
+        case "rhythm_ok": return "Schöner Rhythmus. Weiter so!"
+        case "rhythm_fix": return "Halte die Schwünge gleich lang."
+        case let id where id.hasPrefix("select_"): return "Dein Fokus ist " + String(id.dropFirst(7)) + "."
         case "ice_clean": return "Harter Schnee möglich. Schön gleichmäßig aufgekantet!"
         case "ice_hold": return "Harter Schnee möglich. Führ die Kanten ruhig."
         case "change_early": return "Leite den Kantenwechsel etwas früher ein."

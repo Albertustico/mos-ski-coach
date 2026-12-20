@@ -94,6 +94,7 @@ struct RunDetailView: View {
             }
             if track.count > 1 { replay }
             if let p = run.summary.phone { phoneValues(run.summary, p) } else {
+                if let quality = run.summary.quality { qualityCard(quality) }
                 values(run.summary)
                 subScores(run.summary)
             }
@@ -119,6 +120,37 @@ struct RunDetailView: View {
                 dismiss()
                 context.delete(run)
                 try? context.save()
+            }
+        }
+    }
+
+    private func qualityCard(_ q: TurnQuality) -> some View {
+        Card {
+            Text("Ski-IQ · \(q.iq) / 160").font(MosFont.of(22, .bold))
+            HStack {
+                Value(title: "Balance", value: Show.int(q.balance), size: 22)
+                Value(title: "Kante", value: Show.int(q.edging), size: 22)
+                Value(title: "Steuerung", value: Show.int(q.rotary), size: 22)
+                Value(title: "Rhythmus", value: Show.int(q.rhythm), size: 22)
+            }
+            DisclosureGroup("Einzelne Schwünge") {
+                ForEach(run.turns.sorted { $0.start < $1.start }, id: \.persistentModelID) { record in
+                    if let m = try? JSONDecoder().decode(TurnMetrics.self, from: record.metricsData),
+                       let score = m.quality {
+                        VStack(alignment: .leading) {
+                            Text("\(m.isRight ? "Rechts" : "Links") · IQ \(score.iq) · \(Show.int(m.maxEdge))°")
+                            Text("Balance \(Show.int(score.balance)) · Kante \(Show.int(score.edging))")
+                            Text("Steuerung \(Show.int(score.rotary)) · Rhythmus \(Show.int(score.rhythm))")
+                            if let ms = m.transitionMS { Text("Wechsel \(ms) ms") }
+                            if let ms = m.engagementMS { Text("Kantengriff zur Falllinie ≈ \(ms) ms") }
+                            if m.backseat { Text("Rücklage") }
+                            if m.aFrame { Text("A-Frame") }
+                            if m.wedge == true { Text("Pflug möglich") }
+                            if m.drift == true { Text("Drift möglich") }
+                        }.font(MosFont.of(14)).frame(maxWidth: .infinity, alignment: .leading)
+                        Divider()
+                    }
+                }
             }
         }
     }

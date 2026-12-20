@@ -32,6 +32,20 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var index: PisteIndex?
     private var engine: SessionEngine?
     private var coach = Coach()
+    private var selected = CoachingFocus.automatic
+    private var sensitivity = 1.0, offset = 0.0
+    var onPing: (@MainActor (Double) -> Void)?
+
+    func configure(_ choice: CoachingFocus, sensitivity: Double, offset: Double) {
+        queue.async { [self] in
+            selected = choice
+            self.sensitivity = sensitivity
+            self.offset = offset
+            coach.selection = choice
+            engine?.iceSensitivity = sensitivity
+            engine?.edgeOffset = offset
+        }
+    }
     private var info: [Side: SensorInfo] = [:]
     private var calibrated: Set<Side> = []
     private var runOpen = false
@@ -80,6 +94,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
         queue.async { [self] in
             let e = SessionEngine(index: index, phone: phone)
             coach = Coach(memory: memory, phone: phone)
+            coach.selection = selected
+            e.iceSensitivity = sensitivity
+            e.edgeOffset = offset
             calibrated = []
             runOpen = false
             altitudeBase = nil
@@ -226,6 +243,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         for e in events {
             let t = engine?.live.t ?? 0
             switch e {
+            case .apex(let angle): main { $0.onPing?(angle) }
             case .edgeChange:
                 break
             case .turn(let m):
@@ -249,7 +267,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
                     $0.onRun?(result)
                     $0.onFocus?(focus)
                 }
-                say(cues)
+                if engine?.usesPhone == false, engine?.live.state == .lift, let brief = Coach.liftCue(run) {
+                    say([brief] + cues.filter { $0.id == "battery" })
+                } else { say(cues) }
             case .calibrated(let side, let m):
                 calibrated.insert(side)
                 sensors.store(m, side: side)

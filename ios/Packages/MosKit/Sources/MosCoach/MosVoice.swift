@@ -17,6 +17,7 @@ public final class MosVoice: NSObject {
     private var player: AVAudioPlayer?
     private var next: AVAudioPlayer?
     private let synthesizer = AVSpeechSynthesizer()
+    private var tone: AVAudioPlayer?
     private var speaking = false
     private var generation = 0      // invalidates delayed steps after stop()
 
@@ -36,8 +37,50 @@ public final class MosVoice: NSObject {
 
     public func text(for cue: Cue) -> String { book.text(for: cue) }
 
+    // Short mono PCM tone. The ping never requests ducking or interrupts speech.
+    public func ping(angle: Double) {
+        guard !muted, !speaking, tone == nil else { return }
+        let hz = 520 + min(55, max(0, angle - 20)) * 10
+        let rate = 24000, frames = 2160
+        var wav = Data()
+        func ascii(_ text: String) { wav.append(contentsOf: text.utf8) }
+        func word<T: FixedWidthInteger>(_ x: T) {
+            var n = x.littleEndian
+            withUnsafeBytes(of: &n) { wav.append(contentsOf: $0) }
+        }
+        ascii("RIFF"); word(UInt32(36 + frames*2)); ascii("WAVEfmt ")
+        word(UInt32(16)); word(UInt16(1)); word(UInt16(1))
+        word(UInt32(rate)); word(UInt32(rate*2)); word(UInt16(2)); word(UInt16(16))
+        ascii("data"); word(UInt32(frames*2))
+        for i in 0..<frames {
+            let time = Double(i)/Double(rate)
+            let envelope = min(1, time*200) * exp(-42*time) * min(1, Double(frames-i)/180)
+            word(Int16(5200 * envelope * sin(2 * Double.pi * hz * time)))
+        }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+            let sound = try AVAudioPlayer(data: wav)
+            sound.delegate = self
+            tone = sound
+            if !sound.play() { endTone() }
+        } catch {
+            tone = nil
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    private func endTone() {
+        guard let tone else { return }
+        tone.stop()
+        self.tone = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
     public func say(_ cues: [Cue]) {
         guard !muted, !cues.isEmpty else { return }
+        endTone()
         queue += cues
         if !speaking {
             speaking = true
@@ -46,6 +89,7 @@ public final class MosVoice: NSObject {
     }
 
     public func stop() {
+        endTone()
         generation += 1
         queue = []
         clips = []
@@ -163,7 +207,9 @@ extension MosVoice: AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
     nonisolated public func audioPlayerDidFinishPlaying(_ finished: AVAudioPlayer, successfully flag: Bool) {
         let id = ObjectIdentifier(finished)
         DispatchQueue.main.async { [weak self] in
-            guard let self, let current = self.player, ObjectIdentifier(current) == id else { return }
+            guard let self else { return }
+            if let tone = self.tone, ObjectIdentifier(tone) == id { self.endTone(); return }
+            guard let current = self.player, ObjectIdentifier(current) == id else { return }
             self.playNextClip()
         }
     }

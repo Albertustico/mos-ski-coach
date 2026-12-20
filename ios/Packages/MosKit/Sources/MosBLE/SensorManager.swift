@@ -43,6 +43,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         var characteristics: [CBUUID: CBCharacteristic] = [:]
         var info = SensorInfo()
         var attempt = 0
+        var recovery = PacketRecovery()
     }
 
     private static let service = CBUUID(string: MosProtocol.service)
@@ -84,6 +85,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         queue.async { [self] in
             streaming = on
             for side in Side.allCases {
+                links[side]?.recovery = PacketRecovery()
                 if on { syncTime(side) }
                 write(on ? .start : .stop, side)
             }
@@ -150,6 +152,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
 
     private func lost(_ side: Side) {
         guard let link = links[side] else { return }
+        link.recovery = PacketRecovery()
         link.info.connected = false
         link.characteristics = [:]
         onInfo?(side, link.info)
@@ -237,7 +240,9 @@ extension SensorManager: CBPeripheralDelegate {
         guard error == nil, let data = characteristic.value, let side = side(of: peripheral), let link = links[side] else { return }
         switch characteristic.uuid {
         case Self.imu:
-            if let p = MosProtocol.decodeImu(data) { onSamples?(p.samples, side) }
+            guard let p = MosProtocol.decodeImu(data) else { return }
+            let samples = link.recovery.accept(p)
+            if !samples.isEmpty { onSamples?(samples, side) }
         case Self.status:
             guard let s = MosProtocol.decodeStatus(data) else { return }
             link.info.firmware = s.firmware

@@ -7,6 +7,7 @@ public struct CalibrationStatus: Equatable, Sendable {
 
 /// Live values for the UI.
 public struct LiveState: Sendable {
+    public var quality: TurnQuality?
     public var motion = MotionAnalyzer()
     public var t = 0.0
     public var edgeLeft = 0.0, edgeRight = 0.0, roll = 0.0, g = 1.0
@@ -44,6 +45,7 @@ public struct FinishedRun: Codable, Sendable {
 public final class SessionEngine {
     public enum Event {
         case edgeChange(t: Double)
+        case apex(Double)
         case turn(TurnMetrics)
         case state(SkiState, previous: SkiState)
         case runFinished(FinishedRun)
@@ -64,6 +66,9 @@ public final class SessionEngine {
     private var lowest = (t: 0.0, distance: 0.0)        // last time the run still went down
     private var calLeft: Calibrator
     private var calRight: Calibrator
+    public var iceSensitivity = 1.0
+    public var edgeOffset = 0.0
+    private var apex = ApexDetector()
     private var pairer = SamplePairer()
     private var segmenter: TurnSegmenter
     private var jumper: JumpDetector
@@ -133,12 +138,14 @@ public final class SessionEngine {
         }
         updateCalibrationText()
         for (l, r) in pairer.add(samples, side: side) {
-            guard let bl = calLeft.body(l), let br = calRight.body(r) else { continue }
+            guard var bl = calLeft.body(l), var br = calRight.body(r) else { continue }
+            bl.roll += edgeOffset
+            br.roll += edgeOffset
             let t = (l.t + r.t) / 2
-            if live.state == .run {
-                live.motion.sample(t, (bl.roll + br.roll) / 2 - slopeNow.beta, l.vibration, r.vibration)
+            if live.state == .run && !l.reconstructed && !r.reconstructed {
+                live.motion.sample(t, (bl.roll + br.roll) / 2 - slopeNow.beta, l.vibration, r.vibration, sensitivity: iceSensitivity)
             }
-            events += process(t: t, bl, br)
+            events += process(t: t, bl, br, measured: !l.reconstructed && !r.reconstructed)
         }
         return events
     }
@@ -222,7 +229,7 @@ public final class SessionEngine {
     // MARK: processing
 
     /// Entry point for calibrated samples, also used by the tests.
-    public func process(t: Double, _ left: BodySample, _ right: BodySample) -> [Event] {
+    public func process(t: Double, _ left: BodySample, _ right: BodySample, measured: Bool = true) -> [Event] {
         var l = left, r = right
         var events: [Event] = []
         if let j = jumper.push(t: t, gLeft: l.g, gRight: r.g) {
@@ -236,6 +243,7 @@ public final class SessionEngine {
         l.g = fl; r.g = fr
 
         let s = PairedSample(t: t, left: l, right: r, beta: usesPhone ? 0 : slopeNow.beta, slopePitch: slopeNow.pitch)
+        if measured, !usesPhone, live.state == .run, let peak = apex.push(s) { events.append(.apex(peak)) }
         let edges = usesPhone ? (0, 0) : (s.edgeLeft, s.edgeRight)     // the phone knows nothing about the edges
         buffer.append(s)
         let before = segmenter.lastEdgeChange
@@ -267,9 +275,15 @@ public final class SessionEngine {
     }
 
     private func closeTurn(_ span: TurnSpan) -> [Event] {
+        if !usesPhone {
+            // Avoid scoring across an unrecovered radio outage or a lift-rate segment.
+            for i in buffer.indices.dropFirst() where buffer[i].t >= span.start && buffer[i-1].t <= span.end {
+                if buffer[i].t - buffer[i-1].t > 0.075 { return [] }
+            }
+        }
         guard var m = TurnAnalyzer.analyze(buffer, span: span, config: cfg) else { return [] }
         let inTurn = buffer
-        buffer.removeAll { $0.t < span.end - 0.35 }
+        buffer.removeAll { $0.t < span.end - 1.5 }
         if usesPhone {
             // the lift is recognised after half a minute, leg movements on the chair are no turns
             if lift.climbRate > 0 { return [] }
@@ -280,6 +294,11 @@ public final class SessionEngine {
             m = p
         }
         m.speed = live.speed
+        if !usesPhone, var quality = m.quality {
+            quality.time(m, previous: turns)
+            m.quality = quality
+            if live.state == .run { live.quality = quality }
+        }
         if usesPhone { allTurns.append(m) }
         var events: [Event] = [.turn(m)]
         if calLeft.turnFinished() == .slipped { events.append(.slipped(.left)) }
@@ -314,9 +333,11 @@ public final class SessionEngine {
             if glide >= cfg.phoneGlide { changes = max(changes, 2) }
         }
         let new = lift.step(altitude: altitude, speed: live.speed, rollVariance: variance,
-                            edgeChanges: changes, onLiftLine: onLift, dt: min(t - last, 5))
+                            edgeChanges: changes, onLiftLine: onLift, dt: min(t - last, 5), quickLift: !usesPhone)
         guard new != old else { return [] }
-        live.motion = MotionAnalyzer()
+        if new == .lift || (new == .run && run.start == 0) { live.motion = MotionAnalyzer() }
+        apex = ApexDetector()
+        live.quality = nil
         live.state = new
         live.t = max(live.t, t)
         var events: [Event] = []

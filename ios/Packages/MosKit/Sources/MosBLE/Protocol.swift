@@ -104,3 +104,35 @@ public enum MosProtocol {
     private static func u16(_ b: [UInt8], _ o: Int) -> UInt16 { UInt16(b[o]) | UInt16(b[o + 1]) << 8 }
     private static func u32(_ b: [UInt8], _ o: Int) -> UInt32 { UInt32(u16(b, o)) | UInt32(u16(b, o + 2)) << 16 }
 }
+
+/// One instance per connected boot. Never bridge a rate switch or clock reset.
+struct PacketRecovery {
+    private var previous: MosProtocol.ImuPacket?
+
+    mutating func accept(_ packet: MosProtocol.ImuPacket) -> [SensorSample] {
+        guard let old = previous, let a = old.samples.last, let b = packet.samples.first else {
+            previous = packet
+            return packet.samples
+        }
+        let distance = packet.seq &- old.seq
+        guard distance > 0, distance < 32768 else { return [] }
+        previous = packet
+        let dt = b.t - a.t
+        guard distance == 2, !a.lowRate, !b.lowRate,
+              abs(dt - 5.0/104) < 0.009 else { return packet.samples }
+        let x = a.q, y = b.q
+        let dot = x.w*y.w + x.x*y.x + x.y*y.y + x.z*y.z
+        var filled: [SensorSample] = []
+        for i in 1...4 {
+            let u = Double(i)/5
+            let v = dot < 0 ? -u : u
+            let h = 1-u
+            let q = Quat(h*x.w+v*y.w, h*x.x+v*y.x, h*x.y+v*y.y, h*x.z+v*y.z)
+            var s = SensorSample(t: a.t + u*dt, q: Quat(matrix: q.matrix),
+                                 acc: a.acc*h + b.acc*u, gyro: a.gyro*h + b.gyro*u)
+            s.reconstructed = true
+            filled.append(s)
+        }
+        return filled + packet.samples
+    }
+}

@@ -84,6 +84,12 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var speed = 0.0              // m/s
     /// Largest estimated inclination of the body, only with the phone in the pocket. Then all edge values are 0.
     public var inclination: Double?
+    public var quality: TurnQuality?
+    public var transitionMS: Int?
+    public var engagementMS: Int?  // relative to estimated fall line
+    public var lateralJerk: Double?
+    public var wedge: Bool?
+    public var drift: Bool?
     public init() {}
     public var end: Double { start + duration }
 }
@@ -157,6 +163,13 @@ public enum TurnAnalyzer {
             if rel[i] >= 0.1 && rel[i] <= 0.3 { impulse += (s[i].left.linX + s[i].right.linX) / 2 * dt }
         }
         m.forwardMove = impulse < cfg.forwardImpulse
+        let direction = Double(span.sign)
+        if let before = samples[..<i0].last(where: { ($0.meanRoll - $0.beta) * direction <= -10 }),
+           let after = s.first(where: { ($0.meanRoll - $0.beta) * direction >= 10 }),
+           after.t - before.t <= 1.5 {
+            m.transitionMS = Int(((after.t - before.t) * 1000).rounded())
+        }
+        m.quality = TurnQuality.evaluate(&m, s, apex: apex, config: cfg)
         return m
     }
 }

@@ -10,6 +10,7 @@ public struct SensorSample: Sendable {
     public var gyro: Vec3
     public var still: Bool
     public var vibration: UInt16?
+    public var reconstructed = false
     public var lowRate = false
     public init(t: Double, q: Quat, acc: Vec3, gyro: Vec3, still: Bool = false) {
         self.t = t; self.q = q; self.acc = acc; self.gyro = gyro; self.still = still
@@ -21,6 +22,7 @@ public struct BodySample: Sendable {
     public var roll = 0.0
     public var pitch = 0.0      // minus the stand baseline
     public var yawRate = 0.0
+    public var linY = 0.0
     public var linX = 0.0       // m/s^2, gravity removed
     public var g = 1.0
     public init(roll: Double = 0, pitch: Double = 0, yawRate: Double = 0, linX: Double = 0, g: Double = 1) {
@@ -94,6 +96,8 @@ public struct Calibrator: Sendable {
 
     private let cfg: FusionConfig
     private var z = Vec3(0, 0, 1)
+    private var energy = 0.0
+    private var referenceZ: Vec3?
     private var biasKnown = false
     private var stillTime = 0.0
     private var sumA = Vec3(), sumW = Vec3(), n = 0.0
@@ -109,6 +113,7 @@ public struct Calibrator: Sendable {
     public mutating func restore(_ m: MountCalibration) {
         mount = m
         z = m.rBS.r2
+        referenceZ = z
         turnAxis = AxisEstimator(z: z)
         phase = .done
     }
@@ -124,9 +129,13 @@ public struct Calibrator: Sendable {
     /// GPS course is about 1 s late and sampled at 1 Hz: with short turns it is in antiphase and flips the axis.
     /// accelerating: true while the speed rises from below 1 to above 3 m/s.
     public mutating func process(_ s: SensorSample, speed: Double, accelerating: Bool = false) -> Event? {
-        let dt = clamp(s.t - (lastT ?? s.t), 0, 0.05)
+        let gap = s.t - (lastT ?? s.t)
+        let discontinuity = gap <= 0 || gap > (s.lowRate ? 0.16 : 0.065)
+        if discontinuity { clearWindow() }
+        let dt = discontinuity ? 0 : clamp(gap, 0, s.lowRate ? 0.11 : 0.02)
         lastT = s.t
-        updateStill(s, dt)
+        if s.reconstructed { clearWindow(); return nil }
+        updateStill(s, dt, allowAlignment: speed < 1.5 || (speed < 12 && !accelerating))
         let w = s.gyro - gyroBias
         switch phase {
         case .stand:
@@ -174,15 +183,49 @@ public struct Calibrator: Sendable {
         let r = rWS * m.rBS.transposed
         let a = m.rBS * s.acc
         let lin = a - r.transposed * Vec3(0, 0, cfg.g)
-        return BodySample(
+        var body = BodySample(
             roll: atan2(r.r2.y, r.r2.z) * deg,
             pitch: -asin(clamp(r.r2.x, -1, 1)) * deg - m.theta0,
             yawRate: (rWS * (s.gyro - gyroBias)).z * deg,
             linX: lin.x,
             g: a.norm / cfg.g)
+        body.linY = lin.y
+        return body
     }
 
-    private mutating func updateStill(_ s: SensorSample, _ dt: Double) {
+    private mutating func updateStill(_ s: SensorSample, _ dt: Double, allowAlignment: Bool) {
+        if phase == .done, let m = mount {
+            guard abs(s.acc.norm / cfg.g - 1) < 0.08,
+                  (s.gyro - gyroBias).norm * deg < 2, s.gyro.norm * deg < 3 else {
+                clearWindow()
+                return
+            }
+            sumA = sumA + s.acc
+            sumW = sumW + s.gyro
+            energy += s.acc.dot(s.acc)
+            n += 1
+            stillTime += dt
+            guard stillTime > 2 else { return }
+            defer { clearWindow() }
+            let avg = sumA * (1/n)
+            let variance = max(0, energy/n - avg.dot(avg))
+            guard sqrt(variance) < 0.04 * cfg.g else { return }
+            gyroBias = gyroBias * 0.8 + sumW * (0.2/n)
+            biasKnown = true
+            // Only rotate about the boot's longitudinal axis. Bound total
+            // correction relative to the original mount even on a long incline.
+            let gravity = m.rBS * avg.unit
+            let roll = atan2(gravity.y, gravity.z)
+            guard allowAlignment, abs(roll * deg) <= 4, abs(gravity.x) < 0.06,
+                  let anchor = referenceZ else { return }
+            let target = m.rBS.r1 * sin(roll) + z * cos(roll)
+            let candidate = (z * 0.8 + target * 0.2).unit
+            guard candidate.angle(to: anchor) <= 4 else { return }
+            z = candidate
+            mount?.rBS = MountCalibration.matrix(x: m.rBS.r0, z: z)
+            turnAxis = AxisEstimator(z: z)
+            return
+        }
         // Before the first window the offset itself may exceed the limit: compare with the running mean.
         let ref = biasKnown ? gyroBias : (n > 0 ? sumW * (1 / n) : s.gyro)
         let calm = s.still || (s.gyro - ref).norm * deg < cfg.stillGyro
@@ -203,7 +246,7 @@ public struct Calibrator: Sendable {
     }
 
     private mutating func clearWindow() {
-        sumA = Vec3(); sumW = Vec3(); n = 0; stillTime = 0
+        sumA = Vec3(); sumW = Vec3(); n = 0; stillTime = 0; energy = 0
     }
 
     /// Leaning right must go together with turning right. The start-up acceleration is the tie breaker.
@@ -228,6 +271,7 @@ public struct Calibrator: Sendable {
         // z comes from standing, so the shaft lean is part of the matrix and theta0 is 0 by construction
         mount = MountCalibration(rBS: MountCalibration.matrix(x: x, z: z), theta0: 0)
         turnAxis = AxisEstimator(z: z)
+        referenceZ = z
         axis = nil
         leanRows = []
         phase = .done

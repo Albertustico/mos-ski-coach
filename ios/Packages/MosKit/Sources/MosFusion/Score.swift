@@ -69,6 +69,7 @@ public struct RunSummary: Codable, Equatable, Sendable {
     public var gPeak = 1.0
     public var backseatShare = 0.0, forwardShare = 0.0
     public var rough = false
+    public var quality: TurnQuality?
     public var sub = SkiIndex.SubScores()
     public var msi: Int?                // nil with fewer than 8 consecutive turns
     public var topSpeed = 0.0, distance = 0.0, descent = 0.0
@@ -80,6 +81,7 @@ public struct RunSummary: Codable, Equatable, Sendable {
         guard !turns.isEmpty else { return }
         let n = Double(turns.count)
         turnCount = turns.count
+        quality = TurnQuality.average(turns.compactMap(\.quality))
         medianEdge = median(turns.map(\.maxEdge))
         maxEdge = turns.map(\.maxEdge).max() ?? 0
         medianEdgeLeftTurns = median(turns.filter { !$0.isRight }.map(\.maxEdge))

@@ -8,6 +8,7 @@ public struct MotionAnalyzer: Sendable {
     public private(set) var snow = Snow.unknown
     public private(set) var transitionMS: Int?
     public private(set) var symmetry: Int?
+    private var normalizer = SnowNormalizer()
     private var candidate = Snow.unknown
     private var since = 0.0
     private var previous: Double?
@@ -15,8 +16,13 @@ public struct MotionAnalyzer: Sendable {
     private var departure = 0.0
     private var peaks: [(Bool, Double)] = []
 
-    mutating func sample(_ t: Double, _ angle: Double, _ l: UInt16?, _ r: UInt16?) {
-        if let previous, t <= previous || t - previous > 0.06 { self = MotionAnalyzer() }
+    mutating func sample(_ t: Double, _ angle: Double, _ l: UInt16?, _ r: UInt16?, sensitivity: Double = 1) {
+        if let previous, t <= previous || t - previous > 0.06 {
+            sign = 0
+            transitionMS = nil
+            candidate = .unknown
+            snow = .unknown
+        }
         previous = t
         // Duration between leaving one 10° edge and reaching the opposite 10° edge.
         let side = angle >= 10 ? 1 : (angle <= -10 ? -1 : 0)
@@ -31,8 +37,10 @@ public struct MotionAnalyzer: Sendable {
         guard let l, let r else { candidate = .unknown; snow = .unknown; return }
         let rms = (Int(l & 255) + Int(r & 255)) * 2 // mg, 4 mg/LSB
         let zcr = (Int(l >> 8) + Int(r >> 8)) / 2 // crossings/s
-        let next: Snow = rms >= 120 && zcr >= 110 ? .hard :
-            (rms < 8 ? .unknown : (rms < 60 && zcr < 75 ? .soft : .grip))
+        normalizer.update(t, rms: Double(rms))
+        let scaled = Double(rms)/normalizer.scale
+        let next: Snow = scaled * clamp(sensitivity,0.6,1.4) >= 120 && zcr >= 110 ? .hard :
+            (rms < 8 ? .unknown : (scaled < 60 && zcr < 75 ? .soft : .grip))
         if next != candidate { candidate = next; since = t }
         if t - since >= 0.5 { snow = next }
     }

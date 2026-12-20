@@ -11,15 +11,20 @@ public struct LiftDetector: Sendable {
     private let cfg: FusionConfig
     private var altitude: Double?
     private var hasRate = false
+    private var quietAscent = 0.0
+    private var afterRun = false
     private var climb = 0.0, near = 0.0, stop = 0.0, since = 1e9
 
     public init(config: FusionConfig = FusionConfig()) { cfg = config }
 
     public mutating func step(altitude alt: Double?, speed: Double = 0, rollVariance: Double = 0,
-                              edgeChanges: Int = 0, onLiftLine: Bool = false, dt: Double = 1) -> SkiState {
+                              edgeChanges: Int = 0, onLiftLine: Bool = false, dt: Double = 1,
+                              quickLift: Bool = false) -> SkiState {
+        var rising = false
         if let alt {
             if let old = altitude {
                 let r = (alt - old) / dt
+                rising = r > cfg.liftClimb && r < 8
                 climbRate = hasRate ? climbRate + (r - climbRate) * dt / (10 + dt) : r
                 hasRate = true
             }
@@ -31,7 +36,11 @@ public struct LiftDetector: Sendable {
         stop = speed < cfg.pauseSpeed ? stop + dt : 0
         since += dt
         var want = state
-        if climb >= cfg.liftClimbSeconds || near >= cfg.stateHold {
+        quietAscent = rising && calm && afterRun && dt <= 2 ? quietAscent + dt : 0
+        let confirmed = quickLift && afterRun
+            ? quietAscent > 15
+            : (climb >= cfg.liftClimbSeconds || near >= cfg.stateHold)
+        if confirmed {
             want = .lift
         } else if climbRate < cfg.runSink && speed > cfg.runSpeed && edgeChanges >= 2 {
             want = .run
@@ -40,6 +49,8 @@ public struct LiftDetector: Sendable {
         }
         if want != state && since >= cfg.stateHold {
             state = want
+            if want == .run { afterRun = true }
+            if want == .lift { afterRun = false; quietAscent = 0 }
             since = 0
         }
         return state
@@ -118,4 +129,45 @@ public struct SamplePairer: Sendable {
     }
 
     public mutating func reset() { left = []; right = [] }
+}
+
+/// Quarter-second vibration windows, one vote per window, independent of BLE rate.
+struct SnowNormalizer: Sendable {
+    private var history: [(Double,Double)] = []
+    private(set) var scale = 1.0
+    mutating func update(_ t: Double, rms: Double) {
+        guard t - (history.last?.0 ?? -1e9) >= 0.25 else { return }
+        history.removeAll { t - $0.0 > 300 }
+        guard rms >= 8 else { return }
+        history.append((t,rms*rms))
+        guard history.count >= 40 else { scale = 1; return }
+        let energies = history.map { $0.1 }.sorted()
+        let lo = sqrt(energies[energies.count/5])
+        let hi = sqrt(energies[energies.count*4/5])
+        // Retain absolute priors on homogeneous snow.
+        let target = hi-lo < 15 ? 1 : clamp((lo/60 + hi/120)/2, 0.65, 1.45)
+        scale += 0.08*(target-scale)
+    }
+}
+
+/// Confirm a peak on the first small decline. Rearm only across neutral.
+struct ApexDetector: Sendable {
+    private var peak = 0.0, last = -1.0, previousY = 0.0
+    private var sent = false
+    mutating func push(_ s: PairedSample) -> Double? {
+        let angle = abs(s.meanRoll - s.beta)
+        let dt = s.t-last
+        let y = (s.left.linY+s.right.linY)/2
+        let jerk = abs(y-previousY)/max(dt,0.001)
+        last = s.t
+        previousY = y
+        if angle < 6 || dt > 0.06 || dt <= 0 { peak = 0; sent = false; return nil }
+        peak = max(peak,angle)
+        guard !sent, peak >= 25, peak-angle >= 0.35 else { return nil }
+        sent = true
+        guard peak-angle < 4, abs(s.left.roll-s.right.roll) < 6, s.g > 1.08,
+              abs(s.left.yawRate-s.right.yawRate) < 12, jerk < 24,
+              (s.left.pitch+s.right.pitch)/2 > -3 else { return nil }
+        return peak
+    }
 }

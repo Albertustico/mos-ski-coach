@@ -67,7 +67,7 @@ struct SkiView: View {
                 Value(title: "Kante L", value: edge(l.edgeLeft, .left), size: 44, color: MosColor.mint)
                 Value(title: "Kante R", value: edge(l.edgeRight, .right), size: 44, color: MosColor.mint)
                 Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
-                Value(title: "MSI", value: l.msi.map { String($0) } ?? "–", size: 44)
+                Value(title: "Ski-IQ", value: l.quality.map { String($0.iq) } ?? "–", size: 44)
             }
             if model.active {
                 HStack {
@@ -139,7 +139,22 @@ struct SkiView: View {
     private var focusTile: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("FOKUS").font(MosFont.of(11, .medium))
-            Text(model.shownFocus.title).font(MosFont.of(20, .bold))
+            if model.usesPhone {
+                Text(model.shownFocus.title).font(MosFont.of(20, .bold))
+            } else {
+                Menu {
+                    ForEach(CoachingFocus.allCases, id: \.self) { choice in
+                        Button { model.coaching = choice } label: {
+                            if choice == model.coaching { Label(choice.rawValue, systemImage: "checkmark") }
+                            else { Text(choice.rawValue) }
+                        }
+                    }
+                    Toggle("Carve-Ping", isOn: Binding(get: { model.ping }, set: { model.ping = $0 }))
+                } label: {
+                    Label(model.coaching == .automatic ? model.focus.title : model.coaching.rawValue,
+                          systemImage: "chevron.down").font(MosFont.of(16, .bold))
+                }
+            }
         }
         .foregroundStyle(MosColor.background)
         .padding(.horizontal, 16)
