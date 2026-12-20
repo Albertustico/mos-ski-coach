@@ -9,6 +9,23 @@ import MosFusion
 final class SkiSession: NSObject, @unchecked Sendable {
     struct RunResult: Sendable { var run: FinishedRun; var number: Int; var memory: CoachMemory }
 
+    private var journal: RunJournal?
+    private var writeFailed = false
+    private var flusher: DispatchSourceTimer?
+    var onCommit: (@MainActor (Bool) -> Void)?
+    var onReady: (@MainActor () -> Void)?
+    var onGPS: (@MainActor (Bool) -> Void)?
+    var onSkew: (@MainActor (Double?) -> Void)?
+    private func persist(_ block: (RunJournal) throws -> Void) {
+        guard !writeFailed else { return }
+        do {
+            if journal == nil { journal = try RunJournal() }
+            if let journal { try block(journal) }
+        } catch {
+            writeFailed = true
+            main { $0.onProblem?("Journal nicht verfügbar. Freien Speicher prüfen.") }
+        }
+    }
     let queue: DispatchQueue
     let sensors: SensorManager
     // callbacks, always on the main queue
@@ -66,6 +83,10 @@ final class SkiSession: NSObject, @unchecked Sendable {
         location.desiredAccuracy = kCLLocationAccuracyBest
         location.activityType = .otherNavigation
         location.pausesLocationUpdatesAutomatically = false
+        sensors.onPacket = { [weak self] side,data in
+            guard let self, self.engine?.usesPhone == false else { return }
+            self.persist { try $0.append(.init(side:side,packet:data)) }
+        }
         sensors.onSamples = { [weak self] samples, side in self?.samples(samples, side) }
         sensors.onInfo = { [weak self] side, info in self?.update(side, info) }
         sensors.onProblem = { [weak self] text in self?.main { $0.onSensorProblem?(text) } }
@@ -94,6 +115,14 @@ final class SkiSession: NSObject, @unchecked Sendable {
         warnAboutAccuracy()
         queue.async { [self] in
             let e = SessionEngine(index: index, phone: phone)
+            writeFailed = false
+            e.enforceQuality = !phone
+            persist { try $0.begin(epoch:MosClock.date(0),phone:phone) }
+            let timer = DispatchSource.makeTimerSource(queue:queue)
+            timer.schedule(deadline:.now()+1,repeating:1)
+            timer.setEventHandler { [weak self] in self?.persist { try $0.flush() } }
+            timer.resume()
+            flusher = timer
             coach = Coach(memory: memory, phone: phone)
             coach.selection = selected
             e.iceSensitivity = sensitivity
@@ -150,6 +179,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             // the sensor clock stops while the phone sleeps, the session clock does not
             let t = MosClock.now - max(ProcessInfo.processInfo.systemUptime - d.timestamp, 0)
             let g = d.gravity, a = d.userAcceleration, w = d.rotationRate
+            self.persist { try $0.append(.init(phone:[t,g.x,g.y,g.z,a.x,a.y,a.z,w.x,w.y,w.z])) }
             self.handle(engine.phone(PhoneSample(t: t, gravity: Vec3(g.x, g.y, g.z), rotation: Vec3(w.x, w.y, w.z),
                                                  acceleration: Vec3(g.x + a.x, g.y + a.y, g.z + a.z))))
             self.publish()
@@ -177,6 +207,12 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 let all = e.wholeSession()
                 main { $0.onEnd?(c, all) }
             }
+            flusher?.cancel()
+            flusher = nil
+            persist { try $0.flush() }
+            journal = nil
+            let ok = !writeFailed
+            main { $0.onCommit?(ok) }
             engine = nil
             let live = LiveState()
             main { $0.onLive?(live, nil) }
@@ -197,6 +233,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     private func samples(_ s: [SensorSample], _ side: Side) {
         guard let engine, !engine.usesPhone else { return }
+        engine.health.add(s,side:side,arrival:MosClock.now)
         handle(engine.sensor(s, side: side))
         let live = engine.live
         if live.state == .run, let cue = coach.roll(live.roll, t: live.t) { say([cue]) }
@@ -220,9 +257,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
     }
 
     private func announceReady() {
-        guard !saidReady, Side.allCases.allSatisfy({ info[$0]?.connected == true }) else { return }
+        guard calibrated.count == 2, !saidReady, Side.allCases.allSatisfy({ info[$0]?.connected == true }) else { return }
         saidReady = true
-        say([Cue("ready")])
+        main { $0.onReady?() }
     }
 
     private func publish() {
@@ -235,7 +272,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
             TrackPoint(t: now, lat: $0.lat, lon: $0.lon, speed: l.speed, alt: (altitudeBase ?? 0) + (relativeAltitude ?? 0),
                        edgeLeft: l.edgeLeft, edgeRight: l.edgeRight, g: l.g)
         }
-        main { $0.onLive?(l, point) }
+        let skew = engine.health.skew
+        main { $0.onSkew?(skew); $0.onLive?(l, point) }
     }
 
     // MARK: events
@@ -248,6 +286,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             case .edgeChange:
                 break
             case .turn(let m):
+                if engine?.live.state == .run { persist { try $0.append(.init(turn:m)) } }
                 if engine?.usesPhone == false, engine?.live.state == .run {
                     main { $0.onBootTurn?(m) }
                 }
@@ -261,6 +300,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
                     if let cue = coach.runStarted(t: t) { say([cue]) }
                 }
             case .runFinished(let run):
+                persist { try $0.flush(run:run,epoch:MosClock.date(0)) }
                 runOpen = false
                 var battery: [Side: Int] = [:]
                 for (side, i) in info { battery[side] = i.battery }
@@ -276,6 +316,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 } else { say(cues) }
             case .calibrated(let side, let m):
                 calibrated.insert(side)
+                announceReady()
                 sensors.store(m, side: side)
                 Self.remember(m, side)
                 if calibrated.count == 2 { say([Cue("calib_done")]) }
@@ -292,7 +333,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     // MARK: remembered mounting
 
     private struct StoredMount: Codable { var date: Date; var mount: MountCalibration }
-    private static func mountKey(_ side: Side) -> String { "mount.\(side.rawValue)" }
+    private static func mountKey(_ side: Side) -> String { "plus2.mount.\(side.rawValue)" }
     private static func remember(_ m: MountCalibration, _ side: Side) {
         UserDefaults.standard.set(try? JSONEncoder().encode(StoredMount(date: Date(), mount: m)), forKey: mountKey(side))
     }
@@ -347,7 +388,9 @@ extension SkiSession: CLLocationManagerDelegate {
         queue.async { [self] in
             guard let engine else { return }
             for l in locations where l.horizontalAccuracy >= 0 { accuracy = min(accuracy ?? .infinity, l.horizontalAccuracy) }
-            for l in locations where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 {
+            let gps = locations.last.map { (0...20).contains($0.horizontalAccuracy) && (0...2).contains($0.speedAccuracy) && abs($0.timestamp.timeIntervalSinceNow) <= 3 } ?? false
+            main { $0.onGPS?(gps) }
+            for l in locations where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 && abs(l.timestamp.timeIntervalSinceNow) <= 3 {
                 let t = now + l.timestamp.timeIntervalSinceNow
                 let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, course: l.course)
                 if altitudeBase == nil, let r = relativeAltitude, l.verticalAccuracy > 0, l.verticalAccuracy < 20 || now - begin > 20 {
@@ -355,6 +398,11 @@ extension SkiSession: CLLocationManagerDelegate {
                     altitudeBase = l.altitude - r
                 }
                 fix = f
+                let lve = engine.live
+                if lve.state == .run {
+                    let point = TrackPoint(t:t,lat:f.lat,lon:f.lon,speed:f.speed,alt:l.altitude,edgeLeft:lve.edgeLeft,edgeRight:lve.edgeRight,g:lve.g)
+                    persist { try $0.append(.init(point:point)) }
+                }
                 handle(engine.location(f))
             }
             publish()

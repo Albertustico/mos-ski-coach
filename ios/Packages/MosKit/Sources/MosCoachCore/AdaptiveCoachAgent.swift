@@ -128,11 +128,11 @@ public enum CoachCommand: Equatable, Sendable {
     }
     public static func report(_ s: RunSummary) -> String {
         let speed = Int((s.topSpeed*3.6).rounded())
-        guard let q = s.quality else { return "Letzte Fahrt: \(s.turnCount) Schwünge, maximal \(speed) Stundenkilometer. Kein Ski-IQ verfügbar." }
+        guard let q = s.quality else { return "Letzte Fahrt: \(s.turnCount) Schwünge, maximal \(speed) Stundenkilometer. Kein Mo:IQ verfügbar." }
         let values = [q.balance,q.edging,q.rotary,q.rhythm]
         let i = values.indices.min { values[$0] < values[$1] } ?? 0
         let tip = [Drill.center,.early,.parallel,.rhythm][i]
-        return "Ski-IQ \(q.iq), maximal \(Int(s.maxEdge.rounded())) Grad und \(speed) Stundenkilometer. \(tip.prompt)"
+        return "Mo:IQ \(q.iq), maximal \(Int(s.maxEdge.rounded())) Grad und \(speed) Stundenkilometer. \(tip.prompt)"
     }
 }
 

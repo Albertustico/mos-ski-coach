@@ -88,6 +88,10 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var inclination: Double?
     public var prediction: SwingPrediction?
     public var quality: TurnQuality?
+    public var syncRMS: Double?
+    public var syncMS: Int?
+    public var rotationDPS: Double?
+    public var reliable: Bool?
     public var transitionMS: Int?
     public var engagementMS: Int?  // relative to estimated fall line
     public var lateralJerk: Double?
@@ -145,6 +149,22 @@ public enum TurnAnalyzer {
                 leanCount += 1
             }
             m.gPeak = i == 0 ? p.g : max(m.gPeak, p.g)
+        }
+        m.rotationDPS = yawSum / Double(s.count)
+        let squared = s.map { pow($0.left.roll - $0.right.roll, 2) }
+        m.syncRMS = sqrt(squared.reduce(0,+) / Double(s.count))
+        func crossing(_ key: KeyPath<PairedSample,BodySample>) -> Double? {
+            let sign = Double(span.sign)
+            let near = samples.filter { abs($0.t - span.start) < 0.35 }
+            return zip(near, near.dropFirst()).compactMap { a,b -> Double? in
+                let x = sign * (a[keyPath:key].roll - a.beta)
+                let y = sign * (b[keyPath:key].roll - b.beta)
+                guard x <= 0, y > 0 else { return nil }
+                return a.t - x * (b.t-a.t)/(y-x)
+            }.min { abs($0-span.start) < abs($1-span.start) }
+        }
+        if let l = crossing(\.left), let r = crossing(\.right) {
+            m.syncMS = Int((abs(l-r)*1000).rounded())
         }
         m.edgeSimilarity = 100 * clamp(1 - diffSum / max(diffCount, 1) / max(m.maxEdge, 1e-9))
         let pYaw = 100 * clamp(1 - yawDiff / (yawSum + 1e-9))

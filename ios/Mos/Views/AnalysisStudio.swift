@@ -164,6 +164,10 @@ private struct Capture: UIViewControllerRepresentable {
 }
 
 struct AnalysisStudio: View {
+    var markers: [Double] = []
+    @State private var sync = 0.0
+    @State private var marks: [CGPoint] = []
+    @State private var drawing = false
     @State private var first: Clip?
     @State private var second: Clip?
     @State private var picking = false
@@ -183,13 +187,34 @@ struct AnalysisStudio: View {
         return max(0,min(first.duration,(second?.duration ?? first.duration)-offset))
     }
     var body: some View {
-        Screen(title: "Analyse") {
+        Screen(title: "Videostudio") {
             if let first {
                 HStack(alignment: .top,spacing: 8) {
                     PosePane(clip: first,enabled: overlay).id(first.id)
+                        .overlay { Markup(points:$marks).allowsHitTesting(drawing) }
                     if let second { PosePane(clip: second,enabled: overlay).id(second.id) }
                 }.frame(height: 350)
                 controls
+                Toggle("Referenzlinien zeichnen",isOn:$drawing).frame(minHeight:48)
+                    .onChange(of:drawing) { _,on in if on { pause() } }
+                if drawing {
+                    Text("Je drei Punkte setzen · der zweite ist der Scheitel.")
+                    Button("Linien löschen") { marks = [] }.buttonStyle(BigButtonStyle())
+                }
+                if !markers.isEmpty {
+                    Text("Sensorversatz \(Show.decimal(sync)) s")
+                    Button("Erste Kurve auf dieses Bild setzen") { sync = time - (markers.first ?? 0) }.buttonStyle(BigButtonStyle())
+                    Slider(value:$sync,in:(-(markers.last ?? 1))...first.duration,step:0.05)
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(markers.indices,id:\.self) { i in
+                                let target = markers[i]+sync
+                                Button("↦ \(i+1)") { pause(); seek(target) }.buttonStyle(BigButtonStyle())
+                                    .disabled(target < 0 || target > limit)
+                            }
+                        }
+                    }
+                }
                 if second != nil {
                     Text("Versatz B · \(Show.decimal(offset)) s").font(MosFont.number(16))
                     Slider(value: $offset,in: (-min(5,first.duration*0.8))...min(5,(second?.duration ?? 1)*0.8),step: 0.05)

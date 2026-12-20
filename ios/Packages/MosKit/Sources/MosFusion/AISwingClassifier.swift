@@ -100,10 +100,10 @@ public struct AISwingClassifier: Sendable {
 }
 
 public enum MainTab: String, CaseIterable, Sendable {
-    case piste = "Piste", runs = "Runs", analysis = "Analyse"
+    case piste = "Ski", runs = "Analyse", analysis = "Coach"
 }
 public enum SkiMode: String, CaseIterable, Sendable {
-    case pro = "AI-Pro-Coach", flow = "Flow / Free-Ski", challenge = "EDGIN-Challenge"
+    case flow = "Free Ski", monitor = "Monitor", pro = "Training", beat = "Rhythm Coach", challenge = "Challenges", restart = "Season Restart"
 }
 public enum RunGeometry {
     public static func grade(descent: Double,distance: Double) -> Double? {

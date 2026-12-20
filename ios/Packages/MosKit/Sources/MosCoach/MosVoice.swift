@@ -88,7 +88,54 @@ public final class MosVoice: NSObject {
         }
     }
 
+    private let engine = AVAudioEngine()
+    private let node = AVAudioPlayerNode()
+    private var beatActive = false
+
+    public func latest(_ text: String) {
+        stop()
+        say([.speech(text)])
+    }
+
+    /// The player clock schedules one target ahead. A missing turn never creates an endless click.
+    public func beat(after seconds: Double) {
+        guard !muted, seconds > 0, !speaking else { return }
+        let audio = AVAudioSession.sharedInstance()
+        guard let format = AVAudioFormat(standardFormatWithSampleRate:44100,channels:1),
+              let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2500) else { return }
+        do {
+            if !beatActive {
+                try audio.setCategory(.playback,mode:.default,options:.mixWithOthers)
+                try audio.setActive(true)
+                if node.engine == nil {
+                    engine.attach(node)
+                    engine.connect(node,to:engine.mainMixerNode,format:format)
+                }
+                try engine.start()
+                beatActive = true
+            }
+            buffer.frameLength = 2500
+            for i in 0..<2500 {
+                let t = Double(i)/44100
+                buffer.floatChannelData?[0][i] = Float(0.13*sin(2*Double.pi*880*t)*exp(-65*t))
+            }
+            let delay = max(0.005, seconds-audio.outputLatency-audio.ioBufferDuration)
+            let when = AVAudioTime(hostTime:mach_absolute_time()+AVAudioTime.hostTime(forSeconds:delay))
+            node.scheduleBuffer(buffer,at:when,options:[],completionHandler:nil)
+            node.play()
+        } catch { stopBeat() }
+    }
+
+    public func stopBeat() {
+        guard beatActive else { return }
+        node.stop()
+        engine.stop()
+        beatActive = false
+        try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
+    }
+
     public func stop() {
+        stopBeat()
         endTone()
         generation += 1
         queue = []

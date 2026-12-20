@@ -1,6 +1,5 @@
 #include <Wire.h>
-#include <SparkFun_BMI270_Arduino_Library.h>
-#include <Adafruit_NeoPixel.h>
+#include <M5GFX.h>
 #include <BLEDevice.h>
 #include <BLE2902.h>
 #include <Preferences.h>
@@ -11,8 +10,9 @@
 #include "power.h"
 using namespace mos;
 
-BMI270 imu;
-Adafruit_NeoPixel leds(25,27,NEO_GRB + NEO_KHZ800);
+M5GFX screen;
+uint32_t shown, due;
+bool visible=true, lastBLE=false;
 Preferences prefs;
 BLECharacteristic *streamChar, *statusChar, *mountChar;
 Mahony fusion;
@@ -46,25 +46,56 @@ class Writes : public BLECharacteristicCallbacks {
   }
 };
 
-bool configureIMU() {
-  Wire.begin(25,21,400000);
-  if (imu.beginI2C(0x68) || imu.disableAdvancedPowerSave()) return false;
-  bmi2_sens_config cfg[2]{};
-  cfg[0].type=BMI2_ACCEL;
-  cfg[1].type=BMI2_GYRO;
-  if (imu.getConfigs(cfg,2)) return false;
-  cfg[0].cfg.acc.odr=BMI2_ACC_ODR_400HZ;
-  cfg[0].cfg.acc.range=BMI2_ACC_RANGE_16G;
-  cfg[0].cfg.acc.filter_perf=BMI2_PERF_OPT_MODE;
-  cfg[1].cfg.gyr.odr=BMI2_GYR_ODR_400HZ;
-  cfg[1].cfg.gyr.range=BMI2_GYR_RANGE_2000;
-  return imu.setConfigs(cfg,2)==0;
+bool regWrite(uint8_t r,uint8_t v){
+  Wire.beginTransmission(0x68); Wire.write(r); Wire.write(v);
+  return Wire.endTransmission()==0;
 }
-
+bool regRead(uint8_t r,uint8_t *b,size_t n){
+  Wire.beginTransmission(0x68); Wire.write(r);
+  if(Wire.endTransmission(false) || Wire.requestFrom((uint8_t)0x68,n)!=n) return false;
+  return Wire.readBytes(b,n)==n;
+}
+bool configureIMU(){
+  Wire.begin(21,22,400000);
+  uint8_t id;
+  if(!regRead(0x75,&id,1)||id!=0x19||!regWrite(0x6B,0x80)) return false;
+  delay(100);
+  // 1 kHz source, filtered before the 400 Hz host readout.
+  return regWrite(0x6B,1)&&regWrite(0x6C,0)&&regWrite(0x19,0)&&
+    regWrite(0x1A,1)&&regWrite(0x1B,0x18)&&regWrite(0x1C,0x18)&&regWrite(0x1D,1);
+}
+bool measure(Vec3f &a,Vec3f &w){
+  uint8_t b[14];
+  if(!regRead(0x3B,b,14)) return false;
+  auto val=[&](int i){return (int16_t)(b[i]<<8|b[i+1]);};
+  a=Vec3f(val(0),val(2),val(4))*(kG/2048);
+  w=Vec3f(val(8),val(10),val(12))*(kDeg/16.4f);
+  temp=25+val(6)/326.8f;
+  return true;
+}
+void battery(){
+  uint32_t sum=0;
+  for(int i=0;i<8;i++) sum+=analogReadMilliVolts(38);
+  statusData.batt_mV=sum/4; // 2:1 divider
+  statusData.percent=constrain(((int)statusData.batt_mV-3300)/9,0,100);
+  if(statusData.percent<=20) statusData.err|=ERR_BATT_LOW;
+  else statusData.err&=~ERR_BATT_LOW;
+}
+void drawStatus(){
+  lastBLE=connected.load();
+  screen.fillScreen(TFT_BLACK);
+  screen.setCursor(8,12); screen.setTextSize(4);
+  screen.print(MOS_SIDE?"MOS RIGHT":"MOS LEFT");
+  screen.setCursor(8,60); screen.setTextSize(3);
+  screen.printf("BLE %s  %d%%",lastBLE?"ON":"OFF",statusData.percent);
+  if(!healthy) {screen.setCursor(8,96); screen.print("IMU ERROR");}
+}
 void setup() {
-  leds.begin();
-  leds.clear();
-  leds.show();
+  pinMode(4,OUTPUT); digitalWrite(4,HIGH);
+  pinMode(19,OUTPUT); digitalWrite(19,LOW);
+  pinMode(35,INPUT);
+  screen.init(); screen.setRotation(1); screen.setBrightness(100);
+  battery();
   if (!prefs.begin("mos")) statusData.err |= ERR_FLASH;
   if (prefs.getBytesLength("mount")==sizeof mountData) prefs.getBytes("mount",&mountData,sizeof mountData);
   if (prefs.getBytesLength("bias")==sizeof bias) prefs.getBytes("bias",&bias,sizeof bias);
@@ -92,36 +123,20 @@ void setup() {
   adv->addServiceUUID(service->getUUID());
   adv->setScanResponse(true);
   adv->start();
-  power.reset(millis());
+  drawStatus(); shown=millis(); due=micros();
+  power.reset(shown);
 }
 
-void pauseUntilMotion() {
-  // INT1/2 are NC on C008-B-V11. Poll the on-chip event and gravity vector.
-  Vec3f initial(imu.data.accelX,imu.data.accelY,imu.data.accelZ);
-  bmi2_sens_config c{};
-  c.type=BMI2_ANY_MOTION;
-  c.cfg.any_motion.duration=1;
-  c.cfg.any_motion.threshold=40;
-  c.cfg.any_motion.select_x=c.cfg.any_motion.select_y=c.cfg.any_motion.select_z=1;
-  if (imu.enableFeature(BMI2_ANY_MOTION) || imu.setConfig(c) ||
-      imu.mapInterruptToPin(BMI2_ANY_MOTION_INT,BMI2_INT1)) {
-    power.reset(millis());
-    statusData.err |= ERR_IMU;
-    return;
-  }
-  leds.clear();
-  leds.show();
+void pauseUntilMotion(){
+  Vec3f initial,w,current;
+  if(!measure(initial,w)) return;
+  screen.setBrightness(0); screen.sleep();
   BLEDevice::deinit(false);
-  imu.disableFeature(BMI2_GYRO);
-  uint16_t flags=0;
-  imu.getInterruptStatus(&flags);
-  for (;;) {
-    esp_sleep_enable_timer_wakeup(40000);
-    if (esp_light_sleep_start()!=ESP_OK || imu.getInterruptStatus(&flags) || imu.getSensorData()) break;
-    Vec3f current(imu.data.accelX,imu.data.accelY,imu.data.accelZ);
-    if ((flags & BMI270_ANY_MOT_STATUS_MASK) || (current-initial).norm()>.035f) break;
-  }
-  ESP.restart(); // reinitialise Bluetooth, reconnect and sync before streaming
+  regWrite(0x6C,7);
+  esp_sleep_enable_timer_wakeup(80000);
+  while(esp_light_sleep_start()==ESP_OK && digitalRead(35) && measure(current,w)
+        && (current-initial).norm()<.035f*kG) {}
+  ESP.restart();
 }
 
 void commands(uint32_t now) {
@@ -152,16 +167,14 @@ void commands(uint32_t now) {
       case CMD_SLEEP: if (healthy) pauseUntilMotion(); break;
       case CMD_BLINK:
         if (!mode) {
-          leds.setPixelColor(12,0,6,2);
-          leds.show();
+          digitalWrite(19,HIGH);
           blinkAt=now;
         }
         break;
     }
   }
   if (blinkAt && (now-blinkAt>350 || mode)) {
-    leds.clear();
-    leds.show();
+    digitalWrite(19,LOW);
     blinkAt=0;
   }
 }
@@ -192,21 +205,23 @@ void emitSample(uint32_t now,Vec3f a,Vec3f w) {
 void loop() {
   uint32_t now=millis();
   commands(now);
+  if(visible && now-shown>=5000){screen.setBrightness(0);screen.sleep();visible=false;}
+  if(visible && lastBLE!=connected.load()) drawStatus();
   if ((int32_t)(now-nextStatus)>=0) {
     nextStatus=now+5000;
-    if (healthy && !imu.getTemperature(&temp)) statusData.temp_C=lroundf(temp);
+    battery(); if(healthy) statusData.temp_C=lroundf(temp);
     statusData.state=detector.force ? ST_BIAS_CAL : streaming ? ST_STREAMING : ST_IDLE;
     statusChar->setValue((uint8_t*)&statusData,sizeof statusData);
     if (connected) statusChar->notify();
   }
   if (!healthy) { delay(50); return; }
-  uint8_t ready=0;
-  if (imu.getStatus(&ready) || !(ready & BMI2_DRDY_ACC) || imu.getSensorData()) {
-    delay(1);
-    return;
-  }
-  Vec3f a=Vec3f(imu.data.accelX,imu.data.accelY,imu.data.accelZ)*kG;
-  Vec3f raw=Vec3f(imu.data.gyroX,imu.data.gyroY,imu.data.gyroZ)*kDeg;
+  int32_t late=micros()-due;
+  if(late<0){if(late<-1100) delay(1); return;}
+  due+=2500;
+  if(late>=2500) due=micros()+2500;
+  Vec3f a,raw;
+  if(!measure(a,raw)){statusData.err|=ERR_IMU; return;}
+  statusData.err&=~ERR_IMU;
   bool forced=detector.force;
   if (detector.update(raw,a,temp,.0025f,bias) && (forced || !savedAt || now-savedAt>600000)) {
     if (prefs.putBytes("bias",&bias,sizeof bias)!=sizeof bias) statusData.err |= ERR_FLASH;

@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #define MOS_FW_MAJOR 2
-#define MOS_FW_MINOR 0
+#define MOS_FW_MINOR 1
 
 // 6D6F73xx-5A1E-4C0A-9B7E-2F3C4D5E6F70, little endian byte order
 #define MOS_UUID(xx) \
@@ -54,7 +54,7 @@ struct StatusPacket {
   uint8_t side, fw_major, fw_minor;
   int8_t temp_C;
   uint16_t batt_mV;
-  uint8_t state, err;
+  uint8_t state, err, percent;
 };
 struct CalibPacket {
   float R_BS[9];  // row-major
@@ -63,5 +63,5 @@ struct CalibPacket {
 #pragma pack(pop)
 
 static_assert(sizeof(ImuPacket) == 88, "IMU packet must be 88 bytes");
-static_assert(sizeof(StatusPacket) == 8, "status must be 8 bytes");
+static_assert(sizeof(StatusPacket) == 9, "status must be 9 bytes");
 static_assert(sizeof(CalibPacket) == 40, "calibration must be 40 bytes");

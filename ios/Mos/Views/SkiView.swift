@@ -61,7 +61,7 @@ struct SkiView: View {
         .padding(.horizontal,16).padding(.bottom,8)
         .foregroundStyle(MosColor.text)
         .onDisappear { model.assistant.finish(cancel: true) }
-        .onChange(of: model.usesPhone) { _, phone in if phone && model.mode == .challenge { model.mode = .pro } }
+        .onChange(of: model.usesPhone) { _, phone in if phone && model.mode == .challenge { model.mode = .flow } }
         .sheet(isPresented: $overview) { HomeView().padding(.top,16).background(MosColor.background) }
         .sheet(isPresented: $settings) { SettingsView() }
         .sheet(isPresented: $options) { coachOptions }
@@ -100,10 +100,10 @@ struct SkiView: View {
         let l = model.live
         return VStack(spacing: 12) {
             HStack {
-                Value(title: "Kante L", value: edge(l.edgeLeft, .left), size: 44, color: MosColor.mint)
-                Value(title: "Kante R", value: edge(l.edgeRight, .right), size: 44, color: MosColor.mint)
+                Value(title: "≈ Kante L", value: edge(l.edgeLeft, .left), size: 44, color: MosColor.mint)
+                Value(title: "≈ Kante R", value: edge(l.edgeRight, .right), size: 44, color: MosColor.mint)
                 Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
-                Value(title: "Ski-IQ", value: l.quality.map { String($0.iq) } ?? "–", size: 44)
+                Value(title: "Mo:IQ", value: l.quality.map { String($0.iq) } ?? "–", size: 44)
             }
             if model.active {
                 HStack {
@@ -159,45 +159,25 @@ struct SkiView: View {
                 HStack {
                     VStack(alignment: .leading,spacing: 3) {
                         Text(model.mode.rawValue).font(MosFont.of(20,.bold))
-                        Text(model.usesPhone ? "iPhone · Rhythmus" : model.coaching.rawValue)
+                        Text(model.usesPhone ? "iPhone · Rhythmus" : model.liveAudio ? "Übung · Live" : "Nur Lift")
                             .font(MosFont.of(15)).foregroundStyle(MosColor.mint)
                     }
                     Spacer()
                     Image(systemName: "slider.horizontal.3").font(.title2)
                 }.frame(minHeight: 60).contentShape(Rectangle())
             }
-            if let p = model.progress, !model.usesPhone {
-                Text(p.complete ? "\(p.result) · \(p.hits)/8" : "\(p.drill.rawValue) · \(p.attempts)/8")
-                    .font(MosFont.of(17,.semibold))
-                ProgressView(value: Double(p.attempts),total: 8)
-                Text("\(p.hits) Treffer · Ziel \(p.target) von 8").font(MosFont.of(14))
-            } else if model.mode == .flow {
-                Text("Nur Rekorde und wichtige Hinweise").font(MosFont.of(15))
-            } else if !model.usesPhone {
-                Text("Dein Drill startet in der Abfahrt.").font(MosFont.of(15))
+            if !model.usesPhone {
+                Text("L \(model.sensors[.left]?.battery.map { "\($0) %" } ?? "–")   R \(model.sensors[.right]?.battery.map { "\($0) %" } ?? "–")   ·   GPS \(model.gpsOK ? "gut" : "–")")
+                if let skew = model.skew, skew > 0.03 { Text("Zeitversatz über 30 ms · Coach pausiert").foregroundStyle(MosColor.warning) }
+                Text(model.programDetail).font(MosFont.of(15))
             }
         }.padding(16).background(MosColor.card,in: RoundedRectangle(cornerRadius: 22))
     }
 
     private var coachOptions: some View {
-        Screen(title: "Coach") {
-            ForEach(SkiMode.allCases,id: \.self) { mode in
-                Button(mode.rawValue) { model.mode = mode; options = false }
-                    .buttonStyle(BigButtonStyle(filled: model.mode == mode))
-                    .disabled(mode == .challenge && model.usesPhone)
-            }
-            if model.usesPhone { Text("Für die Challenge brauchst du beide Skischuh-Sensoren.") }
-            else {
-                Text("Trainingsfokus").font(MosFont.of(20,.bold))
-                ForEach(CoachingFocus.allCases,id: \.self) { focus in
-                    Button(focus.rawValue) { model.coaching = focus; model.mode = .pro; options = false }
-                        .buttonStyle(BigButtonStyle(filled: model.coaching == focus))
-                }
-            }
-            Button("Letzte Fahrt zusammenfassen") { options = false; model.respond(to: .lastRun) }
-                .buttonStyle(BigButtonStyle())
-            Text("Tippe auf das Mikrofon und sage „Wie war mein letzter Run?“, „Fokus auf Symmetrie“ oder „Flow-Modus“.").font(MosFont.of(16))
+        VStack {
             Button("Fertig") { options = false }.buttonStyle(BigButtonStyle())
+            ProgramView()
         }.padding(.top,18).background(MosColor.background)
     }
 
@@ -304,5 +284,55 @@ struct SkierFigure: View {
             body.fill(Path(ellipseIn: head), with: .color(MosColor.turquoise))
         }
         .accessibilityHidden(true)
+    }
+}
+
+extension AppModel {
+    var programDetail: String {
+        switch mode {
+        case .flow: return "Erste gültige Abfahrt als Baseline · ein Tipp im Lift"
+        case .restart: return "Vertraute Piste · Mitte und Parallelität"
+        case .monitor: return metric.rawValue
+        case .pro: return "\(exercise.rawValue) · Stufe \(window.level)/20 · \(window.hits) Treffer in \(window.window.count) Kurven"
+        case .beat: return beat.period.map { String(format:"Takt %.2f s",$0) } ?? "Fünf gleichmäßige Kurven zum Einstieg"
+        case .challenge: return "30 Sekunden · Bestwert \(bestConsistency) % gleichmäßig"
+        }
+    }
+}
+
+struct ProgramView: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var model = model
+        Screen(title:"Coach") {
+            Text(model.programDetail).foregroundStyle(MosColor.mint)
+            if model.usesPhone { Text("Für die sechs Technikprogramme beide Skischuhsensoren verbinden und Skischuhe wählen. Das iPhone allein zeichnet den Lauf auf.") }
+            ForEach(SkiMode.allCases,id:\.self) { mode in
+                Button(mode.rawValue) {
+                    model.mode = mode
+                    if mode == .beat { model.rhythmIntro() }
+                }.buttonStyle(BigButtonStyle(filled:model.mode == mode))
+                if model.mode == mode {
+                    if mode == .monitor {
+                        ForEach(Metric.allCases,id:\.self) { metric in
+                            Button(metric.rawValue) { model.metric = metric }.buttonStyle(BigButtonStyle(filled:model.metric == metric))
+                        }.padding(.leading,16)
+                    }
+                    if mode == .pro {
+                        ForEach(Exercise.allCases,id:\.self) { item in
+                            Button(item.rawValue) { model.exercise = item }.buttonStyle(BigButtonStyle(filled:model.exercise == item))
+                        }.padding(.leading,16)
+                        Text(model.exercise.instruction)
+                        Text("16 Treffer in 20 gültigen Kurven für die nächste Stufe.")
+                    }
+                    if mode != .flow && mode != .restart {
+                        Toggle("Live-Audio zur Übung",isOn:$model.liveAudio).frame(minHeight:48)
+                    }
+                }
+            }
+            Toggle("Stumm",isOn:$model.muted).frame(minHeight:48)
+            Text("Mo:IQ ist experimentell. Alle Winkel sind Schätzungen aus der Schuhbewegung. Kein Drucksensor.")
+            Button("Letzte Fahrt zusammenfassen") { model.respond(to:.lastRun) }.buttonStyle(BigButtonStyle())
+        }.tint(MosColor.mint)
     }
 }

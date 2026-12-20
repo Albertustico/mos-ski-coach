@@ -3,20 +3,20 @@
   "bottom": {
    "size_mm": [
     38.0,
-    90.0,
+    66.0,
     26.4
    ],
-   "volume_mm3": 43837,
-   "mass_g": 44.3
+   "volume_mm3": 27561,
+   "mass_g": 27.8
   },
   "top": {
    "size_mm": [
-    37.89,
-    89.89,
+    38.0,
+    66.0,
     4.1
    ],
-   "volume_mm3": 7385,
-   "mass_g": 7.5
+   "volume_mm3": 4708,
+   "mass_g": 4.8
   },
   "usb_flap": {
    "size_mm": [

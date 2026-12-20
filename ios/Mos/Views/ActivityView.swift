@@ -30,10 +30,11 @@ struct ActivityView: View {
 
     private var list: some View {
         Group {
-            Screen(title: "Runs") {
+            Screen(title: "Analyse") {
+                NavigationLink("Videostudio") { AnalysisStudio() }.buttonStyle(BigButtonStyle())
                 if !runs.isEmpty { records }
                 if runs.isEmpty {
-                    Card { Text("Noch keine Abfahrten. Tippe unter „Piste“ auf START.").font(MosFont.of(17)) }
+                    Card { Text("Noch keine Abfahrten. Tippe unter „Ski“ auf START.").font(MosFont.of(17)) }
                 }
                 ForEach(days) { day in
                     Text(Show.day(day.id)).font(MosFont.of(20, .bold)).padding(.top, 8)
@@ -52,7 +53,7 @@ struct ActivityView: View {
         return Card {
             Label("Persönliche Rekorde",systemImage: "trophy.fill").font(MosFont.of(19,.bold)).foregroundStyle(MosColor.mint)
             HStack {
-                Value(title: "Ski-IQ",value: best.iq.map { String($0) } ?? "–",size: 22)
+                Value(title: "Mo:IQ",value: best.iq.map { String($0) } ?? "–",size: 22)
                 Value(title: "Kante",value: best.edge > 0 ? "\(Show.int(best.edge))°" : "–",size: 22)
                 Value(title: "km/h",value: Show.int(best.speed*3.6),size: 22)
                 Value(title: "Höhenm.",value: Show.int(best.descent),size: 22)
@@ -107,6 +108,14 @@ struct RunDetailView: View {
 
     var body: some View {
         Screen(title: run.summary.phone?.manual == true ? "Aufzeichnung" : "Lauf \(run.number)") {
+            if run.summary.interrupted == true { Text("Wiederhergestellt · unvollständig") }
+            if let iq = run.summary.moIQ, let base = run.summary.baselineIQ {
+                Text("Mo:IQ \(iq) · Baseline \(base) · Δ \(iq-base)")
+            }
+            NavigationLink("Timeline & Export") { RevisionView(run:run) }.buttonStyle(BigButtonStyle())
+            NavigationLink("Video mit Kurvenmarkern") {
+                AnalysisStudio(markers:run.turns.map { $0.start-run.summary.start }.sorted())
+            }.buttonStyle(BigButtonStyle())
             if run.summary.phone == nil && !track.isEmpty {
                 HStack {
                     Button("Kante") { speedColour = false }.buttonStyle(BigButtonStyle(filled: !speedColour))
@@ -132,7 +141,7 @@ struct RunDetailView: View {
                 Text("Farbe der Strecke: Tempo von 0 bis 70 km/h").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             if run.summary.phone == nil && !speedColour {
-                Text("Farbe der Strecke · Kantenwinkel von 0 bis 70°").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                Text("Farbe der Strecke · geschätzter Kantenwinkel von 0 bis 70°").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             if track.count > 1 {
                 profile
@@ -171,7 +180,7 @@ struct RunDetailView: View {
 
     private func qualityCard(_ q: TurnQuality) -> some View {
         Card {
-            Text("Ski-IQ · \(q.iq) / 160").font(MosFont.of(22, .bold))
+            Text("Mo:IQ · \(q.iq) / 160").font(MosFont.of(22, .bold))
             HStack {
                 Value(title: "Balance", value: Show.int(q.balance), size: 22)
                 Value(title: "Kante", value: Show.int(q.edging), size: 22)

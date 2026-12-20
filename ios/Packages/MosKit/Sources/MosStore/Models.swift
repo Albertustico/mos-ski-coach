@@ -135,7 +135,7 @@ public final class MosStore {
         return s
     }
 
-    public func add(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session) {
+    @discardableResult public func add(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session) -> Bool {
         let r = Run(number: number, start: start, end: end, finished: f)
         context.insert(r)
         r.session = session
@@ -144,7 +144,7 @@ public final class MosStore {
             context.insert(rec)
             rec.run = r
         }
-        try? context.save()
+        do { try context.save(); return !isTemporary } catch { return false }
     }
 
     /// Closes the session. A session without runs is removed again.

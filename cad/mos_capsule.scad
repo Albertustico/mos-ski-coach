@@ -4,14 +4,14 @@ part = 3;  // bottom | top | usb_flap | assembly
 
 // ---- outer shape
 width = 38;
-length = 90;
+length = 66;
 depth = 29;
 r_bottom = 7;
-y_bottom = -38;
+y_bottom = -26;
 r_top = 7;
 x_top = 12;
-y_top = 38;
-edge_r = 3;
+y_top = 26;
+edge_r = 2;
 split_z = 26.4;
 front_wall = 2.0;
 back_skin = 1.5;
@@ -28,16 +28,16 @@ rib_w = 1.2;
 
 // ---- cavity
 bridge = 2.5;
-cav_x = 27;
-cav_y0 = -37.5;
-cav_y1 = 37.5;
+cav_x = 28.6;
+cav_y0 = -25.8;
+cav_y1 = 25.8;
 cav_z0 = 10.0;
 cav_z1 = 27;
 cav_r = 1;
 cav_r_low = 1;
 
-board_t = 13.9;
-batt_t = 14;
+board_t = 13.5;
+
 
 // ---- tongue and groove
 groove_inset = 2.0;
@@ -50,7 +50,7 @@ tongue_h = 1.5;
 usb_w = 13.0;
 usb_h = 8.0;
 usb_r = 2;
-usb_z_center = 19.5;
+usb_z_center = 18.5;
 flange_pocket_w = 15.4;
 flange_pocket_h = 10.9;
 flange_t = 1.6;
@@ -69,8 +69,8 @@ tether_depth = 4.0; // blind hole: a through hole would cut the O-ring groove
 // ---- LED window and logo
 
 logo_depth = 0.45;
-logo_h = 9;
-logo_y = -16;
+logo_h = 5;
+logo_y = -19;
 
 $fn = 96;
 eps = 0.01;
@@ -137,27 +137,18 @@ module usb_bore() {
   }
 }
 
-// diagonal bore through the solid corner below the cavity, 2 mm away from the outside
-module tether_bore() {
-  d = r_top - 2 - tether_d / 2;
-  translate([x_top + d * cos(45), y_top + d * sin(45), 5]) rotate([0, 0, -45]) rotate([0, 90, 0])
-    cylinder(d = tether_d, h = 40, center = true, $fn = 32);
-}
-
-// T001 drawing: 48 mm body, male connector received by the ATOM.
-atom_l = 24;
-tail_l = 48;
+stick_l = 48;
+stick_w = 25;
 air = 1.5;
-assert(cav_z1-cav_z0 >= max(board_t,batt_t)+2*air);
-assert(cav_y1-cav_y0 >= atom_l+tail_l+2*air);
+assert(cav_z1-cav_z0 >= board_t+2*air);
+assert(cav_y1-cav_y0 >= stick_l+2*air);
 module seats() {
-  // Short supports leave the air space open around the battery.
-  for (x=[-10,10], y=[-32,-16,-6,28])
+  for (x=[-10,10], y=[-20,0,20])
     translate([x,y,cav_z0+0.7]) cube([3,3,1.6],center=true);
-  for (side=[-1,1], y=[-30,-17,-5,28])
-    translate([side*13,y,16]) cube([1.4,3,10],center=true);
-  for (x=[-9,9], side=[-1,1])
-    translate([x,side*37,16]) cube([3,1.4,10],center=true);
+  for (side=[-1,1], y=[-18,0,18])
+    translate([side*13.6,y,17]) cube([1.8,3,12],center=true);
+  for (x=[-10,10], side=[-1,1])
+    translate([x,side*25.1,17]) cube([3,1.8,12],center=true);
 }
 module bottom() {
   seats();
@@ -166,14 +157,15 @@ module bottom() {
     cavity();
     channel();
     usb_bore();
-    tether_bore();
+    // Flexible silicone strip over both side controls
+    for (side=[-1,1]) translate([side*17,0,18.5]) cube([9,32,6],center=true);
     translate([0, 0, split_z - groove_d]) linear_extrude(groove_d + 1) ring(groove_inset, groove_w);
   }
 }
 
 module top() {
-  for (x=[-10,10], y=[-32,-16,-6,28])
-    translate([x,y,26.5]) cube([3,3,1.3],center=true);
+  for (x=[-10,10], y=[-20,0,20])
+    translate([x,y,26.5]) cube([3,3,2.0],center=true);
   difference() {
     union() {
       intersection() { body(); slab(split_z, depth + 1); }
@@ -182,8 +174,8 @@ module top() {
     }
     cavity();
     // Cover the button aperture externally with flexible sealing tape.
-    translate([0, -3, cav_z1 - 1]) cylinder(d=10,h=6);
-    translate([0, logo_y, depth - logo_depth]) rotate([0, 0, 90]) linear_extrude(2)
+    translate([0, 3, cav_z1 - 1]) linear_extrude(6) rrect(15,35,3);
+    translate([0, logo_y, depth - logo_depth]) rotate([0, 0, 0]) linear_extrude(2)
       text("Mo's", size = logo_h, font = "Liberation Sans:style=Bold", halign = "center", valign = "center", $fn = 24);
   }
 }

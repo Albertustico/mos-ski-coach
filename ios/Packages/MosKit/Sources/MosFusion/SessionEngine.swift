@@ -71,6 +71,8 @@ public final class SessionEngine {
     public var edgeOffset = 0.0
     private var classifier = AISwingClassifier()
     private var apex = ApexDetector()
+    public var health = LinkHealth()
+    public var enforceQuality = false
     private var pairer = SamplePairer()
     private var segmenter: TurnSegmenter
     private var jumper: JumpDetector
@@ -306,8 +308,9 @@ public final class SessionEngine {
                 live.prediction = m.prediction
             }
             quality.time(m, previous: turns)
-            m.quality = quality
-            if live.state == .run { live.quality = quality }
+            m.reliable = (!enforceQuality || health.permits(live.t)) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
+            m.quality = m.reliable == true ? quality : nil
+            if live.state == .run { live.quality = m.quality }
         }
         if usesPhone { allTurns.append(m) }
         var events: [Event] = [.turn(m)]
@@ -393,6 +396,9 @@ public final class SessionEngine {
         }
         guard run.start > 0, !turns.isEmpty || (usesPhone && run.descent >= cfg.phoneMinDescent) else { return [] }
         var s = usesPhone ? RunSummary.phone(turns: turns, config: cfg) : RunSummary(turns: turns, config: cfg)
+        if enforceQuality && !usesPhone && (turns.count < 6 || turns.filter({ $0.reliable == true }).count*100 < turns.count*95) {
+            s.quality = nil; s.msi = nil
+        }
         s.start = run.start
         s.end = end
         s.topSpeed = run.topSpeed

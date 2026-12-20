@@ -32,6 +32,7 @@ public enum MosProtocol {
         public var side: Side
         public var firmware: String
         public var temperature: Int
+        public var battery: Int? = nil
         public var millivolts: Int
         public var state: Int
         public var imuError, batteryLow, flashError: Bool
@@ -76,9 +77,9 @@ public enum MosProtocol {
 
     public static func decodeStatus(_ data: Data) -> Status? {
         let b = [UInt8](data)
-        guard b.count == 8 else { return nil }
+        guard (b.count == 8 || b.count == 9), b[0] <= 1 else { return nil }
         return Status(side: b[0] == 0 ? .left : .right, firmware: "\(b[1]).\(b[2])",
-                      temperature: Int(Int8(bitPattern: b[3])), millivolts: Int(u16(b, 4)), state: Int(b[6]),
+                      temperature: Int(Int8(bitPattern: b[3])), battery: b.count == 9 && b[8] <= 100 ? Int(b[8]) : nil, millivolts: Int(u16(b, 4)), state: Int(b[6]),
                       imuError: b[7] & 1 != 0, batteryLow: b[7] & 2 != 0, flashError: b[7] & 4 != 0)
     }
 

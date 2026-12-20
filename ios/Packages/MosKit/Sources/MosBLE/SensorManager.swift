@@ -32,6 +32,7 @@ public struct SensorInfo: Equatable, Sendable {
 /// Connects MOS_LEFT and MOS_RIGHT. Everything, including the callbacks, runs on `queue`.
 public final class SensorManager: NSObject, @unchecked Sendable {
     public let queue: DispatchQueue
+    public var onPacket: ((Side, Data) -> Void)?
     public var onSamples: (([SensorSample], Side) -> Void)?
     public var onInfo: ((Side, SensorInfo) -> Void)?
     public var onCalibration: ((Side, MountCalibration) -> Void)?
@@ -240,14 +241,17 @@ extension SensorManager: CBPeripheralDelegate {
         guard error == nil, let data = characteristic.value, let side = side(of: peripheral), let link = links[side] else { return }
         switch characteristic.uuid {
         case Self.imu:
-            guard let p = MosProtocol.decodeImu(data) else { return }
+            guard !link.info.imuError, link.info.firmware != nil, let p = MosProtocol.decodeImu(data) else { return }
             let samples = link.recovery.accept(p)
+            if !samples.isEmpty { onPacket?(side, data) }
             if !samples.isEmpty { onSamples?(samples, side) }
         case Self.status:
             guard let s = MosProtocol.decodeStatus(data) else { return }
             link.info.firmware = s.firmware
             link.info.temperature = s.temperature
-            link.info.imuError = s.imuError
+            link.info.battery = s.battery
+            link.info.imuError = s.imuError || side != s.side || !s.firmware.hasPrefix("2.")
+            if side != s.side { onProblem?("Sensorseite stimmt nicht mit BLE-Zuordnung überein.") }
             onInfo?(side, link.info)
         case Self.battery:
             link.info.battery = data.first.map(Int.init)

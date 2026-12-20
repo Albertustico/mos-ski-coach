@@ -12,7 +12,7 @@ struct RootView: View {
             switch tab {
             case .piste: SkiView()
             case .runs: ActivityView()
-            case .analysis: AnalysisStudio()
+            case .analysis: ProgramView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -52,7 +52,7 @@ struct RootView: View {
         switch item {
         case .piste: return "figure.skiing.downhill"
         case .runs: return "map.fill"
-        case .analysis: return "video.fill"
+        case .analysis: return "headphones"
         }
     }
 }

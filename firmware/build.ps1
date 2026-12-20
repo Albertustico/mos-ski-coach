@@ -9,7 +9,7 @@ foreach ($test in 'mahony','atom') {
 }
 foreach ($side in 0,1) {
   $name = @('MOS_LEFT','MOS_RIGHT')[$side]
-  & arduino-cli compile -b esp32:esp32:m5stack_atom --build-property "compiler.cpp.extra_flags=-DMOS_SIDE=$side" --output-dir "$here/build/$name" "$here/mos_fw"
+  & arduino-cli compile -b esp32:esp32:m5stack_stickc_plus2 --build-property "compiler.cpp.extra_flags=-DMOS_SIDE=$side" --output-dir "$here/build/$name" "$here/mos_fw"
   if ($LASTEXITCODE) { throw "compile $name" }
   Copy-Item "$here/build/$name/mos_fw.ino.merged.bin" "$here/out/$name.bin"
 }
