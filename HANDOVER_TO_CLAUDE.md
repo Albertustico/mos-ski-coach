@@ -2,9 +2,11 @@
 
 ## Stand der Auslieferung
 
-Branch codex/ski-coach-atom, Basis 470eaeb. App 2.4 (6), Firmware 2.2, Gehäuse M Λ L Pro. Kein Eingriff in die Suite, dist/ oder den Coach. [GitHub Actions 50666923461](https://github.com/Albertustico/mos-ski-coach/actions/runs/50666923461) auf 19e95af erfolgreich, 74 Tests ohne Fehler. Der nachfolgende CAD-, Firmware- und Dokumentationscommit enthält keine App-Änderungen und überspringt den App-Build. Kein neuer Simulatorlauf.
+Branch codex/ski-coach-atom, Basis 91500d8. App 2.5 (7), Firmware 2.2 und Gehäuse M Λ L Pro unverändert gegenüber der Basis. Nur das eigenständige iOS-Projekt und diese Dokumentation wurden geändert. [GitHub Actions 50670945530](https://github.com/Albertustico/mos-ski-coach/actions/runs/50670945530) auf bcc3bc3 erfolgreich. 77 Tests der Pakete MosCoachCore und MosFusion ohne Fehler. Der Dokumentationscommit überspringt den Build.
 
-ios/out/Mos.ipa stammt bytegleich aus dem Workflow. Unsigniert für Sideloadly, com.mos.skicoach, Gerätefamilien 1 und 2, 35.357.434 Bytes, ZIP und drei Offline-Karten geprüft. SHA-256 8a6217c6714714811e0cc2ad3c0b656d8f02f2d903bbc26da35bcea6c2be2f0a.
+ios/out/Mos.ipa stammt bytegleich aus dem Workflow. Unsigniert für Sideloadly, com.mos.skicoach, Gerätefamilien 1 und 2, 35481494 Bytes. ZIP-Integrität, Version und drei PMTiles-Karten geprüft. SHA-256 4059c8785c3caced347e9f7d0e2ac622283f262be702b1cc41e8672e6488fbe4.
+
+[Simulatorlauf 50671247900](https://github.com/Albertustico/mos-ski-coach/actions/runs/50671247900) erfolgreich. Acht Screenshots lokal unter ios/build/50671247900. Sichtprüfung von Startkarte, iPhone-Demo, leerer Analyse und Coach. Der Bewegungsdialog verdeckt vier weitere Ansichten teilweise. Beim nächsten Test Bewegung erlauben und den Schwunginspektor mit realen Schuhdaten prüfen.
 
 ## Montage und Abnahme am Mittwoch
 
@@ -22,9 +24,21 @@ Arduino CLI esp32:esp32:m5stack_stickc_plus2 mit M5GFX, firmware/build.ps1. C++-
 
 GPIO4 hält die Versorgung. Die MPU6886 an 0x68 nutzt SDA21/SCL22. 400-Hz-Abfrage der 1-kHz-Quelle. Nach 12 Sekunden niedriger Dynamik 10-Hz-Stream. Nach drei Minuten Stillstand Light-Sleep mit 80-ms-Abfrage, sofern weder USB-Hinweis noch Thermozyklus vorliegen.
 
-## Oberfläche der Version 2.4
+## Oberfläche der Version 2.5
 
-Ski, Analyse und Coach nutzen #07090C, #11151C und Weiß. Die Karten haben 24 pt Radius und 0,5 pt Kontur. Eisblau kennzeichnet Messkurven, Kantenbögen und Mo:IQ. Die sechs Programme teilen dieselbe Kartenansicht im Coach und im Ski-Sheet. Die zwei Instrumente nutzen die vorzeichenbehafteten Rollwinkel je Schuh abzüglich Hangkorrektur. Die Zahl zeigt jeweils den Betrag. Konfidenz gehört zur Schwungklassifikation. Akkuprozent stammen aus der Statusmeldung. Im iPhone-Modus bleibt die bisherige Einzelmessung.
+Die 22 Referenzbilder dienten als Vorlage. Die drei Tabs Ski, Analyse und Coach und die dunkle Glasoptik weichen von der hellen Referenz ab. Verdeckte Pro-Ansichten und proprietäre Messverfahren sind aus den Bildern nicht rekonstruierbar. Die Funktionen sind lokal implementiert, ohne Carv-Zugang, Abo oder Kontodaten. Die App startet keine Kartendownloads. Die eingebettete SkiWelt und frühere lokale Karten stehen zur Verfügung.
+
+Ski öffnet vor START die Karte mit Profilbild. Das Profil enthält Name, Bildauswahl, gespeicherte Skitage, Höhenmeter und die letzten 20 gewerteten Läufe im Diagramm. Die Historie unter Analyse hat keine solche Begrenzung. Crew tauscht Dateien lokal aus. Alte Crew-Dateien verwenden denselben Schlüssel msi für einen früheren Index. Für Vergleiche neu exportieren.
+
+Die Glasflächen nutzen #06080B als Hintergrund, Weiß und #38BDF8 für Messwerte, 26 pt Radius und 0,5 pt Kontur. Auf dem Gerät mit Dynamic Type, Bewegungsreduktion und Instruments prüfen. 60 FPS und Sideloadly-Installation wurden nicht am Gerät nachgewiesen.
+
+## Neue Funktionen und Abnahme
+
+- Auf den Ski:IQ im Lauf oder auf einen Schwung in Timeline oder Karte tippen. GPS-Positionen werden aus der Spur interpoliert. Ohne passende GPS-Daten die Timeline nutzen. Vier Teilwerte und zwölf Kennzahlen zeigen Primary Focus, persönliche Spaltenbestwerte und die Messwerte der höchsten Gesamtwertung. Die vier Teilwerte stammen aus dem lokalen Modell. Nicht alle zwölf Anzeigewerte sind direkte Eingangsgrößen.
+- Outside Ski Pressure Proxy schätzt die Lastverteilung aus Beschleunigung. Turn Shape nutzt die Kantenbewegung. Upper/Lower Body Separation benötigt vor START die Einstellung für das fest am Oberkörper getragene iPhone. Die Drehänderung ist relativ zu den Schuhen. Bei fehlenden Daten keinen Ersatzwert unterstellen. Barometer und Aktivitätserkennung bei Gehen, Lift und Fahrt testen.
+- Analyse während der Aufzeichnung öffnet die Telemetrie-Kamera. Hochformatfilm ohne Ton, HUD beim Export eingebrannt. Zugriff auf Kamera und Fotos prüfen, Zeitabgleich mit echtem Material kontrollieren. Für bestehende Videos bleibt der manuelle Abgleich.
+- Einstellungen bieten deutsche Systemstimmen und JARVIS. Sperrbildschirm über Now Playing einschalten. Play/Pause steuert die Stimme, Weiter setzt einen Zeitmarker, Zurück wechselt den Modus. Medienzuordnung mit AirPods und Spotify testen. Die Anzeige hängt von iOS ab. Kurzbefehle für Start, Score und Flow sowie haptische Rückmeldungen auf unterstützten Geräten testen.
+- Die Standard-IPA enthält keine HealthKit-Berechtigung. Für automatischen Export im Verzeichnis ios mit xcodegen generate --spec health.yml ein separates Projekt erzeugen und mit [HealthKit-Berechtigung](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit) signieren. Dann in Einstellungen freigeben. Workout downhillSkiing pro abgeschlossener Sitzung mit Distanz und Abstieg. Optionale Energie aus 4,3 MET abzüglich 1 MET Ruheumsatz während der Abfahrten nach [Compendium 19150](https://pacompendium.com/winter-activities/). Separaten Build, Erlaubnisentzug und tatsächlichen Health-Eintrag am Gerät prüfen.
 
 Analyse zeigt pro Lauf die maximalen Kantenwinkel und die RMS-Winkeldifferenz je Schwung, sofern mindestens zwei geeignete Messwerte vorliegen. Kleinere RMS-Werte bedeuten ähnlichere Winkel. Die Höhenkurve bleibt zum Spulen bedienbar. Für Mittwoch auf iPhone 13 mini und iPad mit echten Sensoren prüfen, insbesondere Vorzeichen beim Kippen, Akkuwerte, lesbare Zahlen, Wechsel aller sechs Modi und Bildrate mit Instruments. 60 FPS sind ein Ziel, kein Messwert.
 
@@ -41,7 +55,7 @@ Farbcodierte GPS-Spur, 3D-Ansicht und Video-Overlay übernehmen die neue Palette
 
 1. Free Ski benötigt mindestens zehn bewertbare Kurven, mindestens 95 % gültige Kurven und einen dominierenden Kontext aus Schwungtyp, Oberfläche und Steilheitsklasse. Erste Referenz und vorheriger vergleichbarer Lauf sind lokal versioniert. Die Referenz bleibt beim Folgevergleich erhalten. Bei unbekanntem Kontext fehlt die Technikempfehlung.
 2. Monitor nennt eine gewählte Größe. Synchronität kombiniert die RMS-Differenz der Rollwinkel mit der Differenz interpolierter Nulldurchgänge. Fehlende Übergänge bleiben unbekannt. Die Rotation ist mittlere absolute Giergeschwindigkeit der Schuhe. Neue Ansagen ersetzen ältere.
-3. Training hat vier getrennte persistente Levelstände. Die Kriterien für Outside Ski Drill, Carving Leapers, Pivot Slips und Thousand Steps sind Winkelabweichung, Übergangsversatz, parallele Drehbewegung und Rhythmus. 16 von 20 gültigen Treffern erhöhen die Stufe bis 20. Unbekannte Ergebnisse verändern das Fenster nicht. Das bisherige lokale Lernprofil läuft ergänzend.
+3. Training bietet sechs Übungen mit je 20 direkt auswählbaren Stufen. Javelin Turns prüft die Längsneigung und Railroad Tracks prüft Kantenähnlichkeit und frühes Aufkanten. Die Kriterien für Outside Ski Drill, Carving Leapers, Pivot Slips und Thousand Steps sind Winkelabweichung, Übergangsversatz, parallele Drehbewegung und Rhythmus. 16 von 20 gültigen Treffern erhöhen die Stufe bis 20. Unbekannte Ergebnisse verändern das Fenster nicht. Das bisherige lokale Lernprofil läuft ergänzend.
 4. Rhythm Coach erfasst fünf vollständige Perioden zwischen sechs Wechseln. Alle Perioden müssen innerhalb von 10 % um den Median liegen. AVAudioEngine plant jeweils den nächsten Ton relativ zum letzten Übergang mit geschätzter Ausgabelatenz. Die Abweichung ist 100 × (Median(T/Dauer) − 1). Eine Pause verwirft den Takt. Positive Abweichung entspricht höherer Frequenz. Die tatsächliche Phasenlage mit AirPods am Gerät messen.
 5. Challenges startet mit der ersten gültigen Kurve, zählt 3–2–1 und misst 30 Sekunden auf monotoner Uhr. Bestwert ist der Anteil der Perioden innerhalb von 10 % des Medians bei mindestens fünf Kurven. Geschwindigkeit und Kurvenzahl bringen keine Bonuspunkte.
 6. Season Restart verwendet eine eigene Referenz ab sechs gültigen Kurven und gibt einen ruhigen Hinweis zu Mitte oder Parallelität.
@@ -61,7 +75,7 @@ Die Qualitätssperre verwendet ein rollierendes Fenster bis 10 s mit mindestens 
 
 ### Bewertungsmodell
 
-Jede Dimension hat 0 bis 100 Punkte. Der lokale Mo:IQ reicht von 0 bis 160 und ist die gerundete gewichtete Summe multipliziert mit 1,6. Der Laufwert entsteht aus den mittleren Teilwerten aller bewerteten Schwünge.
+Jede Dimension hat 0 bis 100 Punkte. Der lokale Ski:IQ reicht von 0 bis 160 und ist die gerundete gewichtete Summe multipliziert mit 1,6. Der Laufwert entsteht aus den mittleren Teilwerten aller bewerteten Schwünge.
 
 | Dimension | Gewicht | Messung und Grenzen |
 |---|---:|---|
@@ -100,36 +114,38 @@ Die Sequenznummer wird pro Verbindung einschließlich UInt16-Überlauf ausgewert
 
 Byte 0 Seite (0 links, 1 rechts), 1 Major, 2 Minor, 3 Temperatur als Int8, 4–5 Akkuspannung in mV, 6 Betriebszustand, 7 Fehlerbits (IMU, Akku, Flash), 8 Akkuschätzung in Prozent. Version 2.2 sendet wie 2.1 neun Bytes. Byte 3 ist nun der ESP32-Chipwert, −128 steht für nicht verfügbar. Ältere Geräte melden die IMU. Das Cockpit zeigt beide Quellen getrennt je Schuh. Status alle fünf Sekunden. Der Decoder liest auch alte Acht-Byte-Statuspakete ohne Prozentwert.
 
-## Geänderte Dateien seit 470eaeb
+## Geänderte Dateien seit 91500d8
 
 - HANDOVER_TO_CLAUDE.md
-- cad/MAL_JLC3DP_PRO.zip
-- cad/MATERIALS.csv
-- cad/README.md
-- cad/body_shell.stl
-- cad/bottom.stl
-- cad/export.ps1
-- cad/front_plate_left.stl
-- cad/front_plate_right.stl
-- cad/hinged_clip.stl
-- cad/light_pipe.stl
-- cad/metal_latch.stl
-- cad/mos_capsule.scad
-- cad/out/pro/.gitignore
-- cad/out/pro/report.json
-- cad/preview.cpp
-- cad/preview.ps1
-- cad/preview_mal_exploded.png
-- cad/usb_flap.stl
-- cad/validate_cad.py
-- firmware/mos_fw/capsule.h
-- firmware/mos_fw/gatt.h
-- firmware/mos_fw/mos_fw.ino
-- firmware/out/MOS_LEFT.bin
-- firmware/out/MOS_RIGHT.bin
-- firmware/tests/test_atom.cpp
-- ios/Mos/Views/Instruments.swift
+- ios/Health.entitlements
+- ios/Mos/App/AppModel.swift
+- ios/Mos/App/MosApp.swift
+- ios/Mos/App/SkiSession.swift
+- ios/Mos/App/Theme.swift
+- ios/Mos/Views/ActivityView.swift
+- ios/Mos/Views/AnalysisStudio.swift
+- ios/Mos/Views/CoachDevice.swift
+- ios/Mos/Views/CrewView.swift
+- ios/Mos/Views/HealthExport.swift
+- ios/Mos/Views/HomeView.swift
+- ios/Mos/Views/RiderProfile.swift
+- ios/Mos/Views/RootView.swift
 - ios/Mos/Views/SettingsView.swift
+- ios/Mos/Views/SkiIQ.swift
 - ios/Mos/Views/SkiView.swift
-- ios/Packages/MosKit/Sources/MosBLE/SensorManager.swift
+- ios/Mos/Views/TelemetryCamera.swift
+- ios/Mos/Views/VideoView.swift
+- ios/Packages/MosKit/Sources/MosCoach/MosVoice.swift
+- ios/Packages/MosKit/Sources/MosCoachCore/AdaptiveCoachAgent.swift
+- ios/Packages/MosKit/Sources/MosCoachCore/PhraseBook.swift
+- ios/Packages/MosKit/Sources/MosCoachCore/Programs.swift
+- ios/Packages/MosKit/Sources/MosFusion/SessionEngine.swift
+- ios/Packages/MosKit/Sources/MosFusion/TurnQuality.swift
+- ios/Packages/MosKit/Sources/MosFusion/Turns.swift
+- ios/Packages/MosKit/Sources/MosMap/MapDownloader.swift
+- ios/Packages/MosKit/Sources/MosMap/MosMapView.swift
+- ios/Packages/MosKit/Sources/MosVideo/VideoOverlay.swift
+- ios/Packages/MosKit/Tests/MosCoachCoreTests/CoachTests.swift
+- ios/Packages/MosKit/Tests/MosCoachCoreTests/ProgramTests.swift
+- ios/health.yml
 - ios/project.yml
