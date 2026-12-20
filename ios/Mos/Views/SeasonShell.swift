@@ -10,7 +10,7 @@ import AVFoundation
 import PhotosUI
 
 private enum Detail: String, Identifiable {
-    case history, cockpit, friends, programs, configuration, score, portrait, camera
+    case history, cockpit, friends, programs, configuration, score, camera
     var id:String { rawValue }
 }
 
@@ -83,7 +83,7 @@ struct RootView: View {
     private var score:Int? { runs.compactMap { $0.summary.quality?.iq }.max() }
     private var welcome:String { "Welcome to Mo’s, \(name). I'm your ski coach for this season!" }
 
-    var body: some View {
+    private var shell: some View {
         ZStack {
             sky.ignoresSafeArea()
             switch page {
@@ -103,7 +103,9 @@ struct RootView: View {
             }
         }
         .font(MosFont.of(15,.medium)).foregroundStyle(ink).buttonStyle(.plain)
-        .sheet(item:$detail) { item in
+    }
+
+    private func panel(_ item:Detail) -> some View {
             Group {
                 switch item {
                 case .history: ActivityView()
@@ -112,7 +114,6 @@ struct RootView: View {
                 case .programs: ProgramView()
                 case .configuration: SettingsView()
                 case .score: HomeView()
-                case .portrait: RiderProfile()
                 case .camera: PortraitCamera { image in
                     if let image { save(image) }
                     detail = nil
@@ -122,7 +123,9 @@ struct RootView: View {
                 .environment(\.colorScheme,.dark).tint(.white).foregroundStyle(.white).buttonStyle(.automatic)
                 .presentationDragIndicator(.visible)
         }
-        .sheet(item: Binding(get:{ detail == nil ? model.report : nil },set:{ model.report=$0 })) { report in
+    private var panels: some View {
+        shell.sheet(item:$detail) { item in panel(item) }
+        .sheet(item: Binding<AppModel.Report?>(get:{ detail == nil ? model.report : nil },set:{ model.report=$0 })) { report in
             ReportView(report:report).environment(\.colorScheme,.dark).preferredColorScheme(.dark).tint(.white)
         }
         .confirmationDialog("End recording?",isPresented:$stop,titleVisibility:.visible) {
@@ -133,7 +136,10 @@ struct RootView: View {
             Button("Done") {}
         }
         .alert(error,isPresented:Binding(get:{ !error.isEmpty },set:{ if !$0 { error="" } })) { Button("OK") {} }
-        .photosPicker(isPresented:$picker,selection:$photo,matching:.images)
+    }
+
+    var body: some View {
+        panels.photosPicker(isPresented:$picker,selection:$photo,matching:.images)
         .task(id:photo) {
             guard let photo else { return }
             if let bytes = try? await photo.loadTransferable(type:Data.self),let image = UIImage(data:bytes) { save(image) }
