@@ -158,21 +158,12 @@ struct SettingsView: View {
 
     private var maps: some View {
         Card {
-            Text("Österreich-Karte").font(MosFont.of(18, .semibold))
-            Text("Die SkiWelt Wilder Kaiser – Brixental ist schon in der App. Die Karte für ganz Österreich lädst du einmal im WLAN.")
+            Text("Offline-Karte").font(MosFont.of(18, .semibold))
+            Text("SkiWelt Wilder Kaiser – Brixental ist in der App enthalten. Bereits gespeicherte Österreich-Karten bleiben lokal verfügbar.")
                 .font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
-            switch model.maps.state {
-            case .loading(let p, let mb):
-                ProgressView(value: p)
-                Text("\(Show.int(p * 100)) % von \(Show.int(mb)) MB").font(MosFont.number(16))
-            case .done:
-                Text("Geladen: \(Show.int(model.maps.sizeOnDisk)) MB").font(MosFont.of(15)).foregroundStyle(MosColor.text)
-                Button("Karte löschen", role: .destructive) { confirmDelete = true }.buttonStyle(BigButtonStyle())
-            case .idle:
-                Button("Österreich-Karte laden") { model.maps.start() }.buttonStyle(BigButtonStyle(filled: true))
-            case .failed(let text):
-                Text(text).font(MosFont.of(15)).foregroundStyle(MosColor.warning)
-                Button("Noch einmal versuchen") { model.maps.start() }.buttonStyle(BigButtonStyle(filled: true))
+            if case .done = model.maps.state {
+                Text("Österreich · \(Show.int(model.maps.sizeOnDisk)) MB")
+                Button("Zusatzkarte löschen", role: .destructive) { confirmDelete = true }.buttonStyle(BigButtonStyle())
             }
         }
         .confirmationDialog("Österreich-Karte löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {

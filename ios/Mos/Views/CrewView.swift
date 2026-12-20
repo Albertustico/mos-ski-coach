@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// Local ranking. Friends exchange a small JSON file over AirDrop, there is no server.
 struct CrewView: View {
-    enum Board: String, CaseIterable { case msi = "MSI", edges = "KANTEN", moguls = "BUCKEL" }
+    enum Board: String, CaseIterable { case msi = "Ski:IQ", edges = "KANTEN", moguls = "BUCKEL" }
     @Environment(AppModel.self) private var model
     @State private var board = Board.msi
     @State private var importing = false
@@ -27,6 +27,7 @@ struct CrewView: View {
     var body: some View {
         @Bindable var model = model
         Screen(title: "Crew") {
+            Text("Alte Austauschdateien können noch den früheren Index enthalten. Für vergleichbare Werte ab Version 2.5 neu teilen.").font(.footnote)
             HStack(spacing: 8) {
                 ForEach(Board.allCases, id: \.self) { b in
                     Button(b.rawValue) { board = b }.buttonStyle(BigButtonStyle(filled: board == b))

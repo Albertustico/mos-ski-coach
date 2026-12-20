@@ -306,7 +306,7 @@ final class AppModel {
     }
 
     let store = MosStore()
-    let maps = MapDownloader(baseURL: Bundle.main.object(forInfoDictionaryKey: "MosMapDownloadBase") as? String)
+    let maps = MapDownloader(baseURL:nil)
     @ObservationIgnored private let voice: MosVoice
     @ObservationIgnored private let ski = SkiSession()
     @ObservationIgnored private var session: Session?
@@ -392,6 +392,7 @@ final class AppModel {
         absent = [:]; warned = []; gpsSince = nil; gpsOK = false; pendingBrief = nil
         if !indexed { indexed = true; recover() }
         recordsWithPhone = usesPhone
+        lastMedia = -1
         latestTurn = nil
         feedbackMotor.tap()
         active = true
@@ -566,9 +567,9 @@ final class AppModel {
 
     func updateCrew() {
         let runs = (try? store.context.fetch(FetchDescriptor<Run>())) ?? []
-        let best = runs.compactMap(\.msi).max() ?? 0
+        let best = runs.compactMap { $0.summary.quality?.iq }.max() ?? 0
         let edge = runs.filter { $0.turnCount >= 8 }.map(\.medianEdge).max() ?? 0
-        let moguls = runs.filter(\.rough).compactMap(\.msi).max() ?? 0
+        let moguls = runs.filter(\.rough).compactMap { $0.summary.quality?.iq }.max() ?? 0
         let me = CrewEntry(id: userID, name: userName, msi: best, edge: Int(edge.rounded()), moguls: moguls, updated: Date())
         crew = CrewEntry.merge(crew, [me])
         saveCrew()

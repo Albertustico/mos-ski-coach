@@ -3,17 +3,17 @@ import PhotosUI
 
 struct RiderPortrait: View {
     @AppStorage("riderPhoto") private var data = Data()
-    @AppStorage("riderName") private var name = ""
+    @Environment(AppModel.self) private var model
     var size: CGFloat
     var body: some View {
         ZStack {
             Circle().fill(MosColor.card)
             if let image = UIImage(data:data) {
                 Image(uiImage:image).resizable().scaledToFill()
-            } else if name.isEmpty {
+            } else if model.userName.isEmpty {
                 Image(systemName:"person.fill").font(.title2)
             } else {
-                Text(name.split(separator:" ").prefix(2).compactMap(\.first).map { String($0) }.joined().uppercased())
+                Text(model.userName.split(separator:" ").prefix(2).compactMap(\.first).map { String($0) }.joined().uppercased())
                     .font(.headline)
             }
         }.frame(width:size,height:size).clipShape(Circle())
@@ -23,7 +23,7 @@ struct RiderPortrait: View {
 
 struct RiderProfile: View {
     @AppStorage("riderPhoto") private var data = Data()
-    @AppStorage("riderName") private var name = ""
+    @Environment(AppModel.self) private var model
     @State private var item: PhotosPickerItem?
     @State private var guide = false
     @State private var failed = false
@@ -36,7 +36,7 @@ struct RiderProfile: View {
                     }
                 }.accessibilityLabel("Profilbild wählen")
                 VStack(alignment:.leading) {
-                    TextField("Dein Name",text:$name).font(.title2.bold())
+                    TextField("Dein Name",text:Binding(get:{model.userName},set:{model.userName=$0})).font(.title2.bold())
                     if !data.isEmpty { Button("Bild entfernen") { data = Data(); item = nil } }
                 }
             }

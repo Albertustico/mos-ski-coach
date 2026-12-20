@@ -25,6 +25,7 @@ public final class MapDownloader: NSObject {
         super.init()
         Self.adoptOldFiles()
         if Self.missing.isEmpty { state = .done }
+        guard self.baseURL != nil else { return }
         let c = URLSessionConfiguration.background(withIdentifier: "mos.maps")
         c.allowsCellularAccess = false
         c.isDiscretionary = false
