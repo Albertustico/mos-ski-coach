@@ -2,26 +2,27 @@
 
 ## Stand der Auslieferung
 
-Eigenständiges Projekt Albertustico/mos-ski-coach auf codex/ski-coach-atom. Basis 8b7bb3d. Software d4ad993, Version 2.3, Build 5. Die Suite, dist/, Firmware, Coach-Algorithmen und BLE-Format bleiben unverändert.
+Branch codex/ski-coach-atom, Basis 470eaeb. App 2.4 (6), Firmware 2.2, Gehäuse M Λ L Pro. Kein Eingriff in die Suite, dist/ oder den Coach. [GitHub Actions 50666923461](https://github.com/Albertustico/mos-ski-coach/actions/runs/50666923461) auf 19e95af erfolgreich, 74 Tests ohne Fehler. Der nachfolgende CAD-, Firmware- und Dokumentationscommit enthält keine App-Änderungen und überspringt den App-Build. Kein neuer Simulatorlauf.
 
-[GitHub Actions 50664537560](https://github.com/Albertustico/mos-ski-coach/actions/runs/50664537560) erfolgreich. 74 Swift-Tests auf macOS ohne Fehler. Der folgende reine CAD- und Dokumentationscommit überspringt den App-Build.
+ios/out/Mos.ipa stammt bytegleich aus dem Workflow. Unsigniert für Sideloadly, com.mos.skicoach, Gerätefamilien 1 und 2, 35.357.434 Bytes, ZIP und drei Offline-Karten geprüft. SHA-256 8a6217c6714714811e0cc2ad3c0b656d8f02f2d903bbc26da35bcea6c2be2f0a.
 
-Lokale unsignierte IPA für Sideloadly unter ios/out/Mos.ipa, 35.355.250 Bytes, com.mos.skicoach, Gerätefamilien 1 und 2. Download und lokale Kopie bytegleich. ZIP-Integrität, Version, Build und drei PMTiles-Dateien geprüft. SHA-256 8f0d25ec71d0527324e999c4eab9c9be12748dfeaf691fc07e38ca391a1a200a.
+## Montage und Abnahme am Mittwoch
 
-[Simulator 50664737681](https://github.com/Albertustico/mos-ski-coach/actions/runs/50664737681) ebenfalls grün. Acht Screenshots unter ios/build/50664737681 lokal gesichtet. Ski mit iPhone-Demo, Analyse mit Verlauf und Laufdetail, Coach und Bericht sichtbar. Die Aufnahmen zeigen keine gekoppelte Hardware und keinen gescrollten Chartbereich. Die Kartenfläche im geöffneten Laufdetail zeigt keinen klaren Track. Einen Lauf mit GPS und beiden Sticks separat prüfen.
+1. [Montageblatt](cad/README.md), [Materialtabelle](cad/MATERIALS.csv), [Vorschau](cad/preview_mal_exploded.png) und cad/MAL_JLC3DP_PRO.zip verwenden. Je Schuh fünf gemeinsame Teile plus ein Deckel. Die STL-Namen der älteren Varianten nicht mischen. Die in der letzten Vorgabe ergänzte 316L-Zunge nutzt die 2-mm-Nut für 1,5 mm Stahl und je 0,25 mm Spiel. 1,5 mm Nut ist nur eine Quellvariante für Blech. TPU-Klappe liegt unter JLC3DPs FDM-Mindestgröße, Harzbezeichnung und Finish vor Bestellung bestätigen lassen.
+2. Scharnier, Taster und Verschluss am Prototyp prüfen. TPU-Klappe trocken betätigen. EPDM an Taster und Optik ausschneiden. Dichtigkeit ohne Elektronik testen. Den Clip auf 45-mm-Gurt mit einer Markierung unter wiederholter Last prüfen, danach Kälteversuch. Die Referenzbilder liefern keine Originalmaße oder Federkennlinien.
+3. Jeweils passendes BIN flashen. BLINK, Synchronisation und Ruhesignale mit und ohne USB kontrollieren. ADC-Spannung, GPIO3 und Ladestrom an Netzteil und Computer über den ganzen Ladezyklus protokollieren. [Schaltplan Seite 6](https://m5stack.oss-cn-shenzhen.aliyuncs.com/resource/docs/static/pdf/static/en/core/M5StickC%20PLUS2.pdf#page=6) zeigt keine GPIO-Verbindung von CHRG oder STDBY. Die Firmware schätzt USB über drei hohe UART-RX-Proben am CH9102F und plausiblen Akkuwert. Bernstein pulsiert, nach 30 aufeinanderfolgenden 100-%-Schätzungen wird der Lichtleiter weißblau. Fehlanzeigen sind möglich. Eine belastbare Ladeende-Meldung erfordert unabhängige Rückmeldung. In verbundener Ruhe blinkt Eisblau alle fünf Sekunden kurz. Bei aktiver Bewegung im Stream bleibt die Anzeige dunkel. Der Schlitz liegt über dem TFT statt der roten G19-LED.
+4. App mit beiden Sensoren prüfen. ESP32-Chipwerte separat gegen Referenzfühler an Akku und Luft messen. Der ESP32 kann durch eigene Abwärme deutlich wärmer sein. Temperaturregelung ist ein Versuch und keine Freigabe für −10 °C. Unter 4 °C Chiptemperatur, >25 % Akkuschätzung und 12 Sekunden Stillstand erlauben plausible IMU- und Spannungswerte kurze CPU-Last und schwaches Backlight. Ende bei 7 °C, unzulässigen Bedingungen oder nach 20 Sekunden. Sperrzeit 40 Sekunden. Leistung, BLE-Jitter und Entladung messen. 0,3 W sind nicht nachgewiesen. Im Light-Sleep keine kontinuierliche Temperaturmessung. Das Programm kann den TP4057 nicht abschalten. Nur bei zulässiger Zelltemperatur laden, keine Freigabe anhand des Chipwerts. [Allgemeine Li-Ion-Hinweise](https://eu.industrial.panasonic.com/sites/default/pidseu/files/downloads/files/panasonic_li-ion_handbook.pdf).
 
-## Hardware und CAD
+## Firmware
 
-Zwei K016-P2 mit integriertem Akku. [Herstellerangaben](https://docs.m5stack.com/en/core/StickC-Plus2) und Annahmen zu den abweichenden Bestellmaßen stehen in [cad/README.md](cad/README.md). M Λ L mit 0,55 mm Gravurtiefe und seitlichem L/R, 38,75 × 72 × 38 mm inklusive Clip und Taster. Einteiliger Clip mit Gelenkakzent, 45 × 5 mm Gurt seitlich durchziehen. Die orange Beleuchtung in [der STL-Vorschau](cad/preview_mal.png) ist simuliert. Keine bestätigte Ladeanzeige. In cad/MAL_JLC3DP.zip liegen vier geprüfte Teile. Zweimal bottom und usb_flap und je einmal top_left und top_right drucken. Die alte top.stl ist unmarkiert. Beide Frontschlitze brauchen transparente Einsätze. Die seitliche LED muss optisch angekoppelt werden. Das TFT ist bei montiertem Deckel verdeckt. Die 0,8-mm-Membran über Taste C hat einen integrierten Druckstift. Position anhand der Herstelleransichten geschätzt. Druckweg und Betätigungskraft am Original auch bei Kälte messen. Freigabe für die Serie erst nach Passprobe, USB-Reichweite, Bewegung der Tasten und Dichtheitsversuch am leeren Gehäuse.
+Arduino CLI esp32:esp32:m5stack_stickc_plus2 mit M5GFX, firmware/build.ps1. C++-Tests zu Mahony, Bias, Energiesparlogik, Thermogrenzen, Lichtsteuerung, Vibrationsindex und Paketlayout bestanden. Vollständige Images mit 8.388.608 Bytes ab 0x0, Bootloader und Applikationskennung geprüft. SHA-256 in firmware/out
 
-Arduino CLI mit esp32:esp32:m5stack_stickc_plus2 und M5GFX, Build über firmware/build.ps1. C++-Tests für Mahony, Bias, Energiesparstufen, Schwingungsindex und Paketlayout bestanden. Vollständige Images mit 8.388.608 Bytes ab 0x0, Bootloader und Applikation geprüft. SHA-256 der BIN-Dateien in firmware/out:
+- MOS_LEFT.bin · 8f587dac2f8f8b13215194147322979539a5433db2b99b9b2be8cbe3dbbb0717
+- MOS_RIGHT.bin · c9a1a6c6aa24fd665ed0a31bec223ec4202ff227cc59fa9b7ed91a2fb80aca1a
 
-- MOS_LEFT.bin · 1c1ab455cd04aa7579f6f1d4733a4400a7d689b4e3dc4bb887e787c3e84dcc4e
-- MOS_RIGHT.bin · 47eee728255f85c8352bccbfe150f46073c57a4ea405cd36844883eb7bb2b69a
+GPIO4 hält die Versorgung. Die MPU6886 an 0x68 nutzt SDA21/SCL22. 400-Hz-Abfrage der 1-kHz-Quelle. Nach 12 Sekunden niedriger Dynamik 10-Hz-Stream. Nach drei Minuten Stillstand Light-Sleep mit 80-ms-Abfrage, sofern weder USB-Hinweis noch Thermozyklus vorliegen.
 
-GPIO4 hält die Versorgung. Die MPU6886 an 0x68 nutzt SDA21/SCL22, ±16 g und ±2000 °/s. Der Sensor läuft mit 1 kHz Quellrate. Der ESP32 liest ihn planmäßig alle 2.500 µs aus. Keine native 400-Hz-Registereinstellung. Effektive Rate und Jitter unter BLE-Last messen. Das TFT zeigt Seite, Verbindung und Akku fünf Sekunden. Danach gehen Hintergrundbeleuchtung und Display aus. Nach 12 s unter 0,15 g Dynamik sinkt die Übertragung auf 10 Hz. Nach 180 s ohne Bewegung folgen BLE-Abmeldung und Light-Sleep mit 80-ms-Timer zur Beschleunigungsabfrage, dann Neustart bei Bewegung oder Taste. Die tatsächliche Laufzeit und Wiederverbindungszeit sind offen.
-
-## Änderungen in Version 2.3
+## Oberfläche der Version 2.4
 
 Ski, Analyse und Coach nutzen #07090C, #11151C und Weiß. Die Karten haben 24 pt Radius und 0,5 pt Kontur. Eisblau kennzeichnet Messkurven, Kantenbögen und Mo:IQ. Die sechs Programme teilen dieselbe Kartenansicht im Coach und im Ski-Sheet. Die zwei Instrumente nutzen die vorzeichenbehafteten Rollwinkel je Schuh abzüglich Hangkorrektur. Die Zahl zeigt jeweils den Betrag. Konfidenz gehört zur Schwungklassifikation. Akkuprozent stammen aus der Statusmeldung. Im iPhone-Modus bleibt die bisherige Einzelmessung.
 
@@ -77,7 +78,7 @@ Nach der Erstkalibrierung prüft die App getrennt pro Schuh ruhige Fenster über
 
 Das rollierende Fenster speichert höchstens einen Energieeintrag pro 250 ms für 300 s je Abfahrt. Ab 40 gültigen Fenstern skalieren das 20. und 80. Perzentil der RMS-Energie die Startwerte. Begrenzung auf Faktor 0,65 bis 1,45 und Rückkehr zum Ausgangswert bei geringer Streuung. Die Eis-Empfindlichkeit multipliziert den normalisierten RMS vor der Hartschnee-Entscheidung.
 
-## 88-Byte-Protokoll 2.1
+## 88-Byte-Protokoll, unverändert seit 2.1
 
 Service `6D6F7300-5A1E-4C0A-9B7E-2F3C4D5E6F70`, IMU-Characteristic mit erstem Block `6D6F7301`. Little Endian. Benötigte ATT-MTU mindestens 91. Vier Werte pro Paket, nominal 26 Notifications/s bei 104 Samples/s und 2,5 Notifications/s bei 10 Samples/s. Die vier aktiven Samples werden per Phasenakkumulator aus 400 Hz gewählt. iOS rekonstruiert die Zeitabstände mit der Sollrate.
 
@@ -97,41 +98,38 @@ Die Sequenznummer wird pro Verbindung einschließlich UInt16-Überlauf ausgewert
 
 ### Separate Status-Characteristic 6D6F7303
 
-Byte 0 Seite (0 links, 1 rechts), 1 Major, 2 Minor, 3 Temperatur als Int8, 4–5 Akkuspannung in mV, 6 Betriebszustand, 7 Fehlerbits (IMU, Akku, Flash), 8 Akkuschätzung in Prozent. Version 2.1 sendet neun Bytes. Der Decoder liest auch alte Acht-Byte-Statuspakete ohne Prozentwert.
+Byte 0 Seite (0 links, 1 rechts), 1 Major, 2 Minor, 3 Temperatur als Int8, 4–5 Akkuspannung in mV, 6 Betriebszustand, 7 Fehlerbits (IMU, Akku, Flash), 8 Akkuschätzung in Prozent. Version 2.2 sendet wie 2.1 neun Bytes. Byte 3 ist nun der ESP32-Chipwert, −128 steht für nicht verfügbar. Ältere Geräte melden die IMU. Das Cockpit zeigt beide Quellen getrennt je Schuh. Status alle fünf Sekunden. Der Decoder liest auch alte Acht-Byte-Statuspakete ohne Prozentwert.
 
-## Geänderte Dateien seit 8b7bb3d
+## Geänderte Dateien seit 470eaeb
 
 - HANDOVER_TO_CLAUDE.md
-- cad/MAL_JLC3DP.zip
-- cad/MORITZ_JLC3DP.zip (ersetzt)
+- cad/MAL_JLC3DP_PRO.zip
+- cad/MATERIALS.csv
 - cad/README.md
+- cad/body_shell.stl
 - cad/bottom.stl
 - cad/export.ps1
+- cad/front_plate_left.stl
+- cad/front_plate_right.stl
+- cad/hinged_clip.stl
+- cad/light_pipe.stl
+- cad/metal_latch.stl
 - cad/mos_capsule.scad
-- cad/out/assembly.stl
-- cad/out/bottom.stl
-- cad/out/report.json
-- cad/out/top_left.stl
-- cad/out/top_right.stl
-- cad/out/usb_flap.stl
+- cad/out/pro/.gitignore
+- cad/out/pro/report.json
 - cad/preview.cpp
 - cad/preview.ps1
-- cad/preview_mal.png
-- cad/top_left.stl
-- cad/top_right.stl
+- cad/preview_mal_exploded.png
 - cad/usb_flap.stl
 - cad/validate_cad.py
-- ios/Mos/App/MosApp.swift
-- ios/Mos/App/Theme.swift
-- ios/Mos/Views/ActivityView.swift
-- ios/Mos/Views/AnalysisStudio.swift
-- ios/Mos/Views/CoachView.swift
-- ios/Mos/Views/CrewView.swift
-- ios/Mos/Views/HomeView.swift
+- firmware/mos_fw/capsule.h
+- firmware/mos_fw/gatt.h
+- firmware/mos_fw/mos_fw.ino
+- firmware/out/MOS_LEFT.bin
+- firmware/out/MOS_RIGHT.bin
+- firmware/tests/test_atom.cpp
 - ios/Mos/Views/Instruments.swift
-- ios/Mos/Views/ReportView.swift
-- ios/Mos/Views/RootView.swift
 - ios/Mos/Views/SettingsView.swift
 - ios/Mos/Views/SkiView.swift
-- ios/Packages/MosKit/Sources/MosFusion/SessionEngine.swift
+- ios/Packages/MosKit/Sources/MosBLE/SensorManager.swift
 - ios/project.yml

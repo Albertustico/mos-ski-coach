@@ -8,11 +8,15 @@
 #include "side_config.h"
 #include "gatt.h"
 #include "power.h"
+#include "capsule.h"
 using namespace mos;
 
 M5GFX screen;
 uint32_t shown, due;
-bool visible=true, lastBLE=false;
+bool lastBLE=false;
+Capsule capsule;
+uint32_t syncAt=0, lastTick=0, lastPaint=0;
+bool ticked=false;
 Preferences prefs;
 BLECharacteristic *streamChar, *statusChar, *mountChar;
 Mahony fusion;
@@ -81,20 +85,43 @@ void battery(){
   if(statusData.percent<=20) statusData.err|=ERR_BATT_LOW;
   else statusData.err&=~ERR_BATT_LOW;
 }
-void drawStatus(){
-  lastBLE=connected.load();
-  screen.fillScreen(TFT_BLACK);
-  screen.setCursor(8,12); screen.setTextSize(4);
-  screen.print(MOS_SIDE?"MOS RIGHT":"MOS LEFT");
-  screen.setCursor(8,60); screen.setTextSize(3);
-  screen.printf("BLE %s  %d%%",lastBLE?"ON":"OFF",statusData.percent);
-  if(!healthy) {screen.setCursor(8,96); screen.print("IMU ERROR");}
+// Display centre Y ~= -8 mm, guide centre -15 mm. Cover both possible
+// portrait origins. Blank the backlight before changing the hidden pixels.
+void paint(uint32_t now) {
+  static Capsule::Light target=Capsule::dark;
+  static int row=224, level=0, brightness=0;
+  if(now-lastPaint>=25) {
+    lastPaint=now;
+    bool linked=connected.load();
+    if(linked && !lastBLE) syncAt=now;
+    lastBLE=linked;
+    bool riding=streaming && mode==0 && !detector.still();
+    auto light=capsule.light(now-syncAt,riding,linked,statusData.batt_mV);
+    if(blinkAt && !riding) light=Capsule::syncBlue;
+    level=capsule.warming && mode && !riding ? 6 : 0;
+    if(light==Capsule::amber) level=30+abs(100-int(now%2400)/12);
+    if(light==Capsule::syncBlue) level=128;
+    if(light==Capsule::fullWhite) level=70;
+    if(target!=light) { target=light; row=0; }
+  }
+  int output=row==224 ? level : 0;
+  if(output!=brightness) { screen.setBrightness(output); brightness=output; }
+  if(row==224 || (!level && target==Capsule::dark) ||
+     (healthy && int32_t(due-micros())<700)) return;
+  uint16_t color=target==Capsule::amber ? screen.color565(255,123,12) :
+    target==Capsule::syncBlue ? screen.color565(56,189,248) :
+    target==Capsule::fullWhite ? screen.color565(201,239,255) : TFT_BLACK;
+  screen.fillRect(screen.width()/2-32,screen.height()/2-112+row,64,16,color);
+  row+=16;
 }
 void setup() {
   pinMode(4,OUTPUT); digitalWrite(4,HIGH);
   pinMode(19,OUTPUT); digitalWrite(19,LOW);
   pinMode(35,INPUT);
-  screen.init(); screen.setRotation(1); screen.setBrightness(100);
+  pinMode(3,INPUT_PULLDOWN);
+  screen.init(); screen.setRotation(0); screen.setBrightness(0);
+  screen.fillScreen(TFT_BLACK);
+  statusData.temp_C=INT8_MIN;
   battery();
   if (!prefs.begin("mos")) statusData.err |= ERR_FLASH;
   if (prefs.getBytesLength("mount")==sizeof mountData) prefs.getBytes("mount",&mountData,sizeof mountData);
@@ -123,7 +150,7 @@ void setup() {
   adv->addServiceUUID(service->getUUID());
   adv->setScanResponse(true);
   adv->start();
-  drawStatus(); shown=millis(); due=micros();
+  shown=millis(); due=micros();
   power.reset(shown);
 }
 
@@ -135,7 +162,7 @@ void pauseUntilMotion(){
   regWrite(0x6C,7);
   esp_sleep_enable_timer_wakeup(80000);
   while(esp_light_sleep_start()==ESP_OK && digitalRead(35) && measure(current,w)
-        && (current-initial).norm()<.035f*kG) {}
+        && !digitalRead(3) && (current-initial).norm()<.035f*kG) {}
   ESP.restart();
 }
 
@@ -205,18 +232,32 @@ void emitSample(uint32_t now,Vec3f a,Vec3f w) {
 void loop() {
   uint32_t now=millis();
   commands(now);
-  if(visible && now-shown>=5000){screen.setBrightness(0);screen.sleep();visible=false;}
-  if(visible && lastBLE!=connected.load()) drawStatus();
+  if(!ticked || now-lastTick>=1000) {
+    ticked=true; lastTick=now; battery();
+    float die=temperatureRead();
+    statusData.temp_C=isfinite(die) && die>=-30 && die<=100 ? lroundf(die) : INT8_MIN;
+    capsule.tick(now,digitalRead(3),statusData.batt_mV,statusData.percent,die,temp,
+      healthy && !(statusData.err & ERR_IMU) && mode && now-power.moving>=12000);
+  }
+  paint(now);
   if ((int32_t)(now-nextStatus)>=0) {
     nextStatus=now+5000;
-    battery(); if(healthy) statusData.temp_C=lroundf(temp);
+
     statusData.state=detector.force ? ST_BIAS_CAL : streaming ? ST_STREAMING : ST_IDLE;
     statusChar->setValue((uint8_t*)&statusData,sizeof statusData);
     if (connected) statusChar->notify();
   }
-  if (!healthy) { delay(50); return; }
+  if (!healthy) { delay(5); return; }
   int32_t late=micros()-due;
-  if(late<0){if(late<-1100) delay(1); return;}
+  if(late<0) {
+    // Use only idle time, capped to 600 us per 2.5 ms IMU frame.
+    if(capsule.warming && mode && late < -1850) {
+      uint32_t start=micros();
+      while(micros()-start<600) { asm volatile("nop"); }
+    }
+    if(late<-1100) delay(1);
+    return;
+  }
   due+=2500;
   if(late>=2500) due=micros()+2500;
   Vec3f a,raw;
@@ -231,7 +272,10 @@ void loop() {
   fusion.update(w,a,.0025f);
   vibration.add(a.norm()/kG);
   int next=power.update(now,fabsf(a.norm()/kG-1),w.norm()/kDeg);
-  if (next==2) { pauseUntilMotion(); return; }
+  if (next==2) {
+    if(!capsule.high && !capsule.warming && !capsule.lockout) { pauseUntilMotion(); return; }
+    next=1;
+  }
   if (mode!=next) { packet.n=phase=0; mode=next; }
   phase+=mode ? 10 : 104;
   if (phase>=400) {
