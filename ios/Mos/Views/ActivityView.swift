@@ -51,7 +51,7 @@ struct ActivityView: View {
     private var records: some View {
         let best = PersonalRecords(runs.map(\.summary))
         return Card {
-            Label("Persönliche Rekorde",systemImage: "trophy.fill").font(MosFont.of(19,.bold)).foregroundStyle(MosColor.iceBlue)
+            Label("Persönliche Rekorde",systemImage: "trophy.fill").font(MosFont.of(19,.bold)).foregroundStyle(MosColor.text)
             HStack {
                 Value(title: "Mo:IQ",value: best.iq.map { String($0) } ?? "–",size: 22)
                 Value(title: "Kante",value: best.edge > 0 ? "\(Show.int(best.edge))°" : "–",size: 22)
@@ -75,7 +75,7 @@ struct ActivityView: View {
                     Text("\(phone?.manual == true ? "Aufzeichnung" : "Lauf \(r.number)") · \(Show.clock(r.start))").font(MosFont.of(18, .semibold))
                     if let grade = RunGeometry.grade(descent: r.descent,distance: r.distance) {
                         Text("\(Show.int(r.descent)) hm · Ø Gefälle \(Show.decimal(grade))°")
-                            .font(MosFont.of(15,.medium)).foregroundStyle(MosColor.iceBlue)
+                            .font(MosFont.of(15,.medium)).foregroundStyle(MosColor.text)
                     }
                     Text(phone == nil ? "\(r.turnCount) Turns · max. \(Show.int(r.maxEdge))° · \(Show.speed(r.topSpeed))"
                         : "\(r.turnCount) Turns · \(Show.int(r.descent)) hm · \(Show.speed(r.topSpeed))")
@@ -98,6 +98,9 @@ struct RunDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     let run: Run
+    @State private var angleTrace: [TracePoint] = []
+    @State private var syncTrace: [TracePoint] = []
+    @State private var altitudeTrace: [TracePoint] = []
     @State private var track: [TrackPoint] = []
     @State private var shown = 0
     @State private var playing = false
@@ -150,6 +153,8 @@ struct RunDetailView: View {
             }
             if let p = run.summary.phone { phoneValues(run.summary, p) } else {
                 if let quality = run.summary.quality { qualityCard(quality) }
+                TurnTrace(title: "Kantenwinkel · Maximum", points: angleTrace)
+                TurnTrace(title: "Synchronität · RMS-Abweichung", points: syncTrace)
                 values(run.summary)
                 subScores(run.summary)
             }
@@ -159,6 +164,21 @@ struct RunDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             track = run.track
+            let step = max(1, (track.count + 499) / 500)
+            altitudeTrace = track.indices.compactMap { i in
+                guard (i % step == 0 || i == track.count - 1), track[i].alt.isFinite else { return nil }
+                return TracePoint(id: i, value: track[i].alt)
+            }
+            let decoder = JSONDecoder()
+            var angles = [TracePoint](), sync = [TracePoint]()
+            for (i, record) in run.turns.sorted(by: { $0.start < $1.start }).enumerated() {
+                guard let m = try? decoder.decode(TurnMetrics.self, from: record.metricsData),
+                      m.reliable != false else { continue }
+                if m.maxEdge.isFinite { angles.append(TracePoint(id: i + 1, value: m.maxEdge)) }
+                if let rms = m.syncRMS, rms.isFinite { sync.append(TracePoint(id: i + 1, value: rms)) }
+            }
+            angleTrace = angles
+            syncTrace = sync
             shown = track.count
         }
         .task(id: playing) {
@@ -181,7 +201,7 @@ struct RunDetailView: View {
 
     private func qualityCard(_ q: TurnQuality) -> some View {
         Card {
-            Text("Mo:IQ · \(q.iq) / 160").font(MosFont.of(22, .bold))
+            Text("Mo:IQ · \(q.iq) / 160").font(MosFont.of(22, .bold)).foregroundStyle(MosColor.iceBlue)
             HStack {
                 Value(title: "Balance", value: Show.int(q.balance), size: 22)
                 Value(title: "Kante", value: Show.int(q.edging), size: 22)
@@ -221,7 +241,7 @@ struct RunDetailView: View {
     private func values(_ s: RunSummary) -> some View {
         Card {
             HStack {
-                Value(title: "MSI", value: s.msi.map { String($0) } ?? "–", size: 34, color: MosColor.iceBlue)
+                Value(title: "MSI", value: s.msi.map { String($0) } ?? "–", size: 34, color: MosColor.text)
                 Value(title: "Turns", value: "\(s.turnCount)", size: 34)
                 Value(title: "Top", value: Show.speed(s.topSpeed))
             }
@@ -242,7 +262,7 @@ struct RunDetailView: View {
         let seconds = { (v: Double?) in v.map { "\(Show.decimal($0)) s" } ?? "–" }
         return Card {
             HStack {
-                Value(title: "Turns", value: "\(s.turnCount)", size: 34, color: MosColor.iceBlue)
+                Value(title: "Turns", value: "\(s.turnCount)", size: 34, color: MosColor.text)
                 Value(title: "Top", value: Show.speed(s.topSpeed))
                 Value(title: "Rhythmus", value: p.rhythm.map { Show.int($0) } ?? "–")
             }
@@ -292,21 +312,11 @@ struct RunDetailView: View {
             HStack {
                 Text("Höhenprofil").font(MosFont.of(18,.bold))
                 Spacer()
-                Text("\(Show.int(track[current].alt)) m").font(MosFont.number(18)).foregroundStyle(MosColor.iceBlue)
+                Text("\(Show.int(track[current].alt)) m").font(MosFont.number(18)).foregroundStyle(MosColor.text)
             }
             GeometryReader { geo in
-                Canvas { ctx,size in
-                    let step = size.width/CGFloat(track.count-1)
-                    var line = Path()
-                    for i in stride(from: 0,to: track.count,by: max(1,track.count/700)) {
-                        let y = (high-track[i].alt)/max(1,high-low)
-                        let pt = CGPoint(x: CGFloat(i)*step,y: 5+CGFloat(y)*(size.height-10))
-                        if i == 0 { line.move(to: pt) } else { line.addLine(to: pt) }
-                    }
-                    ctx.stroke(line,with: .color(MosColor.iceBlue),lineWidth: 3)
-                    let x = CGFloat(current)*step
-                    ctx.fill(Path(CGRect(x:x-1,y:0,width:2,height:size.height)),with: .color(.white))
-                }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                TraceChart(title: "Höhe", points: altitudeTrace, cursor: current)
+                    .contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged { value in
                     playing = false
                     let fraction = clamp(Double(value.location.x/max(1,geo.size.width)))
                     shown = 1 + Int(fraction*Double(track.count-1))
@@ -349,7 +359,7 @@ struct RunDetailView: View {
                 Spacer()
                 Text(Show.int(v)).font(MosFont.number(15))
             }
-            ProgressView(value: min(max(v, 0), 100), total: 100).tint(MosColor.iceBlue)
+            ProgressView(value: min(max(v, 0), 100), total: 100).tint(MosColor.text)
         }
         .accessibilityElement(children: .combine)
     }

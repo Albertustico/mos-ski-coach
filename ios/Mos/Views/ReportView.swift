@@ -16,7 +16,7 @@ struct ReportView: View {
             } else {
                 Card {
                     HStack {
-                        Value(title: report.runs == 1 ? "Lauf" : "Läufe", value: "\(report.runs)", size: 34, color: MosColor.iceBlue)
+                        Value(title: report.runs == 1 ? "Lauf" : "Läufe", value: "\(report.runs)", size: 34, color: MosColor.text)
                         Value(title: "Turns", value: "\(report.turns)", size: 34)
                     }
                     HStack {
@@ -63,7 +63,7 @@ struct ReportView: View {
     private func row(_ title: String, _ value: String, _ ok: Bool) -> some View {
         HStack {
             Image(systemName: ok ? "checkmark.circle.fill" : "minus.circle")
-                .foregroundStyle(ok ? MosColor.iceBlue : MosColor.warning)
+                .foregroundStyle(ok ? MosColor.text : MosColor.warning)
             Text(title).font(MosFont.of(15))
             Spacer()
             Text(value).font(MosFont.number(15))

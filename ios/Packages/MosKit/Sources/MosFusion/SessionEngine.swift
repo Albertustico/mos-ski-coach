@@ -11,6 +11,7 @@ public struct LiveState: Sendable {
     public var quality: TurnQuality?
     public var motion = MotionAnalyzer()
     public var t = 0.0
+    public var signedLeft = 0.0, signedRight = 0.0
     public var edgeLeft = 0.0, edgeRight = 0.0, roll = 0.0, g = 1.0
     public var speed = 0.0, topSpeed = 0.0, distance = 0.0, descent = 0.0   // day totals
     public var state = SkiState.pause
@@ -264,6 +265,8 @@ public final class SessionEngine {
         if let first = buffer.first, t - first.t > cfg.maxTurn + 2 { buffer.removeAll { t - $0.t > cfg.maxTurn + 1 } }
 
         live.t = t
+        live.signedLeft = usesPhone ? 0 : s.left.roll - s.beta
+        live.signedRight = usesPhone ? 0 : s.right.roll - s.beta
         live.edgeLeft = edges.0
         live.edgeRight = edges.1
         live.roll = s.meanRoll

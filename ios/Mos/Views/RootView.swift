@@ -25,14 +25,14 @@ struct RootView: View {
                             Text(item.rawValue).font(MosFont.of(14,.bold))
                         }
                         .frame(maxWidth: .infinity, minHeight: 66)
-                        .foregroundStyle(tab == item ? MosColor.iceBlue : MosColor.text)
-                        .background(tab == item ? MosColor.iceBlue.opacity(0.10) : Color.clear,
+                        .foregroundStyle(tab == item ? MosColor.text : MosColor.secondary)
+                        .background(tab == item ? MosColor.text.opacity(0.10) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 18))
                         .contentShape(Rectangle())
                     }
                     .accessibilityAddTraits(tab == item ? .isSelected : [])
                 }
-            }.padding(6).background(MosColor.card.ignoresSafeArea(edges: .bottom))
+            }.animation(.spring(response: 0.26, dampingFraction: 0.9), value: tab).padding(6).background(MosColor.card.ignoresSafeArea(edges: .bottom))
         }
         .background(MosColor.background.ignoresSafeArea())
         .onChange(of: phase) { _, value in
