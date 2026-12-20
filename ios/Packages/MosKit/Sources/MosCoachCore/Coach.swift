@@ -49,6 +49,7 @@ public struct Coach: Sendable {
     /// Run started: announce the focus.
     public mutating func runStarted(t: Double) -> Cue? {
         recent = []; streak = 0; pendingAFrame = nil
+        guard t - lastCue >= Self.cueInterval else { return nil }
         lastCue = t
         let id: [Focus: String] = [.edges: "focus_edges", .balance: "focus_balance",
                                    .parallel: "focus_parallel", .rhythm: "focus_rhythm"]
@@ -56,7 +57,7 @@ public struct Coach: Sendable {
     }
 
     /// A turn ended, which is the moment of the edge change.
-    public mutating func turn(_ m: TurnMetrics, t: Double) -> Cue? {
+    public mutating func turn(_ m: TurnMetrics, t: Double, motion: MotionAnalyzer? = nil) -> Cue? {
         recent.append(m)
         if recent.count > 6 { recent.removeFirst() }
         if usesPhone { return phoneTurn(m, t: t) }
@@ -66,6 +67,17 @@ public struct Coach: Sendable {
         let cueFree = t - lastCue >= Self.cueInterval
         guard cueFree else { return nil }
 
+        if let motion {
+            if motion.snow == .hard {
+                streak = 0
+                let aligned = m.edgeSimilarity >= 85 && !m.aFrame && !m.backseat
+                return say(Cue(aligned ? "ice_clean" : "ice_hold"), t)
+            }
+            let limit = motion.snow == .soft ? 550 : 350
+            if let duration = motion.transitionMS, duration > limit && !m.backseat {
+                return say(Cue("change_early"), t)
+            }
+        }
         // corrections follow the focus of the run
         switch focus {
         case .balance where isBackseat:

@@ -51,6 +51,14 @@ public enum MosProtocol {
         func i16(_ o: Int) -> Double { Double(Int16(bitPattern: u16(b, o))) }
         let t = Double(u32(b, 2)) / 1000
         let flags = b[6]
+        let period = flags & 8 != 0 ? 0.1 : (flags & 128 != 0 ? 1.0 / 104 : streamPeriod)
+        var vibration: UInt16 = 0
+        if flags & 128 != 0 {
+            for j in 0..<16 {
+                let offset = 8 + (j / 4) * 20 + (j % 4) * 2
+                vibration |= UInt16(b[offset] & 1) << j
+            }
+        }
         let ka = 0.488e-3 * 9.80665, kg = 0.070 * Double.pi / 180
         var samples: [SensorSample] = []
         for i in 0..<4 {
@@ -58,7 +66,8 @@ public enum MosProtocol {
             let q = Quat(i16(o) / 16384, i16(o + 2) / 16384, i16(o + 4) / 16384, i16(o + 6) / 16384)
             let acc = Vec3(i16(o + 8) * ka, i16(o + 10) * ka, i16(o + 12) * ka)
             let gyro = Vec3(i16(o + 14) * kg, i16(o + 16) * kg, i16(o + 18) * kg)
-            samples.append(SensorSample(t: t + Double(i) * streamPeriod, q: q, acc: acc, gyro: gyro, still: flags & 1 != 0))
+            samples.append(SensorSample(t: t + Double(i) * period, q: q, acc: acc, gyro: gyro, still: flags & 1 != 0))
+            if flags & 128 != 0 { samples[i].vibration = vibration }
         }
         return ImuPacket(seq: u16(b, 0), still: flags & 1 != 0, biasKnown: flags & 2 != 0,
                          freefall: flags & 4 != 0, samples: samples)

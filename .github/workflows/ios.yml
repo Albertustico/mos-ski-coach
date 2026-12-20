@@ -71,12 +71,12 @@ jobs:
           rm -rf Payload *.ipa
           mkdir Payload
           cp -R build/Mos.xcarchive/Products/Applications/Mos.app Payload/
-          zip -qry MosSkiCoach-Phone.ipa Payload
+          zip -qry Mos.ipa Payload
           ls -lh *.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: MosSkiCoach-Phone.ipa
-          path: ios/MosSkiCoach-Phone.ipa
+          name: Mos.ipa
+          path: ios/Mos.ipa
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4

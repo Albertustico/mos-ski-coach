@@ -69,6 +69,13 @@ struct SkiView: View {
                 Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
                 Value(title: "MSI", value: l.msi.map { String($0) } ?? "–", size: 44)
             }
+            if model.active {
+                HStack {
+                    Value(title: "Wechsel", value: l.motion.transitionMS.map { "\($0) ms" } ?? "–", size: 17)
+                    Value(title: "Symmetrie", value: l.motion.symmetry.map { "\($0) %" } ?? "–", size: 17)
+                    Value(title: "Schnee ≈", value: l.motion.snow.rawValue, size: 17)
+                }
+            }
             HStack {
                 TimelineView(.periodic(from: .now, by: 1)) { c in
                     Value(title: "Zeit", value: Show.time(model.started.map { c.date.timeIntervalSince($0) } ?? 0), size: 20)

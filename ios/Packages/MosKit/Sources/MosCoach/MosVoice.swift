@@ -62,7 +62,7 @@ public final class MosVoice: NSObject {
         let s = AVAudioSession.sharedInstance()
         do {
             // no .allowBluetooth: it would switch AirPods to the poor call quality
-            try s.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+            try s.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
             try s.setActive(true)
             playNextCue()
         } catch {

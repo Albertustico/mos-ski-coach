@@ -7,6 +7,7 @@ public struct CalibrationStatus: Equatable, Sendable {
 
 /// Live values for the UI.
 public struct LiveState: Sendable {
+    public var motion = MotionAnalyzer()
     public var t = 0.0
     public var edgeLeft = 0.0, edgeRight = 0.0, roll = 0.0, g = 1.0
     public var speed = 0.0, topSpeed = 0.0, distance = 0.0, descent = 0.0   // day totals
@@ -108,6 +109,7 @@ public final class SessionEngine {
     }
 
     public func recalibrate() {
+        live.motion = MotionAnalyzer()
         calLeft.restart()
         calRight.restart()
         updateCalibrationText()
@@ -132,7 +134,11 @@ public final class SessionEngine {
         updateCalibrationText()
         for (l, r) in pairer.add(samples, side: side) {
             guard let bl = calLeft.body(l), let br = calRight.body(r) else { continue }
-            events += process(t: (l.t + r.t) / 2, bl, br)
+            let t = (l.t + r.t) / 2
+            if live.state == .run {
+                live.motion.sample(t, (bl.roll + br.roll) / 2 - slopeNow.beta, l.vibration, r.vibration)
+            }
+            events += process(t: t, bl, br)
         }
         return events
     }
@@ -279,6 +285,7 @@ public final class SessionEngine {
         if calLeft.turnFinished() == .slipped { events.append(.slipped(.left)) }
         if calRight.turnFinished() == .slipped { events.append(.slipped(.right)) }
         if live.state == .run {
+            if !usesPhone { live.motion.turn(m) }
             turns.append(m)
             live.turns = turns.count
             live.turnsTotal += 1
@@ -309,6 +316,7 @@ public final class SessionEngine {
         let new = lift.step(altitude: altitude, speed: live.speed, rollVariance: variance,
                             edgeChanges: changes, onLiftLine: onLift, dt: min(t - last, 5))
         guard new != old else { return [] }
+        live.motion = MotionAnalyzer()
         live.state = new
         live.t = max(live.t, t)
         var events: [Event] = []

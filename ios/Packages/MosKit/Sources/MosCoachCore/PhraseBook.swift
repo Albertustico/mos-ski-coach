@@ -40,6 +40,12 @@ public struct PhraseBook: Decodable, Sendable {
     }
 
     public func text(for cue: Cue) -> String {
+        switch cue.id {
+        case "ice_clean": return "Harter Schnee möglich. Schön gleichmäßig aufgekantet!"
+        case "ice_hold": return "Harter Schnee möglich. Führ die Kanten ruhig."
+        case "change_early": return "Leite den Kantenwechsel etwas früher ein."
+        default: break
+        }
         var t = phrases[cue.id]?.text ?? ""
         for n in cue.numbers {
             if let r = t.range(of: "{n}") { t.replaceSubrange(r, with: String(n)) }

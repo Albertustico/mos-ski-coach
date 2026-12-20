@@ -229,7 +229,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             case .edgeChange:
                 break
             case .turn(let m):
-                if engine?.live.state == .run, let cue = coach.turn(m, t: t) { say([cue]) }
+                if engine?.live.state == .run, let cue = coach.turn(m, t: t, motion: engine?.live.motion) { say([cue]) }
             case .jump(let j):
                 if engine?.live.state == .run, let cue = coach.jump(j, t: t) { say([cue]) }
             case .state(let new, _):
