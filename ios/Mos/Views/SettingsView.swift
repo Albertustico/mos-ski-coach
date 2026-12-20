@@ -1,3 +1,4 @@
+import AVFoundation
 import MosBLE
 import MosCoachCore
 import MosFusion
@@ -8,6 +9,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @AppStorage("chestMotion") private var chest = false
+    @AppStorage("voiceID") private var voiceID = ""
     @State private var snapshot: URL?
     @State private var snapshotError = ""
     @State private var crew = false
@@ -129,7 +131,13 @@ struct SettingsView: View {
         Card {
             Toggle("Stimme des Coaches", isOn: Binding(get: { !model.muted }, set: { model.muted = !$0 }))
                 .font(MosFont.of(18, .semibold)).frame(minHeight: 64)
-            Button("JARVIS · Musikabsenkung testen") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
+            Picker("Stimme", selection:$voiceID) {
+                Text("JARVIS").tag("")
+                ForEach(AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("de") },id:\.identifier) { voice in
+                    Text("\(voice.name) · \(voice.language)").tag(voice.identifier)
+                }
+            }.frame(minHeight:48)
+            Button("Stimme und Musikabsenkung testen") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
         }
     }
 

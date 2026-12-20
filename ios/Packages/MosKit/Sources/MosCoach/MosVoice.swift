@@ -197,7 +197,7 @@ public final class MosVoice: NSObject {
         }
         let cue = queue.removeFirst()
         let files = book.clips(for: cue)?.map { folder.appendingPathComponent($0 + ".m4a") }
-        if let files, !files.isEmpty, files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) {
+        if selectedVoice == nil, let files, !files.isEmpty, files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) {
             clips = files
             player = nil
             next = nil
@@ -228,13 +228,18 @@ public final class MosVoice: NSObject {
         next = load()       // prepared early, so there is no gap
     }
 
+    private var selectedVoice: AVSpeechSynthesisVoice? {
+        guard let id = UserDefaults.standard.string(forKey:"voiceID"), !id.isEmpty else { return nil }
+        return AVSpeechSynthesisVoice(identifier:id)
+    }
+
     private func speakFallback(_ text: String) {
         guard !text.isEmpty else {
             playNextCue()
             return
         }
         let u = AVSpeechUtterance(string: text)
-        u.voice = AVSpeechSynthesisVoice(language: "de-DE")
+        u.voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "de-DE")
         synthesizer.speak(u)
     }
 

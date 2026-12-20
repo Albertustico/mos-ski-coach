@@ -17,8 +17,16 @@ struct SkiView: View {
             header
             ScrollView {
                 VStack(spacing: 14) {
-                    if model.usesPhone { phoneNumbers } else { numbers }
-                    if !model.active { source }
+                    if !model.active {
+                        CreditedMap(track:model.track,fit:true)
+                            .frame(height:210)
+                            .overlay(alignment:.topLeading) {
+                                Button { overview = true } label: { RiderPortrait(size:52) }
+                                    .padding(12).accessibilityLabel("Profil und Saison")
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius:26,style:.continuous))
+                        source
+                    } else if model.usesPhone { phoneNumbers } else { numbers }
                     if let p = model.live.prediction, !model.usesPhone {
                         HStack {
                             Value(title: "Schwung · Konfidenz",value: "\(p.kind.rawValue) · \(p.confidence) %",size: 17)
