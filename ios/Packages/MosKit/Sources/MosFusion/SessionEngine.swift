@@ -128,6 +128,13 @@ public final class SessionEngine {
         updateCalibrationText()
     }
 
+    private var torso = [(Double,Double)]()
+    public func chestRate(time: Double, degreesPerSecond: Double) {
+        guard degreesPerSecond.isFinite, time > (torso.last?.0 ?? -.infinity) else { return }
+        torso.append((time,degreesPerSecond))
+        if torso.count > 600 { torso.removeFirst(100) }
+    }
+    public var onFoot = false
     // MARK: inputs
 
     public func sensor(_ samples: [SensorSample], side: Side) -> [Event] {
@@ -313,6 +320,24 @@ public final class SessionEngine {
                     rms: rms.isEmpty ? nil : median(rms), zcr: zcr.isEmpty ? nil : median(zcr))
                 live.prediction = m.prediction
             }
+            let previous = turns.suffix(5).filter { $0.reliable == true }.map(\.duration)
+            if !previous.isEmpty {
+                let ref = median(previous)
+                if ref > 0 { m.consistency = 100 * clamp(1 - abs(m.duration/ref - 1)/0.5) }
+            }
+            let upper = torso.filter { $0.0 >= m.start && $0.0 <= m.end }
+            if let a = upper.first, let b = upper.last, b.0-a.0 >= m.duration*0.9,
+               zip(upper,upper.dropFirst()).allSatisfy({ $0.1.0-$0.0.0 < 0.1 }) {
+                let lower = inTurn.filter { $0.t >= a.0 && $0.t <= b.0 }
+                let chest = zip(upper,upper.dropFirst()).reduce(0.0) { sum,pair in
+                    sum + (pair.1.0-pair.0.0)*(pair.1.1+pair.0.1)/2
+                }
+                var boots = 0.0
+                for (p,q) in zip(lower, lower.dropFirst()) {
+                    boots += (q.t-p.t)*(p.left.yawRate+p.right.yawRate+q.left.yawRate+q.right.yawRate)/4
+                }
+                m.separationChange = abs(boots-chest)
+            }
             quality.time(m, previous: turns)
             m.reliable = (!enforceQuality || (!wrongSide && health.permits(live.t))) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
             m.quality = m.reliable == true ? quality : nil
@@ -351,8 +376,10 @@ public final class SessionEngine {
             glide = sinking ? glide + min(t - last, 5) : 0
             if glide >= cfg.phoneGlide { changes = max(changes, 2) }
         }
-        let new = lift.step(altitude: altitude, speed: live.speed, rollVariance: variance,
-                            edgeChanges: changes, onLiftLine: onLift, dt: min(t - last, 5), quickLift: !usesPhone)
+        // Reject low-speed approaches on foot without suppressing a moving chair.
+        let walking = onFoot && live.speed < 3 && live.state == .pause
+        let new = lift.step(altitude: walking ? nil : altitude, speed: walking ? 0 : live.speed, rollVariance: variance,
+                            edgeChanges: walking ? 0 : changes, onLiftLine: !walking && onLift, dt: min(t - last, 5), quickLift: !usesPhone)
         if new == .pause, !usesPhone, run.start > 0 {
             if pausedAt == nil { pausedAt = t }
             if let pausedAt, t-pausedAt >= 30 { return finishRun(at:pausedAt) }

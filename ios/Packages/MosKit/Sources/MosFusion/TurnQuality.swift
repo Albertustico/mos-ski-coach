@@ -72,6 +72,14 @@ public struct TurnQuality: Codable, Equatable, Sendable {
                 elapsed += dt
             }
         }
+        let pitches = rows.map { ($0.left.pitch + $0.right.pitch) / 2 }
+        let avg = mean(pitches)
+        m.pitchScatter = sqrt(mean(pitches.map { ($0-avg)*($0-avg) }))
+        // Relative share of dynamic boot acceleration near the apex, never force.
+        let apexRows = rows.filter { abs($0.t-apexTime) <= 0.1*m.duration }
+        let l = apexRows.reduce(0.0) { $0 + max(0, $1.left.g-1) }
+        let r = apexRows.reduce(0.0) { $0 + max(0, $1.right.g-1) }
+        if l+r > 0.05*Double(apexRows.count) { m.outsideLoadShare = 100*(m.isRight ? l : r)/(l+r) }
         let jerk = sqrt(sumSquared/max(elapsed, 0.001))
         m.lateralJerk = jerk
         m.wedge = spread > 10 && m.maxEdge < 30

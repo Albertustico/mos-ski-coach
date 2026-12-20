@@ -146,7 +146,7 @@ private enum HUDLayer {
             ("KANTE RECHTS", { i in rows[i].map { "\(Int(abs($0.edgeRight).rounded()))°" } ?? "–" }),
             ("KM/H", { i in rows[i].map { "\(Int(($0.speed * 3.6).rounded()))" } ?? "–" }),
             ("G", { i in rows[i].map { String(format: "%.1f", $0.g) } ?? "–" }),
-            ("MSI", { _ in data.msi.map { String($0) } ?? "–" }),
+            ("Ski:IQ", { _ in data.msi.map { String($0) } ?? "–" }),
             ("TURNS", { i in "\(data.turnEnds.filter { $0 <= first + Double(i) / 10 }.count)" }),
             ("DISTANZ M", { i in "\(Int(distance[i] / 10) * 10)" }),
         ]

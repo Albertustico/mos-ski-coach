@@ -1,6 +1,7 @@
 import AVFoundation
 import MosFusion
 import SwiftUI
+import MosFusion
 import UniformTypeIdentifiers
 import Vision
 
@@ -165,6 +166,9 @@ private struct Capture: UIViewControllerRepresentable {
 
 struct AnalysisStudio: View {
     var markers: [Double] = []
+    var telemetry: [TrackPoint] = []
+    var origin = 0.0
+    @State private var curve: [TracePoint] = []
     @State private var sync = 0.0
     @State private var marks: [CGPoint] = []
     @State private var drawing = false
@@ -202,6 +206,11 @@ struct AnalysisStudio: View {
                     Button("Linien löschen") { marks = [] }.buttonStyle(BigButtonStyle())
                 }
                 if !markers.isEmpty {
+                    if curve.count > 1 {
+                        let stamp = Int(((time-sync)*1000).rounded())
+                        Text("Kantenwinkel · stärkere Seite").font(.headline)
+                        TraceChart(title:"Kante",points:curve,cursor:stamp).frame(height:90)
+                    }
                     Text("Sensorversatz \(Show.decimal(sync)) s")
                     Button("Erste Kurve auf dieses Bild setzen") { sync = time - (markers.first ?? 0) }.buttonStyle(BigButtonStyle())
                     Slider(value:$sync,in:(-(markers.last ?? 1))...first.duration,step:0.05)
@@ -242,6 +251,12 @@ struct AnalysisStudio: View {
             }.disabled(loading)
             Text("Vision misst sichtbare Winkel im zweidimensionalen Bild. Die Perspektive beeinflusst das Ergebnis. Neue Aufnahmen vor dem Verlassen sichern.")
                 .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+        }
+        .task {
+            curve = telemetry.compactMap { p in
+                TracePoint(id:Int(((p.t-origin)*1000).rounded()),value:max(p.edgeLeft,p.edgeRight))
+            }
+            if !curve.contains(where:{ $0.value>0 }) { curve = [] }
         }
         .sheet(isPresented: $picking) { VideoPicker { url,_ in picking = false; load(url) } }
         .fullScreenCover(isPresented: $filming) { Capture { url in filming = false; load(url) }.ignoresSafeArea() }

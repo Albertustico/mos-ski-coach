@@ -5,6 +5,7 @@ import SwiftUI
 /// Live screen: dark, large numbers, usable with gloves.
 struct SkiView: View {
     @Environment(AppModel.self) private var model
+    @State private var inspect = false
     @State private var confirmStop = false
 
     @State private var settings = false
@@ -63,6 +64,9 @@ struct SkiView: View {
         .foregroundStyle(MosColor.text)
         .onDisappear { model.assistant.finish(cancel: true) }
         .onChange(of: model.usesPhone) { _, phone in if phone && model.mode == .challenge { model.mode = .flow } }
+        .sheet(isPresented:$inspect) {
+            IQDetail(title:"Letzter Schwung",quality:model.latestTurn?.quality,rows:model.latestTurn.map { [$0] } ?? [],single:true)
+        }
         .sheet(isPresented: $overview) { HomeView().padding(.top,16).background(MosColor.background) }
         .sheet(isPresented: $settings) { SettingsView() }
         .sheet(isPresented: $options) { coachOptions.presentationDetents([.large]).presentationDragIndicator(.visible).presentationCornerRadius(30) }
@@ -107,7 +111,8 @@ struct SkiView: View {
             }.padding(16).instrumentCard()
             HStack {
                 Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 36)
-                Value(title: "Mo:IQ", value: l.quality.map { String($0.iq) } ?? "–", size: 36, color: MosColor.iceBlue)
+                Button { inspect = true } label: { IQDial(score:model.latestTurn?.quality?.iq,size:86) }
+                    .buttonStyle(.plain).accessibilityLabel("Ski:IQ aufschlüsseln")
                 Value(title: "GPS", value: model.gpsOK ? "OK" : "–", size: 22)
             }
             if model.active {
@@ -160,6 +165,7 @@ struct SkiView: View {
 
     private var coachCard: some View {
         VStack(alignment: .leading,spacing: 8) {
+            if model.mode == .pro { LevelProgress(window:model.window) }
             Button { options = true } label: {
                 HStack {
                     VStack(alignment: .leading,spacing: 3) {
@@ -331,12 +337,28 @@ struct ProgramView: View {
                 }.buttonStyle(.plain)
                 .accessibilityAddTraits(mode == model.mode ? .isSelected : [])
                 if model.mode == mode {
+                    if mode == .beat {
+                        Card {
+                            Label("Skiing to the Beat",systemImage:"metronome").font(.headline)
+                            Text(model.beat.period.map { Show.int(60/$0)+" BPM" } ?? "Fünf gleichmäßige Schwünge zum Einzählen")
+                        }
+                    }
                     if mode == .monitor {
                         ForEach(Metric.allCases,id:\.self) { metric in
                             Button(metric.rawValue) { model.metric = metric }.buttonStyle(BigButtonStyle(filled:model.metric == metric))
                         }.padding(.leading,16)
                     }
                     if mode == .pro {
+                        LevelProgress(window:model.window)
+                        LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:5)) {
+                            ForEach(1...20,id:\.self) { n in
+                                Button { model.selectLevel(n) } label: {
+                                    Text(String(n)).font(MosFont.number(17)).frame(maxWidth:.infinity,minHeight:48)
+                                        .foregroundStyle(n == model.window.level ? MosColor.background : MosColor.text)
+                                        .background(n == model.window.level ? MosColor.text : MosColor.card,in:Capsule())
+                                }
+                            }
+                        }
                         ForEach(Exercise.allCases,id:\.self) { item in
                             Button(item.rawValue) { model.exercise = item }.buttonStyle(BigButtonStyle(filled:model.exercise == item))
                         }.padding(.leading,16)
@@ -351,9 +373,38 @@ struct ProgramView: View {
                     }
                 }
             }
+            Picker("JARVIS",selection:Binding(get:{ model.muted ? 2 : model.liveAudio ? 1 : 0 },set:{ n in
+                model.muted = n == 2
+                if n == 1 && (model.mode == .flow || model.mode == .restart) { model.mode = .monitor }
+                model.liveAudio = n == 1
+            })) {
+                Text("Nur Lift").tag(0)
+                Text("Jede Kurve").tag(1)
+                Text("Flow").tag(2)
+            }.pickerStyle(.segmented)
+            Button("Musikabsenkung testen") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
             Toggle("Stumm",isOn:$model.muted).frame(minHeight:48)
-            Text("Mo:IQ ist experimentell. Alle Winkel sind Schätzungen aus der Schuhbewegung. Kein Drucksensor.")
+            Text("Ski:IQ ist experimentell. Alle Winkel sind Schätzungen aus der Schuhbewegung. Kein Drucksensor.")
             Button("Letzte Fahrt zusammenfassen") { model.respond(to:.lastRun) }.buttonStyle(BigButtonStyle())
         }.tint(MosColor.text)
+    }
+}
+
+struct LevelProgress: View {
+    let window: LevelWindow
+    var body: some View {
+        VStack(alignment:.leading,spacing:9) {
+            HStack {
+                Text("Level \(window.level)").font(.headline)
+                Spacer()
+                Text("\(window.hits) / 20 · Ziel 16").monospacedDigit()
+            }
+            HStack(spacing:3) {
+                ForEach(0..<20,id:\.self) { i in
+                    Capsule().fill(i < window.window.count ? (window.window[i] ? Color.white : MosColor.warning) : Color.white.opacity(0.13))
+                        .frame(height:i == 15 ? 18 : 12)
+                }
+            }.animation(.spring(response:0.3,dampingFraction:0.9),value:window.window)
+        }.padding(.vertical,6)
     }
 }

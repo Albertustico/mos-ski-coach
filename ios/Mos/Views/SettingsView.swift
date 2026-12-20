@@ -7,6 +7,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("chestMotion") private var chest = false
     @State private var snapshot: URL?
     @State private var snapshotError = ""
     @State private var crew = false
@@ -18,6 +19,14 @@ struct SettingsView: View {
     var body: some View {
         Screen(title: "Einstellungen") {
             bootCoaching
+            Card {
+                Toggle("Sperrbildschirm & AirPods",isOn:Binding(get:{model.useRemote},set:{model.useRemote=$0}))
+                Text("Play/Pause schaltet die Stimme um. Weiter setzt eine Markierung, Zurück wechselt das Programm. Nur verfügbar, wenn iOS dieser App die Mediensteuerung zuweist.").font(.footnote)
+            }
+            Card {
+                Toggle("iPhone fest am Oberkörper",isOn:$chest).disabled(model.active)
+                Text("Für Upper/Lower Body Separation vor START aktivieren. Misst die Änderung der Drehung zwischen Oberkörper und Schuhen. Bei losem Handy ausschalten.").font(.footnote)
+            }
             ForEach(Side.allCases, id: \.self) { side in sensor(side) }
             Button("Seiten prüfen · links bewegen") { model.verifyLeft() }.buttonStyle(BigButtonStyle())
                 .disabled(!model.active || model.recordsWithPhone || model.live.state != .pause)
@@ -119,7 +128,7 @@ struct SettingsView: View {
         Card {
             Toggle("Stimme des Coaches", isOn: Binding(get: { !model.muted }, set: { model.muted = !$0 }))
                 .font(MosFont.of(18, .semibold)).frame(minHeight: 64)
-            Button("Stimme testen") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
+            Button("JARVIS · Musikabsenkung testen") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
         }
     }
 

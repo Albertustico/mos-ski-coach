@@ -4,7 +4,7 @@ import SwiftUI
 
 @main
 struct MosApp: App {
-    @State private var model = AppModel()
+    @State private var model = CoachDevice.model
 
     var body: some Scene {
         WindowGroup {

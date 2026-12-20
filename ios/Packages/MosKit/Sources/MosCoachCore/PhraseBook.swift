@@ -47,7 +47,7 @@ public struct PhraseBook: Decodable, Sendable {
                         "Achte auf Rücklage.", "Bleib mittig.", "Kante früher auf.", "Führe die Ski parallel.", "Halte den Takt."]
             guard cue.numbers.count == 3, tips.indices.contains(cue.numbers[2]) else { return "" }
             let ski = cue.side == .left ? "links" : "rechts"
-            return "Abfahrt beendet. Mo:IQ \(cue.numbers[0]). Beste Kante \(ski) \(cue.numbers[1]) Grad. \(tips[cue.numbers[2]])"
+            return "Abfahrt beendet. Ski:IQ \(cue.numbers[0]). Beste Kante \(ski) \(cue.numbers[1]) Grad. \(tips[cue.numbers[2]])"
         case "angle_result": return "Kante \(cue.side == .left ? "links" : "rechts"), \(cue.numbers.first ?? 0) Grad."
         case "parallel_ok": return "Sehr schön parallel geführt!"
         case "parallel_fix": return "Führe beide Knie gleichmäßig in die Kurve."

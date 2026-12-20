@@ -1,4 +1,5 @@
 import MosFusion
+import MosMap
 import MosCoachCore
 import MosStore
 import SwiftData
@@ -53,7 +54,7 @@ struct ActivityView: View {
         return Card {
             Label("Persönliche Rekorde",systemImage: "trophy.fill").font(MosFont.of(19,.bold)).foregroundStyle(MosColor.text)
             HStack {
-                Value(title: "Mo:IQ",value: best.iq.map { String($0) } ?? "–",size: 22)
+                Value(title: "Ski:IQ",value: best.iq.map { String($0) } ?? "–",size: 22)
                 Value(title: "Kante",value: best.edge > 0 ? "\(Show.int(best.edge))°" : "–",size: 22)
                 Value(title: "km/h",value: Show.int(best.speed*3.6),size: 22)
                 Value(title: "Höhenm.",value: Show.int(best.descent),size: 22)
@@ -98,6 +99,10 @@ struct RunDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     let run: Run
+    @State private var measured: [TurnMetrics] = []
+    @State private var pins: [MapPin] = []
+    @State private var selection: Pick?
+    private struct Pick: Identifiable { let id: Int }
     @State private var angleTrace: [TracePoint] = []
     @State private var syncTrace: [TracePoint] = []
     @State private var altitudeTrace: [TracePoint] = []
@@ -111,14 +116,38 @@ struct RunDetailView: View {
 
     var body: some View {
         Screen(title: run.summary.phone?.manual == true ? "Aufzeichnung" : "Lauf \(run.number)") {
+            if run.summary.phone == nil {
+                Button { selection = Pick(id:-1) } label: {
+                    Card {
+                        HStack(spacing:18) {
+                            IQDial(score:run.summary.quality?.iq)
+                            VStack(alignment:.leading,spacing:4) {
+                                Text("Primary Focus").font(.caption).foregroundStyle(MosColor.secondary)
+                                Text(run.summary.quality.map { Metric.pillars[$0.focusIndex] } ?? "–").font(.title2.bold())
+                                Text("4 Kategorien · 12 Metriken").font(.caption)
+                            }
+                            Spacer()
+                            Image(systemName:"chevron.right")
+                        }
+                    }
+                }.buttonStyle(.plain)
+            }
             if run.summary.hasGap == true { Text("Datenlücke · keine Technikwertung") }
             if run.summary.interrupted == true { Text("Wiederhergestellt · unvollständig") }
             if let iq = run.summary.moIQ, let base = run.summary.baselineIQ {
-                Text("Mo:IQ \(iq) · Baseline \(base) · Δ \(iq-base)")
+                Text("Ski:IQ \(iq) · Baseline \(base) · Δ \(iq-base)")
+            }
+            ForEach((UserDefaults.standard.array(forKey:"runMarkers") as? [Date] ?? []).filter { $0 >= run.start && $0 <= run.end },id:\.self) { date in
+                Button {
+                    playing = false
+                    let t = run.summary.start + date.timeIntervalSince(run.start)
+                    shown = min(track.count,1+(track.firstIndex { $0.t >= t } ?? track.count))
+                } label: { Label("Markierung · "+Show.time(date.timeIntervalSince(run.start)),systemImage:"flag.fill") }
+                .buttonStyle(BigButtonStyle()).disabled(track.isEmpty)
             }
             NavigationLink("Timeline & Export") { RevisionView(run:run) }.buttonStyle(BigButtonStyle())
             NavigationLink("Video mit Kurvenmarkern") {
-                AnalysisStudio(markers:run.turns.map { $0.start-run.summary.start }.sorted())
+                AnalysisStudio(markers:run.turns.map { $0.start-run.summary.start }.sorted(), telemetry:track, origin:run.summary.start)
             }.buttonStyle(BigButtonStyle())
             if run.summary.phone == nil && !track.isEmpty {
                 HStack {
@@ -136,11 +165,30 @@ struct RunDetailView: View {
                 if relief {
                     TrackRelief(points: track, shown: shown, speed: run.summary.phone != nil || speedColour)
                 } else {
-                    CreditedMap(track: Array(track.prefix(shown)), fit: true, colour: run.summary.phone == nil && !speedColour ? .edge : .speed)
+                    CreditedMap(track: Array(track.prefix(shown)), fit: true, colour: run.summary.phone == nil && !speedColour ? .edge : .speed,
+                                turnPins: shown == track.count ? pins : [],
+                                onTurn: { id in if let i = Int(id) { selection = Pick(id:i) } })
                 }
             }
             .frame(height: 340)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            if !measured.isEmpty {
+                Text("Schwünge · \(measured.count)").font(.headline)
+                ScrollView(.horizontal,showsIndicators:false) {
+                    LazyHStack {
+                        ForEach(measured.indices,id:\.self) { i in
+                            let m = measured[i]
+                            Button { selection = Pick(id:i) } label: {
+                                VStack(alignment:.leading,spacing:6) {
+                                    Label("\(i+1) · \(m.isRight ? "R" : "L")",systemImage:m.isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
+                                    Text("Ski:IQ \(m.quality.map { String($0.iq) } ?? "–")").foregroundStyle(MosColor.iceBlue)
+                                    Text("\(Show.decimal(m.duration)) s")
+                                }.font(.subheadline.monospacedDigit()).padding(16).instrumentCard()
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
             if run.summary.phone != nil || speedColour {
                 Text("Farbe der Strecke: Tempo von 0 bis 70 km/h").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
@@ -170,12 +218,20 @@ struct RunDetailView: View {
                 return TracePoint(id: i, value: track[i].alt)
             }
             let decoder = JSONDecoder()
+            var decoded = [TurnMetrics]()
             var angles = [TracePoint](), sync = [TracePoint]()
             for (i, record) in run.turns.sorted(by: { $0.start < $1.start }).enumerated() {
-                guard let m = try? decoder.decode(TurnMetrics.self, from: record.metricsData),
-                      m.reliable != false else { continue }
+                guard let m = try? decoder.decode(TurnMetrics.self, from: record.metricsData) else { continue }
+                if run.summary.phone == nil { decoded.append(m) }
+                guard m.reliable != false else { continue }
                 if m.maxEdge.isFinite { angles.append(TracePoint(id: i + 1, value: m.maxEdge)) }
                 if let rms = m.syncRMS, rms.isFinite { sync.append(TracePoint(id: i + 1, value: rms)) }
+            }
+            measured = decoded
+            pins = decoded.indices.compactMap { i in
+                guard let point = decoded[i].position(on:track) else { return nil }
+                return MapPin(id:String(i),title:"Schwung \(i+1)",lat:point.0,lon:point.1,
+                              symbol:decoded[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
             }
             angleTrace = angles
             syncTrace = sync
@@ -187,6 +243,14 @@ struct RunDetailView: View {
                 try? await Task.sleep(for: .milliseconds(100))
                 shown = min(shown + 3, track.count)
                 if shown >= track.count { playing = false }
+            }
+        }
+        .sheet(item:$selection) { pick in
+            if measured.indices.contains(pick.id) {
+                let t = measured[pick.id]
+                IQDetail(title:"Schwung \(pick.id+1)",quality:t.quality,rows:[t],single:true)
+            } else {
+                IQDetail(title:"Ski:IQ · Lauf \(run.number)",quality:run.summary.quality,rows:measured)
             }
         }
         .sheet(isPresented: $video) { VideoView(run: run, track: track) }
@@ -201,12 +265,12 @@ struct RunDetailView: View {
 
     private func qualityCard(_ q: TurnQuality) -> some View {
         Card {
-            Text("Mo:IQ · \(q.iq) / 160").font(MosFont.of(22, .bold)).foregroundStyle(MosColor.iceBlue)
+            Button("Ski:IQ · \(q.iq) / 160") { selection = Pick(id:-1) }.font(MosFont.of(22, .bold)).foregroundStyle(MosColor.iceBlue)
             HStack {
                 Value(title: "Balance", value: Show.int(q.balance), size: 22)
-                Value(title: "Kante", value: Show.int(q.edging), size: 22)
-                Value(title: "Steuerung", value: Show.int(q.rotary), size: 22)
-                Value(title: "Rhythmus", value: Show.int(q.rhythm), size: 22)
+                Value(title: "Edging", value: Show.int(q.edging), size: 22)
+                Value(title: "Rotary", value: Show.int(q.rotary), size: 22)
+                Value(title: "Rhythm", value: Show.int(q.rhythm), size: 22)
             }
             DisclosureGroup("Einzelne Schwünge") {
                 ForEach(run.turns.sorted { $0.start < $1.start }, id: \.persistentModelID) { record in
@@ -241,7 +305,7 @@ struct RunDetailView: View {
     private func values(_ s: RunSummary) -> some View {
         Card {
             HStack {
-                Value(title: "MSI", value: s.msi.map { String($0) } ?? "–", size: 34, color: MosColor.text)
+                Value(title: "Ski:IQ", value: s.quality.map { String($0.iq) } ?? "–", size: 34, color: MosColor.text)
                 Value(title: "Turns", value: "\(s.turnCount)", size: 34)
                 Value(title: "Top", value: Show.speed(s.topSpeed))
             }
@@ -283,7 +347,7 @@ struct RunDetailView: View {
             if p.manual == true {
                 Text("Ohne erkannte Abfahrt gespeichert.").font(MosFont.of(15, .medium))
             }
-            Text("Mit dem iPhone in der Tasche gemessen. Die Schräglage ist aus Tempo und Kurve geschätzt und kein Kantenwinkel. Kanten, Balance, Parallelität und MSI gibt es nur mit den Sensoren am Schuh.")
+            Text("Mit dem iPhone in der Tasche gemessen. Die Schräglage ist aus Tempo und Kurve geschätzt und kein Kantenwinkel. Kanten, Balance, Parallelität und Ski:IQ gibt es nur mit den Sensoren am Schuh.")
                 .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
         }
     }

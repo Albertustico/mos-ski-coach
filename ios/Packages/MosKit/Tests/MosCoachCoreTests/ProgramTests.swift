@@ -8,10 +8,45 @@ final class ProgramTests: XCTestCase {
         var t = TurnMetrics()
         t.start = Double(i); t.duration = 1; t.isRight = i%2 == 0
         t.reliable = true; t.maxEdge = 23; t.syncMS = 35; t.syncRMS = 5
+        t.pitchScatter = 2; t.outsideLoadShare = 58; t.edgeSimilarity = 86; t.earlyEdging = 80
+        t.transitionMS = 203; t.separationChange = 18; t.edgeReversal = 2; t.consistency = 90
         t.parallelism = 88; t.rotationDPS = 35
         t.quality = TurnQuality(balance:75,edging:75,rotary:75,rhythm:95)
         t.prediction = SwingPrediction(kind:.medium,confidence:85,surface:.grip,surfaceConfidence:80,grade:12,highBand:0.1)
         return t
+    }
+    func testPillarsAndFocus() {
+        let q = TurnQuality(balance:90,edging:80,rotary:70,rhythm:60)
+        XCTAssertEqual(q.iq,124)
+        XCTAssertEqual(q.focusIndex,3)
+        XCTAssertEqual(Metric.groups.map(\.count),[3,3,3,3])
+        XCTAssertEqual(Set(Metric.groups.flatMap { $0 }).count,12)
+        XCTAssertEqual(Metric.pressure.meanValue([turn(0)]),58)
+        var missing = turn(0)
+        missing.separationChange = nil
+        XCTAssertNil(Metric.separation.message(missing))
+        missing.reliable = false
+        XCTAssertNil(Metric.angle.meanValue([missing]))
+    }
+    func testUnrestrictedExercises() {
+        XCTAssertEqual(Exercise.allCases.count,6)
+        var w = LevelWindow()
+        for level in (1...20).reversed() {
+            w.select(level)
+            XCTAssertEqual(w.level,level)
+            for drill in Exercise.allCases { XCTAssertNotNil(drill.check(turn(level),level:level)) }
+        }
+        w.select(21)
+        XCTAssertEqual(w.level,1)
+    }
+    func testTurnPinAndMissingFix() {
+        let a = TrackPoint(t:0,lat:47,lon:12,speed:5,alt:800,edgeLeft:1,edgeRight:2,g:1)
+        var b = a
+        b.t=1; b.lat=48
+        XCTAssertEqual(turn(0).position(on:[a,b])?.0,47.5)
+        b.t=5
+        XCTAssertNil(turn(0).position(on:[a,b]))
+        XCTAssertNil(turn(0).position(on:[]))
     }
     func testFreeAndRestart() throws {
         let turns = (0..<10).map(turn)
@@ -122,7 +157,9 @@ final class ProgramTests: XCTestCase {
         XCTAssertTrue(String(decoding:try item.data("gpx"),as:UTF8.self).contains("<trkpt"))
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
-        XCTAssertEqual(try d.decode(RunExport.self,from:item.data("json")).track,points)
+        let decoded = try d.decode(RunExport.self,from:item.data("json"))
+        XCTAssertEqual(decoded.track,points)
+        XCTAssertEqual(decoded.turns.first?.separationChange,18)
     }
     #if canImport(SQLite3)
     func testSnapshotIncludesCommittedTail() throws {
@@ -134,7 +171,9 @@ final class ProgramTests: XCTestCase {
         let copy = try RunJournal(j.snapshot())
         try j.flush(end:true)
         XCTAssertTrue(try j.recover().isEmpty)
-        XCTAssertEqual(try copy.recover().first?.run.turns.first?.start,3)
+        let result = try copy.recover().first?.run.turns.first
+        XCTAssertEqual(result?.start,3)
+        XCTAssertEqual(result?.outsideLoadShare,58)
     }
     func testWALRecoveryAndAtomicRun() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

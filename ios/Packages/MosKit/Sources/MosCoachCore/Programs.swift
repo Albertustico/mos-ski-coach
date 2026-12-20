@@ -2,25 +2,65 @@ import Foundation
 import MosFusion
 
 public enum Metric: String, CaseIterable, Sendable {
-    case angle = "Aufkantwinkel ≈", sync = "Synchronität", duration = "Kurvendauer", rhythm = "Rhythmus", rotation = "Schuhrotation"
-    public func message(_ t: TurnMetrics) -> String? {
-        guard t.reliable == true else { return nil }
+    case centered = "Centered Balance", stability = "Fore/Aft Stability", pressure = "Outside Ski Pressure Proxy"
+    case angle = "Edge Angle", early = "Early Edging", similarity = "Edge Similarity"
+    case parallel = "Parallel", shape = "Turn Shape", separation = "Upper/Lower Body Separation"
+    case duration = "Turn Duration", transition = "Transition Speed", rhythm = "Tempo Consistency"
+    case sync = "Synchronität", rotation = "Schuhrotation"
+    public static let pillars = ["Balance", "Edging", "Rotary", "Rhythm"]
+    public static let groups: [[Metric]] = [[.centered,.stability,.pressure],[.angle,.early,.similarity],
+        [.parallel,.shape,.separation],[.duration,.transition,.rhythm]]
+    public var unit: String {
         switch self {
-        case .angle: return "\(Int(t.maxEdge.rounded())) Grad"
-        case .sync:
-            guard let rms = t.syncRMS, let delay = t.syncMS else { return nil }
-            return "\(Int(rms.rounded())) Grad, \(delay) Millisekunden"
-        case .duration: return String(format:"%.2f Sekunden",t.duration).replacingOccurrences(of:".",with:",")
-        case .rhythm: return t.quality.map { "Rhythmus \(Int($0.rhythm))" }
-        case .rotation: return t.rotationDPS.map { "\(Int($0.rounded())) Grad pro Sekunde" }
+        case .centered,.stability,.angle,.separation,.sync: return "°"
+        case .transition: return "ms"
+        case .duration: return "s"
+        case .rotation: return "°/s"
+        default: return "%"
         }
+    }
+    public func reading(_ m: TurnMetrics) -> Double? {
+        guard m.reliable == true else { return nil }
+        switch self {
+        case .centered: return abs(m.lean)
+        case .stability: return m.pitchScatter
+        case .pressure: return m.outsideLoadShare
+        case .angle: return m.maxEdge
+        case .early: return m.earlyEdging
+        case .similarity: return m.edgeSimilarity
+        case .parallel: return m.parallelism
+        case .shape: return m.edgeReversal.map { 100*max(0,1-$0/25) }
+        case .separation: return m.separationChange
+        case .duration: return m.duration
+        case .transition: return m.transitionMS.map(Double.init)
+        case .rhythm: return m.consistency
+        case .sync: return m.syncRMS
+        case .rotation: return m.rotationDPS
+        }
+    }
+    public func meanValue(_ rows: [TurnMetrics]) -> Double? {
+        let values = rows.compactMap(reading).filter(\.isFinite)
+        return values.isEmpty ? nil : values.reduce(0,+)/Double(values.count)
+    }
+    public func message(_ t: TurnMetrics) -> String? {
+        guard let value = reading(t), value.isFinite else { return nil }
+        if self == .sync {
+            guard let ms = t.syncMS else { return nil }
+            return "\(Int(value.rounded())) Grad, \(ms) Millisekunden"
+        }
+        let suffix = ["°":"Grad","ms":"Millisekunden","s":"Sekunden","%":"Prozent","°/s":"Grad pro Sekunde"]
+        let format = self == .duration ? "%.2f" : (self == .stability || self == .centered ? "%.1f" : "%.0f")
+        return String(format:format,value).replacingOccurrences(of:".",with:",")+" "+(suffix[unit] ?? unit)
     }
 }
 
 public enum Exercise: String, CaseIterable, Sendable {
     case outside = "Outside Ski Drill", leapers = "Carving Leapers", pivot = "Pivot Slips", steps = "Thousand Steps"
+    case javelin = "Javelin Turns", tracks = "Railroad Tracks"
     public var instruction: String {
         switch self {
+        case .javelin: return "Stabilisiere den Außenski. Gewertet wird die ruhige Längsneigung, kein Überkreuzen."
+        case .tracks: return "Ziehe zwei parallele Spuren. Baue beide Kanten früh und gleichmäßig auf."
         case .outside: return "Führe die Schuhe parallel. Bewertet wird die Winkelabweichung, kein Druck."
         case .leapers: return "Wechsle die Kanten gemeinsam. Gemessen wird der Zeitversatz, kein Sprung."
         case .pivot: return "Drehe beide Schuhe gleichmäßig. Ziel ist paralleles Drehen bei geringer Neigung."
@@ -31,6 +71,8 @@ public enum Exercise: String, CaseIterable, Sendable {
         guard t.reliable == true else { return nil }
         let x = Double(level-1)/19
         switch self {
+        case .javelin: return t.pitchScatter.map { $0 <= 8-5*x && !t.backseat }
+        case .tracks: return t.edgeSimilarity >= 55+35*x && t.earlyEdging >= 30+45*x
         case .outside: return t.syncRMS.map { $0 <= 14-9*x }
         case .leapers: return t.syncMS.map { Double($0) <= 220-150*x }
         case .pivot: return t.rotationDPS.map { $0 > 8 && t.parallelism >= 55+30*x && t.maxEdge <= 30-10*x }
@@ -44,6 +86,11 @@ public struct LevelWindow: Codable, Sendable {
     public private(set) var window: [Bool] = []
     public var hits: Int { window.filter { $0 }.count }
     public init() {}
+    public mutating func select(_ target: Int) {
+        guard (1...20).contains(target), target != level else { return }
+        level = target
+        window.removeAll()
+    }
     public mutating func record(_ verdict: Bool?) {
         guard let verdict else { return }
         window.append(verdict)
@@ -137,7 +184,7 @@ public struct RunReference: Codable, Sendable {
         } else { tip = "Behalte den gleichmäßigen Takt der letzten Abfahrt bei." }
     }
     public func brief(previous: Self?) -> String {
-        var result = "Mo IQ \(iq). "
+        var result = "Ski:IQ \(iq). "
         if let previous, previous.context == context {
             result += "Zuletzt \(previous.iq). "
             if previous.variation - variation >= 0.05 {
@@ -145,5 +192,18 @@ public struct RunReference: Codable, Sendable {
             }
         } else { result += "Baseline gespeichert. " }
         return result + tip
+    }
+}
+
+public extension TurnQuality {
+    var focusIndex: Int {
+        let scores = [balance,edging,rotary,rhythm]
+        return scores.indices.min { scores[$0] < scores[$1] } ?? 0
+    }
+    var focusAdvice: String {
+        ["Bleib über der Bindung zentriert und halte den Schienbeinkontakt.",
+         "Baue den Kantenwinkel früher und gleichmäßig auf.",
+         "Führe beide Ski beim Richtungswechsel parallel.",
+         "Halte die nächsten Bögen gleich lang."][focusIndex]
     }
 }

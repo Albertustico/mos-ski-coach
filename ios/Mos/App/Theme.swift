@@ -2,14 +2,14 @@ import SwiftUI
 import UIKit
 
 enum MosColor {
-    static let background = Color(hex: 0x07090C)
+    static let background = Color(hex: 0x06080B)
     static let card = Color(hex: 0x11151C)
     static let iceBlue = Color(hex: 0x38BDF8)
     static let glacier = Color(hex: 0xADB4BD)
     static let frost = Color(hex: 0xF5F6F7)
     static let warning = Color(hex: 0xFF8892)
     static let text = Color(hex: 0xFFFFFF)
-    static let secondary = Color(hex: 0xAAB7C5)
+    static let secondary = Color(hex: 0x94A3B8)
     static let coaching = LinearGradient(colors: [glacier, frost], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
@@ -32,9 +32,17 @@ enum MosFont {
 
 extension View {
     func instrumentCard() -> some View {
-        let outline = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        return background(MosColor.card, in: outline)
-            .overlay(outline.strokeBorder(.white.opacity(0.08), lineWidth: 0.5).allowsHitTesting(false))
+        let outline = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        let sheen = LinearGradient(colors: [.white.opacity(0.32),.white.opacity(0.045),.white.opacity(0.13)],
+                                   startPoint:.topLeading,endPoint:.bottomTrailing)
+        return background {
+            outline.fill(.ultraThinMaterial)
+                .overlay(outline.fill(MosColor.background.opacity(0.62)))
+                .overlay(outline.fill(LinearGradient(colors:[.white.opacity(0.045),.clear],
+                                                     startPoint:.topLeading,endPoint:.bottomTrailing)))
+                .overlay(outline.strokeBorder(sheen,lineWidth:0.5))
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -72,7 +80,7 @@ struct BigButtonStyle: ButtonStyle {
             .foregroundStyle(filled ? MosColor.background : MosColor.text)
             .frame(maxWidth: .infinity, minHeight: 64)
             .padding(.horizontal, 12)
-            .background(filled ? MosColor.text : MosColor.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .background(filled ? MosColor.text : MosColor.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

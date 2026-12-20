@@ -40,6 +40,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     var onSensorProblem: (@MainActor (String?) -> Void)?
 
     private let location = CLLocationManager()
+    private let activity = CMMotionActivityManager()
     private let altimeter = CMAltimeter()
     private let motion = CMMotionManager()
     private let motionQueue = OperationQueue()
@@ -174,8 +175,23 @@ final class SkiSession: NSObject, @unchecked Sendable {
         if phone {
             startMotion()
         } else {
+            if UserDefaults.standard.bool(forKey:"chestMotion"), motion.isDeviceMotionAvailable {
+                motion.deviceMotionUpdateInterval = 0.02
+                motion.startDeviceMotionUpdates(using:.xArbitraryZVertical,to:motionQueue) { [weak self] d,_ in
+                    guard let d else { return }
+                    let w = d.rotationRate, g = d.gravity
+                    let yaw = -(w.x*g.x + w.y*g.y + w.z*g.z)*180/Double.pi
+                    let t = MosClock.now - max(ProcessInfo.processInfo.systemUptime-d.timestamp,0)
+                    self?.engine?.chestRate(time:t,degreesPerSecond:yaw)
+                }
+            }
             sensors.setStreaming(true)
             for side in Side.allCases { sensors.send(.liftMode(false), to: side) }
+        }
+        if CMMotionActivityManager.isActivityAvailable() {
+            activity.startActivityUpdates(to:motionQueue) { [weak self] sample in
+                self?.engine?.onFoot = sample?.confidence == .high && (sample?.walking == true || sample?.running == true)
+            }
         }
         if CMAltimeter.isRelativeAltitudeAvailable() {
             altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, _ in
@@ -214,6 +230,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         wantsLocation = false
         location.stopUpdatingLocation()
         location.allowsBackgroundLocationUpdates = false
+        activity.stopActivityUpdates()
         altimeter.stopRelativeAltitudeUpdates()
         if !phone { sensors.setStreaming(false) }
         queue.async { [self] in

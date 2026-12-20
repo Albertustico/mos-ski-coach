@@ -32,7 +32,7 @@ struct RootView: View {
                     }
                     .accessibilityAddTraits(tab == item ? .isSelected : [])
                 }
-            }.animation(.spring(response: 0.26, dampingFraction: 0.9), value: tab).padding(6).background(MosColor.card.ignoresSafeArea(edges: .bottom))
+            }.animation(.spring(response: 0.26, dampingFraction: 0.9), value: tab).padding(6).instrumentCard().padding(.horizontal,10)
         }
         .background(MosColor.background.ignoresSafeArea())
         .onChange(of: phase) { _, value in
@@ -64,11 +64,13 @@ struct CreditedMap: View {
     var follow = false
     var fit = false
     var colour = TrackColour.edge
+    var turnPins: [MapPin] = []
+    var onTurn: ((String) -> Void)?
     @State private var tilted = false
 
     var body: some View {
         MosMapView(track: track, tilted: tilted, follow: follow, fitTrack: fit, styleVersion: model.maps.version)
-            .colour(colour)
+            .colour(colour).pins(turnPins).onSelection(onTurn)
             .overlay(alignment: .topTrailing) {
                 Button { tilted.toggle() } label: {
                     Text(tilted ? "2D" : "3D").font(MosFont.of(18, .bold))

@@ -64,6 +64,10 @@ public struct MosMapView: UIViewRepresentable {
     var pins: [MapPin] = []
     var colour = TrackColour.edge
     var onPress: ((Double, Double) -> Void)?
+    var selection: ((String) -> Void)?
+    public func onSelection(_ action: ((String) -> Void)?) -> Self {
+        var copy = self; copy.selection = action; return copy
+    }
     var center: CLLocationCoordinate2D?
 
     /// Increase `styleVersion` after a download to load the new map files.
@@ -115,6 +119,7 @@ public struct MosMapView: UIViewRepresentable {
         c.tilted = tilted
         c.fitTrack = fitTrack
         c.onPress = onPress
+        c.selection = selection
         if c.colour != colour { c.colour = colour; c.redraw() }
         c.show(pins, on: v)
         c.track = track
@@ -129,6 +134,12 @@ public struct MosMapView: UIViewRepresentable {
         var styleVersion = 0
         var colour = TrackColour.edge
         var onPress: ((Double, Double) -> Void)?
+        var selection: ((String) -> Void)?
+        public func mapView(_ mapView: MLNMapView, didSelect annotation: MLNAnnotation) {
+            guard let pin = annotation as? PinAnnotation, let selection else { return }
+            mapView.deselectAnnotation(annotation, animated:false)
+            selection(pin.pin.id)
+        }
         private var drawn = -1
         private var fitted = false
         private var shown: [MapPin] = []

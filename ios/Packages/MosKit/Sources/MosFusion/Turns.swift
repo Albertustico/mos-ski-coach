@@ -92,6 +92,10 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var syncMS: Int?
     public var rotationDPS: Double?
     public var reliable: Bool?
+    public var pitchScatter: Double?
+    public var outsideLoadShare: Double?
+    public var separationChange: Double?
+    public var consistency: Double?
     public var transitionMS: Int?
     public var engagementMS: Int?  // relative to estimated fall line
     public var lateralJerk: Double?
@@ -194,5 +198,25 @@ public enum TurnAnalyzer {
         }
         m.quality = TurnQuality.evaluate(&m, s, apex: apex, config: cfg)
         return m
+    }
+}
+
+public extension TurnMetrics {
+    /// Time interpolation for a pin at mid-turn. No extrapolation across GPS gaps.
+    func position(on points: [TrackPoint]) -> (Double,Double)? {
+        let t = start + duration/2
+        var lo = 0, hi = points.count
+        while lo < hi {
+            let mid = (lo+hi)/2
+            if points[mid].t < t { lo = mid+1 } else { hi = mid }
+        }
+        guard lo < points.count else { return nil }
+        let b = points[lo]
+        if b.t == t { return (b.lat,b.lon) }
+        guard lo > 0 else { return nil }
+        let a = points[lo-1]
+        guard b.t-a.t <= 3, b.t>a.t else { return nil }
+        let f = (t-a.t)/(b.t-a.t)
+        return (a.lat+f*(b.lat-a.lat),a.lon+f*(b.lon-a.lon))
     }
 }

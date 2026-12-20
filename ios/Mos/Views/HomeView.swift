@@ -11,7 +11,7 @@ struct HomeView: View {
 
     private struct Point: Identifiable { var id: Int; var msi: Int }
     private var points: [Point] {
-        let last: [Int] = runs.compactMap(\.msi).prefix(20).reversed()
+        let last: [Int] = runs.compactMap { $0.summary.quality?.iq }.prefix(20).reversed()
         return last.enumerated().map { Point(id: $0.offset, msi: $0.element) }
     }
 
@@ -32,13 +32,13 @@ struct HomeView: View {
 
     private func indexCard(_ points: [Point]) -> some View {
         Card {
-            Text("Mo's Ski-Index").font(MosFont.of(15, .medium)).foregroundStyle(MosColor.secondary)
+            Text("Ski:IQ").font(MosFont.of(15, .medium)).foregroundStyle(MosColor.secondary)
             if let last = points.last {
-                Text("MSI \(last.msi)").font(MosFont.number(48)).foregroundStyle(MosColor.text)
+                Text("Ski:IQ \(last.msi)").font(MosFont.number(48)).foregroundStyle(MosColor.text)
                 Chart(points) { p in
-                    AreaMark(x: .value("Lauf", p.id), y: .value("MSI", p.msi))
+                    AreaMark(x: .value("Lauf", p.id), y: .value("Ski:IQ", p.msi))
                         .foregroundStyle(LinearGradient(colors: [MosColor.iceBlue.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom))
-                    LineMark(x: .value("Lauf", p.id), y: .value("MSI", p.msi))
+                    LineMark(x: .value("Lauf", p.id), y: .value("Ski:IQ", p.msi))
                         .foregroundStyle(MosColor.text)
                 }
                 .chartXAxis(.hidden)

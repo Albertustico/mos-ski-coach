@@ -57,6 +57,35 @@ final class AppModel {
         return ((try? store.context.fetch(request)) ?? []).sorted { $0.start > $1.start }.map(\.summary)
     }
     var metric = Metric.angle
+    private(set) var latestTurn: TurnMetrics?
+    @ObservationIgnored private let feedbackMotor = SkiHaptics()
+    @ObservationIgnored private var lastMedia = -1.0
+    var useRemote = UserDefaults.standard.bool(forKey:"remoteHUD") {
+        didSet {
+            UserDefaults.standard.set(useRemote,forKey:"remoteHUD")
+            if active {
+                if useRemote { voice.enableRemoteCommands() } else { voice.disableRemoteCommands() }
+            }
+        }
+    }
+    func selectLevel(_ level: Int) {
+        window.select(level)
+        UserDefaults.standard.set(try? PropertyListEncoder().encode(window),forKey:windowKey)
+    }
+    func markRun() {
+        guard active else { return }
+        let d = UserDefaults.standard
+        var marks = d.array(forKey:"runMarkers") as? [Date] ?? []
+        marks.append(Date())
+        d.set(marks,forKey:"runMarkers")
+        lastCue = "Markierung gesetzt"
+        feedbackMotor.tap()
+    }
+    func nextMode() {
+        let options = SkiMode.allCases.filter { !usesPhone || $0 != .challenge }
+        let index = options.firstIndex(of:mode) ?? 0
+        mode = options[(index+1)%options.count]
+    }
     var exercise = Exercise.outside { didSet { loadWindow() } }
     var window = LevelWindow()
     var beat = BeatSession()
@@ -70,6 +99,7 @@ final class AppModel {
     var mode = SkiMode.flow {
         didSet {
             if oldValue != mode {
+                feedbackMotor.tap()
                 progress = nil; voice.stop(); lastCue = ""
                 beat = BeatSession(); challenge = Consistency()
                 liveAudio = mode != .flow && mode != .restart
@@ -168,6 +198,7 @@ final class AppModel {
             if mode == .challenge { challenge = Consistency() }
             return
         }
+        latestTurn = m
         let pm = Calendar.current.component(.hour,from: Date()) >= 13
         if mode == .pro && progress == nil {
             progress = agent.start(steep:(m.prediction?.grade ?? 0) >= 18,afternoon:pm,challenge:false,focus:coaching)
@@ -296,6 +327,8 @@ final class AppModel {
         focus = memory.plan.focus
         crew = d.data(forKey: "crew").flatMap { try? CrewEntry.decode($0) } ?? []
         voice.muted = muted
+        voice.onMarker = { [weak self] in self?.markRun() }
+        voice.onMode = { [weak self] in self?.nextMode() }
         voice.onMuteToggle = { [weak self] in self?.muted.toggle() }
         ski.onLive = { [weak self] l, p in self?.show(l, p) }
         ski.onSay = { [weak self] cues in self?.say(cues) }
@@ -328,7 +361,8 @@ final class AppModel {
             let query = FetchDescriptor<Run>()
             let previous = ((try? store.context.fetch(query)) ?? []).sorted { $0.start < $1.start }
             for run in previous where run.summary.phone == nil {
-                let pm = Calendar.current.component(.hour,from: run.start) >= 13
+                latestTurn = m
+        let pm = Calendar.current.component(.hour,from: run.start) >= 13
                 for record in run.turns.sorted(by: { $0.start < $1.start }) {
                     if let m = try? JSONDecoder().decode(TurnMetrics.self,from: record.metricsData), m.quality != nil {
                         _ = agent.observe(m,afternoon: pm)
@@ -359,6 +393,8 @@ final class AppModel {
         absent = [:]; warned = []; gpsSince = nil; gpsOK = false; pendingBrief = nil
         if !indexed { indexed = true; recover() }
         recordsWithPhone = usesPhone
+        latestTurn = nil
+        feedbackMotor.tap()
         active = true
         problem = nil
         report = nil
@@ -370,7 +406,7 @@ final class AppModel {
         session = store.beginSession(at: now)
         // in the pocket the screen has to switch off, otherwise the leg presses buttons
         UIApplication.shared.isIdleTimerDisabled = false
-        voice.enableRemoteCommands()
+        if useRemote { voice.enableRemoteCommands() }
         ski.start(memory: memory, phone: recordsWithPhone)
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "skiDemo") { playDemo(still: false, seconds: 50) }
@@ -398,7 +434,8 @@ final class AppModel {
         active = false
         started = nil
         UIApplication.shared.isIdleTimerDisabled = false
-        voice.disableRemoteCommands()
+        feedbackMotor.tap()
+        if useRemote { voice.disableRemoteCommands() }
         ski.stop()      // may still deliver the last run
         let s = session
         session = nil
@@ -446,6 +483,13 @@ final class AppModel {
             pendingBrief = nil
             if challenge.score != nil { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
+        }
+        if active, l.turnsTotal > live.turnsTotal, l.turnsTotal.isMultiple(of:10) { feedbackMotor.tap() }
+        if active && useRemote && l.t-lastMedia >= 1 {
+            lastMedia = l.t
+            let score = l.quality.map { String($0.iq) } ?? "–"
+            let angle = recordsWithPhone ? "iPhone" : "L \(Show.int(l.edgeLeft))°  R \(Show.int(l.edgeRight))°"
+            voice.media(title:"Ski:IQ \(score)  ·  \(angle)", mode:mode.rawValue)
         }
         live = l
         guard active else { return }

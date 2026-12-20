@@ -8,6 +8,14 @@ import MosCoachCore
 @MainActor
 public final class MosVoice: NSObject {
     public var muted = false { didSet { if muted { stop() } } }
+    public var onMarker: (() -> Void)?
+    public var onMode: (() -> Void)?
+    public func media(title: String, mode: String) {
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle:title, MPMediaItemPropertyArtist:mode,
+            MPNowPlayingInfoPropertyIsLiveStream:true, MPNowPlayingInfoPropertyPlaybackRate: muted ? 0.0 : 1.0
+        ]
+    }
     public var onMuteToggle: (() -> Void)?
 
     private let folder: URL
@@ -235,6 +243,17 @@ public final class MosVoice: NSObject {
     /// Works only while iOS treats this app as the "now playing" app.
     public func enableRemoteCommands() {
         let c = MPRemoteCommandCenter.shared()
+        for command in [c.nextTrackCommand,c.previousTrackCommand] {
+            command.isEnabled = true
+            command.removeTarget(nil)
+            let marker = command === c.nextTrackCommand
+            command.addTarget { [weak self] _ in
+                DispatchQueue.main.async {
+                    if marker { self?.onMarker?() } else { self?.onMode?() }
+                }
+                return .success
+            }
+        }
         for command in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand] {
             command.removeTarget(nil)
             command.addTarget { [weak self] _ in
@@ -246,7 +265,8 @@ public final class MosVoice: NSObject {
 
     public func disableRemoteCommands() {
         let c = MPRemoteCommandCenter.shared()
-        for command in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand] { command.removeTarget(nil) }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        for command in [c.playCommand,c.pauseCommand,c.togglePlayPauseCommand,c.nextTrackCommand,c.previousTrackCommand] { command.removeTarget(nil) }
     }
 }
 
