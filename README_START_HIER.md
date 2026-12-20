@@ -1,6 +1,19 @@
-# Mo's Ski Coach – hier starten
+# Mo’s Ski Coach · M5StickC PLUS2
 
-> **ATOM Matrix v1.1 + TailBat** – Aktueller Stand in [HANDOVER_TO_CLAUDE.md](HANDOVER_TO_CLAUDE.md) und [cad/README.md](cad/README.md). Die älteren Hardware-, Lade-, UF2- und Druckanweisungen unten gelten ausschließlich für den früheren Sensor. Für ATOM nur die passenden BIN-Dateien verwenden.
+Aktueller Einstieg für die eigenständige App auf dem Branch codex/ski-coach-atom.
+
+1. Je einen M5StickC PLUS2 (K016-P2) per USB-C-Datenkabel verbinden. Die BIN-Dateien in firmware/out sind vollständige 8-MB-Images ab Adresse 0x0 für genau dieses Board. Links MOS_LEFT.bin und rechts MOS_RIGHT.bin verwenden. Die früheren UF2-Dateien gehören zu einem anderen Gerät. Vollständiges Flashen überschreibt die bisherige Firmware und die Einstellungen auf dem Board.
+2. Beim Start die Seitenanzeige am TFT kontrollieren. Für den ersten Passversuch die [CAD-Anleitung](cad/README.md) verwenden.
+3. ios/out/Mos.ipa mit Sideloadly selbst signieren. Beide Sensoren unter Ski prüfen, Skischuhe wählen und START drücken. Ruhig stehen, dann im Stand die Seiten in den Einstellungen prüfen. Die Achsenkalibrierung braucht zusätzlich Bewegungsdaten beim Fahren.
+4. Free Ski beginnt passiv. Weitere Programme unter Coach. Auswertung, Videostudio, Kurvenmarker und lokale Exporte unter Analyse.
+
+[Build, Messgrenzen und Feldtest](HANDOVER_TO_CLAUDE.md)
+
+---
+
+## Archiv der früheren Hardware
+
+Die folgenden historischen Bestell-, Lade-, Druck-, Bedien- und Flashanweisungen sind für den PLUS2 ungültig.
 
 Alle Pfade beziehen sich auf den Projektordner `C:\DAS STEAM GAME\mos-ski-coach`.
 

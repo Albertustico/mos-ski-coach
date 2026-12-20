@@ -1,52 +1,60 @@
-# Mo’s Ski Coach · Übergabe für Mittwoch, 23. Dezember 2026
+# Mo’s Ski Coach · Prüfübergabe Mittwoch, 23. Dezember 2026
 
-## Stufe 2 · Offline-Coach und drei Tabs
+## Stand der Auslieferung
 
-Dieser Stand basiert auf `429b261` im Branch `codex/ski-coach-atom`. Die App nutzt die unveränderten ATOM-Matrix-v1.1-Sensoren, TailBat, Firmware 2.0 und das bisherige 88-Byte-Protokoll. Die Suite und main wurden nicht bearbeitet. Die neue IPA liegt unter `ios/out/Mos.ipa`. Die ältere Datei in `dist/` gehört zu einem anderen Arbeitsstand.
+Eigenständiges Projekt Albertustico/mos-ski-coach auf codex/ski-coach-atom. Basis 53b0d60. Software b34c487, Version 2.1, Build 3. Keine Änderungen an der Suite oder an dist/. Die alten UF2-Dateien und die historische Einkaufsliste gelten für andere Hardware.
 
-### Verifizierter Build
+[GitHub Actions 50634182941](https://github.com/Albertustico/mos-ski-coach/actions/runs/50634182941) erfolgreich. 67 Swift-Tests auf macOS ohne Fehler einschließlich WAL-Lesetest über 20 Wiederöffnungen und 20 synthetische Paketdecoder-Neustarts. 66 lokale Windows-Tests ohne Fehler. Windows überspringt SQLite3. Kein erneuter Simulatorlauf für diese Version. Der reine Dokumentationscommit überspringt CI.
 
-- Software-Commit `afb59aa` auf `codex/ski-coach-atom`, Version 2.0, Build 2, Bundle-ID `com.mos.skicoach`, Gerätefamilien 1 und 2.
-- [GitHub Actions für iOS](https://github.com/Albertustico/mos-ski-coach/actions/runs/50613678976) erfolgreich. 57 Tests bestanden, davon lokal 30 Fusion/BLE und 27 Coaching/Ressourcen. Die portable Spektrumsreferenz läuft auf Windows, Accelerate auf macOS und iOS. Die Tests verwenden synthetische Signale.
-- [iPhone-Simulator](https://github.com/Albertustico/mos-ski-coach/actions/runs/50613678502) erfolgreich. Screenshots unter `ios/build/sim50613678502/`. Sichtprüfung von Start, simuliertem Handy-Lauf, Runliste, Kartendarstellung und Analyse-Einstieg. Kein Hardware- oder Videovergleichstest.
-- Lokal geprüfte unsignierte IPA für Sideloadly, 35.220.296 Bytes. SHA-256 `112008adbc3a723b969045529fb21d3aea0c011353a57a46ec44b75302ac7b9e`. ZIP-Integrität, Kartendateien, Mikrofon-, Sprach-, Kamera- und Fototexte sowie die Symbole für FFT, Vision und Offline-Spracherkennung geprüft. Keine App-Erweiterungen oder Entitlements-Dateien. Der folgende reine Dokumentationscommit überspringt CI.
+Lokale unsignierte IPA für Sideloadly unter ios/out/Mos.ipa, 35.326.364 Bytes, com.mos.skicoach, Gerätefamilien 1 und 2. Lokales Archiv und Download sind bytegleich. ZIP-Integrität, Datenschutztexte, drei PMTiles-Dateien und Einbindung von SQLite, AVAudioEngine, Vision und FFT geprüft. SHA-256 f91f9dfc9d7f4c6e0db20f54bf231bc9fc86b840dcd563070a98be2bcde0c61f.
 
-### Bedienung
+## Hardware und CAD
 
-1. **Piste** bietet feste Tasten für Mikrofon und START/STOP. Über die Coach-Karte öffnet sich die Modus- und Fokusauswahl. Das Karten- und Zahnradsymbol führen zur Live-Karte bzw. zu Einstellungen und Sensoren. Bei der ersten Nutzung mit Schuhsensoren die Quelle „Skischuhe“ wählen und beide Verbindungen prüfen. Der Handy-Modus kann weder echte Kanten noch Ski-IQ messen.
-2. **Runs** zeigt persönliche Bestwerte, je Abfahrt Höhenmeter, Geschwindigkeit, Ski-IQ und bei ausreichend Strecke das mittlere Gefälle entlang der Fahrt. Das ist arctan(Höhenverlust / horizontale Strecke), keine Messung der maximalen Hangsteilheit. Im Lauf zwischen Karte und drehbarer 3D-Spur wechseln. Die 3D-Spur projiziert GPS-Koordinaten und gemessene Höhe, ohne ein Gelände zu erfinden. Höhenprofil oder Schieberegler zum Spulen verwenden. Kante und Tempo färben die Linie, beim Handy nur Tempo. Das Ende der Sensorabfahrt wird bei bestätigtem Lift auf den letzten Tiefpunkt plus eine Sekunde gekürzt.
-3. **Analyse** importiert lokale Videos oder öffnet die Kamera. Vision erkennt pro Bild die Person mit höchster Erkennungskonfidenz. Für zuverlässige Linien muss der ganze Körper sichtbar sein. Angezeigt werden zweidimensionaler Hüftknick, Schulterwinkel zur Horizontalen und Differenz der Unterschenkelachsen. Bei fehlenden Gelenken blendet die App die Linien aus. 0,25×, 0,5× und 1× sind wählbar. Im Doppelbild kann Clip B um bis zu fünf Sekunden versetzt werden. Der gemeinsame Abspielbereich hängt von den Clip-Längen ab. Aufnahmen vor dem Verlassen über „Video sichern oder teilen“ sichern. Das Vision-Overlay ist eine Live-Vorschau. Der bisherige HUD-Export ist separat unter Runs verfügbar.
+Zwei K016-P2 mit integriertem Akku. [Herstellerangaben](https://docs.m5stack.com/en/core/StickC-Plus2) und Annahmen zu den abweichenden Bestellmaßen stehen in [cad/README.md](cad/README.md). Je ein STL-Satz pro Schuh. Geprüfte Geometrie 38 × 66 × 29 mm, ein geschlossener Körper je Teil. Für die offenen Front- und Seitenfenster werden separate flexible Membranen benötigt. Freigabe für die Serie erst nach Passprobe, USB-Reichweite, Bewegung der Tasten und Dichtheitsversuch am leeren Gehäuse.
 
-### Was tatsächlich lernt
+Arduino CLI mit esp32:esp32:m5stack_stickc_plus2 und M5GFX, Build über firmware/build.ps1. C++-Tests für Mahony, Bias, Energiesparstufen, Schwingungsindex und Paketlayout bestanden. Vollständige Images mit 8.388.608 Bytes ab 0x0, Bootloader und Applikation geprüft. SHA-256 der BIN-Dateien in firmware/out:
 
-- **Schwung und Schnee** · In `AISwingClassifier.swift` berechnet Accelerate/vDSP eine 256-Punkte-FFT über maximal 256 seitliche Beschleunigungswerte bei nominell 104 Hz. Bei kürzeren Fenstern wird mit Nullen aufgefüllt. Der Anteil ab ca. 15 Hz ergänzt Schwungdauer, Tempo, Winkel, Quer-Ruck und Parallelität. Der ESP32 liefert für 400 Hz die aggregierten RMS- und Nulldurchgangswerte. Ein 400-Hz-Rohsignal steht am Telefon nicht zur Verfügung.
-- Vier Klassen je Modell. Die Startzentren sind technische Annahmen. Sichere Zuordnungen ab 70 % verschieben das zugehörige Zentrum in der aktuellen Sitzung um vier Prozent der Differenz, begrenzt auf ±0,45 pro Merkmal gegenüber dem Ausgangswert. Die Prozentanzeigen sind distanzbasierte Modellwerte. Ohne ausreichende Vibration entfällt die Schneeprognose. Es gibt keine Validierung gegen gelabelte Pistenmessungen.
-- **RiderProfile** · Der Agent lernt je Drill aus Erfolgen und Fehlern mit einem Beta-Bernoulli-Modell. Getrennte Statistiken berücksichtigen die geschätzte Hangneigung ab 18° und die lokale Uhrzeit ab 13 Uhr. So beeinflussen z. B. wiederholte Rücklage am Nachmittag oder Asymmetrien auf steileren Abschnitten die nächste Übung. Die Uhrzeit ist ein Kontextmerkmal, kein Nachweis von Ermüdung.
-- Das eigene Profil liegt als binäre Property List in UserDefaults unter `mos.rider.binary.v1`, ohne JSON oder SwiftData. Die vorhandene Laufhistorie bleibt in SwiftData. Beim ersten Start können bereits bewertete Sensorschwünge das Profil initialisieren. Speichern nach Laufabschluss, getrenntes Zurücksetzen unter Einstellungen. Löschen eines einzelnen Runs entfernt keine bereits gelernten Summen.
-- **AI-Pro-Coach** wählt anhand der erwarteten Fehlerrate einen Drill. Manuelle Fokuswahl hat Vorrang. Der erste Schwung liefert Kontext, anschließend zählen acht auswertbare Versuche. Ziel sind sechs Treffer. **EDGIN-Challenge** verlangt sieben von acht sauberen parallelen Schwüngen mit mindestens 85 % Kantenähnlichkeit ohne erkannten Drift. **Flow** unterdrückt reguläres Coaching und Ping. Ski-IQ-Rekorde, starke Rücklage, Kalibrierung, Gerätewarnungen und selbst angefragte Antworten bleiben möglich.
+- MOS_LEFT.bin · 1c1ab455cd04aa7579f6f1d4733a4400a7d689b4e3dc4bb887e787c3e84dcc4e
+- MOS_RIGHT.bin · 47eee728255f85c8352bccbfe150f46073c57a4ea405cd36844883eb7bb2b69a
 
-### Sprache und Offline-Grenzen
+GPIO4 hält die Versorgung. Die MPU6886 an 0x68 nutzt SDA21/SCL22, ±16 g und ±2000 °/s. Der Sensor läuft mit 1 kHz Quellrate. Der ESP32 liest ihn planmäßig alle 2.500 µs aus. Keine native 400-Hz-Registereinstellung. Effektive Rate und Jitter unter BLE-Last messen. Das TFT zeigt Seite, Verbindung und Akku fünf Sekunden. Danach gehen Hintergrundbeleuchtung und Display aus. Nach 12 s unter 0,15 g Dynamik sinkt die Übertragung auf 10 Hz. Nach 180 s ohne Bewegung folgen BLE-Abmeldung und Light-Sleep mit 80-ms-Timer zur Beschleunigungsabfrage, dann Neustart bei Bewegung oder Taste. Die tatsächliche Laufzeit und Wiederverbindungszeit sind offen.
 
-Mikrofon antippen, z. B. „Wie war mein letzter Run?“, „Fokus auf Symmetrie“, „Fokus auf Rhythmus“, „Fokus auf Kantenwinkel“ oder „Flow-Modus“ sagen. Die Erkennung endet nach einer Sprechpause, erneutem Antippen oder Timeout. Die Befehle werden lokal zugeordnet. Die Antwort entsteht aus Messwerten, Fokus und Teilwerten. Kein offener LLM-Dialog. Bei fehlendem deutschem Offline-Sprachmodell gibt es keinen Server-Fallback. Modus, Fokus und letzte Fahrt sind auch per Taste zugänglich.
+## Bedienung
 
-Die Funktionen benötigen keinen App-Server, Cloud-Schlüssel oder neue Entitlements. Im Flugmodus lokal verfügbare Videos verwenden. Der vorhandene optionale Download der erweiterten Österreich-Grundkarte erfordert WLAN. Die eingebetteten SkiWelt-Karten, Trainer, Auswertung und Vision funktionieren mit lokalen Daten.
+- Ski zeigt die Messquelle, Aufnahme und Programm. Bei zwei Sticks Skischuhe wählen. Fünf Sekunden ruhig stehen. Zum Test der Zuordnung nach START im Stand unter Einstellungen die Seitenprüfung wählen und ausschließlich links bewegen. Ein deutlich größeres rechtes Gyrosignal sperrt die Wertung bis zur erfolgreichen Wiederholung in dieser Sitzung. BLE-Name und Seitenbyte werden zusätzlich abgeglichen. Der Bewegungstest ist freiwillig. Allein aus symmetrischem Stand ist eine physische Vertauschung nicht ableitbar. Die Achsenkalibrierung benötigt anschließend Fahrt.
+- Analyse enthält Verlauf, Karte, Profil, farbige Spur, 3D-Spur, Video und lokale Exporte. Timeline & Export legt Schnitt oder Verbindung zum nächsten Lauf derselben Sitzung als lokale Revision ab. Die Karte und die Dateien verwenden diese Fassung. Der JSON-Block summary enthält die ursprüngliche Gesamtwertung. Schnitte ordnen Kurven über ihren Startzeitpunkt zu. Originale bleiben unverändert. Ohne GPS wird kein GPX erzeugt.
+- Im Lauf öffnet „Video mit Kurvenmarkern“ den manuellen Abgleich. Erstes Kurvenbild suchen, Marker darauf setzen, Versatz feinjustieren. Zwei Punkte bilden eine Linie, der dritte einen Winkel am zweiten Punkt. Die Zeichnung ist eine temporäre Ansicht. 0,25× und 0,5× sowie Vergleich mit zweitem Clip sind verfügbar. Die Vision-Winkel hängen von der Perspektive ab. Aufnahmen vor Verlassen des Studios sichern.
+- Coach enthält die sechs Modi. Free Ski startet ohne Technikansage auf der Piste, Standard „Nur Lift“. Live-Töne und Monitor sind für gezielt gewählte Programme separat abschaltbar. Deutsche Systemstimme, voicePrompt und Ducking. 90 Sekunden Abstand für Briefings und identische Statusmeldungen. Aktive Übungen, manuelle Fragen und unterschiedliche Systemzustände sind davon ausgenommen. Der vorgegebene Abschlusswortlaut nennt „Runs“, erreichbar über Analyse. Offline-Sprachfragen benötigen das installierte deutsche Sprachmodell. Die mitgelieferten Karten decken die bisherige Region ab.
 
-### Gerätetests am Mittwoch
+## Eigene Programme
 
-- In Flugmodus auf iPhone und iPad mit vorhandenem und fehlendem de-DE-Sprachmodell testen. Mikrofonrechte verweigern und erneut erteilen. AirPods mit Spotify, Sprachende, Unterbrechungen und Wechsel zurück zum Coach prüfen.
-- Zwei Sensorläufe mit manuellem Fokus und zwei mit Auto-Fokus aufzeichnen. Zähler, Drill-Ende, Profilpersistenz nach Neustart, Flow-Stille und Challenge überprüfen. Liftanfang mit GPS und Barometer gegen die letzte Abfahrt abgleichen.
-- Mit unabhängig markierten Fahrten pro Schwungtyp und Schneeart Verwechslungsmatrizen und Konfidenzkalibrierung bestimmen. Erst danach Genauigkeitswerte angeben. Ohne Referenzdaten sind weder 99 % noch „150 %“ ein Messwert.
-- Hoch- und Querformat, zwei unterschiedlich lange Videos, fehlende Gelenke, Kamerarechte, langsame Wiedergabe und Clip-Versatz prüfen. Vision läuft asynchron und kann auf langsameren Geräten zeitweise keine Linien liefern.
+1. Free Ski benötigt mindestens zehn bewertbare Kurven, mindestens 95 % gültige Kurven und einen dominierenden Kontext aus Schwungtyp, Oberfläche und Steilheitsklasse. Erste Referenz und vorheriger vergleichbarer Lauf sind lokal versioniert. Die Referenz bleibt beim Folgevergleich erhalten. Bei unbekanntem Kontext fehlt die Technikempfehlung.
+2. Monitor nennt eine gewählte Größe. Synchronität kombiniert die RMS-Differenz der Rollwinkel mit der Differenz interpolierter Nulldurchgänge. Fehlende Übergänge bleiben unbekannt. Die Rotation ist mittlere absolute Giergeschwindigkeit der Schuhe. Neue Ansagen ersetzen ältere.
+3. Training hat vier getrennte persistente Levelstände. Die Kriterien für Outside Ski Drill, Carving Leapers, Pivot Slips und Thousand Steps sind Winkelabweichung, Übergangsversatz, parallele Drehbewegung und Rhythmus. 16 von 20 gültigen Treffern erhöhen die Stufe bis 20. Unbekannte Ergebnisse verändern das Fenster nicht. Das bisherige lokale Lernprofil läuft ergänzend.
+4. Rhythm Coach erfasst fünf vollständige Perioden zwischen sechs Wechseln. Alle Perioden müssen innerhalb von 10 % um den Median liegen. AVAudioEngine plant jeweils den nächsten Ton relativ zum letzten Übergang mit geschätzter Ausgabelatenz. Die Abweichung ist 100 × (Median(T/Dauer) − 1). Eine Pause verwirft den Takt. Positive Abweichung entspricht höherer Frequenz. Die tatsächliche Phasenlage mit AirPods am Gerät messen.
+5. Challenges startet mit der ersten gültigen Kurve, zählt 3–2–1 und misst 30 Sekunden auf monotoner Uhr. Bestwert ist der Anteil der Perioden innerhalb von 10 % des Medians bei mindestens fünf Kurven. Geschwindigkeit und Kurvenzahl bringen keine Bonuspunkte.
+6. Season Restart verwendet eine eigene Referenz ab sechs gültigen Kurven und gibt einen ruhigen Hinweis zu Mitte oder Parallelität.
 
-## Weiterhin gültige Sensordetails
+## Persistenz, Datenschutz und Feldabnahme
+
+Das lokale Piste-v1.sqlite im Application-Support-Ordner verwendet WAL und synchronous FULL. Es enthält angenommene originale 88-Byte-Pakete, Telefonbewegung, GPS-Punkte im Lauf und Kurven. Puffer werden ab 0,75 s oder 128 Zeilen geleert, ein Timer sichert zusätzlich sekündlich. Die letzten Zeilen und der fertige Lauf werden in einer Transaktion gespeichert. SwiftData dient als separater Verlaufsindex. Beim Neustart liest die App den offenen Journalabschnitt, vermeidet doppelte Startzeiten und markiert unvollständige Läufe ohne Wertung. Ohne GPS-Punkt oder erkannte Kurve bleiben Rohdaten im Journal. Entfernen eines Laufs aus der Historie löscht die Journalhistorie nicht. Der manuelle SQLite-Export unter Einstellungen enthält sensible Roh- und Standortdaten. Speicherverbrauch über mehrere Tage prüfen.
+
+Die Qualitätssperre verwendet ein rollierendes Fenster bis 10 s mit mindestens 95 % verwertbaren Samples, eine Differenz der minimalen Transportlatenzen bis 30 ms und aktive Paarung mit 6 ms Toleranz. Transportlatenz und Clock-Drift sind nicht vollständig trennbar. Der Periodenabgleich alle 30 s und die Paarung belegen keine absolute Synchronität unter 10 ms. Lange Funklücken sperren die Laufwertung. Nach 30 s bestätigter Pause oder erkanntem Lift wird ein Sensorlauf abgeschlossen.
+
+### Prüfplan am Mittwoch
+
+- Beide Geräte einzeln flashen und TFT, ADC an GPIO38, Spannung gegen Referenz, Ruhe-Warnung bei 20 und 10 % sowie Wiederanlauf prüfen. Die Prozentanzeige ist eine lineare Näherung zwischen 3,3 und 4,2 V mit 2:1-Teiler. Kein Coulomb-Zähler.
+- iPhone 13 mini und iPad mit gesperrtem Bildschirm, Flugmodus plus aktiviertem Bluetooth, Karten, AirPods, Musik, Mikrofonnutzung, manueller Synchronisation und Videorechten prüfen. 20 echte BLE-Abbrüche, 20 Prozessabbrüche mit Referenzzeit und maximal zwei Sekunden angestrebtem Verlust bereits empfangener Daten testen. Keine Daten während einer erzwungenen Prozessbeendigung erwartet.
+- 12 h Standby und 8 h Kältebetrieb messen. Kein belegter Ganztagsbetrieb. Abfahrtsgrenzen gegen 30 annotierte Fahrten und Kurven gegen 200 videomarkierte Beispiele mehrerer Fahrer prüfen. F1-Ziel 0,90 und Verständlichkeit mit zehn Personen überprüfen. Bisher sind dies Prüfziele.
+- Die beiden gelieferten Analysen sind Entwurfsquellen. Die Playlist-Auswertung umfasst fünf Videos und sieben Transkripte. Es liegt keine empirische Gleichwertigkeit mit Carv vor.
 
 ### Bewertungsmodell
 
-Jede Dimension hat 0 bis 100 Punkte. Der lokale Ski-IQ reicht von 0 bis 160 und ist die gerundete gewichtete Summe multipliziert mit 1,6. Der Laufwert entsteht aus den mittleren Teilwerten aller bewerteten Schwünge.
+Jede Dimension hat 0 bis 100 Punkte. Der lokale Mo:IQ reicht von 0 bis 160 und ist die gerundete gewichtete Summe multipliziert mit 1,6. Der Laufwert entsteht aus den mittleren Teilwerten aller bewerteten Schwünge.
 
 | Dimension | Gewicht | Messung und Grenzen |
 |---|---:|---|
-| Balance | 30 % | Pitch und gravitationsbereinigte Längsbeschleunigung im Fenster ±10 % der Schwungdauer um das Außenkantenmaximum. Die letzten 20 % prüfen Rücklage und Pitch-Abfall. |
+| Balance | 30 % | Pitch und gravitationsbereinigte Längsbeschleunigung im Fenster ±10 % der Schwungdauer um das Außenkantenmaximum. Die letzten 20 % prüfen rückwärtige Schuhneigung und Pitch-Abfall. |
 | Edging | 30 % | Außenkantenwinkel, Zeit bis 80 %, Progression, zusätzlicher Winkelweg und Lastaufbau aus g. Geschätzter Kantengriff ab 55 % des Maximums, mindestens 10° und 1,08 g. Negative Zeit liegt vor der geschätzten Falllinie. Querneigungswechsel, ersatzweise halber integrierter Gierweg oder zeitliche Mitte, dienen als Referenz. |
 | Rotary | 25 % | Kantenähnlichkeit, Roll- und Gierunterschied, integrierte relative Gierbewegung und geglätteter Quer-Ruck. A-Frame, möglicher Pflug und Drift sind Indizien. |
 | Rhythm | 15 % | 60 % Dauer relativ zum Median der bis zu fünf vorherigen Schwünge, 40 % Kantenwechselzeit. Bei nur einem Messwert zählt dieser voll. Ohne beide Werte startet die Dimension neutral bei 50. |
@@ -59,13 +67,7 @@ Nach der Erstkalibrierung prüft die App getrennt pro Schuh ruhige Fenster über
 
 Das rollierende Fenster speichert höchstens einen Energieeintrag pro 250 ms für 300 s je Abfahrt. Ab 40 gültigen Fenstern skalieren das 20. und 80. Perzentil der RMS-Energie die Startwerte. Begrenzung auf Faktor 0,65 bis 1,45 und Rückkehr zum Ausgangswert bei geringer Streuung. Die Eis-Empfindlichkeit multipliziert den normalisierten RMS vor der Hartschnee-Entscheidung.
 
-### Audio und Lift
-
-Der Ping ist ab Werk aus. Er benötigt mindestens 25° mittlere Aufkantung, 80 ms stabile Führung unter Last und einen ersten Winkelrückgang von mindestens 0,35°. Die Bestätigung erfolgt kurz nach dem gemessenen Maximum. Der 90-ms-Ton wird lokal mit 520 bis 1070 Hz erzeugt und mit mixWithOthers wiedergegeben. Sprache und Stummschaltung haben Vorrang.
-
-Nach einer Sensorabfahrt verlangt der Lift-Detektor mehr als 15 s zusammenhängenden Anstieg über 0,5 und unter 8 m/s mit geringer Rollvarianz und ohne Kantenwechsel im Auswertefenster. Ein Zustandswechsel schließt den Lauf einmal ab. Der Kurztext nennt Ski-IQ, besten Außenski und Winkel sowie einen Schwerpunkt. Die tatsächliche Länge hängt von der deutschen Systemstimme ab. Die bisherige Zusammenfassung bleibt für manuelles Stoppen verfügbar.
-
-## 88-Byte-Protokoll 2.0
+## 88-Byte-Protokoll 2.1
 
 Service `6D6F7300-5A1E-4C0A-9B7E-2F3C4D5E6F70`, IMU-Characteristic mit erstem Block `6D6F7301`. Little Endian. Benötigte ATT-MTU mindestens 91. Vier Werte pro Paket, nominal 26 Notifications/s bei 104 Samples/s und 2,5 Notifications/s bei 10 Samples/s. Die vier aktiven Samples werden per Phasenakkumulator aus 400 Hz gewählt. iOS rekonstruiert die Zeitabstände mit der Sollrate.
 
@@ -83,32 +85,54 @@ Alle 88 Bytes waren belegt. Bei gesetztem Bit 7 steckt Bit j des Index für j = 
 
 Die Sequenznummer wird pro Verbindung einschließlich UInt16-Überlauf ausgewertet. Für genau ein fehlendes Paket bei aktiven Sensoren muss die Zeit zwischen dem letzten und nächsten Sample 5/104 s ±9 ms betragen. Dann interpoliert die App vier Samples linear und normalisiert die Quaternion nach Vorzeichenabgleich. Rekonstruktionen bleiben von Kalibrierung, Schneelernen und Ping ausgenommen. Duplikate und verspätete Pakete werden verworfen. Bei Neustart des Streams oder Verbindungsverlust wird die Historie gelöscht. Keine Interpolation bei Ratenwechsel, Lift oder größeren Lücken. Ein Sensorschwung mit einer Lücke über 75 ms wird aus der Wertung genommen. Das ist Sequenzkompensation ohne zusätzliche CRC. Verlorene Spitzen sind nicht exakt wiederherstellbar.
 
-## Firmware und Energie
+### Separate Status-Characteristic 6D6F7303
 
-`firmware/build.ps1` verwendet g++, Arduino CLI, esp32:esp32 3.2.1, Board m5stack_atom, SparkFun BMI270 Arduino Library 1.0.3 und Adafruit NeoPixel 1.16.0. Hosttests für Mahony, Ruhezeiten, RMS/ZCR und Bitbelegung sowie beide Kompilierungen bestanden. Die zusammengeführten 4-MiB-Images in firmware/out enthalten jeweils nur den passenden Gerätenamen. Flashen eines vollständigen Images ab 0x0 ersetzt auch lokale Flashdaten. Es wurde kein Gerät beschrieben.
+Byte 0 Seite (0 links, 1 rechts), 1 Major, 2 Minor, 3 Temperatur als Int8, 4–5 Akkuspannung in mV, 6 Betriebszustand, 7 Fehlerbits (IMU, Akku, Flash), 8 Akkuschätzung in Prozent. Version 2.1 sendet neun Bytes. Der Decoder liest auch alte Acht-Byte-Statuspakete ohne Prozentwert.
 
-BMI270 an SDA 25, SCL 21, Adresse 0x68. Mahony bei nominell 400 Hz. Nach mehr als 12 s unter 0,15 g Abweichung von 1 g sinkt die Ausgaberate auf 10 Hz. LEDs sind schwarz, die Stromversorgung bleibt aktiv. Nach mehr als 180 s unter 0,03 g und 3°/s wird BLE beendet. Der [Schaltplan](https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1228/SCH_ATOM_KEYPAD_V1.2_20251211_2025_12_13_11_18_14.pdf) zeigt offene INT1/INT2. Deshalb Light Sleep mit 40-ms-Timer, Abfrage von Any-Motion und Beschleunigungsänderung, dann Neustart und BLE-Neuverbindung. Kein GPIO-Wakeup unter 5 ms. Der [TailBat](https://docs.m5stack.com/en/atom/tailbat) hat laut Hersteller 190 mAh. Keine gemessene Laufzeit, keine Batterieprozentangabe, Statusspannung 0 bedeutet unbekannt. Die Ausgaberate wird automatisch gesteuert, der frühere manuelle ODR-Befehl wird nicht ausgewertet.
+## Geänderte Dateien seit 53b0d60
 
-## Änderungen seit 429b261
-
-- `.github/workflows/simulator.yml`
+- `HANDOVER_TO_CLAUDE.md`
+- `README_START_HIER.md`
+- `cad/README.md`
+- `cad/bottom.stl`
+- `cad/mos_capsule.scad`
+- `cad/out/assembly.stl`
+- `cad/out/bottom.stl`
+- `cad/out/report.json`
+- `cad/out/top.stl`
+- `cad/out/usb_flap.stl`
+- `cad/top.stl`
+- `cad/usb_flap.stl`
+- `cad/validate_cad.py`
+- `firmware/build.ps1`
+- `firmware/mos_fw/gatt.h`
+- `firmware/mos_fw/mos_fw.ino`
+- `firmware/out/MOS_LEFT.bin`
+- `firmware/out/MOS_RIGHT.bin`
 - `ios/Mos/App/AppModel.swift`
 - `ios/Mos/App/SkiSession.swift`
-- `ios/Mos/App/VoiceCommandEngine.swift`
 - `ios/Mos/Views/ActivityView.swift`
 - `ios/Mos/Views/AnalysisStudio.swift`
+- `ios/Mos/Views/RevisionView.swift`
 - `ios/Mos/Views/RootView.swift`
 - `ios/Mos/Views/SettingsView.swift`
 - `ios/Mos/Views/SkiView.swift`
-- `ios/Mos/Views/TrackRelief.swift`
+- `ios/Packages/MosKit/Sources/MosBLE/Protocol.swift`
+- `ios/Packages/MosKit/Sources/MosBLE/SensorManager.swift`
+- `ios/Packages/MosKit/Sources/MosCoach/MosVoice.swift`
 - `ios/Packages/MosKit/Sources/MosCoachCore/AdaptiveCoachAgent.swift`
-- `ios/Packages/MosKit/Sources/MosCoachCore/Coach.swift`
 - `ios/Packages/MosKit/Sources/MosCoachCore/PhraseBook.swift`
+- `ios/Packages/MosKit/Sources/MosCoachCore/Programs.swift`
+- `ios/Packages/MosKit/Sources/MosCoachCore/RunExport.swift`
+- `ios/Packages/MosKit/Sources/MosCoachCore/RunJournal.swift`
 - `ios/Packages/MosKit/Sources/MosFusion/AISwingClassifier.swift`
-- `ios/Packages/MosKit/Sources/MosFusion/MotionAnalyzer.swift`
+- `ios/Packages/MosKit/Sources/MosFusion/LinkHealth.swift`
+- `ios/Packages/MosKit/Sources/MosFusion/Score.swift`
 - `ios/Packages/MosKit/Sources/MosFusion/SessionEngine.swift`
 - `ios/Packages/MosKit/Sources/MosFusion/Turns.swift`
-- `ios/Packages/MosKit/Tests/MosCoachCoreTests/AdaptiveTests.swift`
+- `ios/Packages/MosKit/Sources/MosStore/Models.swift`
+- `ios/Packages/MosKit/Tests/MosCoachCoreTests/CoachTests.swift`
+- `ios/Packages/MosKit/Tests/MosCoachCoreTests/ProgramTests.swift`
 - `ios/Packages/MosKit/Tests/MosFusionTests/AIClassifierTests.swift`
+- `ios/Packages/MosKit/Tests/MosFusionTests/StickTests.swift`
 - `ios/project.yml`
-- `HANDOVER_TO_CLAUDE.md`
