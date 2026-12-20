@@ -33,6 +33,7 @@ struct Markup: View {
 
 struct RevisionView: View {
     let run: Run
+    @State private var merged = false
     @State private var parts = [RunExport]()
     @State private var cut = 1.0
     @State private var urls = [URL]()
@@ -44,6 +45,7 @@ struct RevisionView: View {
         return RunExport(start:r.start,summary:r.summary,track:r.track,turns:turns)
     }
     private func apply(_ revision: Int) {
+        merged = revision < 0 && next != nil
         let original = export(run)
         if revision < 0, let next { parts = [original.merged(with:export(next))] }
         else { parts = original.split(at:revision) }
@@ -68,7 +70,7 @@ struct RevisionView: View {
                 let i = min(Int(cut),p.track.count-1)
                 Text("Schnitt bei \(Show.decimal(p.track[i].t-p.track[0].t)) s")
                 Slider(value:$cut,in:1...Double(p.track.count-1),step:1)
-                Button("Teilen") { apply(i) }.buttonStyle(BigButtonStyle()).disabled(p.track.count > run.track.count)
+                Button("Teilen") { apply(i) }.buttonStyle(BigButtonStyle()).disabled(merged)
             }
             if next != nil { Button("Mit nächstem Lauf verbinden") { apply(-1) }.buttonStyle(BigButtonStyle()) }
             Button("Original wiederherstellen") { apply(0) }.buttonStyle(BigButtonStyle())

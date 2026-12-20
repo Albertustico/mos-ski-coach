@@ -51,9 +51,7 @@ final class AppModel {
     private var agent = AdaptiveCoachAgent()
     private(set) var progress: DrillProgress?
     private(set) var profileRuns = 0
-    private var previousBest = 0
     private var lastSpeech = Date.distantPast
-    private var lastCritical = Date.distantPast
     private var history: [RunSummary] {
         let request = FetchDescriptor<Run>()
         return ((try? store.context.fetch(request)) ?? []).sorted { $0.start > $1.start }.map(\.summary)
@@ -65,6 +63,8 @@ final class AppModel {
     var challenge = Consistency()
     var bestConsistency = UserDefaults.standard.integer(forKey:"consistent30")
     var gpsOK = false
+    var sideResult = ""
+    func verifyLeft() { ski.verifyLeft() }
     var skew: Double?
     var liveAudio = false { didSet { if !liveAudio { voice.stop() } } }
     var mode = SkiMode.flow {
@@ -169,7 +169,10 @@ final class AppModel {
             return
         }
         let pm = Calendar.current.component(.hour,from: Date()) >= 13
-        _ = agent.observe(m,afternoon:pm)
+        if mode == .pro && progress == nil {
+            progress = agent.start(steep:(m.prediction?.grade ?? 0) >= 18,afternoon:pm,challenge:false,focus:coaching)
+        }
+        progress = agent.observe(m,afternoon:pm)
         lastTurn = now
         switch mode {
         case .flow, .restart: break
@@ -312,6 +315,7 @@ final class AppModel {
         ping = d.bool(forKey: "carvePing")
         loadWindow()
         recover()
+        ski.onSideCheck = { [weak self] value in self?.sideResult = value }
         ski.onCommit = { [weak self] ok in self?.completeJournal(ok) }
         ski.onReady = { [weak self] in self?.status("Beide Sensoren bereit. Ich zeichne deinen Skitag auf.") }
         ski.onGPS = { [weak self] ok in self?.gpsOK = ok }
@@ -346,13 +350,14 @@ final class AppModel {
 
     // MARK: session
 
-    func toggleSession() { active ? stop() : start() }
+    func toggleSession() { guard closing == nil else { return }; active ? stop() : start() }
 
     private func start() {
         progress = nil
+        sideResult = ""
         beat = BeatSession(); challenge = Consistency()
         absent = [:]; warned = []; gpsSince = nil; gpsOK = false; pendingBrief = nil
-        if !indexed { recover() }
+        if !indexed { indexed = true; recover() }
         recordsWithPhone = usesPhone
         active = true
         problem = nil
@@ -436,6 +441,7 @@ final class AppModel {
     // MARK: callbacks
 
     private func show(_ l: LiveState, _ p: TrackPoint?) {
+        if live.state == .run && l.state != .run && mode == .monitor { voice.stop() }
         if l.state == .run && live.state != .run {
             pendingBrief = nil
             if challenge.score != nil { challenge = Consistency() }
@@ -469,7 +475,7 @@ final class AppModel {
             }
         }
         var run = r.run
-        let reference = run.summary.phone == nil ? RunReference(run.turns,restart:mode == .restart) : nil
+        let reference = run.summary.phone == nil && run.summary.hasGap != true ? RunReference(run.turns,restart:mode == .restart) : nil
         var brief = "Für dieses Gelände habe ich keine zuverlässige Technikbewertung."
         if let reference {
             let key = reference.context
@@ -478,7 +484,7 @@ final class AppModel {
             run.summary.moIQ = reference.iq
             run.summary.baselineIQ = d.object(forKey:"base."+key) as? Int ?? reference.iq
             brief = reference.brief(previous:previous)
-        } else if run.turns.contains(where: { $0.reliable == false }) {
+        } else if run.summary.hasGap == true || run.turns.contains(where: { $0.reliable == false }) {
             brief = "Die Abfahrt ist gespeichert. Ein Teil der Sensordaten fehlt."
         }
         guard store.add(run,number:r.number,start:MosClock.date(run.summary.start),end:MosClock.date(run.summary.end),to:s) else {
@@ -497,7 +503,10 @@ final class AppModel {
         if mode == .challenge, let score = challenge.score { brief = "Gleichmäßigkeit \(score) Prozent." }
         if run.summary.phone == nil {
             lastCue = brief
-            if active { pendingBrief = brief }
+            if active {
+                pendingBrief = brief
+                if live.state != .run { feedback(live) }
+            }
             else if live.speed < 1 && Date().timeIntervalSince(lastBrief) >= 90 { announce(brief); lastBrief = Date() }
         }
         updateCrew()

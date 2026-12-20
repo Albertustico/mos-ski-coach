@@ -188,6 +188,7 @@ struct SkiView: View {
     private var ready: Bool { model.problem == nil && (model.usesPhone ? model.prefersPhone || model.active : connected == 2 && model.sensorProblem == nil) }
     private var status: String {
         if let p = model.problem { return p }
+        if model.sensors.values.contains(where:{ $0.connected && $0.imuError }) { return "Sensorfehler · Zuordnung und Firmware prüfen" }
         if model.usesPhone {
             if model.active { return "iPhone misst. Bildschirm sperren und einstecken." }
             return model.prefersPhone ? "iPhone in die Oberschenkeltasche, START drücken" : "Kein Sensor verbunden, das iPhone misst"
@@ -323,6 +324,9 @@ struct ProgramView: View {
                             Button(item.rawValue) { model.exercise = item }.buttonStyle(BigButtonStyle(filled:model.exercise == item))
                         }.padding(.leading,16)
                         Text(model.exercise.instruction)
+                        if let drill = model.progress {
+                            Text("Lernprofil · \(drill.drill.rawValue) · \(drill.hits) Treffer in \(drill.attempts) von 8")
+                        }
                         Text("16 Treffer in 20 gültigen Kurven für die nächste Stufe.")
                     }
                     if mode != .flow && mode != .restart {

@@ -45,6 +45,13 @@ public final class RunJournal {
                   sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
         }
     }
+    /// Consistent snapshot, including WAL pages. Never copy a live SQLite main file by itself.
+    public func snapshot() throws -> URL {
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("Mos-\(UUID().uuidString).sqlite")
+        let path = target.path.replacingOccurrences(of:"'",with:"''")
+        try sql("VACUUM INTO '\(path)'")
+        return target
+    }
     public func begin(epoch: Date, phone: Bool) throws {
         try insert(phone ? "phone" : "boots",encode.encode([epoch]))
     }

@@ -108,6 +108,7 @@ struct RunDetailView: View {
 
     var body: some View {
         Screen(title: run.summary.phone?.manual == true ? "Aufzeichnung" : "Lauf \(run.number)") {
+            if run.summary.hasGap == true { Text("Datenlücke · keine Technikwertung") }
             if run.summary.interrupted == true { Text("Wiederhergestellt · unvollständig") }
             if let iq = run.summary.moIQ, let base = run.summary.baselineIQ {
                 Text("Mo:IQ \(iq) · Baseline \(base) · Δ \(iq-base)")
@@ -169,7 +170,7 @@ struct RunDetailView: View {
             }
         }
         .sheet(isPresented: $video) { VideoView(run: run, track: track) }
-        .confirmationDialog("Diesen Lauf endgültig löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .confirmationDialog("Aus der Historie entfernen? Das Rohdatenjournal bleibt erhalten.", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Löschen", role: .destructive) {
                 dismiss()
                 context.delete(run)
@@ -203,8 +204,10 @@ struct RunDetailView: View {
                             }
                             if let ms = m.transitionMS { Text("Wechsel \(ms) ms") }
                             if let ms = m.engagementMS { Text("Kantengriff zur Falllinie ≈ \(ms) ms") }
-                            if m.backseat { Text("Rücklage") }
-                            if m.aFrame { Text("A-Frame") }
+                            if let rms = m.syncRMS { Text("Schuhwinkel RMS ≈ \(Show.decimal(rms))°") }
+                            if let ms = m.syncMS { Text("Seitenversatz \(ms) ms") }
+                            if m.backseat { Text("Schuhneigung nach hinten · Schätzung") }
+                            if m.aFrame { Text("A-Frame möglich") }
                             if m.wedge == true { Text("Pflug möglich") }
                             if m.drift == true { Text("Drift möglich") }
                         }.font(MosFont.of(14)).frame(maxWidth: .infinity, alignment: .leading)

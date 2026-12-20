@@ -73,6 +73,9 @@ public final class SessionEngine {
     private var apex = ApexDetector()
     public var health = LinkHealth()
     public var enforceQuality = false
+    public var wrongSide = false
+    private var pausedAt: Double?
+    private var missingData = false
     private var pairer = SamplePairer()
     private var segmenter: TurnSegmenter
     private var jumper: JumpDetector
@@ -283,7 +286,7 @@ public final class SessionEngine {
         if !usesPhone {
             // Avoid scoring across an unrecovered radio outage or a lift-rate segment.
             for i in buffer.indices.dropFirst() where buffer[i].t >= span.start && buffer[i-1].t <= span.end {
-                if buffer[i].t - buffer[i-1].t > 0.075 { return [] }
+                if buffer[i].t - buffer[i-1].t > 0.075 { missingData = true; return [] }
             }
         }
         guard var m = TurnAnalyzer.analyze(buffer, span: span, config: cfg) else { return [] }
@@ -308,7 +311,7 @@ public final class SessionEngine {
                 live.prediction = m.prediction
             }
             quality.time(m, previous: turns)
-            m.reliable = (!enforceQuality || health.permits(live.t)) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
+            m.reliable = (!enforceQuality || (!wrongSide && health.permits(live.t))) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
             m.quality = m.reliable == true ? quality : nil
             if live.state == .run { live.quality = m.quality }
         }
@@ -347,6 +350,10 @@ public final class SessionEngine {
         }
         let new = lift.step(altitude: altitude, speed: live.speed, rollVariance: variance,
                             edgeChanges: changes, onLiftLine: onLift, dt: min(t - last, 5), quickLift: !usesPhone)
+        if new == .pause, !usesPhone, run.start > 0 {
+            if pausedAt == nil { pausedAt = t }
+            if let pausedAt, t-pausedAt >= 30 { return finishRun(at:pausedAt) }
+        } else { pausedAt = nil }
         guard new != old else { return [] }
         if new == .lift || (new == .run && run.start == 0) { live.motion = MotionAnalyzer() }
         apex = ApexDetector()
@@ -367,6 +374,7 @@ public final class SessionEngine {
 
     private func finishRun(at t: Double) -> [Event] {
         defer {
+            missingData = false; pausedAt = nil
             turns = []; jumps = []; track = []
             run = RunSummary()
             live.turns = 0
@@ -396,8 +404,9 @@ public final class SessionEngine {
         }
         guard run.start > 0, !turns.isEmpty || (usesPhone && run.descent >= cfg.phoneMinDescent) else { return [] }
         var s = usesPhone ? RunSummary.phone(turns: turns, config: cfg) : RunSummary(turns: turns, config: cfg)
-        if enforceQuality && !usesPhone && (turns.count < 6 || turns.filter({ $0.reliable == true }).count*100 < turns.count*95) {
-            s.quality = nil; s.msi = nil
+        if !usesPhone && live.state == .pause { track.removeAll { $0.t > end } }
+        if enforceQuality && !usesPhone && (wrongSide || missingData || turns.count < 6 || turns.filter({ $0.reliable == true }).count*100 < turns.count*95) {
+            s.quality = nil; s.msi = nil; s.hasGap = true
         }
         s.start = run.start
         s.end = end

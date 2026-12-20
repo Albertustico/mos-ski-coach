@@ -115,7 +115,8 @@ public struct RunReference: Codable, Sendable {
         let times = good.map(\.duration), m = middle(times)
         guard m > 0 else { return nil }
         variation = 1.4826 * middle(times.map { abs($0-m) }) / m
-        iq = Int(middle(good.compactMap { $0.quality.map { Double($0.iq) } }).rounded())
+        guard let quality = TurnQuality.average(good.compactMap(\.quality)) else { return nil }
+        iq = quality.iq
         let labels = good.compactMap { t -> String? in
             guard let p = t.prediction, p.confidence >= 45, let surface = p.surface, (p.surfaceConfidence ?? 0) >= 40 else { return nil }
             return p.kind.rawValue + surface.rawValue + ((p.grade ?? 0) >= 18 ? "steil" : "flach")

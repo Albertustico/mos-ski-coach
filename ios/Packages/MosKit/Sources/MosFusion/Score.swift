@@ -63,6 +63,7 @@ public enum SkiIndex {
 public struct RunSummary: Codable, Equatable, Sendable {
     public var baselineIQ: Int?
     public var moIQ: Int?
+    public var hasGap: Bool?
     public var interrupted: Bool?
     public var start = 0.0, end = 0.0
     public var turnCount = 0

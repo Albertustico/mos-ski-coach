@@ -7,6 +7,8 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var snapshot: URL?
+    @State private var snapshotError = ""
     @State private var crew = false
     @State private var chat = false
     @State private var export: URL?
@@ -17,19 +19,34 @@ struct SettingsView: View {
         Screen(title: "Einstellungen") {
             bootCoaching
             ForEach(Side.allCases, id: \.self) { side in sensor(side) }
+            Button("Seiten prüfen · links bewegen") { model.verifyLeft() }.buttonStyle(BigButtonStyle())
+                .disabled(!model.active || model.recordsWithPhone || model.live.state != .pause)
+            Text(model.sideResult.isEmpty ? "Nach START im Stand beide Sensoren verbinden. Beim Test nur den linken Schuh bewegen." : model.sideResult)
             Button("Neu kalibrieren") { model.recalibrate() }.buttonStyle(BigButtonStyle())
             maps
             voice
             Card {
                 Text("iPhone in der Tasche").font(MosFont.of(18, .semibold))
-                Text("1. Auf „Piste“ tippen, „iPhone in der Tasche“ wählen, START drücken.\n2. Bildschirm mit der Seitentaste sperren und das iPhone in eine enge, geschlossene Tasche am Oberschenkel stecken. Seite und Lage sind egal, es darf nur nicht herumrutschen.\n3. Fahren. Eine Kalibrierung ist nicht nötig. Abfahrt und Lift erkennt die App selbst.").font(MosFont.of(15))
+                Text("1. Auf „Ski“ tippen, „iPhone in der Tasche“ wählen, START drücken.\n2. Bildschirm mit der Seitentaste sperren und das iPhone in eine enge, geschlossene Tasche am Oberschenkel stecken. Seite und Lage sind egal, es darf nur nicht herumrutschen.\n3. Fahren. Eine Kalibrierung ist nicht nötig. Abfahrt und Lift erkennt die App selbst.").font(MosFont.of(15))
                 Text("Die Schräglage ist geschätzt. Stürze oder Gefahren erkennt die App nicht.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             Card {
                 Text("Video-Overlay").font(MosFont.of(18, .semibold))
-                Text("Runs → Lauf wählen → „Video mit Overlay“.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
+                Text("Analyse → Lauf wählen → „Video mit Overlay“.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
             }
             data
+            Card {
+                Text("Rohdatenjournal · enthält Standort und Sensordaten, auch aus der Historie entfernte Läufe.")
+                Button("Offline-Kopie erstellen") {
+                    Task {
+                        do {
+                            snapshot = try await Task.detached { try RunJournal().snapshot() }.value
+                        } catch { snapshotError = error.localizedDescription }
+                    }
+                }.buttonStyle(BigButtonStyle()).disabled(model.active)
+                if let snapshot { ShareLink(item:snapshot) { Text("Journal exportieren") }.buttonStyle(BigButtonStyle()) }
+                if !snapshotError.isEmpty { Text(snapshotError) }
+            }
             Button("Trainerfragen") { chat = true }.buttonStyle(BigButtonStyle())
             Button("Crew") { crew = true }.buttonStyle(BigButtonStyle())
             Card {

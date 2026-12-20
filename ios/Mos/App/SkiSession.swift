@@ -64,6 +64,23 @@ final class SkiSession: NSObject, @unchecked Sendable {
             engine?.edgeOffset = offset
         }
     }
+    private var checkingSide = false
+    private var leftPeak = 0.0, rightPeak = 0.0
+    var onSideCheck: (@MainActor (String) -> Void)?
+    func verifyLeft() {
+        queue.async { [self] in
+            guard engine?.usesPhone == false, engine?.live.state == .pause, !checkingSide else { return }
+            checkingSide = true
+            leftPeak = 0; rightPeak = 0
+            main { $0.onSideCheck?("Jetzt nur den linken Schuh für fünf Sekunden bewegen.") }
+            queue.asyncAfter(deadline:.now()+5) { [self] in
+                checkingSide = false
+                let result = SideCheck.resolve(left:leftPeak,right:rightPeak)
+                if result != .unknown { engine?.wrongSide = result == .swapped }
+                main { $0.onSideCheck?(result.rawValue) }
+            }
+        }
+    }
     private var info: [Side: SensorInfo] = [:]
     private var calibrated: Set<Side> = []
     private var runOpen = false
@@ -114,7 +131,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
         location.startUpdatingLocation()
         warnAboutAccuracy()
         queue.async { [self] in
-            let e = SessionEngine(index: index, phone: phone)
+            var config = FusionConfig()
+            if !phone { config.stillSeconds = 5; config.minTurn = 0.4 }
+            let e = SessionEngine(index:index,config:config,phone:phone)
             writeFailed = false
             e.enforceQuality = !phone
             persist { try $0.begin(epoch:MosClock.date(0),phone:phone) }
@@ -222,6 +241,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     func recalibrate() {
         queue.async { [self] in
             calibrated = []
+            saidReady = false
             for side in Side.allCases { UserDefaults.standard.removeObject(forKey: Self.mountKey(side)) }
             guard let engine else { return }
             engine.recalibrate()
@@ -233,6 +253,10 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     private func samples(_ s: [SensorSample], _ side: Side) {
         guard let engine, !engine.usesPhone else { return }
+        if checkingSide {
+            let peak = s.map { $0.gyro.norm }.max() ?? 0
+            if side == .left { leftPeak = max(leftPeak,peak) } else { rightPeak = max(rightPeak,peak) }
+        }
         engine.health.add(s,side:side,arrival:MosClock.now)
         handle(engine.sensor(s, side: side))
         let live = engine.live
@@ -257,7 +281,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     }
 
     private func announceReady() {
-        guard calibrated.count == 2, !saidReady, Side.allCases.allSatisfy({ info[$0]?.connected == true }) else { return }
+        guard calibrated.count == 2, !saidReady, Side.allCases.allSatisfy({ info[$0]?.connected == true && info[$0]?.imuError == false }) else { return }
         saidReady = true
         main { $0.onReady?() }
     }
@@ -268,6 +292,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         guard now - lastLive >= 0.1 else { return }
         lastLive = now
         let l = engine.live
+        if let fix, now-fix.t > 3 { main { $0.onGPS?(false) } }
         let point = fix.map {
             TrackPoint(t: now, lat: $0.lat, lon: $0.lon, speed: l.speed, alt: (altitudeBase ?? 0) + (relativeAltitude ?? 0),
                        edgeLeft: l.edgeLeft, edgeRight: l.edgeRight, g: l.g)
@@ -399,6 +424,9 @@ extension SkiSession: CLLocationManagerDelegate {
                 }
                 fix = f
                 let lve = engine.live
+                if !CMAltimeter.isRelativeAltitudeAvailable(), l.verticalAccuracy >= 0, l.verticalAccuracy <= 20 {
+                    handle(engine.barometer(altitude:l.altitude,t:t))
+                }
                 if lve.state == .run {
                     let point = TrackPoint(t:t,lat:f.lat,lon:f.lon,speed:f.speed,alt:l.altitude,edgeLeft:lve.edgeLeft,edgeRight:lve.edgeRight,g:lve.g)
                     persist { try $0.append(.init(point:point)) }

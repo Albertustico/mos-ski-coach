@@ -30,3 +30,13 @@ public struct LinkHealth {
         }
     }
 }
+
+public enum SideCheck: String, Sendable {
+    case unknown = "Nicht eindeutig. Seitenprüfung wiederholen."
+    case correct = "Linker Sensor bestätigt."
+    case swapped = "Seiten vertauscht. Sensoren tauschen und erneut prüfen. Coaching pausiert."
+    public static func resolve(left: Double, right: Double) -> Self {
+        guard max(left,right) > 0.45, max(left,right) > 2.5*min(left,right) else { return .unknown }
+        return left > right ? .correct : .swapped
+    }
+}
