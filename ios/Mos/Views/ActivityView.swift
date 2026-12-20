@@ -100,6 +100,7 @@ struct RunDetailView: View {
     @State private var track: [TrackPoint] = []
     @State private var shown = 0
     @State private var playing = false
+    @State private var relief = false
     @State private var speedColour = false
     @State private var video = false
     @State private var confirmDelete = false
@@ -112,11 +113,26 @@ struct RunDetailView: View {
                     Button("Tempo") { speedColour = true }.buttonStyle(BigButtonStyle(filled: speedColour))
                 }
             }
-            CreditedMap(track: Array(track.prefix(shown)), fit: true, colour: run.summary.phone == nil && !speedColour ? .edge : .speed)
-                .frame(height: 340)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            if track.count > 1 {
+                HStack {
+                    Button("Karte") { relief = false }.buttonStyle(BigButtonStyle(filled: !relief))
+                    Button("3D-Spur") { relief = true }.buttonStyle(BigButtonStyle(filled: relief))
+                }
+            }
+            Group {
+                if relief {
+                    TrackRelief(points: track, shown: shown, speed: run.summary.phone != nil || speedColour)
+                } else {
+                    CreditedMap(track: Array(track.prefix(shown)), fit: true, colour: run.summary.phone == nil && !speedColour ? .edge : .speed)
+                }
+            }
+            .frame(height: 340)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             if run.summary.phone != nil || speedColour {
                 Text("Farbe der Strecke: Tempo von 0 bis 70 km/h").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
+            if run.summary.phone == nil && !speedColour {
+                Text("Farbe der Strecke · Kantenwinkel von 0 bis 70°").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             if track.count > 1 {
                 profile

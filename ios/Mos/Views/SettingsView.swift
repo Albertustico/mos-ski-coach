@@ -7,6 +7,8 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var crew = false
+    @State private var chat = false
     @State private var export: URL?
     @State private var resetProfile = false
     @State private var confirmDelete = false
@@ -28,6 +30,8 @@ struct SettingsView: View {
                 Text("Runs → Lauf wählen → „Video mit Overlay“.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
             }
             data
+            Button("Trainerfragen") { chat = true }.buttonStyle(BigButtonStyle())
+            Button("Crew") { crew = true }.buttonStyle(BigButtonStyle())
             Card {
                 Text("Info").font(MosFont.of(18, .semibold))
                 Text("Mo's Ski Coach, privates Projekt. Die Werte sind Trainingshilfen und keine Sicherheitsangaben.").font(MosFont.of(14))
@@ -37,6 +41,8 @@ struct SettingsView: View {
             }
             Button("Fertig") { dismiss() }.buttonStyle(BigButtonStyle(filled: true))
         }
+        .sheet(isPresented: $crew) { CrewView().padding(.top,16).background(MosColor.background) }
+        .sheet(isPresented: $chat) { CoachView().padding(.top,16).background(MosColor.background) }
         .padding(.top, 16)
         .background(MosColor.background)
     }

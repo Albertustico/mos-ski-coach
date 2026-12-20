@@ -34,7 +34,7 @@ jobs:
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
           xcrun simctl privacy "$ID" grant location-always com.mos.skicoach
           xcrun simctl location "$ID" set 47.4905,12.1905
-          for tab in crew coach; do
+          for tab in activity analysis; do
             xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -startTab $tab
             sleep 8
             xcrun simctl io "$ID" screenshot build/$tab.png

@@ -9,6 +9,7 @@ struct SkiView: View {
 
     @State private var settings = false
     @State private var options = false
+    @State private var overview = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -30,7 +31,13 @@ struct SkiView: View {
                         Text(model.assistant.message.isEmpty ? model.lastCue : model.assistant.message)
                             .font(MosFont.of(16,.medium)).frame(maxWidth: .infinity,alignment: .leading)
                     }
-                    if model.active {
+                    if !model.active {
+                        VStack(alignment: .leading,spacing: 8) {
+                            Label("Coach fragen", systemImage: "waveform").font(MosFont.of(18,.semibold))
+                            Text("Tippe auf das Mikrofon und frage „Wie war mein letzter Run?“")
+                                .font(MosFont.of(16)).foregroundStyle(MosColor.secondary)
+                        }.frame(maxWidth: .infinity,alignment: .leading).padding(14)
+                    } else {
                         ZStack {
                             CurveTrail(rolls: model.rolls)
                             SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.edgeLeft,
@@ -55,6 +62,7 @@ struct SkiView: View {
         .foregroundStyle(MosColor.text)
         .onDisappear { model.assistant.finish(cancel: true) }
         .onChange(of: model.usesPhone) { _, phone in if phone && model.mode == .challenge { model.mode = .pro } }
+        .sheet(isPresented: $overview) { HomeView().padding(.top,16).background(MosColor.background) }
         .sheet(isPresented: $settings) { SettingsView() }
         .sheet(isPresented: $options) { coachOptions }
         .confirmationDialog("Aufzeichnung beenden?", isPresented: $confirmStop, titleVisibility: .visible) {
@@ -65,12 +73,15 @@ struct SkiView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 5) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.active ? model.live.state.rawValue : "Bereit").font(MosFont.of(24, .bold))
                 Text(status).font(MosFont.of(13)).foregroundStyle(ready ? MosColor.secondary : MosColor.warning)
             }
             Spacer()
+            Button { overview = true } label: {
+                Image(systemName: "map.fill").font(.title2).frame(width: 50,height: 60)
+            }.accessibilityLabel("Live-Karte und Verlauf")
             Button { settings = true } label: {
                 Image(systemName: "gearshape.fill").font(.title2).frame(width: 56,height: 60)
             }.accessibilityLabel("Einstellungen")
@@ -98,7 +109,7 @@ struct SkiView: View {
                 HStack {
                     Value(title: "Wechsel", value: l.motion.transitionMS.map { "\($0) ms" } ?? "–", size: 17)
                     Value(title: "Symmetrie", value: l.motion.symmetry.map { "\($0) %" } ?? "–", size: 17)
-                    Value(title: "Schnee ≈", value: l.motion.snow.rawValue, size: 17)
+                    Value(title: "Hang ≈", value: l.prediction?.grade.map { Show.int($0) + "°" } ?? "–", size: 17)
                 }
             }
             HStack {

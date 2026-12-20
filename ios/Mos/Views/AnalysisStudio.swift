@@ -166,10 +166,15 @@ private struct Capture: UIViewControllerRepresentable {
 struct AnalysisStudio: View {
     @State private var first: Clip?
     @State private var second: Clip?
-    @State private var picking = false, filming = false, compare = false, overlay = true
-    @State private var playing = false, loading = false
+    @State private var picking = false
+    @State private var filming = false
+    @State private var compare = false
+    @State private var overlay = true
+    @State private var playing = false
+    @State private var loading = false
     @State private var rate: Float = 0.5
-    @State private var time = 0.0, offset = 0.0
+    @State private var time = 0.0
+    @State private var offset = 0.0
     @State private var message = ""
     @Environment(\.scenePhase) private var phase
 

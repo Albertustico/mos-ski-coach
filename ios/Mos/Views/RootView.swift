@@ -42,6 +42,7 @@ struct RootView: View {
         .onAppear {
             let d = UserDefaults.standard
             if d.string(forKey: "startTab") == "activity" { tab = .runs }
+            if d.string(forKey: "startTab") == "analysis" { tab = .analysis }
             if d.bool(forKey: "startSession"), !model.active { model.toggleSession() }
         }
         #endif
