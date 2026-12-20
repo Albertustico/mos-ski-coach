@@ -47,7 +47,15 @@ enum HealthExport {
             do {
                 try await builder.beginCollection(at:start)
                 try await builder.addMetadata([HKMetadataKeyElevationDescended:HKQuantity(unit:.meter(),doubleValue:descent)])
-                if !samples.isEmpty { try await builder.add(samples) }
+                if !samples.isEmpty {
+                    try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
+                        builder.add(samples) { success,error in
+                            if let error { result.resume(throwing:error) }
+                            else if success { result.resume() }
+                            else { result.resume(throwing:CocoaError(.fileWriteUnknown)) }
+                        }
+                    }
+                }
                 try await builder.endCollection(at:end)
                 _ = try await builder.finishWorkout()
                 defaults.set("Letzter Skitag gesichert",forKey:"healthResult")
