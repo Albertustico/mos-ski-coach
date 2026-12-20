@@ -77,7 +77,7 @@ struct SettingsView: View {
                 HStack {
                     Value(title: "Akku", value: info.battery.map { "\($0) %" } ?? "–",
                           color: (info.battery ?? 100) < 15 ? MosColor.warning : MosColor.text)
-                    Value(title: "Temperatur", value: info.temperature.map { "\($0) °C" } ?? "–")
+                    Value(title: info.firmware == "2.2" ? "ESP32" : "IMU", value: info.temperature.map { "\($0) °C" } ?? "–")
                     Value(title: "Firmware", value: info.firmware ?? "–")
                 }
                 if info.imuError {

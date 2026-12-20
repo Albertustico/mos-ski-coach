@@ -191,7 +191,9 @@ struct SkiView: View {
         let valid = online && model.active && model.live.t > 0 && sensor?.imuError == false
             && model.sensorProblem == nil && degrees.isFinite
         return EdgeGauge(name: side == .left ? "Links" : "Rechts",
-                         angle: valid ? degrees : nil, battery: online ? sensor?.battery : nil)
+                         angle: valid ? degrees : nil, battery: online ? sensor?.battery : nil,
+                         temperature: online ? sensor?.temperature : nil,
+                         source: sensor?.firmware == "2.2" ? "ESP32" : "IMU")
     }
 
     private var connected: Int { Side.allCases.filter { model.sensors[$0]?.connected == true }.count }

@@ -6,6 +6,8 @@ struct EdgeGauge: View {
     let name: String
     let angle: Double?
     let battery: Int?
+    let temperature: Int?
+    let source: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -40,6 +42,13 @@ struct EdgeGauge: View {
                 .accessibilityHidden(true)
             Text(angle.map { "\(Show.int(abs($0)))°" } ?? "–")
                 .font(MosFont.number(42)).minimumScaleFactor(0.65).lineLimit(1)
+            if let temperature {
+                Label("\(source)  \(temperature) °C", systemImage: "thermometer.medium")
+                    .font(.caption.monospacedDigit()).foregroundStyle(MosColor.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            } else {
+                Text("Temperatur –").font(.caption).foregroundStyle(MosColor.secondary)
+            }
         }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
     }
 }

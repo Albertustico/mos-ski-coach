@@ -248,7 +248,7 @@ extension SensorManager: CBPeripheralDelegate {
         case Self.status:
             guard let s = MosProtocol.decodeStatus(data) else { return }
             link.info.firmware = s.firmware
-            link.info.temperature = s.temperature
+            link.info.temperature = s.temperature == -128 ? nil : s.temperature
             link.info.battery = s.battery
             link.info.imuError = s.imuError || side != s.side || !s.firmware.hasPrefix("2.")
             if side != s.side { onProblem?("Sensorseite stimmt nicht mit BLE-Zuordnung überein.") }
