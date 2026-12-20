@@ -16,6 +16,15 @@ final class AtomTests: XCTestCase {
         XCTAssertEqual(p.samples[3].t, 0.3, accuracy: 1e-6)
     }
 
+    func testLiftPairing() {
+        var p = SamplePairer()
+        var a = SensorSample(t: 1, q: Quat(), acc: Vec3(), gyro: Vec3())
+        a.lowRate = true
+        _ = p.add([a], side: .left)
+        a.t += 0.045
+        XCTAssertEqual(p.add([a], side: .right).count, 1)
+    }
+
     func testDualMotion() {
         var a = MotionAnalyzer()
         for i in 0...60 { a.sample(Double(i)/100, Double(i)-30, 0x9835, 0x9835) }

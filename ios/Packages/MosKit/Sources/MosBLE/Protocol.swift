@@ -67,6 +67,7 @@ public enum MosProtocol {
             let acc = Vec3(i16(o + 8) * ka, i16(o + 10) * ka, i16(o + 12) * ka)
             let gyro = Vec3(i16(o + 14) * kg, i16(o + 16) * kg, i16(o + 18) * kg)
             samples.append(SensorSample(t: t + Double(i) * period, q: q, acc: acc, gyro: gyro, still: flags & 1 != 0))
+            samples[i].lowRate = flags & 8 != 0
             if flags & 128 != 0 { samples[i].vibration = vibration }
         }
         return ImuPacket(seq: u16(b, 0), still: flags & 1 != 0, biasKnown: flags & 2 != 0,

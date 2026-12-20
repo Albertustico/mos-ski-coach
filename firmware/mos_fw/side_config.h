@@ -1,2 +1,3 @@
-// Default for the Arduino IDE. build.ps1 generates this file per side.
+#ifndef MOS_SIDE
 #define MOS_SIDE 0
+#endif

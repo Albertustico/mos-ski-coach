@@ -1,343 +1,226 @@
-// Mo's Ski Coach sensor firmware - Adafruit Feather nRF52840 Sense
-#include <Adafruit_LSM6DS3TRC.h>
-#include <Adafruit_LittleFS.h>
-#include <InternalFileSystem.h>
 #include <Wire.h>
-#include <bluefruit.h>
-
-#include "gatt.h"
-#include "mahony.h"
-#include "power.h"
+#include <SparkFun_BMI270_Arduino_Library.h>
+#include <Adafruit_NeoPixel.h>
+#include <BLEDevice.h>
+#include <BLE2902.h>
+#include <Preferences.h>
+#include <esp_sleep.h>
+#include <atomic>
 #include "side_config.h"
+#include "gatt.h"
+#include "power.h"
+using namespace mos;
 
-using namespace Adafruit_LittleFS_Namespace;
+BMI270 imu;
+Adafruit_NeoPixel leds(25,27,NEO_GRB + NEO_KHZ800);
+Preferences prefs;
+BLECharacteristic *streamChar, *statusChar, *mountChar;
+Mahony fusion;
+StillDetector detector;
+BiasModel bias;
+Power power;
+Vibration vibration;
+ImuPacket packet{};
+StatusPacket statusData{MOS_SIDE,MOS_FW_MAJOR,MOS_FW_MINOR};
+CalibPacket mountData{{1,0,0,0,1,0,0,0,1},0};
+std::atomic<bool> connected(false), advertise(false);
+struct Request { uint8_t bytes[40]; size_t length; };
+QueueHandle_t requests;
+bool streaming=false, healthy=false;
+uint32_t offsetMs=0, nextStatus=0, blinkAt=0, savedAt=0;
+int phase=0, mode=0;
+float temp=20;
 
-static const char* NAME = MOS_SIDE == 0 ? "MOS_LEFT" : "MOS_RIGHT";
-static const uint32_t PERIOD_US = 4808;  // 208 Hz
-static const char* BIAS_FILE = "/mos_bias.bin";
-static const char* CALIB_FILE = "/mos_calib.bin";
-static const uint32_t BIAS_SAVE_INTERVAL_MS = 300000;  // protects the flash
-
-Adafruit_LSM6DS3TRC imu;
-BLEService svc(UUID_SERVICE);
-BLECharacteristic chImu(UUID_IMU), chCtrl(UUID_CONTROL), chStatus(UUID_STATUS), chCalib(UUID_CALIB);
-BLEDis dis;
-BLEBas bas;
-
-mos::Mahony ahrs;
-mos::BiasModel bias;
-mos::StillDetector stillDet;
-ImuPacket pkt;
-CalibPacket calib = {{1, 0, 0, 0, 1, 0, 0, 0, 1}, 0};
-
-// Set in BLE callbacks, handled in loop(): I2C and flash are only used by one task.
-volatile bool wantStream = false, reqBlink = false, reqSleep = false, reqBias = false, reqCalibSave = false;
-volatile bool reqWake = false;
-volatile int8_t reqLift = -1;
-volatile uint8_t decim = 2;  // 208 / 2 = 104 Hz
-volatile uint32_t tOffset = 0;
-
-uint8_t state = ST_IDLE, err = 0, sub = 0;
-uint16_t seq = 0, battMv = 0;
-float tempC = 20;
-uint32_t nextUs = 0, lastUs = 0, lastMotionMs = 0, lastStatusMs = 0, lastBiasSaveMs = 0;
-bool biasDirty = false;
-mos::Vec3f sleepAcc;
-
-// ------------------------------------------------------------------ flash
-bool loadFile(const char* path, void* dst, size_t len) {
-  File f(InternalFS);
-  if (!f.open(path, FILE_O_READ)) return false;
-  const bool ok = f.size() == len && f.read(dst, len) == (int)len;
-  f.close();
-  return ok;
-}
-
-bool saveFile(const char* path, const void* src, size_t len) {
-  InternalFS.remove(path);  // FILE_O_WRITE appends
-  File f(InternalFS);
-  if (!f.open(path, FILE_O_WRITE)) return false;
-  const bool ok = f.write((const uint8_t*)src, len) == len;
-  f.close();
-  return ok;
-}
-
-void saveBias() {
-  if (!saveFile(BIAS_FILE, &bias, sizeof(bias))) err |= ERR_FLASH;
-  biasDirty = false;
-  lastBiasSaveMs = millis();
-}
-
-// ------------------------------------------------------------------ BLE
-void onControl(uint16_t, BLECharacteristic*, uint8_t* d, uint16_t len) {
-  if (len < 1) return;
-  switch (d[0]) {
-    case CMD_START: wantStream = true; reqWake = true; break;
-    case CMD_STOP: wantStream = false; break;
-    case CMD_TIME_SYNC:
-      if (len >= 5) {
-        uint32_t phone;
-        memcpy(&phone, d + 1, 4);
-        tOffset = phone - millis();
-      }
-      break;
-    case CMD_BIAS_CAL: reqBias = true; reqWake = true; break;
-    case CMD_BLINK: reqBlink = true; break;
-    case CMD_SLEEP: reqSleep = true; break;
-    case CMD_LIFT_MODE: if (len >= 2) reqLift = d[1] ? 1 : 0; break;
-    case CMD_ODR:
-      if (len >= 2) decim = d[1] >= 208 ? 1 : (d[1] >= 104 ? 2 : 4);
-      break;
+class Links : public BLEServerCallbacks {
+  void onConnect(BLEServer*) override { connected=true; }
+  void onDisconnect(BLEServer*) override { connected=false; advertise=true; }
+};
+class Writes : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic* c) override {
+    auto value=c->getValue();
+    Request r{};
+    r.length=value.length();
+    if (!r.length || (c==mountChar ? r.length!=40 : r.length>5)) return;
+    memcpy(r.bytes,value.c_str(),r.length);
+    xQueueSend(requests,&r,0);
   }
+};
+
+bool configureIMU() {
+  Wire.begin(25,21,400000);
+  if (imu.beginI2C(0x68) || imu.disableAdvancedPowerSave()) return false;
+  bmi2_sens_config cfg[2]{};
+  cfg[0].type=BMI2_ACCEL;
+  cfg[1].type=BMI2_GYRO;
+  if (imu.getConfigs(cfg,2)) return false;
+  cfg[0].cfg.acc.odr=BMI2_ACC_ODR_400HZ;
+  cfg[0].cfg.acc.range=BMI2_ACC_RANGE_16G;
+  cfg[0].cfg.acc.filter_perf=BMI2_PERF_OPT_MODE;
+  cfg[1].cfg.gyr.odr=BMI2_GYR_ODR_400HZ;
+  cfg[1].cfg.gyr.range=BMI2_GYR_RANGE_2000;
+  return imu.setConfigs(cfg,2)==0;
 }
 
-void onCalib(uint16_t, BLECharacteristic*, uint8_t* d, uint16_t len) {
-  if (len != sizeof(CalibPacket)) return;
-  memcpy(&calib, d, len);
-  reqCalibSave = true;
-}
-
-void onConnect(uint16_t h) {
-  BLEConnection* c = Bluefruit.Connection(h);
-  c->requestDataLengthUpdate();
-  c->requestMtuExchange(247);
-  reqWake = true;
-}
-
-void onDisconnect(uint16_t, uint8_t) { wantStream = false; }
-
-void startAdvertising(bool slow) {
-  Bluefruit.Advertising.stop();
-  Bluefruit.Advertising.setInterval(slow ? 1600 : 160, 1600);  // units of 0.625 ms: 100 ms / 1 s
-  Bluefruit.Advertising.setFastTimeout(60);
-  if (!Bluefruit.connected()) Bluefruit.Advertising.start(0);
-}
-
-void publishStatus() {
-  StatusPacket s = {MOS_SIDE, MOS_FW_MAJOR, MOS_FW_MINOR, (int8_t)constrain(lroundf(tempC), -128, 127),
-                    battMv, state, err};
-  chStatus.write(&s, sizeof(s));
-  if (Bluefruit.connected()) chStatus.notify(&s, sizeof(s));
-}
-
-void blink(int n) {
-  for (int i = 0; i < n; i++) {
-    digitalWrite(LED_BUILTIN, HIGH);
-    delay(150);
-    digitalWrite(LED_BUILTIN, LOW);
-    delay(250);
-  }
-}
-
-// ------------------------------------------------------------------ IMU
-bool startImu() {
-  Wire.begin();
-  Wire.setClock(400000);
-  if (!imu.begin_I2C(0x6A, &Wire) && !imu.begin_I2C(0x6B, &Wire)) return false;
-  imu.setAccelRange(LSM6DS_ACCEL_RANGE_16_G);
-  imu.setGyroRange(LSM6DS_GYRO_RANGE_2000_DPS);
-  imu.setAccelDataRate(LSM6DS_RATE_208_HZ);
-  imu.setGyroDataRate(LSM6DS_RATE_208_HZ);
-  return true;
-}
-
-void readImu(mos::Vec3f& a, mos::Vec3f& g) {
-  sensors_event_t ea, eg, et;
-  imu.getEvent(&ea, &eg, &et);
-  const float ka = 0.488e-3f * mos::kG, kg = 0.070f * mos::kDeg;
-  a = {imu.rawAccX * ka, imu.rawAccY * ka, imu.rawAccZ * ka};
-  g = {imu.rawGyroX * kg, imu.rawGyroY * kg, imu.rawGyroZ * kg};
-  tempC = et.temperature;
-}
-
-void enterSleep() {
-  if (biasDirty) saveBias();
-  mos::Vec3f g;
-  readImu(sleepAcc, g);
-  imu.setGyroDataRate(LSM6DS_RATE_SHUTDOWN);
-  imu.setAccelDataRate(LSM6DS_RATE_12_5_HZ);
-  state = ST_SLEEP;
-  publishStatus();
-  startAdvertising(true);
-}
-
-void leaveSleep() {
-  imu.setAccelDataRate(LSM6DS_RATE_208_HZ);
-  imu.setGyroDataRate(LSM6DS_RATE_208_HZ);
-  delay(80);  // gyro start-up time
-  ahrs.reset();
-  sub = 0;
-  pkt.n = 0;
-  lastMotionMs = millis();
-  nextUs = lastUs = micros();
-  state = ST_IDLE;
-  startAdvertising(false);
-}
-
-// ------------------------------------------------------------------ setup
 void setup() {
-  pinMode(LED_BUILTIN, OUTPUT);
-  digitalWrite(LED_BUILTIN, LOW);
-
-  InternalFS.begin();
-  mos::BiasModel stored;
-  if (loadFile(BIAS_FILE, &stored, sizeof(stored)) && stored.valid()) bias = stored;
-  CalibPacket c;
-  if (loadFile(CALIB_FILE, &c, sizeof(c))) calib = c;
-
-  if (!startImu()) err |= ERR_IMU;
-  battMv = readBatteryMv();
-
-  Bluefruit.configPrphConn(247, BLE_GAP_EVENT_LENGTH_DEFAULT, 6, BLE_GATTC_WRITE_CMD_TX_QUEUE_SIZE_DEFAULT);
-  Bluefruit.autoConnLed(false);
-  Bluefruit.begin();
-  Bluefruit.setTxPower(0);
-  Bluefruit.setName(NAME);
-  Bluefruit.Periph.setConnInterval(12, 24);  // 15-30 ms
-  Bluefruit.Periph.setConnectCallback(onConnect);
-  Bluefruit.Periph.setDisconnectCallback(onDisconnect);
-
-  char fw[8];
-  snprintf(fw, sizeof(fw), "%d.%d", MOS_FW_MAJOR, MOS_FW_MINOR);
-  dis.setManufacturer("Mo's");
-  dis.setModel("MSC-1");
-  dis.setFirmwareRev(fw);
-  dis.begin();
-
-  svc.begin();
-  chImu.setProperties(CHR_PROPS_NOTIFY);
-  chImu.setPermission(SECMODE_OPEN, SECMODE_NO_ACCESS);
-  chImu.setFixedLen(sizeof(ImuPacket));
-  chImu.begin();
-  chCtrl.setProperties(CHR_PROPS_WRITE | CHR_PROPS_WRITE_WO_RESP);
-  chCtrl.setPermission(SECMODE_NO_ACCESS, SECMODE_OPEN);
-  chCtrl.setMaxLen(8);
-  chCtrl.setWriteCallback(onControl);
-  chCtrl.begin();
-  chStatus.setProperties(CHR_PROPS_READ | CHR_PROPS_NOTIFY);
-  chStatus.setPermission(SECMODE_OPEN, SECMODE_NO_ACCESS);
-  chStatus.setFixedLen(sizeof(StatusPacket));
-  chStatus.begin();
-  chCalib.setProperties(CHR_PROPS_READ | CHR_PROPS_WRITE);
-  chCalib.setPermission(SECMODE_OPEN, SECMODE_OPEN);
-  chCalib.setFixedLen(sizeof(CalibPacket));
-  chCalib.setWriteCallback(onCalib);
-  chCalib.begin();
-  chCalib.write(&calib, sizeof(calib));
-  bas.begin();
-  bas.write(batteryPercent(battMv));
-
-  Bluefruit.Advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE);
-  Bluefruit.Advertising.addService(svc);
-  Bluefruit.ScanResponse.addName();
-  Bluefruit.Advertising.restartOnDisconnect(true);
-  startAdvertising(false);
-
-  blink(MOS_SIDE == 0 ? 1 : 2);
-  publishStatus();
-  lastMotionMs = millis();
-  nextUs = lastUs = micros();
+  leds.begin();
+  leds.clear();
+  leds.show();
+  if (!prefs.begin("mos")) statusData.err |= ERR_FLASH;
+  if (prefs.getBytesLength("mount")==sizeof mountData) prefs.getBytes("mount",&mountData,sizeof mountData);
+  if (prefs.getBytesLength("bias")==sizeof bias) prefs.getBytes("bias",&bias,sizeof bias);
+  if (!bias.valid()) bias=BiasModel();
+  healthy=configureIMU();
+  if (!healthy) statusData.err |= ERR_IMU;
+  requests=xQueueCreate(12,sizeof(Request));
+  BLEDevice::init(MOS_SIDE ? "MOS_RIGHT" : "MOS_LEFT");
+  BLEDevice::setMTU(185);
+  auto server=BLEDevice::createServer();
+  server->setCallbacks(new Links());
+  auto service=server->createService(BLEUUID(UUID_SERVICE,16,false));
+  streamChar=service->createCharacteristic(BLEUUID(UUID_IMU,16,false),BLECharacteristic::PROPERTY_NOTIFY);
+  streamChar->addDescriptor(new BLE2902());
+  statusChar=service->createCharacteristic(BLEUUID(UUID_STATUS,16,false),BLECharacteristic::PROPERTY_READ|BLECharacteristic::PROPERTY_NOTIFY);
+  statusChar->addDescriptor(new BLE2902());
+  statusChar->setValue((uint8_t*)&statusData,sizeof statusData);
+  auto control=service->createCharacteristic(BLEUUID(UUID_CONTROL,16,false),BLECharacteristic::PROPERTY_WRITE|BLECharacteristic::PROPERTY_WRITE_NR);
+  control->setCallbacks(new Writes());
+  mountChar=service->createCharacteristic(BLEUUID(UUID_CALIB,16,false),BLECharacteristic::PROPERTY_READ|BLECharacteristic::PROPERTY_WRITE);
+  mountChar->setCallbacks(new Writes());
+  mountChar->setValue((uint8_t*)&mountData,sizeof mountData);
+  service->start();
+  auto adv=BLEDevice::getAdvertising();
+  adv->addServiceUUID(service->getUUID());
+  adv->setScanResponse(true);
+  adv->start();
+  power.reset(millis());
 }
 
-// ------------------------------------------------------------------ loop
-void handleRequests() {
-  if (reqBlink) {
-    reqBlink = false;
-    blink(MOS_SIDE == 0 ? 1 : 2);
-    nextUs = lastUs = micros();
+void pauseUntilMotion() {
+  // INT1/2 are NC on C008-B-V11. Poll the on-chip event and gravity vector.
+  Vec3f initial(imu.data.accelX,imu.data.accelY,imu.data.accelZ);
+  bmi2_sens_config c{};
+  c.type=BMI2_ANY_MOTION;
+  c.cfg.any_motion.duration=1;
+  c.cfg.any_motion.threshold=40;
+  c.cfg.any_motion.select_x=c.cfg.any_motion.select_y=c.cfg.any_motion.select_z=1;
+  if (imu.enableFeature(BMI2_ANY_MOTION) || imu.setConfig(c) ||
+      imu.mapInterruptToPin(BMI2_ANY_MOTION_INT,BMI2_INT1)) {
+    power.reset(millis());
+    statusData.err |= ERR_IMU;
+    return;
   }
-  if (reqLift >= 0) {
-    stillDet.relaxed = reqLift == 1;
-    reqLift = -1;
+  leds.clear();
+  leds.show();
+  BLEDevice::deinit(false);
+  imu.disableFeature(BMI2_GYRO);
+  uint16_t flags=0;
+  imu.getInterruptStatus(&flags);
+  for (;;) {
+    esp_sleep_enable_timer_wakeup(40000);
+    if (esp_light_sleep_start()!=ESP_OK || imu.getInterruptStatus(&flags) || imu.getSensorData()) break;
+    Vec3f current(imu.data.accelX,imu.data.accelY,imu.data.accelZ);
+    if ((flags & BMI270_ANY_MOT_STATUS_MASK) || (current-initial).norm()>.035f) break;
   }
-  if (reqCalibSave) {
-    reqCalibSave = false;
-    if (!saveFile(CALIB_FILE, &calib, sizeof(calib))) err |= ERR_FLASH;
+  ESP.restart(); // reinitialise Bluetooth, reconnect and sync before streaming
+}
+
+void commands(uint32_t now) {
+  if (advertise.exchange(false)) {
+    streaming=false;
+    packet.n=0;
+    BLEDevice::startAdvertising();
   }
-  if (reqBias) {
-    reqBias = false;
-    stillDet.force = true;
+  Request r;
+  while (xQueueReceive(requests,&r,0)) {
+    if (r.length==40) {
+      memcpy(&mountData,r.bytes,40);
+      if (prefs.putBytes("mount",&mountData,40)!=40) statusData.err |= ERR_FLASH;
+      continue;
+    }
+    switch (r.bytes[0]) {
+      case CMD_START: streaming=true; packet.n=0; break;
+      case CMD_STOP: streaming=false; packet.n=0; break;
+      case CMD_TIME_SYNC:
+        if (r.length==5) {
+          uint32_t phone;
+          memcpy(&phone,r.bytes+1,4);
+          offsetMs=phone-now;
+        }
+        break;
+      case CMD_BIAS_CAL: detector.force=true; break;
+      case CMD_LIFT_MODE: if (r.length==2) detector.relaxed=r.bytes[1]; break;
+      case CMD_SLEEP: if (healthy) pauseUntilMotion(); break;
+      case CMD_BLINK:
+        if (!mode) {
+          leds.setPixelColor(12,0,6,2);
+          leds.show();
+          blinkAt=now;
+        }
+        break;
+    }
   }
-  const uint32_t now = millis();
-  if (now - lastStatusMs >= 10000) {
-    lastStatusMs = now;
-    battMv = readBatteryMv();
-    err = battMv < BATT_LOW_MV ? (err | ERR_BATT_LOW) : (err & ~ERR_BATT_LOW);
-    const uint8_t pct = batteryPercent(battMv);
-    bas.write(pct);
-    if (Bluefruit.connected()) bas.notify(pct);
-    publishStatus();
+  if (blinkAt && (now-blinkAt>350 || mode)) {
+    leds.clear();
+    leds.show();
+    blinkAt=0;
+  }
+}
+
+int16_t quantize(float v) { return (int16_t)lroundf(fmaxf(-32768,fminf(32767,v))); }
+
+void emitSample(uint32_t now,Vec3f a,Vec3f w) {
+  if (!packet.n) {
+    packet.t_ms=now+offsetMs;
+    packet.flags=(mode ? FL_LIFT : 0) | FL_STILL;
+  }
+  if (!detector.still()) packet.flags &= ~FL_STILL;
+  if (bias.count) packet.flags |= FL_CALIB_OK;
+  if (a.norm()<.3f*kG) packet.flags |= FL_FREEFALL;
+  auto &s=packet.s[packet.n++];
+  s={{quantize(fusion.q0*16384),quantize(fusion.q1*16384),quantize(fusion.q2*16384),quantize(fusion.q3*16384)},
+     {quantize(a.x/(kG*.000488f)),quantize(a.y/(kG*.000488f)),quantize(a.z/(kG*.000488f))},
+     {quantize(w.x/(kDeg*.07f)),quantize(w.y/(kDeg*.07f)),quantize(w.z/(kDeg*.07f))}};
+  if (packet.n==4) {
+    embed(packet,vibration.word);
+    streamChar->setValue((uint8_t*)&packet,sizeof packet);
+    streamChar->notify();
+    packet.n=0;
+    ++packet.seq;
   }
 }
 
 void loop() {
-  handleRequests();
-  if (err & ERR_IMU) {  // retry instead of hanging, the app shows the error bit
-    delay(2000);
-    if (startImu()) {
-      err &= ~ERR_IMU;
-      nextUs = lastUs = micros();
-    }
-    return;
+  uint32_t now=millis();
+  commands(now);
+  if ((int32_t)(now-nextStatus)>=0) {
+    nextStatus=now+5000;
+    if (healthy && !imu.getTemperature(&temp)) statusData.temp_C=lroundf(temp);
+    statusData.state=detector.force ? ST_BIAS_CAL : streaming ? ST_STREAMING : ST_IDLE;
+    statusChar->setValue((uint8_t*)&statusData,sizeof statusData);
+    if (connected) statusChar->notify();
   }
-
-  if (state == ST_SLEEP) {
-    delay(100);
-    mos::Vec3f a, g;
-    readImu(a, g);
-    reqSleep = false;
-    if (reqWake || (a - sleepAcc).norm() > WAKE_DELTA_G * mos::kG) {
-      reqWake = false;
-      leaveSleep();
-    }
-    return;
-  }
-  reqWake = false;
-
-  const int32_t wait = (int32_t)(nextUs - micros());
-  if (wait > 1500) {
+  if (!healthy) { delay(50); return; }
+  uint8_t ready=0;
+  if (imu.getStatus(&ready) || !(ready & BMI2_DRDY_ACC) || imu.getSensorData()) {
     delay(1);
     return;
   }
-  if (wait > 0) delayMicroseconds(wait);
-  const uint32_t nowUs = micros();
-  nextUs += PERIOD_US;
-  if ((int32_t)(nowUs - nextUs) > 20000) nextUs = nowUs + PERIOD_US;  // resync after a stall
-  const float dt = constrain((nowUs - lastUs) * 1e-6f, 0.003f, 0.008f);
-  lastUs = nowUs;
-
-  mos::Vec3f a, g;
-  readImu(a, g);
-  if (stillDet.update(g, a, tempC, dt, bias)) {
-    ahrs.clearIntegral();
-    biasDirty = true;
+  Vec3f a=Vec3f(imu.data.accelX,imu.data.accelY,imu.data.accelZ)*kG;
+  Vec3f raw=Vec3f(imu.data.gyroX,imu.data.gyroY,imu.data.gyroZ)*kDeg;
+  bool forced=detector.force;
+  if (detector.update(raw,a,temp,.0025f,bias) && (forced || !savedAt || now-savedAt>600000)) {
+    if (prefs.putBytes("bias",&bias,sizeof bias)!=sizeof bias) statusData.err |= ERR_FLASH;
+    savedAt=now;
   }
-  ahrs.update(g - bias.at(tempC), a, dt);
-
-  const uint32_t nowMs = millis();
-  if (!stillDet.still()) lastMotionMs = nowMs;
-  if (biasDirty && stillDet.still() && (lastBiasSaveMs == 0 || nowMs - lastBiasSaveMs > BIAS_SAVE_INTERVAL_MS)) saveBias();
-  state = stillDet.force ? ST_BIAS_CAL : (wantStream ? ST_STREAMING : ST_IDLE);
-
-  if (reqSleep || nowMs - lastMotionMs > SLEEP_AFTER_MS) {
-    reqSleep = false;
-    enterSleep();
-    return;
-  }
-
-  if (!wantStream || ++sub < decim) return;
-  sub = 0;
-  if (pkt.n == 0) pkt.t_ms = nowMs + tOffset;
-  ImuSample& s = pkt.s[pkt.n++];
-  const float q[4] = {ahrs.q0, ahrs.q1, ahrs.q2, ahrs.q3};
-  for (int i = 0; i < 4; i++) s.q[i] = (int16_t)lroundf(q[i] * 16384.0f);
-  s.a[0] = imu.rawAccX; s.a[1] = imu.rawAccY; s.a[2] = imu.rawAccZ;
-  s.g[0] = imu.rawGyroX; s.g[1] = imu.rawGyroY; s.g[2] = imu.rawGyroZ;
-  if (pkt.n == 4) {
-    pkt.seq = seq++;
-    pkt.flags = (stillDet.still() ? FL_STILL : 0) | (bias.count > 0 ? FL_CALIB_OK : 0) |
-                (a.norm() < 0.3f * mos::kG ? FL_FREEFALL : 0);
-    chImu.notify(&pkt, sizeof(pkt));
-    pkt.n = 0;
+  Vec3f w=raw-bias.at(temp);
+  fusion.update(w,a,.0025f);
+  vibration.add(a.norm()/kG);
+  int next=power.update(now,fabsf(a.norm()/kG-1),w.norm()/kDeg);
+  if (next==2) { pauseUntilMotion(); return; }
+  if (mode!=next) { packet.n=phase=0; mode=next; }
+  phase+=mode ? 10 : 104;
+  if (phase>=400) {
+    phase-=400;
+    if (connected && streaming) emitSample(now,a,raw);
   }
 }

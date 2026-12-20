@@ -21,7 +21,7 @@ def check(ok, text):
 
 
 parts = {}
-for name, lo, hi in (("bottom", 15000, 40000), ("top", 5000, 20000), ("usb_flap", 300, 1200)):
+for name, lo, hi in (("bottom", 15000, 60000), ("top", 4000, 20000), ("usb_flap", 300, 1200)):
     m = trimesh.load_mesh(OUT / f"{name}.stl")
     size = [round(float(v), 2) for v in m.extents]
     check(m.is_watertight and m.is_winding_consistent, f"{name}: wasserdicht und konsistent orientiert")
@@ -29,16 +29,17 @@ for name, lo, hi in (("bottom", 15000, 40000), ("top", 5000, 20000), ("usb_flap"
     check(lo < m.volume < hi, f"{name}: Volumen {m.volume:.0f} mm3 plausibel, Groesse {size}")
     parts[name] = {"size_mm": size, "volume_mm3": round(float(m.volume)), "mass_g": round(float(m.volume) * RHO_PA12, 1)}
     if name == "bottom":
-        sec = m.section(plane_origin=[0, 0, 19], plane_normal=[0, 0, 1]).to_2D()[0]
+        sec = m.section(plane_origin=[0, 0, 25], plane_normal=[0, 0, 1]).to_2D()[0]
         polys = sec.polygons_full
-        check(len(polys) == 2, f"Klebenut trennt sauber: {len(polys)} Wandringe bei Z = 19")
+        check(len(polys) == 2, f"Klebenut trennt sauber: {len(polys)} Wandringe bei Z = 25")
         check(min(2 * p.area / p.length for p in polys) > 0.2, "Innere Nutwand ist durchgehend vorhanden")
 
 a = trimesh.load_mesh(OUT / "assembly.stl").extents
-check(all(abs(v - w) <= 0.05 for v, w in zip(a, (36.0, 74.0, 28.0))), f"Bounding-Box {a.round(3).tolist()} = 36 x 74 x 28,0")
+check(all(abs(v - w) <= 0.05 for v, w in zip(a, (38.0, 90.0, 29.0))), f"Bounding-Box {a.round(3).tolist()} = 38 x 90 x 29,0")
 
 h = P["cav_z1"] - P["cav_z0"]
-check(h >= P["board_t"] + P["batt_t"] + 1.0, f"Innenraumhoehe {h} >= Board + Akku + 1,0")
+check(h >= max(P["board_t"],P["batt_t"]) + 2*P["air"], f"Innenraumhoehe {h} >= Module + Luft")
+check(P["cav_x"] >= 24 + 2*P["air"] and P["cav_y1"]-P["cav_y0"] >= P["atom_l"]+P["tail_l"]+2*P["air"], "Luftkammer ohne Auflager")
 check(P["chan_y"] >= P["strap_w"] + 1.5, f"Kanalbreite {P['chan_y']} >= Strap {P['strap_w']} + 1,5")
 check(P["chan_z"] - P["rib_h"] >= P["strap_t"] + 0.5, f"Kanalhoehe {P['chan_z']} minus Rippen >= Strap {P['strap_t']} + 0,5")
 check(min(P["back_skin"], P["front_wall"], P["chan_z0"], P["depth"] - P["cav_z1"]) >= 1.5, "Mindestwand >= 1,5")

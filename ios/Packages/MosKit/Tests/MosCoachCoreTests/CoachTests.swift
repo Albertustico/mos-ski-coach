@@ -1,9 +1,22 @@
 import Foundation
 import XCTest
 @testable import MosCoachCore
-import MosFusion
+@testable import MosFusion
 
 final class CoachTests: XCTestCase {
+    func testIcePriorityAndSpacing() {
+        var motion = MotionAnalyzer()
+        for i in 0...60 { motion.sample(Double(i)/100, 25, 0x9835, 0x9835) }
+        var c = Coach()
+        _ = c.runStarted(t: 0)
+        let clean = turn { $0.edgeReversal = 2 }
+        XCTAssertNil(c.turn(clean, t: 19, motion: motion))
+        XCTAssertEqual(c.turn(clean, t: 20, motion: motion)?.id, "ice_clean")
+        XCTAssertNil(c.turn(clean, t: 35, motion: motion))
+        let chatter = turn { $0.edgeReversal = 12 }
+        XCTAssertEqual(c.turn(chatter, t: 40, motion: motion)?.id, "ice_hold")
+    }
+
     private func turn(_ i: Int = 0, _ change: (inout TurnMetrics) -> Void = { _ in }) -> TurnMetrics {
         var m = TurnMetrics()
         m.start = Double(i); m.duration = 1; m.isRight = i % 2 == 0

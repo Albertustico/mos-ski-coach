@@ -1,18 +1,18 @@
 // Mo's Ski Coach - sensor capsule. All dimensions in mm.
-// X = width, Y = length (origin in the middle), Z = depth (0 = strap side, 28 = front)
-part = "assembly";  // bottom | top | usb_flap | assembly
+// X = width, Y = length (origin in the middle), Z = depth (0 = strap side, 29 = front)
+part = 3;  // bottom | top | usb_flap | assembly
 
 // ---- outer shape
-width = 36;
-length = 74;
-depth = 28.0;
-r_bottom = 18;      // round lower end, centre (0, -19)
-y_bottom = -19;
-r_top = 10;         // upper corners, centres (+-8, 27)
-x_top = 8;
-y_top = 27;
+width = 38;
+length = 90;
+depth = 29;
+r_bottom = 7;
+y_bottom = -38;
+r_top = 7;
+x_top = 12;
+y_top = 38;
 edge_r = 3;
-split_z = 20;
+split_z = 26.4;
 front_wall = 2.0;
 back_skin = 1.5;
 
@@ -28,16 +28,16 @@ rib_w = 1.2;
 
 // ---- cavity
 bridge = 2.5;
-cav_x = 28;
-cav_y0 = -27;
-cav_y1 = 29;
+cav_x = 27;
+cav_y0 = -37.5;
+cav_y1 = 37.5;
 cav_z0 = 10.0;
-cav_z1 = 26.0;
+cav_z1 = 27;
 cav_r = 1;
-cav_r_low = 6;      // lower corners: R1 would break through into the glue groove
-foam_t = 0.5;
-board_t = 7.2;
-batt_t = 7.8;
+cav_r_low = 1;
+
+board_t = 13.9;
+batt_t = 14;
 
 // ---- tongue and groove
 groove_inset = 2.0;
@@ -50,13 +50,13 @@ tongue_h = 1.5;
 usb_w = 13.0;
 usb_h = 8.0;
 usb_r = 2;
-usb_z_center = 13.6;
+usb_z_center = 19.5;
 flange_pocket_w = 15.4;
 flange_pocket_h = 10.9;
 flange_t = 1.6;
 plug_w = 12.6;
 plug_h = 7.6;
-plug_l = 6.4;
+plug_l = 5.8;
 flange_w = 15.0;
 flange_h = 10.5;
 oring_w = 1.8;
@@ -67,18 +67,17 @@ tether_d = 2.0;
 tether_depth = 4.0; // blind hole: a through hole would cut the O-ring groove
 
 // ---- LED window and logo
-led_xy = [-8, -14];
-led_d = 1.2;
-logo_depth = 0.6;
+
+logo_depth = 0.45;
 logo_h = 9;
-logo_y = 18;
+logo_y = -16;
 
 $fn = 96;
 eps = 0.01;
 
 module outline() {
   hull() {
-    translate([0, y_bottom]) circle(r_bottom);
+    for (s = [-1,1]) translate([s*x_top,y_bottom]) circle(r_bottom);
     for (s = [-1, 1]) translate([s * x_top, y_top]) circle(r_top);
   }
 }
@@ -145,7 +144,23 @@ module tether_bore() {
     cylinder(d = tether_d, h = 40, center = true, $fn = 32);
 }
 
+// T001 drawing: 48 mm body, male connector received by the ATOM.
+atom_l = 24;
+tail_l = 48;
+air = 1.5;
+assert(cav_z1-cav_z0 >= max(board_t,batt_t)+2*air);
+assert(cav_y1-cav_y0 >= atom_l+tail_l+2*air);
+module seats() {
+  // Short supports leave the air space open around the battery.
+  for (x=[-10,10], y=[-32,-16,-6,28])
+    translate([x,y,cav_z0+0.7]) cube([3,3,1.6],center=true);
+  for (side=[-1,1], y=[-30,-17,-5,28])
+    translate([side*13,y,16]) cube([1.4,3,10],center=true);
+  for (x=[-9,9], side=[-1,1])
+    translate([x,side*37,16]) cube([3,1.4,10],center=true);
+}
 module bottom() {
+  seats();
   difference() {
     intersection() { body(); slab(-1, split_z); }
     cavity();
@@ -157,6 +172,8 @@ module bottom() {
 }
 
 module top() {
+  for (x=[-10,10], y=[-32,-16,-6,28])
+    translate([x,y,26.5]) cube([3,3,1.3],center=true);
   difference() {
     union() {
       intersection() { body(); slab(split_z, depth + 1); }
@@ -164,7 +181,8 @@ module top() {
         ring(groove_inset + (groove_w - tongue_w) / 2, tongue_w);
     }
     cavity();
-    translate([led_xy[0], led_xy[1], cav_z1 - 1]) cylinder(d = led_d, h = 10, $fn = 32);
+    // Cover the button aperture externally with flexible sealing tape.
+    translate([0, -3, cav_z1 - 1]) cylinder(d=10,h=6);
     translate([0, logo_y, depth - logo_depth]) rotate([0, 0, 90]) linear_extrude(2)
       text("Mo's", size = logo_h, font = "Liberation Sans:style=Bold", halign = "center", valign = "center", $fn = 24);
   }
@@ -185,7 +203,7 @@ module usb_flap() {
   }
 }
 
-if (part == "bottom") bottom();
-else if (part == "top") top();
-else if (part == "usb_flap") rotate([-90, 0, 0]) usb_flap();
+if (part == 0) bottom();
+else if (part == 1) top();
+else if (part == 2) rotate([-90, 0, 0]) usb_flap();
 else { bottom(); top(); translate([0, length / 2, usb_z_center]) usb_flap(); }

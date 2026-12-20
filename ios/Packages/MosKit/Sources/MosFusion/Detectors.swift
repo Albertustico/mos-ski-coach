@@ -95,7 +95,9 @@ public struct SamplePairer: Sendable {
         var i = 0, j = 0
         while i < left.count && j < right.count {
             let d = left[i].t - right[j].t
-            if abs(d) > tolerance {
+            // Independent 10 Hz clocks can differ in phase by up to 50 ms.
+            let window = left[i].lowRate && right[j].lowRate ? 0.051 : tolerance
+            if abs(d) > window {
                 if d < 0 { i += 1 } else { j += 1 }
             } else if d < 0, i + 1 < left.count, abs(left[i + 1].t - right[j].t) < abs(d) {
                 i += 1

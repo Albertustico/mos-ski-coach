@@ -70,7 +70,7 @@ public struct Coach: Sendable {
         if let motion {
             if motion.snow == .hard {
                 streak = 0
-                let aligned = m.edgeSimilarity >= 85 && !m.aFrame && !m.backseat
+                let aligned = (m.edgeReversal ?? .infinity) <= 6 && m.edgeSimilarity >= 85 && !m.aFrame && !m.backseat
                 return say(Cue(aligned ? "ice_clean" : "ice_hold"), t)
             }
             let limit = motion.snow == .soft ? 550 : 350

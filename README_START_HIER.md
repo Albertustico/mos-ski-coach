@@ -1,5 +1,7 @@
 # Mo's Ski Coach – hier starten
 
+> **ATOM Matrix v1.1 + TailBat** – Aktueller Stand in [HANDOVER_TO_CLAUDE.md](HANDOVER_TO_CLAUDE.md) und [cad/README.md](cad/README.md). Die älteren Hardware-, Lade-, UF2- und Druckanweisungen unten gelten ausschließlich für den früheren Sensor. Für ATOM nur die passenden BIN-Dateien verwenden.
+
 Alle Pfade beziehen sich auf den Projektordner `C:\DAS STEAM GAME\mos-ski-coach`.
 
 ## 1. Was du bekommst

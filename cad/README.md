@@ -1,23 +1,10 @@
-# Gehäuse
+# ATOM Matrix v1.1 + TailBat T001
 
-`mos_capsule.scad` ist das Modell, `export.ps1` erzeugt die STL-Dateien in `out/` und prüft sie mit `validate_cad.py`.
+Ein Satz pro Schuh. Für MJF PA12 jeweils bottom.stl, top.stl und usb_flap.stl einzeln in Millimetern importieren. out/assembly.stl dient der Ansicht. export.ps1 rendert mit OpenSCAD und prüft mit Python und trimesh. part = 0, 1, 2 oder 3 wählt Boden, Deckel, Stopfen oder Baugruppe.
 
-## Vor dem Druck messen
+## Vor der Bestellung
 
-Miss die echten Teile mit dem Messschieber und vergleiche:
-
-| Messen | Im Modell eingeplant | Parameter |
-|---|---|---|
-| Akku: Dicke an der dicksten Stelle | 7,8 mm | `batt_t` |
-| Board: Dicke mit Bauteilen und Buchsen | 7,2 mm | `board_t` |
-| Fach: Breite für Board und Akku | 28 mm | `cav_x` |
-| Micro-USB-Stecker: Überzug (Breite × Höhe) | muss durch 13,0 × 8,0 mm passen | `usb_w`, `usb_h` |
-| Powerstrap: Breite × Dicke | 45 × 5 mm | `strap_w`, `strap_t` |
-
-Sind Akku und Board zusammen dicker als 15,0 mm, passt der Deckel nicht ohne Druck. Dann `depth` und `cav_z1` um die Differenz erhöhen und neu exportieren:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File cad\export.ps1
-```
-
-Die Außenmaße sind 36 × 74 × 28,0 mm.
+- Die [T001-Zeichnung](https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/911/T001-tail-bat.pdf) zeigt 48 × 24 × 13,8 mm Körper und 54,15 mm einschließlich Stecker. Das [Datenblatt](https://docs.m5stack.com/en/atom/tailbat) nennt 55 × 22 × 14 mm. Das Modell nimmt 48 × 24 × 14 mm und einen vollständig versenkten Stecker an. Die Matrix liegt am negativen Y-Ende, der TailBat am positiven. Gesamtmaß der Hardware am Original prüfen. Zwischen den Anschlägen liegen 72,6 × 24,6 mm. Zwischen den Auflagen bleiben 14,35 mm Höhe.
+- Hülle 38 × 90 × 29 mm, Durchzug 47 × 6 mm mit 0,4 mm Rippen für einen 45 × 5 mm Gurt. Gurt von der Seite einfädeln. Luftspalt 1,5 mm an den freien Flächen, unterbrochen durch Stützpunkte und Öffnungen. Temperaturwirkung unbekannt.
+- USB-Achse bei X = 0, Z = 19,5 am positiven Y-Ende und Tasteröffnung bei X = 0, Y = -3 sind Annahmen. Kabelreichweite durch die 7,5 mm Stirnwand, Steckerorientierung, Tasterhub und Sitz mit einem Probedruck prüfen. Ein zusätzlicher USB-Staubstopfen darf den Gehäusestopfen nicht behindern.
+- Vor dem Verkleben beide Geräte einzeln flashen und prüfen. UHU Max Repair Extreme für Nut und Feder und Tesa 4600 über der Tasteröffnung und Fuge sind als Montagekonzept vorgesehen. Den Stopfen separat sichern. Dichtheit und Haftung vor Einbau der Elektronik an einem leeren Muster testen. Geschlossene STL-Netze belegen keine Wasserdichtheit. Die Geometrie wurde nicht von JLC3DP freigegeben.

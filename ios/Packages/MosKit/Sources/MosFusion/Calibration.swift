@@ -10,6 +10,7 @@ public struct SensorSample: Sendable {
     public var gyro: Vec3
     public var still: Bool
     public var vibration: UInt16?
+    public var lowRate = false
     public init(t: Double, q: Quat, acc: Vec3, gyro: Vec3, still: Bool = false) {
         self.t = t; self.q = q; self.acc = acc; self.gyro = gyro; self.still = still
     }

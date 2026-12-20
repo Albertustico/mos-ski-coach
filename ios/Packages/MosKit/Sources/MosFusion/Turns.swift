@@ -67,6 +67,7 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var duration = 0.0
     public var isRight = true
     public var maxEdge = 0.0            // outside ski, deg
+    public var edgeReversal: Double?  // extra travel beyond a single rise and fall, degrees
     public var maxEdgeInside = 0.0
     public var edgeDifference = 0.0     // outside minus inside at the apex, deg
     public var timeTo80 = 0.0
@@ -106,6 +107,10 @@ public enum TurnAnalyzer {
         m.isRight = right
         m.maxEdge = outside.max() ?? 0
         m.maxEdgeInside = inside.max() ?? 0
+        var travel = 0.0
+        for i in 1..<outside.count { travel += abs(outside[i] - outside[i-1]) }
+        let smoothTravel = 2 * m.maxEdge - outside[0] - outside[outside.count-1]
+        m.edgeReversal = max(0, travel - smoothTravel)
         let apex = outside.firstIndex(of: m.maxEdge) ?? 0
         m.edgeDifference = outside[apex] - inside[apex]
 

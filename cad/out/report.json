@@ -2,30 +2,30 @@
  "parts": {
   "bottom": {
    "size_mm": [
-    36.0,
-    74.0,
-    20.0
+    38.0,
+    90.0,
+    26.4
    ],
-   "volume_mm3": 22176,
-   "mass_g": 22.4
+   "volume_mm3": 43837,
+   "mass_g": 44.3
   },
   "top": {
    "size_mm": [
-    36.0,
-    74.0,
-    9.5
+    37.89,
+    89.89,
+    4.1
    ],
-   "volume_mm3": 10412,
-   "mass_g": 10.5
+   "volume_mm3": 7385,
+   "mass_g": 7.5
   },
   "usb_flap": {
    "size_mm": [
     15.0,
     10.5,
-    8.0
+    7.4
    ],
-   "volume_mm3": 753,
-   "mass_g": 0.8
+   "volume_mm3": 698,
+   "mass_g": 0.7
   }
  },
  "cord_mm": 36.2,
