@@ -3,72 +3,56 @@ import MosMap
 import SwiftUI
 
 struct RootView: View {
-    enum Tab { case you, activity, ski, crew, coach }
+    @Environment(\.scenePhase) private var phase
     @Environment(AppModel.self) private var model
-    @State private var tab = Tab.you
+    @State private var tab = MainTab.piste
 
     var body: some View {
         Group {
             switch tab {
-            case .you: HomeView()
-            case .activity: ActivityView()
-            case .ski: SkiView()
-            case .crew: CrewView()
-            case .coach: CoachView()
+            case .piste: SkiView()
+            case .runs: ActivityView()
+            case .analysis: AnalysisStudio()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack(spacing: 6) {
+                ForEach(MainTab.allCases, id: \.self) { item in
+                    Button { tab = item } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: icon(item)).font(.system(size: 23,weight: .semibold))
+                            Text(item.rawValue).font(MosFont.of(14,.bold))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 66)
+                        .foregroundStyle(tab == item ? MosColor.mint : MosColor.text)
+                        .background(tab == item ? MosColor.mint.opacity(0.10) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 18))
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityAddTraits(tab == item ? .isSelected : [])
+                }
+            }.padding(6).background(MosColor.card.ignoresSafeArea(edges: .bottom))
+        }
         .background(MosColor.background.ignoresSafeArea())
+        .onChange(of: phase) { _, value in
+            if value == .background { model.assistant.finish(cancel: true) }
+        }
         #if DEBUG
         .onAppear {
-            // launch arguments of .github/workflows/simulator.yml
             let d = UserDefaults.standard
-            switch d.string(forKey: "startTab") {
-            case "activity": tab = .activity
-            case "ski": tab = .ski
-            case "crew": tab = .crew
-            case "coach": tab = .coach
-            default: break
-            }
+            if d.string(forKey: "startTab") == "activity" { tab = .runs }
             if d.bool(forKey: "startSession"), !model.active { model.toggleSession() }
         }
         #endif
     }
 
-    private var bar: some View {
-        HStack(alignment: .bottom, spacing: 0) {
-            item(.you, "You", "person.fill")
-            item(.activity, "Activity", "chart.bar.fill")
-            Button { tab = .ski } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "figure.skiing.downhill").font(.system(size: 30, weight: .bold))
-                    Text("Ski").font(MosFont.of(13, .bold))
-                }
-                .foregroundStyle(MosColor.background)
-                .frame(width: 84, height: 84)
-                .background(model.active ? AnyShapeStyle(MosColor.coaching) : AnyShapeStyle(MosColor.mint), in: Circle())
-            }
-            .accessibilityLabel("Ski")
-            item(.crew, "Crew", "person.3.fill")
-            item(.coach, "Coach", "bubble.left.fill")
+    private func icon(_ item: MainTab) -> String {
+        switch item {
+        case .piste: return "figure.skiing.downhill"
+        case .runs: return "map.fill"
+        case .analysis: return "video.fill"
         }
-        .padding(.horizontal, 6)
-        .padding(.top, 6)
-        .background(MosColor.card.ignoresSafeArea(edges: .bottom))
-    }
-
-    private func item(_ t: Tab, _ title: String, _ icon: String) -> some View {
-        Button { tab = t } label: {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 22))
-                Text(title).font(MosFont.of(12, .medium))
-            }
-            .foregroundStyle(tab == t ? MosColor.mint : MosColor.secondary)
-            .frame(maxWidth: .infinity, minHeight: 68)
-            .contentShape(Rectangle())
-        }
-        .accessibilityAddTraits(tab == t ? .isSelected : [])
     }
 }
 

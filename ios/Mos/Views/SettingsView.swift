@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var export: URL?
+    @State private var resetProfile = false
     @State private var confirmDelete = false
 
     var body: some View {
@@ -19,12 +20,12 @@ struct SettingsView: View {
             voice
             Card {
                 Text("iPhone in der Tasche").font(MosFont.of(18, .semibold))
-                Text("1. Auf „Ski“ tippen, „iPhone in der Tasche“ wählen, START drücken.\n2. Bildschirm mit der Seitentaste sperren und das iPhone in eine enge, geschlossene Tasche am Oberschenkel stecken. Seite und Lage sind egal, es darf nur nicht herumrutschen.\n3. Fahren. Eine Kalibrierung ist nicht nötig. Abfahrt und Lift erkennt die App selbst.").font(MosFont.of(15))
+                Text("1. Auf „Piste“ tippen, „iPhone in der Tasche“ wählen, START drücken.\n2. Bildschirm mit der Seitentaste sperren und das iPhone in eine enge, geschlossene Tasche am Oberschenkel stecken. Seite und Lage sind egal, es darf nur nicht herumrutschen.\n3. Fahren. Eine Kalibrierung ist nicht nötig. Abfahrt und Lift erkennt die App selbst.").font(MosFont.of(15))
                 Text("Die Schräglage ist geschätzt. Stürze oder Gefahren erkennt die App nicht.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             Card {
                 Text("Video-Overlay").font(MosFont.of(18, .semibold))
-                Text("Activity → Lauf wählen → „Video mit Overlay“.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
+                Text("Runs → Lauf wählen → „Video mit Overlay“.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
             }
             data
             Card {
@@ -70,6 +71,11 @@ struct SettingsView: View {
     private var bootCoaching: some View {
         @Bindable var settings = model
         return Card {
+            Text("Lernprofil · \(model.profileRuns) Abfahrten")
+            Button("Lernprofil zurücksetzen", role: .destructive) { resetProfile = true }
+                .confirmationDialog("Gelerntes Profil löschen? Deine Runs bleiben erhalten.",isPresented: $resetProfile) {
+                    Button("Profil löschen",role: .destructive) { model.resetLearning() }
+                }
             Text("Skischuh-Sensoren").font(MosFont.of(18, .semibold))
             Picker("Coaching-Fokus", selection: $settings.coaching) {
                 ForEach(CoachingFocus.allCases, id: \.self) { Text($0.rawValue).tag($0) }

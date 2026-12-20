@@ -34,6 +34,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var coach = Coach()
     private var selected = CoachingFocus.automatic
     private var sensitivity = 1.0, offset = 0.0
+    var onBootTurn: (@MainActor (TurnMetrics) -> Void)?
     var onPing: (@MainActor (Double) -> Void)?
 
     func configure(_ choice: CoachingFocus, sensitivity: Double, offset: Double) {
@@ -247,6 +248,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
             case .edgeChange:
                 break
             case .turn(let m):
+                if engine?.usesPhone == false, engine?.live.state == .run {
+                    main { $0.onBootTurn?(m) }
+                }
                 if engine?.live.state == .run, let cue = coach.turn(m, t: t, motion: engine?.live.motion) { say([cue]) }
             case .jump(let j):
                 if engine?.live.state == .run, let cue = coach.jump(j, t: t) { say([cue]) }

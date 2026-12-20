@@ -4,6 +4,8 @@ public struct PairedSample: Sendable {
     public var t: Double
     public var left: BodySample
     public var right: BodySample
+    public var rms: Double?
+    public var zcr: Double?
     public var beta: Double         // cross slope, deg
     public var slopePitch: Double   // slope along the direction of travel, deg
     public init(t: Double, left: BodySample, right: BodySample, beta: Double = 0, slopePitch: Double = 0) {
@@ -84,6 +86,7 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var speed = 0.0              // m/s
     /// Largest estimated inclination of the body, only with the phone in the pocket. Then all edge values are 0.
     public var inclination: Double?
+    public var prediction: SwingPrediction?
     public var quality: TurnQuality?
     public var transitionMS: Int?
     public var engagementMS: Int?  // relative to estimated fall line

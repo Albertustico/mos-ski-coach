@@ -7,34 +7,56 @@ struct SkiView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmStop = false
 
-    var body: some View {
-        // on a small iPhone the figure and the button shrink, so that STOP is always on the screen
-        GeometryReader { g in content(compact: g.size.height < 640) }
-    }
+    @State private var settings = false
+    @State private var options = false
 
-    private func content(compact: Bool) -> some View {
-        VStack(spacing: 12) {
+    var body: some View {
+        VStack(spacing: 8) {
             header
-            ZStack {
-                CurveTrail(rolls: model.rolls)
-                SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.edgeLeft,
-                            right: model.usesPhone ? model.live.roll : model.live.edgeRight)
-                    .frame(width: 300, height: 170)
-                    .scaleEffect(compact ? 0.6 : 1).frame(height: compact ? 104 : 170)
+            ScrollView {
+                VStack(spacing: 14) {
+                    if model.usesPhone { phoneNumbers } else { numbers }
+                    if !model.active { source }
+                    if let p = model.live.prediction, !model.usesPhone {
+                        HStack {
+                            Value(title: "Schwung",value: "\(p.kind.rawValue) · \(p.confidence) %",size: 17)
+                            if let snow = p.surface, let confidence = p.surfaceConfidence {
+                                Value(title: "Schnee",value: "\(snow.rawValue) · \(confidence) %",size: 17)
+                            }
+                        }
+                    }
+                    coachCard
+                    if !model.assistant.message.isEmpty || !model.lastCue.isEmpty {
+                        Text(model.assistant.message.isEmpty ? model.lastCue : model.assistant.message)
+                            .font(MosFont.of(16,.medium)).frame(maxWidth: .infinity,alignment: .leading)
+                    }
+                    if model.active {
+                        ZStack {
+                            CurveTrail(rolls: model.rolls)
+                            SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.edgeLeft,
+                                        right: model.usesPhone ? model.live.roll : model.live.edgeRight)
+                                .frame(width: 290,height: 160)
+                        }.background(MosColor.card,in: RoundedRectangle(cornerRadius: 24))
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(MosColor.card.opacity(0.5), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(alignment: .topLeading) { focusTile }
-            if model.usesPhone { phoneNumbers } else { numbers }
-            if !model.active { source }
-            if !model.lastCue.isEmpty && model.active {
-                Text(model.lastCue).font(MosFont.of(14)).foregroundStyle(MosColor.secondary).lineLimit(2)
+            HStack(spacing: 10) {
+                Button { model.listen() } label: {
+                    Image(systemName: model.assistant.listening ? "waveform" : "mic.fill")
+                        .font(.system(size: 29,weight: .semibold)).frame(width: 82,height: 76)
+                        .foregroundStyle(model.assistant.listening ? MosColor.background : MosColor.mint)
+                        .background(model.assistant.listening ? MosColor.mint : MosColor.card,
+                                    in: RoundedRectangle(cornerRadius: 24))
+                }.accessibilityLabel(model.assistant.listening ? "Frage abschließen" : "Coach fragen")
+                startButton(compact: true)
             }
-            startButton(compact: compact)
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
+        .padding(.horizontal,16).padding(.bottom,8)
         .foregroundStyle(MosColor.text)
+        .onDisappear { model.assistant.finish(cancel: true) }
+        .onChange(of: model.usesPhone) { _, phone in if phone && model.mode == .challenge { model.mode = .pro } }
+        .sheet(isPresented: $settings) { SettingsView() }
+        .sheet(isPresented: $options) { coachOptions }
         .confirmationDialog("Aufzeichnung beenden?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Beenden", role: .destructive) { model.toggleSession() }
             Button("Weiterfahren", role: .cancel) {}
@@ -49,11 +71,14 @@ struct SkiView: View {
                 Text(status).font(MosFont.of(13)).foregroundStyle(ready ? MosColor.secondary : MosColor.warning)
             }
             Spacer()
+            Button { settings = true } label: {
+                Image(systemName: "gearshape.fill").font(.title2).frame(width: 56,height: 60)
+            }.accessibilityLabel("Einstellungen")
             Button { model.muted.toggle() } label: {
                 Image(systemName: model.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 28))
                     .foregroundStyle(model.muted ? MosColor.warning : MosColor.mint)
-                    .frame(width: 76, height: 76)
+                    .frame(width: 60, height: 60)
                     .background(MosColor.card, in: Circle())
             }
             .accessibilityLabel(model.muted ? "Coach einschalten" : "Coach stumm schalten")
@@ -109,11 +134,60 @@ struct SkiView: View {
     }
 
     private var source: some View {
-        Picker("Messen mit", selection: Binding(get: { model.prefersPhone }, set: { model.prefersPhone = $0 })) {
-            Text("iPhone in der Tasche").tag(true)
-            Text("Sensoren am Schuh").tag(false)
+        HStack(spacing: 8) {
+            ForEach([true,false],id: \.self) { phone in
+                Button(phone ? "iPhone" : "Skischuhe") { model.prefersPhone = phone }
+                    .buttonStyle(BigButtonStyle(filled: model.prefersPhone == phone))
+            }
         }
-        .pickerStyle(.segmented)
+    }
+
+    private var coachCard: some View {
+        VStack(alignment: .leading,spacing: 8) {
+            Button { options = true } label: {
+                HStack {
+                    VStack(alignment: .leading,spacing: 3) {
+                        Text(model.mode.rawValue).font(MosFont.of(20,.bold))
+                        Text(model.usesPhone ? "iPhone · Rhythmus" : model.coaching.rawValue)
+                            .font(MosFont.of(15)).foregroundStyle(MosColor.mint)
+                    }
+                    Spacer()
+                    Image(systemName: "slider.horizontal.3").font(.title2)
+                }.frame(minHeight: 60).contentShape(Rectangle())
+            }
+            if let p = model.progress, !model.usesPhone {
+                Text(p.complete ? "\(p.result) · \(p.hits)/8" : "\(p.drill.rawValue) · \(p.attempts)/8")
+                    .font(MosFont.of(17,.semibold))
+                ProgressView(value: Double(p.attempts),total: 8)
+                Text("\(p.hits) Treffer · Ziel \(p.target) von 8").font(MosFont.of(14))
+            } else if model.mode == .flow {
+                Text("Nur Rekorde und wichtige Hinweise").font(MosFont.of(15))
+            } else if !model.usesPhone {
+                Text("Dein Drill startet in der Abfahrt.").font(MosFont.of(15))
+            }
+        }.padding(16).background(MosColor.card,in: RoundedRectangle(cornerRadius: 22))
+    }
+
+    private var coachOptions: some View {
+        Screen(title: "Coach") {
+            ForEach(SkiMode.allCases,id: \.self) { mode in
+                Button(mode.rawValue) { model.mode = mode; options = false }
+                    .buttonStyle(BigButtonStyle(filled: model.mode == mode))
+                    .disabled(mode == .challenge && model.usesPhone)
+            }
+            if model.usesPhone { Text("Für die Challenge brauchst du beide Skischuh-Sensoren.") }
+            else {
+                Text("Trainingsfokus").font(MosFont.of(20,.bold))
+                ForEach(CoachingFocus.allCases,id: \.self) { focus in
+                    Button(focus.rawValue) { model.coaching = focus; model.mode = .pro; options = false }
+                        .buttonStyle(BigButtonStyle(filled: model.coaching == focus))
+                }
+            }
+            Button("Letzte Fahrt zusammenfassen") { options = false; model.respond(to: .lastRun) }
+                .buttonStyle(BigButtonStyle())
+            Text("Tippe auf das Mikrofon und sage „Wie war mein letzter Run?“, „Fokus auf Symmetrie“ oder „Flow-Modus“.").font(MosFont.of(16))
+            Button("Fertig") { options = false }.buttonStyle(BigButtonStyle())
+        }.padding(.top,18).background(MosColor.background)
     }
 
     /// Without a connected sensor there is no angle, and 0° would be an invented value.
@@ -134,33 +208,6 @@ struct SkiView: View {
             return "Kalibriert"
         }
         return "\(slow.text) \(Show.int(slow.progress * 100)) %"
-    }
-
-    private var focusTile: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("FOKUS").font(MosFont.of(11, .medium))
-            if model.usesPhone {
-                Text(model.shownFocus.title).font(MosFont.of(20, .bold))
-            } else {
-                Menu {
-                    ForEach(CoachingFocus.allCases, id: \.self) { choice in
-                        Button { model.coaching = choice } label: {
-                            if choice == model.coaching { Label(choice.rawValue, systemImage: "checkmark") }
-                            else { Text(choice.rawValue) }
-                        }
-                    }
-                    Toggle("Carve-Ping", isOn: Binding(get: { model.ping }, set: { model.ping = $0 }))
-                } label: {
-                    Label(model.coaching == .automatic ? model.focus.title : model.coaching.rawValue,
-                          systemImage: "chevron.down").font(MosFont.of(16, .bold))
-                }
-            }
-        }
-        .foregroundStyle(MosColor.background)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(MosColor.coaching, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .padding(12)
     }
 
     private func startButton(compact: Bool) -> some View {

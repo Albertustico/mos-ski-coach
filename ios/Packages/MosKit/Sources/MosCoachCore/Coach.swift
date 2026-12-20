@@ -3,6 +3,8 @@ import MosFusion
 
 /// One announcement. `id` is a phrase of audio/phrases_de.json.
 public struct Cue: Equatable, Sendable {
+    public var spoken: String?
+    public static func speech(_ text: String) -> Cue { var cue = Cue("local"); cue.spoken = text; return cue }
     public var id: String
     public var numbers: [Int]
     public var side: Side?
@@ -26,6 +28,7 @@ public struct CoachMemory: Codable, Equatable, Sendable {
 public enum CoachingFocus: String, CaseIterable, Codable, Sendable {
     case automatic = "Auto-Fokus"
     case angle = "Kantenwinkel"
+    case symmetry = "Symmetrie"
     case parallel = "Parallelität"
     case transition = "Kantenwechsel"
     case rhythm = "Rhythmus"
@@ -123,6 +126,13 @@ public struct Coach: Sendable {
     private mutating func focused(_ m: TurnMetrics, _ t: Double) -> Cue? {
         switch selection {
         case .automatic: return nil
+        case .symmetry:
+            let left = recent.filter { !$0.isRight }.map(\.maxEdge)
+            let right = recent.filter { $0.isRight }.map(\.maxEdge)
+            guard !left.isEmpty, !right.isEmpty else { return nil }
+            let a = mean(left), b = mean(right)
+            let score = Int((100 * min(a,b)/max(1,max(a,b))).rounded())
+            return say(.speech("Symmetrie \(score) Prozent."), t)
         case .angle:
             return say(Cue("angle_result", [Int(m.maxEdge.rounded())], side: m.isRight ? .left : .right), t)
         case .parallel:

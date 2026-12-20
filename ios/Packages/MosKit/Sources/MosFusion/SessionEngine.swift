@@ -7,6 +7,7 @@ public struct CalibrationStatus: Equatable, Sendable {
 
 /// Live values for the UI.
 public struct LiveState: Sendable {
+    public var prediction: SwingPrediction?
     public var quality: TurnQuality?
     public var motion = MotionAnalyzer()
     public var t = 0.0
@@ -68,6 +69,7 @@ public final class SessionEngine {
     private var calRight: Calibrator
     public var iceSensitivity = 1.0
     public var edgeOffset = 0.0
+    private var classifier = AISwingClassifier()
     private var apex = ApexDetector()
     private var pairer = SamplePairer()
     private var segmenter: TurnSegmenter
@@ -242,7 +244,8 @@ public final class SessionEngine {
         gl = fl; gr = fr
         l.g = fl; r.g = fr
 
-        let s = PairedSample(t: t, left: l, right: r, beta: usesPhone ? 0 : slopeNow.beta, slopePitch: slopeNow.pitch)
+        var s = PairedSample(t: t, left: l, right: r, beta: usesPhone ? 0 : slopeNow.beta, slopePitch: slopeNow.pitch)
+        if measured { s.rms = live.motion.energyMG; s.zcr = live.motion.crossings }
         if measured, !usesPhone, live.state == .run, let peak = apex.push(s) { events.append(.apex(peak)) }
         let edges = usesPhone ? (0, 0) : (s.edgeLeft, s.edgeRight)     // the phone knows nothing about the edges
         buffer.append(s)
@@ -295,6 +298,13 @@ public final class SessionEngine {
         }
         m.speed = live.speed
         if !usesPhone, var quality = m.quality {
+            let rows = inTurn.filter { $0.t >= span.start && $0.t <= span.end }
+            let rms = rows.compactMap(\.rms), zcr = rows.compactMap(\.zcr)
+            if live.state == .run {
+                m.prediction = classifier.classify(m, rows: rows,
+                    rms: rms.isEmpty ? nil : median(rms), zcr: zcr.isEmpty ? nil : median(zcr))
+                live.prediction = m.prediction
+            }
             quality.time(m, previous: turns)
             m.quality = quality
             if live.state == .run { live.quality = quality }
@@ -337,6 +347,7 @@ public final class SessionEngine {
         guard new != old else { return [] }
         if new == .lift || (new == .run && run.start == 0) { live.motion = MotionAnalyzer() }
         apex = ApexDetector()
+        live.prediction = nil
         live.quality = nil
         live.state = new
         live.t = max(live.t, t)
@@ -358,6 +369,18 @@ public final class SessionEngine {
             live.turns = 0
         }
         var end = t
+        if !usesPhone, live.state == .lift, run.start > 0, lowest.t > run.start {
+            // Exclude the ascent used to confirm the lift, including its GPS samples.
+            end = min(t,lowest.t + 1)
+            track.removeAll { $0.t > end }
+            let count = turns.count
+            turns.removeAll { $0.end > end }
+            live.turnsTotal -= count - turns.count
+            jumps.removeAll { $0.t > end }
+            live.distance -= max(0,run.distance-lowest.distance)
+            run.distance = lowest.distance
+            if let peak = track.map(\.speed).max() { run.topSpeed = peak }
+        }
         if usesPhone, run.start > 0 {
             // the way to the lift and its first half minute do not belong to the run
             let before = turns.count

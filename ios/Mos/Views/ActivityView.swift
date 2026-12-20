@@ -1,4 +1,5 @@
 import MosFusion
+import MosCoachCore
 import MosStore
 import SwiftData
 import SwiftUI
@@ -29,9 +30,10 @@ struct ActivityView: View {
 
     private var list: some View {
         Group {
-            Screen(title: "Activity") {
+            Screen(title: "Runs") {
+                if !runs.isEmpty { records }
                 if runs.isEmpty {
-                    Card { Text("Noch keine Läufe. Starte mit der Taste „Ski“.").font(MosFont.of(17)) }
+                    Card { Text("Noch keine Abfahrten. Tippe unter „Piste“ auf START.").font(MosFont.of(17)) }
                 }
                 ForEach(days) { day in
                     Text(Show.day(day.id)).font(MosFont.of(20, .bold)).padding(.top, 8)
@@ -42,6 +44,19 @@ struct ActivityView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private var records: some View {
+        let best = PersonalRecords(runs.map(\.summary))
+        return Card {
+            Label("Persönliche Rekorde",systemImage: "trophy.fill").font(MosFont.of(19,.bold)).foregroundStyle(MosColor.mint)
+            HStack {
+                Value(title: "Ski-IQ",value: best.iq.map { String($0) } ?? "–",size: 22)
+                Value(title: "Kante",value: best.edge > 0 ? "\(Show.int(best.edge))°" : "–",size: 22)
+                Value(title: "km/h",value: Show.int(best.speed*3.6),size: 22)
+                Value(title: "Höhenm.",value: Show.int(best.descent),size: 22)
+            }
         }
     }
 
@@ -57,13 +72,17 @@ struct ActivityView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(phone?.manual == true ? "Aufzeichnung" : "Lauf \(r.number)") · \(Show.clock(r.start))").font(MosFont.of(18, .semibold))
+                    if let grade = RunGeometry.grade(descent: r.descent,distance: r.distance) {
+                        Text("\(Show.int(r.descent)) hm · Ø Gefälle \(Show.decimal(grade))°")
+                            .font(MosFont.of(15,.medium)).foregroundStyle(MosColor.mint)
+                    }
                     Text(phone == nil ? "\(r.turnCount) Turns · max. \(Show.int(r.maxEdge))° · \(Show.speed(r.topSpeed))"
                         : "\(r.turnCount) Turns · \(Show.int(r.descent)) hm · \(Show.speed(r.topSpeed))")
                         .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
                 }
                 Spacer()
                 if phone == nil {
-                    Text(r.msi.map { String($0) } ?? "–").font(MosFont.number(32)).foregroundStyle(MosColor.mint)
+                    Text(r.summary.quality.map { String($0.iq) } ?? "–").font(MosFont.number(32)).foregroundStyle(MosColor.mint)
                 } else {
                     Image(systemName: "iphone").font(.system(size: 26)).foregroundStyle(MosColor.secondary)
                         .accessibilityLabel("Mit dem iPhone gemessen")
@@ -81,18 +100,28 @@ struct RunDetailView: View {
     @State private var track: [TrackPoint] = []
     @State private var shown = 0
     @State private var playing = false
+    @State private var speedColour = false
     @State private var video = false
     @State private var confirmDelete = false
 
     var body: some View {
         Screen(title: run.summary.phone?.manual == true ? "Aufzeichnung" : "Lauf \(run.number)") {
-            CreditedMap(track: Array(track.prefix(shown)), fit: true, colour: run.summary.phone == nil ? .edge : .speed)
+            if run.summary.phone == nil && !track.isEmpty {
+                HStack {
+                    Button("Kante") { speedColour = false }.buttonStyle(BigButtonStyle(filled: !speedColour))
+                    Button("Tempo") { speedColour = true }.buttonStyle(BigButtonStyle(filled: speedColour))
+                }
+            }
+            CreditedMap(track: Array(track.prefix(shown)), fit: true, colour: run.summary.phone == nil && !speedColour ? .edge : .speed)
                 .frame(height: 340)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            if run.summary.phone != nil {
+            if run.summary.phone != nil || speedColour {
                 Text("Farbe der Strecke: Tempo von 0 bis 70 km/h").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
-            if track.count > 1 { replay }
+            if track.count > 1 {
+                profile
+                replay
+            }
             if let p = run.summary.phone { phoneValues(run.summary, p) } else {
                 if let quality = run.summary.quality { qualityCard(quality) }
                 values(run.summary)
@@ -141,6 +170,12 @@ struct RunDetailView: View {
                             Text("\(m.isRight ? "Rechts" : "Links") · IQ \(score.iq) · \(Show.int(m.maxEdge))°")
                             Text("Balance \(Show.int(score.balance)) · Kante \(Show.int(score.edging))")
                             Text("Steuerung \(Show.int(score.rotary)) · Rhythmus \(Show.int(score.rhythm))")
+                            if let ai = m.prediction {
+                                Text("\(ai.kind.rawValue) · \(ai.confidence) %")
+                                if let snow = ai.surface, let confidence = ai.surfaceConfidence {
+                                    Text("\(snow.rawValue) · \(confidence) %")
+                                }
+                            }
                             if let ms = m.transitionMS { Text("Wechsel \(ms) ms") }
                             if let ms = m.engagementMS { Text("Kantengriff zur Falllinie ≈ \(ms) ms") }
                             if m.backseat { Text("Rücklage") }
@@ -218,6 +253,39 @@ struct RunDetailView: View {
             if s.rough {
                 Text("Unruhiges Gelände: Kantenwerte zählen nicht.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
+        }
+    }
+
+    private var profile: some View {
+        let low = track.map(\.alt).min() ?? 0
+        let high = track.map(\.alt).max() ?? 0
+        let current = min(track.count-1,max(0,shown-1))
+        return Card {
+            HStack {
+                Text("Höhenprofil").font(MosFont.of(18,.bold))
+                Spacer()
+                Text("\(Show.int(track[current].alt)) m").font(MosFont.number(18)).foregroundStyle(MosColor.mint)
+            }
+            GeometryReader { geo in
+                Canvas { ctx,size in
+                    let step = size.width/CGFloat(track.count-1)
+                    var line = Path()
+                    for i in stride(from: 0,to: track.count,by: max(1,track.count/700)) {
+                        let y = (high-track[i].alt)/max(1,high-low)
+                        let pt = CGPoint(x: CGFloat(i)*step,y: 5+CGFloat(y)*(size.height-10))
+                        if i == 0 { line.move(to: pt) } else { line.addLine(to: pt) }
+                    }
+                    ctx.stroke(line,with: .color(MosColor.mint),lineWidth: 3)
+                    let x = CGFloat(current)*step
+                    ctx.fill(Path(CGRect(x:x-1,y:0,width:2,height:size.height)),with: .color(.white))
+                }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    playing = false
+                    let fraction = clamp(Double(value.location.x/max(1,geo.size.width)))
+                    shown = 1 + Int(fraction*Double(track.count-1))
+                })
+            }.frame(height: 110)
+            Text("\(Show.int(high)) m bis \(Show.int(low)) m · Zum Spulen ziehen")
+                .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
         }
     }
 

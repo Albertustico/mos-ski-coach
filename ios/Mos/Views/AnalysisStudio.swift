@@ -1,0 +1,283 @@
+import AVFoundation
+import MosFusion
+import SwiftUI
+import UniformTypeIdentifiers
+import Vision
+
+private struct PoseFrame: Sendable {
+    var size: CGSize
+    var segments: [[CGPoint]]
+    var hip, shoulders, knees: Int
+    var time: Double
+}
+
+/// Vision and the player use the same presentation orientation and aspect fit.
+private actor PoseReader {
+    private let generator: AVAssetImageGenerator
+    init(_ url: URL) {
+        let g = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        g.appliesPreferredTrackTransform = true
+        g.maximumSize = CGSize(width: 720,height: 720)
+        g.requestedTimeToleranceBefore = CMTime(value: 1,timescale: 30)
+        g.requestedTimeToleranceAfter = CMTime(value: 1,timescale: 30)
+        generator = g
+    }
+
+    func read(_ time: Double) async -> PoseFrame? {
+        guard let frame = try? await generator.image(at: CMTime(seconds: time,preferredTimescale: 600)) else { return nil }
+        let request = VNDetectHumanBodyPoseRequest()
+        let handler = VNImageRequestHandler(cgImage: frame.image,options: [:])
+        guard (try? handler.perform([request])) != nil,
+              let pose = request.results?.max(by: { $0.confidence < $1.confidence }) else { return nil }
+        let size = CGSize(width: CGFloat(frame.image.width),height: CGFloat(frame.image.height))
+        func point(_ key: VNHumanBodyPoseObservation.JointName) -> CGPoint? {
+            guard let p = try? pose.recognizedPoint(key), p.confidence >= 0.35 else { return nil }
+            return CGPoint(x: p.location.x*size.width,y: (1-p.location.y)*size.height)
+        }
+        guard let ls = point(.leftShoulder), let rs = point(.rightShoulder),
+              let lh = point(.leftHip), let rh = point(.rightHip),
+              let lk = point(.leftKnee), let rk = point(.rightKnee),
+              let la = point(.leftAnkle), let ra = point(.rightAnkle) else { return nil }
+        func mid(_ a: CGPoint,_ b: CGPoint) -> CGPoint { CGPoint(x:(a.x+b.x)/2,y:(a.y+b.y)/2) }
+        func angle(_ a: CGPoint,_ b: CGPoint) -> Double { atan2(Double(b.y-a.y),Double(b.x-a.x))*180/Double.pi }
+        func difference(_ a: Double,_ b: Double) -> Int {
+            let d = abs(a-b).truncatingRemainder(dividingBy: 180)
+            return Int(min(d,180-d).rounded())
+        }
+        let hips = mid(lh,rh)
+        return PoseFrame(size: size,segments: [[ls,rs],[lh,rh],[ls,lh,lk,la],[rs,rh,rk,ra],[mid(ls,rs),hips]],
+                         hip: difference(angle(mid(ls,rs),hips),angle(hips,mid(lk,rk))),
+                         shoulders: difference(angle(ls,rs),0),
+                         knees: difference(angle(lk,la),angle(rk,ra)),time: frame.actualTime.seconds)
+    }
+}
+
+private final class FilmLayer: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var film: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+private struct Film: UIViewRepresentable {
+    let player: AVPlayer
+    func makeUIView(context: Context) -> FilmLayer {
+        let view = FilmLayer()
+        view.film.videoGravity = .resizeAspect
+        view.film.player = player
+        return view
+    }
+    func updateUIView(_ view: FilmLayer,context: Context) { view.film.player = player }
+}
+
+private struct Clip: Identifiable {
+    let id = UUID()
+    let url: URL
+    let player: AVPlayer
+    let reader: PoseReader
+    let duration: Double
+    init(_ url: URL,duration: Double) {
+        self.url = url
+        self.duration = duration
+        reader = PoseReader(url)
+        player = AVPlayer(url: url)
+        player.isMuted = true
+        player.automaticallyWaitsToMinimizeStalling = false
+    }
+}
+
+private struct PosePane: View {
+    let clip: Clip
+    let enabled: Bool
+    @State private var pose: PoseFrame?
+    var body: some View {
+        VStack(spacing: 6) {
+            Film(player: clip.player)
+                .background(.black)
+                .overlay {
+                    if enabled, let pose {
+                        Canvas { context,size in
+                            let scale = min(size.width/pose.size.width,size.height/pose.size.height)
+                            let dx = (size.width-pose.size.width*scale)/2
+                            let dy = (size.height-pose.size.height*scale)/2
+                            for (i,line) in pose.segments.enumerated() {
+                                var path = Path()
+                                for (j,p) in line.enumerated() {
+                                    let q = CGPoint(x: p.x*scale+dx,y: p.y*scale+dy)
+                                    if j == 0 { path.move(to: q) } else { path.addLine(to: q) }
+                                    context.fill(Path(ellipseIn: CGRect(x:q.x-3,y:q.y-3,width:6,height:6)),with:.color(.white))
+                                }
+                                context.stroke(path,with:.color(.black.opacity(0.65)),lineWidth: 5)
+                                context.stroke(path,with:.color(i == 0 ? .yellow : MosColor.mint),lineWidth: 2.5)
+                            }
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            if enabled {
+                if let pose {
+                    Text("Hüfte \(pose.hip)°\nSchultern \(pose.shoulders)°\nKnieachsen Δ \(pose.knees)°")
+                        .font(MosFont.number(14)).foregroundStyle(MosColor.mint)
+                } else {
+                    Text("Keine sichere Pose").font(MosFont.of(14))
+                }
+            }
+        }
+        .task(id: enabled) {
+            guard enabled else { pose = nil; return }
+            var last = -1.0
+            while !Task.isCancelled {
+                let t = clip.player.currentTime().seconds
+                if t.isFinite && abs(t-last) > 0.025 {
+                    last = t
+                    let next = await clip.reader.read(t)
+                    guard !Task.isCancelled else { return }
+                    pose = next.flatMap { abs($0.time-clip.player.currentTime().seconds) < 0.3 ? $0 : nil }
+                }
+                try? await Task.sleep(for: .milliseconds(65))
+            }
+        }
+    }
+}
+
+private struct Capture: UIViewControllerRepresentable {
+    let done: (URL?) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(done) }
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.mediaTypes = [UTType.movie.identifier]
+        picker.cameraCaptureMode = .video
+        picker.videoQuality = .typeHigh
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: UIImagePickerController,context: Context) {}
+    final class Coordinator: NSObject,UIImagePickerControllerDelegate,UINavigationControllerDelegate {
+        let done: (URL?) -> Void
+        init(_ done: @escaping (URL?) -> Void) { self.done = done }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { done(nil) }
+        func imagePickerController(_ picker: UIImagePickerController,didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey:Any]) {
+            guard let url = info[.mediaURL] as? URL else { done(nil); return }
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".mov")
+            do { try FileManager.default.copyItem(at: url,to: copy); done(copy) }
+            catch { done(nil) }
+        }
+    }
+}
+
+struct AnalysisStudio: View {
+    @State private var first: Clip?
+    @State private var second: Clip?
+    @State private var picking = false, filming = false, compare = false, overlay = true
+    @State private var playing = false, loading = false
+    @State private var rate: Float = 0.5
+    @State private var time = 0.0, offset = 0.0
+    @State private var message = ""
+    @Environment(\.scenePhase) private var phase
+
+    private var limit: Double {
+        guard let first else { return 0 }
+        return max(0,min(first.duration,(second?.duration ?? first.duration)-offset))
+    }
+    var body: some View {
+        Screen(title: "Analyse") {
+            if let first {
+                HStack(alignment: .top,spacing: 8) {
+                    PosePane(clip: first,enabled: overlay).id(first.id)
+                    if let second { PosePane(clip: second,enabled: overlay).id(second.id) }
+                }.frame(height: 350)
+                controls
+                if second != nil {
+                    Text("Versatz B · \(Show.decimal(offset)) s").font(MosFont.number(16))
+                    Slider(value: $offset,in: (-min(5,first.duration*0.8))...min(5,(second?.duration ?? 1)*0.8),step: 0.05)
+                        .onChange(of: offset) { _,_ in seek(time) }
+                    Button("Vergleich schließen") { pause(); second = nil; offset = 0 }.buttonStyle(BigButtonStyle())
+                } else {
+                    Button("Zweite Abfahrt vergleichen") { compare = true; pause(); picking = true }.buttonStyle(BigButtonStyle())
+                }
+                ShareLink(item: first.url) { Label("Video sichern oder teilen",systemImage:"square.and.arrow.up") }
+                    .buttonStyle(BigButtonStyle())
+            } else {
+                Card {
+                    Image(systemName: "figure.skiing.downhill").font(.system(size: 54)).foregroundStyle(MosColor.mint)
+                    Text("Schwünge im Vergleich").font(MosFont.of(23,.bold))
+                    Text("Wähle ein lokales Video mit einer Person, die von den Schultern bis zu den Skischuhen sichtbar ist.")
+                }
+            }
+            if loading { ProgressView() }
+            if !message.isEmpty { Text(message).foregroundStyle(MosColor.warning) }
+            HStack {
+                Button(first == nil ? "Importieren" : "Ersetzen") { compare = false; pause(); picking = true }
+                    .buttonStyle(BigButtonStyle(filled: true))
+                Button("Filmen") { compare = false; pause(); filming = true }.buttonStyle(BigButtonStyle())
+                    .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+            }.disabled(loading)
+            Text("Vision misst sichtbare Winkel im zweidimensionalen Bild. Die Perspektive beeinflusst das Ergebnis. Neue Aufnahmen vor dem Verlassen sichern.")
+                .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+        }
+        .sheet(isPresented: $picking) { VideoPicker { url,_ in picking = false; load(url) } }
+        .fullScreenCover(isPresented: $filming) { Capture { url in filming = false; load(url) }.ignoresSafeArea() }
+        .onDisappear { pause() }
+        .onChange(of: phase) { _,p in if p != .active { pause() } }
+        .task(id: playing) {
+            while playing && !Task.isCancelled {
+                guard let first else { return }
+                let t = first.player.currentTime().seconds
+                if t.isFinite { time = t }
+                if time >= limit-0.04 { pause(); return }
+                if let b = second, abs(b.player.currentTime().seconds-time-offset) > 0.12 {
+                    b.player.seek(to: stamp(time+offset),toleranceBefore: .zero,toleranceAfter: .zero)
+                }
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 10) {
+            Toggle("Körperlinien",isOn: $overlay).frame(minHeight: 52)
+            Slider(value: Binding(get: { time },set: { seek($0) }),in: max(0,-offset)...max(0.01,limit))
+            HStack(spacing: 6) {
+                Button { playing ? pause() : play() } label: { Image(systemName: playing ? "pause.fill" : "play.fill") }
+                    .buttonStyle(BigButtonStyle(filled: true))
+                ForEach(RunGeometry.playbackRates,id: \.self) { r in
+                    Button(r == 1 ? "1×" : r == 0.5 ? "0,5×" : "0,25×") {
+                        rate = r
+                        if playing { play() }
+                    }.buttonStyle(BigButtonStyle(filled: rate == r))
+                }
+            }
+        }
+    }
+    private func stamp(_ t: Double) -> CMTime { CMTime(seconds: t,preferredTimescale: 600) }
+    private func pause() { playing = false; first?.player.pause(); second?.player.pause() }
+    private func seek(_ t: Double) {
+        pause()
+        time = min(limit,max(-offset,max(0,t)))
+        first?.player.seek(to: stamp(time),toleranceBefore: .zero,toleranceAfter: .zero)
+        second?.player.seek(to: stamp(time+offset),toleranceBefore: .zero,toleranceAfter: .zero)
+    }
+    private func play() {
+        if time >= limit-0.05 { seek(0) }
+        first?.player.playImmediately(atRate: rate)
+        second?.player.playImmediately(atRate: rate)
+        playing = true
+    }
+    private func load(_ url: URL?) {
+        guard let url else { message = "Kein lokales Video übernommen."; return }
+        loading = true
+        let isB = compare
+        Task {
+            defer { loading = false }
+            let asset = AVURLAsset(url: url)
+            guard let duration = try? await asset.load(.duration), duration.seconds.isFinite,
+                  duration.seconds > 0.1, let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty else {
+                message = "Video konnte nicht gelesen werden."; return
+            }
+            let clip = Clip(url,duration: duration.seconds)
+            if isB { second = clip }
+            else { first = clip; second = nil }
+            offset = 0
+            message = ""
+            seek(0)
+        }
+    }
+}

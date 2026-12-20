@@ -40,6 +40,7 @@ public struct PhraseBook: Decodable, Sendable {
     }
 
     public func text(for cue: Cue) -> String {
+        if let text = cue.spoken { return text }
         switch cue.id {
         case "lift_iq":
             let tips = ["Stark gefahren!", "Rücklage bei Linksschwüngen.", "Rücklage bei Rechtsschwüngen.",

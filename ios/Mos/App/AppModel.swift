@@ -46,7 +46,94 @@ final class AppModel {
     private(set) var memory: CoachMemory
     private(set) var crew: [CrewEntry] = []
 
-    var coaching = CoachingFocus.automatic { didSet { updateCoaching() } }
+    let assistant = VoiceCommandEngine()
+    private static let profileKey = "mos.rider.binary.v1"
+    private var agent = AdaptiveCoachAgent()
+    private(set) var progress: DrillProgress?
+    private(set) var profileRuns = 0
+    private var previousBest = 0
+    private var lastSpeech = Date.distantPast
+    private var lastCritical = Date.distantPast
+    private var history: [RunSummary] {
+        let request = FetchDescriptor<Run>(sortBy: [SortDescriptor(\Run.start,order: .reverse)])
+        return ((try? store.context.fetch(request)) ?? []).map(\.summary)
+    }
+    var mode = SkiMode.pro {
+        didSet {
+            UserDefaults.standard.set(mode.rawValue,forKey: "skiMode")
+            if oldValue != mode { progress = nil; voice.stop(); lastCue = "" }
+        }
+    }
+    var coaching = CoachingFocus.automatic {
+        didSet { updateCoaching(); if coaching != oldValue { progress = nil } }
+    }
+
+    func listen() {
+        voice.stop()
+        assistant.begin { [weak self] phrase in self?.respond(to: CoachCommand(phrase)) }
+    }
+
+    func respond(to command: CoachCommand) {
+        let result: String
+        switch command {
+        case .mode(let choice):
+            mode = choice
+            result = choice.rawValue + " aktiviert."
+        case .focus(let choice):
+            coaching = choice
+            mode = .pro
+            result = usesPhone && choice != .rhythm
+                ? "Fokus gespeichert. Dafür brauchst du die Skischuh-Sensoren."
+                : "Fokus " + choice.rawValue + " aktiviert."
+        case .lastRun:
+            result = history.first(where: { $0.phone?.manual != true }).map(CoachCommand.report) ?? "Noch keine Abfahrt gespeichert."
+        case .unknown:
+            result = "Sag zum Beispiel: Wie war mein letzter Run?"
+        }
+        announce(result)
+    }
+
+    private func announce(_ text: String) {
+        lastCue = text
+        guard !assistant.listening else { return }
+        lastSpeech = Date()
+        voice.say([.speech(text)])
+    }
+
+    private func evaluate(_ m: TurnMetrics) {
+        guard active && !recordsWithPhone else { return }
+        let pm = Calendar.current.component(.hour,from: Date()) >= 13
+        if mode != .flow && progress == nil {
+            // The just-finished turn provides terrain context; score the next eight.
+            _ = agent.observe(m,afternoon: pm)
+            let p = agent.start(steep: (m.prediction?.grade ?? 0) >= 18, afternoon: pm,
+                                challenge: mode == .challenge, focus: coaching)
+            progress = p
+            let intro = p.challenge ? "Challenge. Sieben von acht Schwüngen sauber parallel." : "Acht Schwünge. " + p.drill.prompt
+            announce(intro)
+            return
+        }
+        let completed = progress?.complete == true
+        let current = agent.observe(m,afternoon: pm)
+        if mode == .flow {
+            if m.backseat && (m.quality?.balance ?? 100) < 35 && Date().timeIntervalSince(lastCritical) > 20 {
+                lastCritical = Date()
+                announce("Starke Rücklage. Bleib mittig.")
+            }
+            return
+        }
+        progress = current
+        if let current, current.complete && !completed {
+            announce("\(current.hits) von acht. " + current.result + ".")
+        }
+    }
+
+    func resetLearning() {
+        agent = AdaptiveCoachAgent()
+        progress = nil
+        profileRuns = 0
+        if let data = try? agent.profile.encoded() { UserDefaults.standard.set(data,forKey: Self.profileKey) }
+    }
     var sensitivity = 1.0 { didSet { updateCoaching() } }
     var edgeOffset = 0.0 { didSet { updateCoaching() } }
     var ping = false { didSet { UserDefaults.standard.set(ping, forKey: "carvePing") } }
@@ -108,8 +195,28 @@ final class AppModel {
         sensitivity = clamp(savedSensitivity, 0.6, 1.4)
         edgeOffset = clamp(savedOffset, -4, 4)
         ping = d.bool(forKey: "carvePing")
+        mode = SkiMode(rawValue: d.string(forKey: "skiMode") ?? "") ?? .pro
+        if let data = d.data(forKey: Self.profileKey), let learned = try? RiderProfile.decode(data) {
+            agent = AdaptiveCoachAgent(profile: learned)
+            profileRuns = learned.runs
+        }
+        else if d.data(forKey: Self.profileKey) == nil {
+            let query = FetchDescriptor<Run>(sortBy: [SortDescriptor(\Run.start)])
+            for run in (try? store.context.fetch(query)) ?? [] where run.summary.phone == nil {
+                let pm = Calendar.current.component(.hour,from: run.start) >= 13
+                for record in run.turns.sorted(by: { $0.start < $1.start }) {
+                    if let m = try? JSONDecoder().decode(TurnMetrics.self,from: record.metricsData), m.quality != nil {
+                        _ = agent.observe(m,afternoon: pm)
+                    }
+                }
+                agent.end()
+            }
+            profileRuns = agent.profile.runs
+            if let data = try? agent.profile.encoded() { d.set(data,forKey: Self.profileKey) }
+        }
+        ski.onBootTurn = { [weak self] turn in self?.evaluate(turn) }
         ski.onPing = { [weak self] angle in
-            guard let self, self.ping, self.active else { return }
+            guard let self, self.ping, self.active, self.mode != .flow, !self.assistant.listening else { return }
             self.voice.ping(angle: angle)
         }
         updateCoaching()
@@ -121,6 +228,8 @@ final class AppModel {
     func toggleSession() { active ? stop() : start() }
 
     private func start() {
+        progress = nil
+        previousBest = PersonalRecords(history).iq ?? 0
         recordsWithPhone = usesPhone
         active = true
         problem = nil
@@ -156,6 +265,7 @@ final class AppModel {
     #endif
 
     private func stop() {
+        assistant.finish(cancel: true)
         active = false
         started = nil
         UIApplication.shared.isIdleTimerDisabled = false
@@ -210,6 +320,16 @@ final class AppModel {
     }
 
     private func say(_ cues: [Cue]) {
+        guard !assistant.listening else { return }
+        let warning = cues.contains { ["lost_left","lost_right","shifted_run","battery","calib_start","calib_done"].contains($0.id) }
+        if !warning {
+            if mode == .flow { return }
+            if !recordsWithPhone && cues.first?.id.hasPrefix("focus_") == true { return }
+            if !recordsWithPhone && cues.first?.id.hasPrefix("select_") == true { return }
+            if !recordsWithPhone && live.state == .run && cues.first?.id != "lift_iq" &&
+                (mode == .challenge || Date().timeIntervalSince(lastSpeech) < 20) { return }
+        }
+        lastSpeech = Date()
         lastCue = cues.map { voice.text(for: $0) }.joined(separator: " ")
         voice.say(cues)
     }
@@ -218,6 +338,18 @@ final class AppModel {
         memory = r.memory
         store.save(memory: r.memory)
         guard let s = closing ?? session else { return }
+        if r.run.summary.phone == nil {
+            agent.end()
+            progress = nil
+            profileRuns = agent.profile.runs
+            if let data = try? agent.profile.encoded() {
+                UserDefaults.standard.set(data,forKey: Self.profileKey)
+            }
+            if let iq = r.run.summary.quality?.iq, iq > previousBest {
+                if mode == .flow { announce("Neuer Ski-IQ-Rekord. \(iq) Punkte.") }
+                previousBest = iq
+            }
+        }
         store.add(r.run, number: r.number, start: MosClock.date(r.run.summary.start), end: MosClock.date(r.run.summary.end), to: s)
         updateCrew()
     }
