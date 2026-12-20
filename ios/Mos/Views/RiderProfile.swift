@@ -21,7 +21,7 @@ struct RiderPortrait: View {
     }
 }
 
-struct RiderProfile: View {
+struct RiderProfileCard: View {
     @AppStorage("riderPhoto") private var data = Data()
     @Environment(AppModel.self) private var model
     @State private var item: PhotosPickerItem?

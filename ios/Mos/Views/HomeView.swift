@@ -20,7 +20,7 @@ struct HomeView: View {
 
     var body: some View {
         Screen(title: "Dein Profil") {
-            RiderProfile()
+            RiderProfileCard()
             HStack {
                 Value(title:"Skitage",value:String(Set(runs.map { Calendar.current.startOfDay(for:$0.start) }).count))
                 Value(title:"Abfahrten",value:String(runs.count))
