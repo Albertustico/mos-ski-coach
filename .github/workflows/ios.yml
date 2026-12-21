@@ -16,6 +16,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 5
+        with:
+          sparse-checkout: |
+            ios
+            maps
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
@@ -28,6 +33,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 5
+        with:
+          sparse-checkout: |
+            ios
+            maps
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
@@ -62,9 +72,18 @@ jobs:
         run: |
           APP=build/Mos.xcarchive/Products/Applications/Mos.app
           for f in Maps/skiwelt_base.pmtiles Maps/ski_at.pmtiles Maps/contours_skiwelt.pmtiles Maps/ski_lines_at.json \
-                   "Glyphs/Noto Sans Regular/0-255.pbf" Voice/manifest.json Fonts/Outfit.ttf mos_style.json; do
+                   "Glyphs/Noto Sans Regular/0-255.pbf" Voice/manifest.json Voice/english.json Voice/segments.json Fonts/Outfit.ttf mos_style.json; do
             test -s "$APP/$f" || { echo "missing in app: $f"; exit 1; }
           done
+          python3 - "$APP/Voice" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          clips = json.loads((root / "segments.json").read_text())
+          texts = json.loads((root / "english.json").read_text())
+          assert len(clips) == 150 and len(texts) == 425 and clips.keys() <= texts.keys()
+          for key in clips:
+              assert (root / (key + ".mp3")).stat().st_size > 1000, key
+          PY
       - name: Pack the IPA
         working-directory: ios
         run: |

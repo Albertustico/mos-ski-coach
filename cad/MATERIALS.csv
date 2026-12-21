@@ -3,6 +3,6 @@ body_shell.stl;2;MJF PA12-HP;Bead-Blasted Dyed Black;mm;2.1 mm Scharnier nachmes
 front_plate_left.stl;1;MJF PA12-HP;Bead-Blasted Dyed Black;mm;Links
 front_plate_right.stl;1;MJF PA12-HP;Bead-Blasted Dyed Black;mm;Rechts
 hinged_clip.stl;2;MJF PA12-HP;Bead-Blasted Dyed Black;mm;Federprobe
-usb_flap.stl;2;TPU 95A;Schwarz;mm;Dichtlippen nicht schleifen
+usb_flap.stl;2;FDM TPU 95A;Schwarz;mm;Unter Mindestgröße, Sonderfreigabe einholen
 light_pipe.stl;2;SLA WaterShed XC 11122;Transparent optisch poliert;mm;Lichtflächen frei von Stützen
-metal_latch.stl;2;316L Stainless Steel;Entgratet seidenmatt;mm;Nocke und Steg prüfen
+metal_latch.stl;2;316L Stainless Steel;Entgratet und längs gebürstet;mm;Nocke und Steg prüfen
