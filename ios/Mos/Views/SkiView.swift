@@ -31,7 +31,7 @@ struct SkiView: View {
                         HStack {
                             Value(title: "Schwung · Konfidenz",value: "\(p.kind.rawValue) · \(p.confidence) %",size: 17)
                             if let snow = p.surface, let confidence = p.surfaceConfidence {
-                                Value(title: "Schnee",value: "\(snow.rawValue) · \(confidence) %",size: 17)
+                                Value(title: "Schnee",value: "\(p.terrainLabel ?? snow.rawValue) · \(confidence) %",size: 17)
                             }
                         }
                     }
@@ -178,7 +178,7 @@ struct SkiView: View {
                 HStack {
                     VStack(alignment: .leading,spacing: 3) {
                         Text(model.mode.rawValue).font(MosFont.of(20,.bold))
-                        Text(model.usesPhone ? "iPhone · Rhythmus" : model.liveAudio ? "Übung · Live" : "Nur Lift")
+                        Text(model.mode == .track ? "Stumm" : model.usesPhone ? "iPhone · Rhythmus" : model.liveAudio ? "Übung · Live" : "Nur Lift")
                             .font(MosFont.of(15)).foregroundStyle(MosColor.text)
                     }
                     Spacer()
@@ -323,10 +323,11 @@ extension AppModel {
             return "\(flowCoach.axis?.rawValue ?? "") ≥ \(Int(target)) · Serie \(flowCoach.streak)"
         case .flow: return "Erste gültige Abfahrt als Baseline · ein Tipp im Lift"
         case .restart: return "Vertraute Piste · Mitte und Parallelität"
-        case .monitor: return metric.rawValue
+        case .monitor: return monitorIQ ? "Turn Ski:IQ" : metric.rawValue
         case .pro: return "\(exercise.rawValue) · Stufe \(window.level)/20 · \(window.hits) Treffer in \(window.window.count) Kurven"
         case .beat: return beat.period.map { String(format:"Takt %.2f s",$0) } ?? "Fünf gleichmäßige Kurven zum Einstieg"
         case .challenge:
+            if countdown > 0 && challenge.start != nil { return "Start in \(countdown)" }
             if let result = challenge.score { return "Gleichmäßigkeit \(result) % · Bestwert \(bestConsistency) %" }
             return "30 Sekunden · Bestwert \(bestConsistency) % gleichmäßig"
         }
@@ -343,18 +344,11 @@ struct ProgramView: View {
             ForEach(SkiMode.primary,id:\.self) { mode in
                 Button {
                     model.mode = mode
-                    if mode == .beat { model.rhythmIntro() }
                 } label: {
                     ModeTile(mode: mode, selected: mode == model.mode)
                 }.buttonStyle(.plain)
                 .accessibilityAddTraits(mode == model.mode ? .isSelected : [])
                 if model.mode == mode {
-                    if mode == .beat {
-                        Card {
-                            Label("Skiing to the Beat",systemImage:"metronome").font(.headline)
-                            Text(model.beat.period.map { Show.int(60/$0)+" BPM" } ?? "Fünf gleichmäßige Schwünge zum Einzählen")
-                        }
-                    }
                     if mode == .flow { Toggle("Regelmäßige Hinweise",isOn:$model.liveAudio) }
                     if mode == .active {
                         Picker("Fokus",selection:$model.axis) {
@@ -365,7 +359,7 @@ struct ProgramView: View {
                     if mode == .monitor {
                         Toggle("Turn Ski:IQ", isOn:$model.monitorIQ)
                         ForEach(Metric.allCases,id:\.self) { metric in
-                            Button(metric.rawValue) { model.monitorIQ = false; model.metric = metric }.buttonStyle(BigButtonStyle(filled:model.metric == metric))
+                            Button(metric.rawValue) { model.monitorIQ = false; model.metric = metric }.buttonStyle(BigButtonStyle(filled:!model.monitorIQ && model.metric == metric))
                         }.padding(.leading,16)
                     }
                     if mode == .pro {
@@ -415,8 +409,8 @@ struct ProgramView: View {
                 model.liveAudio = n == 1
             })) {
                 Text("Nur Lift").tag(0)
-                Text("Jede Kurve").tag(1)
-                Text("Flow").tag(2)
+                Text("Live").tag(1)
+                Text("Stumm").tag(2)
             }.pickerStyle(.segmented)
             Button("Musikabsenkung testen") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
             Toggle("Stumm",isOn:$model.muted).frame(minHeight:48)

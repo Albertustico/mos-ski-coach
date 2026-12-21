@@ -6,6 +6,7 @@ struct DebriefCueRouter {
     }
     private var spokenRunIDs=Set<String>()
     private let lines:[Line]
+    init(lines:[Line]) { self.lines = lines }
     init(data: Data) throws { self.lines=try JSONDecoder().decode([Line].self,from:data) }
 
     // Only called on explicit debrief request, after OfflineCoach and before the R5 route gate.

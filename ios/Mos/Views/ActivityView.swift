@@ -295,7 +295,7 @@ struct RunDetailView: View {
                             if let ai = m.prediction {
                                 Text("\(ai.kind.rawValue) · \(ai.confidence) %")
                                 if let snow = ai.surface, let confidence = ai.surfaceConfidence {
-                                    Text("\(snow.rawValue) · \(confidence) %")
+                                    Text("\(ai.terrainLabel ?? snow.rawValue) · \(confidence) %")
                                 }
                             }
                             if let ms = m.transitionMS { Text("Wechsel \(ms) ms") }

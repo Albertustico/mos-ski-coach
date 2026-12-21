@@ -46,6 +46,20 @@ final class ResourceTests: XCTestCase {
         XCTAssertEqual(c.streak,0)
     }
 
+    func testDebriefBuilderRoutingAndReplay() {
+        var builder = LiftBuilder()
+        var review = LiftReview(iq:99,previous:107,left:44,right:43,scores:[55,80,74,85])
+        review.previousScores = [78,81,69,85]
+        review.edgeGap = true
+        XCTAssertTrue(builder.build(review,runID:"1",stopped:false,enabled:true).isEmpty)
+        XCTAssertTrue(builder.build(review,runID:"1",stopped:true,enabled:false).isEmpty)
+        let cues = builder.build(review,runID:"1",stopped:true,enabled:true)
+        XCTAssertEqual(cues.count,4)
+        XCTAssertEqual(cues[2].id,"sum_037")
+        XCTAssertTrue(builder.build(review,runID:"1",stopped:true,enabled:true).isEmpty)
+        XCTAssertTrue(LiftReview.answer("Warum niedriger?",review:review,temperatures:[])!.contains("balance"))
+    }
+
     func testLiftDialogue() {
         let r = LiftReview(iq:102,previous:107,left:47,right:48,scores:[70,80,61,45])
         XCTAssertEqual(r.parts.count,4)

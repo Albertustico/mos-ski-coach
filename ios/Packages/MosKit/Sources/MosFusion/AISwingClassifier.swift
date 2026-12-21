@@ -16,6 +16,16 @@ public struct SwingPrediction: Codable, Equatable, Sendable {
     public var surfaceConfidence: Int?
     public var grade: Double?
     public var highBand: Double
+    public var chopped: Bool?
+    public var terrainLabel: String? {
+        guard let surface else { return nil }
+        if chopped == true { return "Zerfahren / Buckel" }
+        switch surface {
+        case .ice: return "Eis"
+        case .hard,.grip: return "Präparierte Piste"
+        case .soft: return "Pulver / weich"
+        }
+    }
 }
 
 /// Online nearest-centroid model with bounded, confidence-gated updates.
@@ -94,6 +104,12 @@ public struct AISwingClassifier: Sendable {
             let (index,score) = snow.predict([min(5,rms/45),zcr/48,band*1.6])
             result.surface = Surface.allCases[index]
             result.surfaceConfidence = score
+            // Uneven loading plus a broad acceleration spectrum. Labels remain estimates.
+            let loads = rows.map(\.g).sorted()
+            if loads.count >= 32, let grade = result.grade {
+                let spread = loads[loads.count*9/10] - loads[loads.count/10]
+                result.chopped = spread > 0.75 + min(0.25,grade/100) && band > 0.18 && zcr < 130
+            }
         }
         return result
     }

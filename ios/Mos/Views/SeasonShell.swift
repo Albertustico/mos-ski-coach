@@ -156,14 +156,16 @@ struct RootView: View {
         }
         .onChange(of:phase) { _,state in if state == .background { model.assistant.finish(cancel:true) } }
         .onChange(of:model.active) { _,active in if active && detail == nil { page = .ski } }
-        #if DEBUG
         .onAppear {
+            #if DEBUG
             previewRoute()
+            #endif
             if !riderSetup && UserDefaults.standard.string(forKey:"review") == nil { showRider = true }
         }
         .sheet(isPresented:$showRider) {
             RiderWall(runs:runs).interactiveDismissDisabled(!riderSetup)
         }
+        #if DEBUG
         .overlay {
             if UserDefaults.standard.bool(forKey:"checkMotion") {
                 TimelineView(.periodic(from:.now,by:1)) { _ in

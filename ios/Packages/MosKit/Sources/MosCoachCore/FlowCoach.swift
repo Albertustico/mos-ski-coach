@@ -67,6 +67,32 @@ public struct LiftReview: Codable, Sendable {
     public let previous: Int?
     public let left, right: Double?
     public let scores: [Double]
+    public var previousScores: [Double]?
+    public var evidence: String?
+    public var shortRhythm: Bool?
+    public var lateSwitch: Bool?
+    public var edgeGap: Bool?
+
+    public mutating func analyze(_ valid: [TurnMetrics], prior: Self?) {
+        guard valid.count >= 6 else { return }
+        previousScores = prior?.scores
+        let durations = valid.map(\.duration)
+        let gaps = valid.map { abs($0.edgeDifference) }
+        let lag = valid.compactMap { $0.syncMS.map { abs(Double($0)) } }
+        let missed = valid.filter(\.backseat).count
+        let gap = OfflineCoach.median(gaps) ?? 0
+        edgeGap = gap >= 8
+        lateSwitch = lag.count*2 >= valid.count && (OfflineCoach.median(lag) ?? 0) > 140
+        if let period = OfflineCoach.median(durations), period > 0 {
+            let spread = OfflineCoach.median(durations.map { abs($0-period) }) ?? 0
+            shortRhythm = period < 1.5 && spread/period < 0.08
+            if focus == .rhythm { evidence = String(format:"Typical timing variation was %.0f percent.",100*spread/period) }
+        }
+        if focus == .balance, missed > 0 { evidence = "Possible backseat finish on \(missed) of \(valid.count) turns." }
+        if focus == .rotary { evidence = String(format:"Median boot angle difference was %.0f degrees.",gap) }
+        if focus == .edging { evidence = String(format:"Early edging was %.0f percent.",OfflineCoach.median(valid.map(\.earlyEdging)) ?? 0) }
+    }
+
     public init(iq: Int, previous: Int?, left: Double?, right: Double?, scores: [Double]) {
         self.iq = iq
         self.previous = previous
@@ -80,17 +106,20 @@ public struct LiftReview: Codable, Sendable {
     public var parts: [String] {
         let trend = previous.map { iq == $0 ? "Unchanged." : "\(abs(iq-$0)) points \(iq > $0 ? "up" : "down")." } ?? ""
         guard let focus, let high = scores.indices.max(by:{scores[$0] < scores[$1]}), let low = scores.min() else { return [] }
-        var tip = focus.advice
-        if focus == .rhythm {
-            let line = DebriefCueRouter.Line(id:"rhythm",mode:"lift",stage:"debrief",trigger:"rhythm_focus",text:tip,speech:"stationary_only")
-            if let data = try? JSONEncoder().encode([line]), var router = try? DebriefCueRouter(data:data) {
-                tip = router.reserve(runID:String(iq),mode:"lift",selection:.feedback(.rhythmSpread,.improveFocus))?.text ?? tip
-            }
-        }
+        let tip = focus.advice
+        let observation = evidence ?? "\(focus.rawValue) scored \(Int(low.rounded())) out of a hundred."
         return ["Ski IQ \(iq). \(trend)", "Your strongest area was \(SkillAxis.allCases[high].rawValue).",
-                "\(focus.rawValue) scored \(Int(low.rounded())) out of a hundred. \(tip)",
+                "\(observation) \(tip)",
                 "Try \(focus.drill.rawValue) next? Tap to accept."]
     }
+    public var decline: String? {
+        guard let previous, previous > iq, let old = previousScores, old.count == 4, scores.count == 4 else { return nil }
+        let weights = [0.30,0.30,0.25,0.15]
+        let changes = (0..<4).map { (old[$0]-scores[$0])*weights[$0] }
+        guard let i = changes.indices.max(by:{changes[$0] < changes[$1]}), changes[i] > 0 else { return nil }
+        return "\(SkillAxis.allCases[i].rawValue) contributed the largest drop, from \(Int(old[i].rounded())) to \(Int(scores[i].rounded()))."
+    }
+
     public static func answer(_ phrase: String, review: Self?, temperatures: [Int]) -> String? {
         let s = phrase.lowercased()
         func has(_ words: String...) -> Bool { words.contains { s.contains($0) } }
@@ -105,7 +134,45 @@ public struct LiftReview: Codable, Sendable {
             guard let edge = left ? review.left : review.right else { return "No reliable edge reading." }
             return "\(left ? "Left" : "Right") peak edge angle: \(Int(edge.rounded())) degrees."
         }
+        if has("warum","why","lower","niedrig"), let reason = review.decline {
+            return review.parts[0] + " " + reason
+        }
         if has("train","next","näch") { return review.parts.suffix(2).joined(separator:" ") }
         return review.parts.prefix(3).joined(separator:" ")
+    }
+}
+
+/// A: score/trend, B: strength, C: measured issue, D: next drill.
+/// Use recorded speech only where the telemetry supports the recording.
+public struct LiftBuilder {
+    private var router = DebriefCueRouter(lines:[
+        .init(id:"sum_037",mode:"lift",stage:"debrief",trigger:"edge_gap_focus",text:"Edge angle gap",speech:"stationary_only"),
+        .init(id:"sum_034",mode:"lift",stage:"debrief",trigger:"lag_focus",text:"Uneven edge timing",speech:"stationary_only"),
+        .init(id:"sum_059",mode:"lift",stage:"debrief",trigger:"rhythm_focus",text:"Even changes",speech:"stationary_only")
+    ])
+    private var lastRun: String?
+    public init() {}
+    public mutating func build(_ review: LiftReview, runID: String, stopped: Bool, enabled: Bool) -> [Cue] {
+        let parts = review.parts
+        guard enabled, stopped, parts.count == 4, !runID.isEmpty, runID != lastRun else { return [] }
+        lastRun = runID
+        var result = parts.map(Cue.speech)
+        if review.shortRhythm == true && review.scores[3] == review.scores.max() { result[1] = Cue("sum_025") }
+        let metric: OfflineCoach.Metric?
+        if review.lateSwitch == true { metric = .switchLag }
+        else if review.edgeGap == true { metric = .edgeGap }
+        else if review.focus == .rhythm { metric = .rhythmSpread }
+        else { metric = nil }
+        if let metric {
+            let item = OfflineCoach.Finding(status:.improveFocus,metric:metric,current:nil,reference:nil,margin:nil,
+                                            baselineRuns:[],reason:"currentRunFocus")
+            let choice = OfflineCoach.select([item],taskMetric:metric,phase:.safelyStationary,modeFreeSki:false,
+                                             optedIn:enabled,selfReportsTired:false,hardwareProblem:false)
+            if let clip = router.reserve(runID:runID,mode:"lift",selection:choice) {
+                if metric == .rhythmSpread { result.insert(Cue(clip.id),at:3) }
+                else { result[2] = Cue(clip.id) }
+            }
+        }
+        return result
     }
 }

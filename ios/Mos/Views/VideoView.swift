@@ -87,9 +87,18 @@ struct VideoView: View {
         progress = 0
         let summary = run.summary
         let focus = summary.phone == nil ? model.focus : .rhythm
-        let data = HUDData(track: track, turnEnds: run.turns.map { $0.start + $0.duration }, t0: summary.start,
+        var data = HUDData(track: track, turnEnds: run.turns.map { $0.start + $0.duration }.sorted(), t0: summary.start,
                            start: run.start, msi: summary.quality?.iq, focus: focus.title,
                            focusProgress: share(focus, summary.sub))
+        let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }.sorted { $0.start < $1.start }
+        if turns.contains(where:{ $0.quality != nil }) {
+            var i = 0
+            data.scores = track.map { p -> Int? in
+                while i < turns.count && turns[i].end < p.t { i += 1 }
+                guard i < turns.count, turns[i].start <= p.t else { return nil }
+                return turns[i].quality?.iq
+            }
+        }
         do {
             // without a recording time the video starts with the first track point
             let date = recorded ?? run.start.addingTimeInterval(first.t - data.t0)

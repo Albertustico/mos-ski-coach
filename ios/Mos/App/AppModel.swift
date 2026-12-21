@@ -118,12 +118,14 @@ final class AppModel {
             }
         }
     }
-    private var countdown = -1
+    var countdown = -1
     private var lastTurn = 0.0
     private var warned = Set<String>()
     private var absent = [Side:Double]()
     private var gpsSince: Double?
     private var indexed = true
+    private var liftBuilder = LiftBuilder()
+    private var pendingReviewID: String?
     private var pendingBrief: String?
     private var lastBrief = Date.distantPast
     private var lastStatus = [String:Date]()
@@ -159,7 +161,7 @@ final class AppModel {
         guard ok, indexed, !store.isTemporary else { problem = "Speicherung unvollständig. Journal prüfen."; return }
         do {
             try RunJournal().flush(end:true)
-            status("Skitag gespeichert. Deine Abfahrten findest du unter Runs.")
+            status("Ski day saved. Find your runs under Activity.")
         } catch { problem = "Journalabschluss fehlgeschlagen." }
     }
     var coaching = CoachingFocus.automatic {
@@ -167,7 +169,7 @@ final class AppModel {
     }
 
     func rhythmIntro() {
-        if live.state != .run { status("Ein Fokus für die nächste Abfahrt: gleichmäßige Kurven. Alles andere bleibt unverändert.") }
+        if live.state != .run { status("Link five even turns to set the beat.") }
     }
     func acceptDrill() {
         guard let drill = offered else { return }
@@ -219,12 +221,12 @@ final class AppModel {
     }
 
     private func evaluate(_ m: TurnMetrics) {
-        guard active && !recordsWithPhone else { return }
+        guard active && !recordsWithPhone && live.state == .run else { return }
         let now = MosClock.now
         guard m.reliable == true, now-m.end < 1 else {
             flowCoach.interrupt(); angleChain = 0
             beat.pause(); voice.stopBeat()
-            if mode == .challenge { challenge = Consistency() }
+            if mode == .challenge { challenge = Consistency(); countdown = -1 }
             return
         }
         latestTurn = m
@@ -288,12 +290,12 @@ final class AppModel {
                 voice.beat(after:m.end+period-now)
             }
         case .challenge:
-            let clean = (m.edgeReversal ?? 100) < 5 && m.parallelism >= 90
+            let clean = (m.edgeReversal ?? 100) < 5 && m.parallelism >= 90 && m.prediction?.kind != .drift
             angleChain = clean && m.maxEdge >= 45 ? angleChain+1 : 0
             if angleChain > angleBest { angleBest = angleChain; UserDefaults.standard.set(angleBest,forKey:"angleChain") }
-            let similarity = Int(m.edgeSimilarity.rounded())
+            let similarity = Int(m.edgeSimilarity.rounded(.down))
             if similarity > symBest { symBest = similarity; UserDefaults.standard.set(similarity,forKey:"symBest") }
-            guard clean else { challenge = Consistency(); return }
+            guard clean else { challenge = Consistency(); countdown = -1; return }
             if challenge.start == nil { challenge.begin(now); countdown = -1 }
             _ = challenge.tick(now,duration:m.duration)
         }
@@ -341,8 +343,13 @@ final class AppModel {
         }
         if let since = gpsSince, now-since > 10 { status("GPS accuracy is low.") }
         if let brief = pendingBrief, mode != .track, !assistant.listening {
-            offered = review?.focus?.drill
-            lastBrief = Date(); pendingBrief = nil; announce(brief)
+            lastBrief = Date()
+            pendingBrief = nil
+            if let id = pendingReviewID, let review {
+                offered = review.focus?.drill
+                voice.say(liftBuilder.build(review,runID:id,stopped:true,enabled:!muted))
+            } else { announce(brief) }
+            pendingReviewID = nil
         }
     }
 
@@ -422,7 +429,7 @@ final class AppModel {
         recover()
         ski.onSideCheck = { [weak self] value in self?.sideResult = value }
         ski.onCommit = { [weak self] ok in self?.completeJournal(ok) }
-        ski.onReady = { [weak self] in self?.status("Beide Sensoren bereit. Ich zeichne deinen Skitag auf.") }
+        ski.onReady = { [weak self] in self?.status("Both sensors ready. Recording your ski day.") }
         ski.onGPS = { [weak self] ok in self?.gpsOK = ok }
         ski.onSkew = { [weak self] value in self?.skew = value }
         if let data = d.data(forKey: Self.profileKey), let learned = try? RiderProfile.decode(data) {
@@ -552,9 +559,13 @@ final class AppModel {
     // MARK: callbacks
 
     private func show(_ l: LiveState, _ p: TrackPoint?) {
-        if live.state == .run && l.state != .run && mode == .monitor { voice.stop() }
+        if live.state == .run && l.state != .run {
+            angleChain = 0
+            flowCoach.interrupt()
+            if mode == .monitor || mode == .active { voice.stop() }
+        }
         if l.state == .run && live.state != .run {
-            pendingBrief = nil; offered = nil; flowCoach = ActiveCoach(); angleChain = 0
+            pendingBrief = nil; pendingReviewID = nil; offered = nil; flowCoach = ActiveCoach(); angleChain = 0
             if challenge.score != nil { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
         }
@@ -576,7 +587,11 @@ final class AppModel {
     private func say(_ cues: [Cue]) {
         guard mode != .track, !assistant.listening else { return }
         if let cue = cues.first, ["calib_start","calib_done","shifted_run"].contains(cue.id), live.state != .run {
-            status(voice.text(for:cue))
+            let ids = ["calib_start":"sys_003","calib_done":"sys_004","shifted_run":"sys_011"]
+            if let id = ids[cue.id], Date().timeIntervalSince(lastStatus[id] ?? .distantPast) >= 90 {
+                lastStatus[id] = Date()
+                voice.say([Cue(id)])
+            }
         }
     }
 
@@ -594,16 +609,12 @@ final class AppModel {
         }
         var run = r.run
         let reference = run.summary.phone == nil && run.summary.hasGap != true ? RunReference(run.turns,restart:mode == .restart) : nil
-        var brief = "Für dieses Gelände habe ich keine zuverlässige Technikbewertung."
+        var brief: String
         if let reference {
             let key = mode.rawValue + "." + reference.context
             let d = UserDefaults.standard
-            let previous = d.data(forKey:key).flatMap { try? PropertyListDecoder().decode(RunReference.self,from:$0) }
             run.summary.moIQ = reference.iq
             run.summary.baselineIQ = d.object(forKey:"base."+key) as? Int ?? reference.iq
-            brief = reference.brief(previous:previous)
-        } else if run.summary.hasGap == true || run.turns.contains(where: { $0.reliable == false }) {
-            brief = "Die Abfahrt ist gespeichert. Ein Teil der Sensordaten fehlt."
         }
         guard store.add(run,number:r.number,start:MosClock.date(run.summary.start),end:MosClock.date(run.summary.end),to:s) else {
             indexed = false; problem = "Lauf konnte nicht gespeichert werden."; return
@@ -614,22 +625,24 @@ final class AppModel {
             UserDefaults.standard.set(try? PropertyListEncoder().encode(reference),forKey:key)
         }
         voice.stopBeat()
-        if mode == .beat {
-            beat.finish()
-            if let delta = beat.deviation { brief = String(format:"Taktabweichung %+.1f Prozent.",delta) }
-            else if run.turns.filter({ $0.reliable == true }).count == 12 { brief = "Zwölf gültige Kurven. Dein Fokus für die nächste Abfahrt bleibt der Rhythmus." }
-        }
-        if mode == .challenge, let score = challenge.score { brief = "Gleichmäßigkeit \(score) Prozent." }
+        if mode == .beat { beat.finish() }
         if run.summary.phone == nil {
             if let q = run.summary.quality, run.summary.hasGap != true {
                 let valid = run.turns.filter { $0.reliable == true }
-                let item = LiftReview(iq:run.summary.moIQ ?? q.iq, previous:review?.iq,
+                var item = LiftReview(iq:run.summary.moIQ ?? q.iq, previous:review?.iq,
                     left:valid.map { $0.isRight ? $0.maxEdge : $0.maxEdgeInside }.max(),
                     right:valid.map { $0.isRight ? $0.maxEdgeInside : $0.maxEdge }.max(),scores:q.axes)
+                item.analyze(valid,prior:review)
+                pendingReviewID = String(run.summary.start)
                 review = item
                 UserDefaults.standard.set(try? PropertyListEncoder().encode(item),forKey:"liftReview")
                 brief = item.parts.joined(separator:" ")
-            } else { brief = "Run saved. Insufficient data for a reliable score." }
+            } else {
+                review = nil
+                pendingReviewID = nil
+                UserDefaults.standard.removeObject(forKey:"liftReview")
+                brief = "Run saved. Insufficient data for a reliable score."
+            }
             guard mode != .track else { updateCrew(); return }
             lastCue = brief
             if active {

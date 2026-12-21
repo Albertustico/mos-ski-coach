@@ -285,7 +285,14 @@ public final class SessionEngine {
             if live.speed < 1, let fix, s.t-fix.t < 2 {
                 excludedUntil = s.t + 0.4
                 if s.t-impactTime < 3 {
+                    let before = turns.count
                     turns.removeAll { $0.end >= impactTime-0.25 }
+                    if turns.count != before {
+                        live.turnsTotal = max(0,live.turnsTotal-(before-turns.count))
+                        live.turns = turns.count
+                        live.quality = turns.last?.quality
+                        live.msi = RunSummary(turns:turns,config:cfg).msi
+                    }
                     excludedUntil = s.t+2
                 }
             }
@@ -354,7 +361,7 @@ public final class SessionEngine {
             quality.time(m, previous: turns)
             if let p = m.prediction, (p.surfaceConfidence ?? 0) >= 60,
                let surface = p.surface, let grade = p.grade {
-                let terrain = surface == .ice || surface == .soft ? 0.08 : 0
+                let terrain = p.chopped == true || surface == .ice || surface == .soft ? 0.08 : 0
                 let relief = terrain + min(0.04,max(0,grade-15)/400)
                 quality.edging += (100-quality.edging)*relief
                 quality.rotary += (100-quality.rotary)*relief
