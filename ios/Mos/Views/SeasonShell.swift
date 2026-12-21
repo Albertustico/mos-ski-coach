@@ -60,6 +60,7 @@ private struct Peaks: View {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @Query(sort:\Run.start,order:.reverse) private var runs:[Run]
     @State private var page = Page.you
     @State private var previous = Page.you
@@ -151,6 +152,7 @@ struct RootView: View {
             if let bytes = try? await photo.loadTransferable(type:Data.self),let image = UIImage(data:bytes) { save(image) }
             else { error="Photo unavailable" }
         }
+        .onChange(of:phase) { _,state in if state == .background { model.assistant.finish(cancel:true) } }
         .onChange(of:model.active) { _,active in if active && detail == nil { page = .ski } }
         #if DEBUG
         .onAppear { previewRoute() }
@@ -200,7 +202,7 @@ struct RootView: View {
             HStack(spacing:0) {
                 ForEach(0..<4,id:\.self) { i in
                     let selected = page.rawValue == i || (i == 0 && [.settings,.preferences].contains(page)) || (i == 3 && [.welcome,.improve,.meaning].contains(page))
-                    Button { page=Page(rawValue:i) ?? .you } label: {
+                    Button { showPhoto=false; page=Page(rawValue:i) ?? .you } label: {
                         VStack(spacing:3) {
                             Image(systemName:symbols[i]).font(.system(size:20))
                             Text(tabs[i]).font(MosFont.of(10,.semibold)).minimumScaleFactor(0.75).lineLimit(1)
@@ -325,17 +327,18 @@ struct RootView: View {
                         .background(LinearGradient(colors:[Color.pink.opacity(0.27),Color.cyan.opacity(0.23),Color.indigo.opacity(0.32)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:32))
                 }
             }
-            Text("Technique").padding(.top,showPhoto ? 0 : 14)
+            if !showPhoto { Text("Technique").padding(.top,14) }
             Button { page = .lesson } label: {
                 HStack { Text("Welcome to Mo’s, \(name). Tap here to learn more about how Ski:IQ works…").font(MosFont.of(18,.medium)).multilineTextAlignment(.leading); Spacer(); Image(systemName:"chevron.right") }
                     .foregroundStyle(.white).padding(20).frame(minHeight:152).background(dusk,in:RoundedRectangle(cornerRadius:28))
             }
-            Text("My sensors").padding(.top,12)
+            Text("My sensors").padding(.top,showPhoto ? 2 : 12)
             sensorRow
-            Text("Friends").padding(.top,12)
+            Text("Friends").padding(.top,showPhoto ? 0 : 12)
             friends.id("friends")
         }.overlay(alignment:.top) {
             if showPhoto {
+                Color.clear.contentShape(Rectangle()).onTapGesture { showPhoto=false }
                 VStack(spacing:8) {
                     Text("Add profile picture")
                     Button("Take picture") {
@@ -343,7 +346,7 @@ struct RootView: View {
                         if UIImagePickerController.isSourceTypeAvailable(.camera) { detail = .camera } else { error="Camera unavailable" }
                     }.frame(maxWidth:.infinity,minHeight:46).background(.black.opacity(0.12),in:Capsule())
                     Button("Choose Existing") { showPhoto=false; picker=true }.frame(maxWidth:.infinity,minHeight:46).background(.black.opacity(0.12),in:Capsule())
-                }.padding(14).frame(width:226).background(.regularMaterial,in:RoundedRectangle(cornerRadius:26)).shadow(radius:14).padding(.top,18)
+                }.padding(14).frame(width:226).background(.regularMaterial,in:RoundedRectangle(cornerRadius:26)).shadow(radius:14).padding(.top,5)
             }
         }
     }
@@ -357,7 +360,7 @@ struct RootView: View {
             if page == .settings {
                 Text("MY EQUIPMENT").font(.caption).tracking(1)
                 sensorRow
-                Text("HELP & SUPPORT").font(.caption).tracking(1).padding(.top,18)
+                Text("HELP & SUPPORT").font(.caption).tracking(1).padding(.top,22)
                 VStack(spacing:0) {
                     row("Fitting instructions","figure.skiing.downhill") { previous=page; page = .hardware }
                     row("Sensor diagnostics","sensor") { detail = .configuration }
@@ -452,19 +455,21 @@ struct RootView: View {
     }
     private var tutorial:some View {
         VStack(spacing:28) {
-            HStack { circle("xmark") { page = .you }; Spacer() }
-            Text("How Ski:IQ works").font(.title2).padding(.top,10)
+            HStack { circle("xmark") { page = .you }.foregroundStyle(ink); Spacer() }
+            Text("How Ski:IQ works").font(.title2)
             Text(page == .lesson ? "Each time you stop skiing, you create a segment." : "Each segment has a Ski:IQ score.")
-                .multilineTextAlignment(.center).padding(.horizontal,32).padding(.top,22)
+                .multilineTextAlignment(.center).padding(.horizontal,32).padding(.top,43)
             ZStack {
                 Path { p in
-                    p.move(to:CGPoint(x:26,y:5))
-                    p.addCurve(to:CGPoint(x:146,y:65),control1:CGPoint(x:103,y:23),control2:CGPoint(x:177,y:30))
+                    p.move(to:CGPoint(x:88,y:12))
+                    p.addCurve(to:CGPoint(x:146,y:65),control1:CGPoint(x:141,y:22),control2:CGPoint(x:177,y:30))
                 }.stroke(mint,style:StrokeStyle(lineWidth:2,dash:page == .lesson ? [] : [4,5]))
-                Circle().fill(mint).frame(width:22,height:22).shadow(color:mint,radius:8).position(x:146,y:65)
+                Circle().fill(mint).frame(width:page == .lesson ? 18 : 38,height:page == .lesson ? 18 : 38)
+                    .overlay { if page == .segment { Image(systemName:"figure.skiing.downhill").foregroundStyle(ink) } }
+                    .shadow(color:mint,radius:8).position(x:146,y:65)
                 if page == .segment {
                     VStack { Text(score.map(String.init) ?? "–").font(.headline); Text("Ski:IQ").font(.caption) }
-                        .padding(10).background(.white,in:RoundedRectangle(cornerRadius:14)).position(x:207,y:65)
+                        .foregroundStyle(ink).padding(10).frame(minWidth:66).background(.white,in:RoundedRectangle(cornerRadius:14)).position(x:213,y:65)
                 }
             }.frame(width:250,height:120)
             Spacer()
@@ -473,21 +478,27 @@ struct RootView: View {
             }.frame(maxWidth:.infinity,minHeight:55).background(.white.opacity(0.3),in:Capsule()).padding(.bottom,36)
         }.padding(.horizontal,22).foregroundStyle(.white).frame(maxWidth:.infinity)
             .toolbarColorScheme(.dark,for:.navigationBar)
-            .background(Peaks().opacity(page == .segment ? 0.32 : 0).padding(.top,240))
+            .background(Peaks().opacity(page == .segment ? 0.32 : 0).frame(height:300).offset(y:95))
             .background(dusk.ignoresSafeArea())
     }
     private var coach:some View {
         VStack(alignment:.leading,spacing:22) {
-            if page == .welcome { Spacer().frame(height:260) }
+            if page == .welcome { Spacer().frame(height:250) }
             if page == .coach || page == .welcome {
                 Button { page = page == .welcome ? .coach : .welcome } label: {
-                    Label(welcome,systemImage:"waveform.circle.fill").font(MosFont.of(19,.medium)).multilineTextAlignment(.leading)
+                    Label(welcome,systemImage:"waveform.circle.fill").font(MosFont.of(page == .welcome ? 22 : 17,.medium)).multilineTextAlignment(.leading)
                 }
                 if page == .coach { Divider() }
             }
             if page == .improve || page == .meaning {
-                LinearGradient(colors:[Color.teal.opacity(0.35),Color.indigo.opacity(0.32)],startPoint:.top,endPoint:.bottom)
-                    .frame(height:160).clipShape(RoundedRectangle(cornerRadius:30))
+                Button { page = .coach } label: {
+                    HStack {
+                        Image(systemName:"chevron.left")
+                        Text("Coach").font(.headline)
+                        Spacer()
+                        IQDial(score:score,size:94)
+                    }.padding(20).foregroundStyle(.white).background(dusk).clipShape(RoundedRectangle(cornerRadius:30))
+                }
             }
             if page != .welcome {
                 ForEach([Page.coach,.meaning,.improve],id:\.rawValue) { section in
@@ -567,9 +578,11 @@ struct RootView: View {
                                 else { model.toggleSession() }
                             }
                         }
-                    }.padding(18).snow(32).padding(.horizontal,-14)
+                    }.padding(18).background(.regularMaterial,in:UnevenRoundedRectangle(topLeadingRadius:32,topTrailingRadius:32)).background(.white.opacity(0.84),in:UnevenRoundedRectangle(topLeadingRadius:32,topTrailingRadius:32)).padding(.horizontal,-14)
                 }
-            }.padding(.horizontal,14).frame(maxWidth:620)
+            }.padding(.horizontal,14).frame(maxWidth:620).background(alignment:.bottom) {
+                if page != .expanded { Rectangle().fill(.white.opacity(0.95)).frame(height:50).offset(y:49) }
+            }
             if page == .layers || page == .disconnected {
                 Rectangle().fill(.ultraThinMaterial).opacity(page == .layers ? 0.26 : 1).ignoresSafeArea().onTapGesture { page = .ski }
                 if page == .layers { mapOptions }
