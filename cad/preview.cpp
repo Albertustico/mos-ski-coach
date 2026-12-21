@@ -1,4 +1,4 @@
-// Orthographic studio render of the four OpenSCAD ASCII STLs, in assembly coordinates.
+// Orthographic studio render of the seven OpenSCAD ASCII STLs, in assembly coordinates.
 // Run in cad. Output is a P6 pixmap on stdout, intended for ffmpeg.
 #include <algorithm>
 #include <atomic>
@@ -29,7 +29,7 @@ vector<Tri> ts;
 V rx(V v,double a){return {v.x,v.y*cos(a)-v.z*sin(a),v.z*cos(a)+v.y*sin(a)};}
 V ry(V v,double a){return {v.x*cos(a)+v.z*sin(a),v.y,v.z*cos(a)-v.x*sin(a)};}
 V pose(V v,int mat,int shot){
-    V pin{0,28,3.25}, stud{0,36,13.4};
+    V pin{0,28,0}, stud{0,36,13.4};
     if(shot==1 && (mat==3||mat==6)) v=pin+rx(v-pin,.81);
     if((shot==1||shot==2)&&mat==4){
         // Illustrative TPU deflection: fixed mushroom, withdrawn plug swung sideways.

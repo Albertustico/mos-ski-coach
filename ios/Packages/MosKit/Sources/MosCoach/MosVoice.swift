@@ -21,16 +21,17 @@ public final class MosVoice: NSObject {
     private let folder: URL
     private let book: PhraseBook
     private var queue: [Cue] = []
-    private var clips: [URL] = []
     private var player: AVAudioPlayer?
-    private var next: AVAudioPlayer?
     private let synthesizer = AVSpeechSynthesizer()
-    private var tone: AVAudioPlayer?
+    private let mix = IOSDucking()
+    private var fallback = ""
+    private let english: [String:String]
     private var speaking = false
     private var generation = 0      // invalidates delayed steps after stop()
 
     public init(folder: URL) {
         self.folder = folder
+        english = (try? JSONDecoder().decode([String:String].self,from:Data(contentsOf:folder.appendingPathComponent("english.json")))) ?? [:]
         let data = try? Data(contentsOf: folder.appendingPathComponent("manifest.json"))
         book = data.flatMap { try? PhraseBook(json: $0) } ?? .empty
         super.init()
@@ -43,52 +44,17 @@ public final class MosVoice: NSObject {
         }
     }
 
-    public func text(for cue: Cue) -> String { book.text(for: cue) }
+    public func text(for cue: Cue) -> String { cue.spoken ?? english[cue.id] ?? book.text(for: cue) }
 
-    // Short mono PCM tone. The ping never requests ducking or interrupts speech.
+    public func music(_ index: Int) { stop(); mix.setMusic(index) }
     public func ping(angle: Double) {
-        guard !muted, !speaking, tone == nil else { return }
-        let hz = 520 + min(55, max(0, angle - 20)) * 10
-        let rate = 24000, frames = 2160
-        var wav = Data()
-        func ascii(_ text: String) { wav.append(contentsOf: text.utf8) }
-        func word<T: FixedWidthInteger>(_ x: T) {
-            var n = x.littleEndian
-            withUnsafeBytes(of: &n) { wav.append(contentsOf: $0) }
-        }
-        ascii("RIFF"); word(UInt32(36 + frames*2)); ascii("WAVEfmt ")
-        word(UInt32(16)); word(UInt16(1)); word(UInt16(1))
-        word(UInt32(rate)); word(UInt32(rate*2)); word(UInt16(2)); word(UInt16(16))
-        ascii("data"); word(UInt32(frames*2))
-        for i in 0..<frames {
-            let time = Double(i)/Double(rate)
-            let envelope = min(1, time*200) * exp(-42*time) * min(1, Double(frames-i)/180)
-            word(Int16(5200 * envelope * sin(2 * Double.pi * hz * time)))
-        }
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true)
-            let sound = try AVAudioPlayer(data: wav)
-            sound.delegate = self
-            tone = sound
-            if !sound.play() { endTone() }
-        } catch {
-            tone = nil
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        }
-    }
-
-    private func endTone() {
-        guard let tone else { return }
-        tone.stop()
-        self.tone = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        guard !muted, !speaking else { return }
+        mix.ping(angle)
     }
 
     public func say(_ cues: [Cue]) {
         guard !muted, !cues.isEmpty else { return }
-        endTone()
+        mix.cancelPing()
         queue += cues
         if !speaking {
             speaking = true
@@ -139,18 +105,16 @@ public final class MosVoice: NSObject {
         node.stop()
         engine.stop()
         beatActive = false
-        try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
+        mix.restore()
     }
 
     public func stop() {
         stopBeat()
-        endTone()
+        mix.cancelPing()
         generation += 1
         queue = []
-        clips = []
         player?.stop()
         player = nil
-        next = nil
         synthesizer.stopSpeaking(at: .immediate)
         if speaking { release() }
     }
@@ -161,8 +125,7 @@ public final class MosVoice: NSObject {
         let s = AVAudioSession.sharedInstance()
         do {
             // no .allowBluetooth: it would switch AirPods to the poor call quality
-            try s.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
-            try s.setActive(true)
+            try mix.duck()
             playNextCue()
         } catch {
             guard attempt < 3 else {
@@ -180,7 +143,7 @@ public final class MosVoice: NSObject {
 
     private func release() {
         speaking = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        mix.restore()
     }
 
     // MARK: playback
@@ -196,41 +159,21 @@ public final class MosVoice: NSObject {
             return
         }
         let cue = queue.removeFirst()
-        let files = book.clips(for: cue)?.map { folder.appendingPathComponent($0 + ".m4a") }
-        if selectedVoice == nil, let files, !files.isEmpty, files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) {
-            clips = files
+        fallback = text(for:cue)
+        let url = folder.appendingPathComponent(cue.id + ".mp3")
+        if english[cue.id] != nil, let clip = try? AVAudioPlayer(contentsOf:url) {
+            player = clip
+            clip.delegate = self
+            if clip.play() { return }
             player = nil
-            next = nil
-            playNextClip()
-        } else {
-            speakFallback(book.text(for: cue))
         }
-    }
-
-    private func load() -> AVAudioPlayer? {
-        while !clips.isEmpty {
-            if let p = try? AVAudioPlayer(contentsOf: clips.removeFirst()) {
-                p.delegate = self
-                p.prepareToPlay()
-                return p
-            }
-        }
-        return nil
-    }
-
-    private func playNextClip() {
-        player = next ?? load()
-        guard let player else {
-            playNextCue()
-            return
-        }
-        player.play()
-        next = load()       // prepared early, so there is no gap
+        speakFallback(fallback)
     }
 
     private var selectedVoice: AVSpeechSynthesisVoice? {
         guard let id = UserDefaults.standard.string(forKey:"voiceID"), !id.isEmpty else { return nil }
-        return AVSpeechSynthesisVoice(identifier:id)
+        let voice = AVSpeechSynthesisVoice(identifier:id)
+        return voice?.language == "en-US" ? voice : nil
     }
 
     private func speakFallback(_ text: String) {
@@ -239,7 +182,7 @@ public final class MosVoice: NSObject {
             return
         }
         let u = AVSpeechUtterance(string: text)
-        u.voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "de-DE")
+        u.voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "en-US")
         synthesizer.speak(u)
     }
 
@@ -280,9 +223,9 @@ extension MosVoice: AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
         let id = ObjectIdentifier(finished)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if let tone = self.tone, ObjectIdentifier(tone) == id { self.endTone(); return }
             guard let current = self.player, ObjectIdentifier(current) == id else { return }
-            self.playNextClip()
+            self.player = nil
+            if flag { self.playNextCue() } else { self.speakFallback(self.fallback) }
         }
     }
 

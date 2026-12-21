@@ -75,7 +75,7 @@ final class VoiceCommandEngine {
                 audio.prepare()
                 try audio.start()
                 message = "Ich höre zu …"
-                try? await Task.sleep(for: .seconds(9))
+                try? await Task.sleep(for: .seconds(6))
                 if generation == token { finish() }
             } catch { finish(error: "Offline-Erkennung nicht verfügbar.") }
         }

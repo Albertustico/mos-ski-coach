@@ -3,33 +3,33 @@
     "size_mm": [
       38.55,
       73.0,
-      27.65
+      31.25
     ],
-    "volume_mm3": 23253.588
+    "volume_mm3": 30874.362
   },
   "front_plate_left": {
     "size_mm": [
-      37.644,
-      71.644,
+      37.499,
+      71.499,
       8.0
     ],
-    "volume_mm3": 5956.143
+    "volume_mm3": 6039.118
   },
   "front_plate_right": {
     "size_mm": [
-      37.644,
-      71.644,
+      37.499,
+      71.499,
       8.0
     ],
-    "volume_mm3": 5955.559
+    "volume_mm3": 6038.523
   },
   "hinged_clip": {
     "size_mm": [
       18.0,
-      65.25,
-      10.75
+      65.65,
+      11.15
     ],
-    "volume_mm3": 3913.47
+    "volume_mm3": 4308.041
   },
   "usb_flap": {
     "size_mm": [
@@ -37,7 +37,7 @@
       7.9,
       15.15
     ],
-    "volume_mm3": 822.858
+    "volume_mm3": 822.908
   },
   "light_pipe": {
     "size_mm": [
@@ -45,15 +45,15 @@
       9.595,
       4.25
     ],
-    "volume_mm3": 92.001
+    "volume_mm3": 92.003
   },
   "metal_latch": {
     "size_mm": [
       11.5,
       17.75,
-      16.968
+      16.935
     ],
-    "volume_mm3": 616.94
+    "volume_mm3": 593.073
   },
   "errors": []
 }

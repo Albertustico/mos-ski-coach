@@ -13,6 +13,7 @@ struct VideoView: View {
     @Environment(\.dismiss) private var dismiss
     let run: Run
     let track: [TrackPoint]
+    @State private var fromFiles = false
     @State private var picking = false
     @State private var video: URL?
     @State private var recorded: Date?
@@ -25,6 +26,7 @@ struct VideoView: View {
             Card {
                 Text("Wähle ein Video, das während Lauf \(run.number) aufgenommen wurde. Die Aufnahmezeit bestimmt, welche Messwerte zu sehen sind.")
                     .font(MosFont.of(16))
+                Button("AirDrop · Dateien") { fromFiles = true }.buttonStyle(BigButtonStyle())
                 Button(video == nil ? "Video wählen" : "Anderes Video wählen") { picking = true }.buttonStyle(BigButtonStyle())
                 if video != nil {
                     Text(recordedText).font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
@@ -49,6 +51,16 @@ struct VideoView: View {
         .padding(.top, 16)
         .background(MosColor.background)
         .interactiveDismissDisabled(progress != nil)
+        .fileImporter(isPresented:$fromFiles,allowedContentTypes:[.movie]) { result in
+            do {
+                let source = try result.get()
+                let scoped = source.startAccessingSecurityScopedResource()
+                defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
+                try FileManager.default.copyItem(at:source,to:url)
+                picked(url,nil)
+            } catch { message = error.localizedDescription }
+        }
         .sheet(isPresented: $picking) {
             VideoPicker { url, date in picked(url, date) }
         }

@@ -133,7 +133,7 @@ struct SettingsView: View {
                 .font(MosFont.of(18, .semibold)).frame(minHeight: 64)
             Picker("Stimme", selection:$voiceID) {
                 Text("JARVIS").tag("")
-                ForEach(AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("de") },id:\.identifier) { voice in
+                ForEach(AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-US" },id:\.identifier) { voice in
                     Text("\(voice.name) · \(voice.language)").tag(voice.identifier)
                 }
             }.frame(minHeight:48)

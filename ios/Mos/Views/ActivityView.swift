@@ -156,6 +156,11 @@ struct RunDetailView: View {
             NavigationLink("Video mit Kurvenmarkern") {
                 AnalysisStudio(markers:run.turns.map { $0.start-run.summary.start }.sorted(), telemetry:track, origin:run.summary.start)
             }.buttonStyle(BigButtonStyle())
+            if run.summary.phone == nil, let lo = track.first?.t, let hi = track.last?.t, hi > lo {
+                AngleCanvas(left:AnglePlot.make(track.map { .init(t:$0.t,degrees:$0.edgeLeft) },from:lo,through:hi,widthPoints:360,maxGap:2),
+                            right:AnglePlot.make(track.map { .init(t:$0.t,degrees:$0.edgeRight) },from:lo,through:hi,widthPoints:360,maxGap:2),
+                            rangeT:lo...hi,summary:"Kantenwinkel beider Schuhe im Zeitverlauf")
+            }
             if run.summary.phone == nil && !track.isEmpty {
                 HStack {
                     Button("Kante") { speedColour = false }.buttonStyle(BigButtonStyle(filled: !speedColour))

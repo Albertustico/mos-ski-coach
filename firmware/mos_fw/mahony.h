@@ -2,6 +2,7 @@
 // Units: gyro rad/s, accel m/s^2, temperature deg C. q rotates sensor -> world (z up).
 #pragma once
 #include <math.h>
+#include "ROUND2_REFERENCE.hpp"
 #include <stdint.h>
 #include <string.h>
 
@@ -36,6 +37,7 @@ class Mahony {
 
   float q0 = 1, q1 = 0, q2 = 0, q3 = 0;
 
+  Vec3f previousAccel;
   void reset() {
     q0 = 1;
     q1 = q2 = q3 = 0;
@@ -50,7 +52,11 @@ class Mahony {
     Vec3f wc = w;
     if (n > 0.01f) {
       const bool calm = fabsf(n - kG) <= accelGate;
-      float kp = calm ? kpNormal : kpDynamic;
+      const float jerk = t_ > 0 && dt > 0 ? (a - previousAccel).norm() / (kG * dt) : 0;
+      previousAccel = a;
+      const float confidence = mos_r2::unitWeight(fabsf(n / kG - 1), .05, .20) *
+                               mos_r2::unitWeight(jerk, 1, 6);
+      float kp = kpDynamic + (kpNormal - kpDynamic) * confidence;
       if (calm && t_ < startSeconds) kp = kpStart + (kpNormal - kpStart) * (t_ / startSeconds);
       const Vec3f v = {2 * (q1 * q3 - q0 * q2), 2 * (q0 * q1 + q2 * q3),
                        q0 * q0 - q1 * q1 - q2 * q2 + q3 * q3};

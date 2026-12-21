@@ -96,6 +96,8 @@ public final class SessionEngine {
     private var lastTick: Double?
     private var lastTrack = -1.0
 
+    private var impactTime = -Double.infinity
+    private var excludedUntil = -Double.infinity
     private var turns: [TurnMetrics] = [], jumps: [Jump] = [], track: [TrackPoint] = []
     private var run = RunSummary()
     // the whole session with the phone, in case no descent is recognised
@@ -278,6 +280,16 @@ public final class SessionEngine {
         live.edgeRight = edges.1
         live.roll = s.meanRoll
         live.g = s.g
+        if !usesPhone && live.state == .run {
+            if s.g > 3.5 { impactTime = s.t }
+            if live.speed < 1, let fix, s.t-fix.t < 2 {
+                excludedUntil = s.t + 0.4
+                if s.t-impactTime < 3 {
+                    turns.removeAll { $0.end >= impactTime-0.25 }
+                    excludedUntil = s.t+2
+                }
+            }
+        }
         if t - lastTrack >= 0.1 {
             lastTrack = t
             rolls.append(RollRow(t: t, phi: s.meanRoll))
@@ -293,6 +305,7 @@ public final class SessionEngine {
     }
 
     private func closeTurn(_ span: TurnSpan) -> [Event] {
+        if span.start < excludedUntil { return [] }
         if !usesPhone {
             // Avoid scoring across an unrecovered radio outage or a lift-rate segment.
             for i in buffer.indices.dropFirst() where buffer[i].t >= span.start && buffer[i-1].t <= span.end {
@@ -339,6 +352,13 @@ public final class SessionEngine {
                 m.separationChange = abs(boots-chest)
             }
             quality.time(m, previous: turns)
+            if let p = m.prediction, (p.surfaceConfidence ?? 0) >= 60,
+               let surface = p.surface, let grade = p.grade {
+                let terrain = surface == .ice || surface == .soft ? 0.08 : 0
+                let relief = terrain + min(0.04,max(0,grade-15)/400)
+                quality.edging += (100-quality.edging)*relief
+                quality.rotary += (100-quality.rotary)*relief
+            }
             m.reliable = (!enforceQuality || (!wrongSide && health.permits(live.t))) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
             m.quality = m.reliable == true ? quality : nil
             if live.state == .run { live.quality = m.quality }

@@ -60,6 +60,8 @@ struct ModeTile: View {
 
     private var detail: (String, String) {
         switch mode {
+        case .track: return ("location", "Nur aufzeichnen")
+        case .active: return ("waveform", "Zehn Schwünge zum Einmessen")
         case .flow: return ("mountain.2", "Ein Tipp im Lift")
         case .monitor: return ("waveform.path.ecg", "Eine Messgröße verfolgen")
         case .pro: return ("scope", "Übungen in 20 Stufen")

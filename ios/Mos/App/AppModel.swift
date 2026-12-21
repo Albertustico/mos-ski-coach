@@ -82,7 +82,7 @@ final class AppModel {
         feedbackMotor.tap()
     }
     func nextMode() {
-        let options = SkiMode.allCases.filter { !usesPhone || $0 != .challenge }
+        let options = SkiMode.primary.filter { !usesPhone || $0 != .challenge }
         let index = options.firstIndex(of:mode) ?? 0
         mode = options[(index+1)%options.count]
     }
@@ -96,13 +96,25 @@ final class AppModel {
     func verifyLeft() { ski.verifyLeft() }
     var skew: Double?
     var liveAudio = false { didSet { if !liveAudio { voice.stop() } } }
+    var flowCoach = ActiveCoach()
+    var axis: SkillAxis? { didSet { flowCoach = ActiveCoach() } }
+    var monitorIQ = false
+    var offered: Exercise?
+    var music = 0 { didSet { voice.music(mode == .track ? 0 : music) } }
+    var angleChain = 0
+    var angleBest = UserDefaults.standard.integer(forKey:"angleChain")
+    var symBest = UserDefaults.standard.integer(forKey:"symBest")
+    var longest = UserDefaults.standard.integer(forKey:"longest")
+    var review = UserDefaults.standard.data(forKey:"liftReview").flatMap { try? PropertyListDecoder().decode(LiftReview.self,from:$0) }
     var mode = SkiMode.flow {
         didSet {
             if oldValue != mode {
                 feedbackMotor.tap()
                 progress = nil; voice.stop(); lastCue = ""
                 beat = BeatSession(); challenge = Consistency()
-                liveAudio = mode != .flow && mode != .restart
+                flowCoach = ActiveCoach(); offered = nil; pendingBrief = nil; angleChain = 0
+                voice.music(mode == .track ? 0 : music)
+                liveAudio = mode != .track && mode != .flow && mode != .restart
             }
         }
     }
@@ -157,9 +169,25 @@ final class AppModel {
     func rhythmIntro() {
         if live.state != .run { status("Ein Fokus für die nächste Abfahrt: gleichmäßige Kurven. Alles andere bleibt unverändert.") }
     }
+    func acceptDrill() {
+        guard let drill = offered else { return }
+        mode = .pro
+        exercise = drill
+        offered = nil
+        announce("\(drill.rawValue) selected.")
+    }
+
     func listen() {
+        guard live.state != .run, mode != .track else { return }
         voice.stop()
-        assistant.begin { [weak self] phrase in self?.respond(to: CoachCommand(phrase)) }
+        assistant.begin { [weak self] phrase in
+            guard let self else { return }
+            if ["ja","yes","okay","ok"].contains(phrase.lowercased().trimmingCharacters(in:.punctuationCharacters)), self.offered != nil {
+                self.acceptDrill()
+            } else if let reply = LiftReview.answer(phrase,review:self.review,temperatures:self.sensors.values.compactMap({ $0.connected ? $0.temperature : nil })) {
+                self.announce(reply)
+            } else { self.respond(to:CoachCommand(phrase)) }
+        }
     }
 
     func respond(to command: CoachCommand) {
@@ -167,25 +195,25 @@ final class AppModel {
         switch command {
         case .mode(let choice):
             mode = choice
-            result = choice.rawValue + " aktiviert."
+            result = choice.rawValue + " selected."
         case .focus(let choice):
             coaching = choice
             mode = .monitor
             metric = choice == .rhythm ? .rhythm : choice == .angle ? .angle : .sync
             result = usesPhone && choice != .rhythm
-                ? "Fokus gespeichert. Dafür brauchst du die Skischuh-Sensoren."
-                : "Fokus " + choice.rawValue + " aktiviert."
+                ? "Connect both boot sensors for this focus."
+                : "Focus selected."
         case .lastRun:
-            result = history.first(where: { $0.phone?.manual != true }).map(CoachCommand.report) ?? "Noch keine Abfahrt gespeichert."
+            result = review?.parts.joined(separator:" ") ?? "No reliable run recorded yet."
         case .unknown:
-            result = "Sag zum Beispiel: Wie war mein letzter Run?"
+            result = "Ask about your last run."
         }
         announce(result)
     }
 
     private func announce(_ text: String) {
         lastCue = text
-        guard !assistant.listening else { return }
+        guard mode != .track, !assistant.listening else { return }
         lastSpeech = Date()
         voice.say([.speech(text)])
     }
@@ -194,6 +222,7 @@ final class AppModel {
         guard active && !recordsWithPhone else { return }
         let now = MosClock.now
         guard m.reliable == true, now-m.end < 1 else {
+            flowCoach.interrupt(); angleChain = 0
             beat.pause(); voice.stopBeat()
             if mode == .challenge { challenge = Consistency() }
             return
@@ -206,9 +235,42 @@ final class AppModel {
         progress = agent.observe(m,afternoon:pm)
         lastTurn = now
         switch mode {
-        case .flow, .restart: break
+        case .track, .restart: break
+        case .flow:
+            if liveAudio, !assistant.listening, Date().timeIntervalSince(lastSpeech) >= 90, let q = m.quality {
+                let ids = ["bal_001","edg_001","rot_001","rhy_001"]
+                if let i = q.axes.indices.min(by:{ q.axes[$0] < q.axes[$1] }) {
+                    lastSpeech = Date()
+                    voice.say([Cue(ids[i])])
+                }
+            }
+        case .active:
+            guard let q = m.quality else { flowCoach.interrupt(); return }
+            let d = UserDefaults.standard
+            let flex = d.integer(forKey:"bootFlex")
+            let offset = Double(d.integer(forKey:"riderLevel")) + Double(d.integer(forKey:"skiStyle")) * 0.5
+                + (flex == 0 ? 0 : Double(flex-100)/40)
+            let event = flowCoach.turn(q.axes,selected:axis,adjustment:offset)
+            if flowCoach.streak > longest { longest = flowCoach.streak; d.set(longest,forKey:"longest") }
+            guard liveAudio, !assistant.listening else { return }
+            if event.ping { voice.ping(angle:m.maxEdge) }
+            if event.raised {
+                let streak = flowCoach.streak
+                Task { @MainActor in
+                    try? await Task.sleep(for:.milliseconds(180))
+                    if active && mode == .active && liveAudio && flowCoach.streak == streak {
+                        announce("\(streak) in a row. Target raised!")
+                    }
+                }
+            } else if flowCoach.count == 10, let target = flowCoach.target, let axis = flowCoach.axis {
+                announce("\(axis.rawValue) target, \(Int(target)).")
+            }
         case .monitor:
-            if let text = metric.message(m) {
+            let number = monitorIQ ? m.quality.map { String($0.iq) } : metric.message(m)
+            if let text = number?.replacingOccurrences(of:"Grad pro Sekunde",with:"degrees per second")
+                .replacingOccurrences(of:"Grad",with:"degrees").replacingOccurrences(of:"Millisekunden",with:"milliseconds")
+                .replacingOccurrences(of:"Sekunden",with:"seconds").replacingOccurrences(of:"Prozent",with:"percent")
+                .replacingOccurrences(of:",",with:".") {
                 lastCue = text
                 if liveAudio && !assistant.listening { voice.latest(text) }
             }
@@ -226,6 +288,12 @@ final class AppModel {
                 voice.beat(after:m.end+period-now)
             }
         case .challenge:
+            let clean = (m.edgeReversal ?? 100) < 5 && m.parallelism >= 90
+            angleChain = clean && m.maxEdge >= 45 ? angleChain+1 : 0
+            if angleChain > angleBest { angleBest = angleChain; UserDefaults.standard.set(angleBest,forKey:"angleChain") }
+            let similarity = Int(m.edgeSimilarity.rounded())
+            if similarity > symBest { symBest = similarity; UserDefaults.standard.set(similarity,forKey:"symBest") }
+            guard clean else { challenge = Consistency(); return }
             if challenge.start == nil { challenge.begin(now); countdown = -1 }
             _ = challenge.tick(now,duration:m.duration)
         }
@@ -258,21 +326,22 @@ final class AppModel {
         guard l.state == .lift || (l.state == .pause && l.speed < 1) else { return }
         if !recordsWithPhone {
             for side in Side.allCases {
-                let name = side == .left ? "linke" : "rechte"
+                let name = side == .left ? "left" : "right"
                 if let time = absent[side], now-time > 3 {
-                    status("Der \(name) Sensor fehlt. Technikfeedback pausiert.")
+                    status("The \(name) sensor is missing. Feedback paused.")
                 }
                 guard sensors[side]?.connected == true, let b = sensors[side]?.battery else { continue }
                 let threshold = b <= 10 ? 10 : 20
                 if b <= threshold && warned.insert(name+String(threshold)).inserted {
                     warned.insert(name+"20")
-                    let number = b == 20 ? "zwanzig" : b == 10 ? "zehn" : String(b)
-                    status("Der \(name) Sensor hat noch \(number) Prozent Akku.")
+                    let number = String(b)
+                    status("The \(name) sensor has \(number) percent battery left.")
                 }
             }
         }
-        if let since = gpsSince, now-since > 10 { status("Die GPS-Messung ist momentan ungenau.") }
-        if let brief = pendingBrief, Date().timeIntervalSince(lastBrief) >= 90 {
+        if let since = gpsSince, now-since > 10 { status("GPS accuracy is low.") }
+        if let brief = pendingBrief, mode != .track, !assistant.listening {
+            offered = review?.focus?.drill
             lastBrief = Date(); pendingBrief = nil; announce(brief)
         }
     }
@@ -329,7 +398,10 @@ final class AppModel {
         voice.muted = muted
         voice.onMarker = { [weak self] in self?.markRun() }
         voice.onMode = { [weak self] in self?.nextMode() }
-        voice.onMuteToggle = { [weak self] in self?.muted.toggle() }
+        voice.onMuteToggle = { [weak self] in guard let self else { return }
+            if self.live.state == .run { self.muted.toggle() }
+            else if self.offered != nil { self.acceptDrill() }
+            else { self.listen() } }
         ski.onLive = { [weak self] l, p in self?.show(l, p) }
         ski.onSay = { [weak self] cues in self?.say(cues) }
         ski.onRun = { [weak self] r in self?.save(r) }
@@ -429,6 +501,7 @@ final class AppModel {
     #endif
 
     private func stop() {
+        music = 0
         assistant.finish(cancel: true)
         voice.stop()
         active = false
@@ -474,14 +547,14 @@ final class AppModel {
     func recalibrate() { ski.recalibrate() }
     func blink(_ side: Side) { ski.sensors.send(.blink, to: side) }
     func sleep(_ side: Side) { ski.sensors.send(.sleep, to: side) }
-    func testVoice() { voice.say([Cue("focus_\(focus.rawValue)")]) }
+    func testVoice() { if mode != .track { voice.say([Cue("sys_002")]) } }
 
     // MARK: callbacks
 
     private func show(_ l: LiveState, _ p: TrackPoint?) {
         if live.state == .run && l.state != .run && mode == .monitor { voice.stop() }
         if l.state == .run && live.state != .run {
-            pendingBrief = nil
+            pendingBrief = nil; offered = nil; flowCoach = ActiveCoach(); angleChain = 0
             if challenge.score != nil { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
         }
@@ -501,7 +574,7 @@ final class AppModel {
     }
 
     private func say(_ cues: [Cue]) {
-        guard !assistant.listening else { return }
+        guard mode != .track, !assistant.listening else { return }
         if let cue = cues.first, ["calib_start","calib_done","shifted_run"].contains(cue.id), live.state != .run {
             status(voice.text(for:cue))
         }
@@ -548,6 +621,16 @@ final class AppModel {
         }
         if mode == .challenge, let score = challenge.score { brief = "Gleichmäßigkeit \(score) Prozent." }
         if run.summary.phone == nil {
+            if let q = run.summary.quality, run.summary.hasGap != true {
+                let valid = run.turns.filter { $0.reliable == true }
+                let item = LiftReview(iq:run.summary.moIQ ?? q.iq, previous:review?.iq,
+                    left:valid.map { $0.isRight ? $0.maxEdge : $0.maxEdgeInside }.max(),
+                    right:valid.map { $0.isRight ? $0.maxEdgeInside : $0.maxEdge }.max(),scores:q.axes)
+                review = item
+                UserDefaults.standard.set(try? PropertyListEncoder().encode(item),forKey:"liftReview")
+                brief = item.parts.joined(separator:" ")
+            } else { brief = "Run saved. Insufficient data for a reliable score." }
+            guard mode != .track else { updateCrew(); return }
             lastCue = brief
             if active {
                 pendingBrief = brief

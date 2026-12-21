@@ -6,7 +6,7 @@ try {
     $exe = Join-Path ([System.IO.Path]::GetTempPath()) "mal-$PID.exe"
     & g++ -O3 -std=c++17 -static preview.cpp -o $exe
     if ($LASTEXITCODE) { throw 'Renderer compilation failed' }
-    & $exe 2400 4 | ffmpeg -loglevel error -y -f image2pipe -vcodec ppm -i pipe:0 -frames:v 1 preview_mal_exploded.png
+    & $exe 3200 4 | ffmpeg -loglevel error -y -f image2pipe -vcodec ppm -i pipe:0 -frames:v 1 preview_mal_luxury.png
     if ($LASTEXITCODE) { throw 'PNG encoding failed' }
 } finally {
     Pop-Location

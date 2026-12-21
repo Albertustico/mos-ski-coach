@@ -52,7 +52,7 @@ final class AIClassifierTests: XCTestCase {
     }
     func testThreeTabsAndReplayModel() throws {
         XCTAssertEqual(MainTab.allCases.map { $0.rawValue },["Ski","Analyse","Coach"])
-        XCTAssertEqual(SkiMode.allCases.count,6)
+        XCTAssertEqual(SkiMode.primary.count,5)
         XCTAssertEqual(RunGeometry.playbackRates,[0.25,0.5,1])
         XCTAssertNil(RunGeometry.grade(descent: 10,distance: 0))
         XCTAssertEqual(try XCTUnwrap(RunGeometry.grade(descent: 100,distance: 100)),45,accuracy: 0.001)

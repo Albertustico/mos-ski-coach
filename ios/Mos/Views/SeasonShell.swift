@@ -65,6 +65,8 @@ struct RootView: View {
     @State private var page = Page.you
     @State private var previous = Page.you
     @State private var detail:Detail?
+    @State private var showRider = false
+    @AppStorage("riderSetup") private var riderSetup = false
     @State private var showPhoto = false
     @State private var jumpToFriends = false
     @State private var picker = false
@@ -155,7 +157,13 @@ struct RootView: View {
         .onChange(of:phase) { _,state in if state == .background { model.assistant.finish(cancel:true) } }
         .onChange(of:model.active) { _,active in if active && detail == nil { page = .ski } }
         #if DEBUG
-        .onAppear { previewRoute() }
+        .onAppear {
+            previewRoute()
+            if !riderSetup && UserDefaults.standard.string(forKey:"review") == nil { showRider = true }
+        }
+        .sheet(isPresented:$showRider) {
+            RiderWall(runs:runs).interactiveDismissDisabled(!riderSetup)
+        }
         .overlay {
             if UserDefaults.standard.bool(forKey:"checkMotion") {
                 TimelineView(.periodic(from:.now,by:1)) { _ in
@@ -317,6 +325,7 @@ struct RootView: View {
                 Spacer()
                 circle("gearshape") { page = .settings }
             }
+            Button("Rider profile · Personal Bests") { showRider = true }.padding(16).snow()
             if !showPhoto {
                 Button { detail = .score } label: {
                     HStack {
@@ -401,7 +410,7 @@ struct RootView: View {
                 }.snow()
                 VStack(alignment:.leading) {
                     Text("iOS VOICES").font(.caption.bold()).tracking(1).padding()
-                    ForEach(AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("de") },id:\.identifier) { v in
+                    ForEach(AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-US" },id:\.identifier) { v in
                         row(v.name,voice == v.identifier ? "checkmark" : "speaker.wave.1") { voice=v.identifier; model.testVoice() }
                     }
                 }.snow()
@@ -558,6 +567,9 @@ struct RootView: View {
                 if page != .expanded {
                     VStack(alignment:.leading,spacing:16) {
                         Label("PERSONALIZED COACHING",systemImage:"waveform.circle.fill").font(.caption.bold()).tracking(1).foregroundStyle(.white)
+                        if let drill = model.offered {
+                            Button("Start \(drill.rawValue)") { model.acceptDrill() }.foregroundStyle(.white)
+                        }
                         pill("OPEN COACH  ›",teal:true) { detail = .programs }
                     }.padding(20).background(dusk,in:RoundedRectangle(cornerRadius:28))
                     VStack(spacing:15) {

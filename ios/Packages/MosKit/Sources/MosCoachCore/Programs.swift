@@ -119,6 +119,7 @@ public struct BeatSession: Sendable {
         if let period {
             guard abs(seconds/period-1) <= 0.35 else { pause(); return }
             ratios.append(period/seconds)
+            self.period = AdaptiveRhythm.refine(period:period,duration:seconds)
             return
         }
         phase = .acquiring

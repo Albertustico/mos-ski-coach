@@ -1,6 +1,12 @@
 // MAL Pro. Millimetres, display +Z and USB +Y. Parts share assembled coordinates.
 part = 7; // shell, left, right, clip, flap, optic, latch, assembly
-$fn = 120;
+$fn = 240;
+rear = 3.25;
+snap = 0.35;
+boss = 2.5;
+shadow = 0.4;
+module back(){translate([0,0,-rear]) children();}
+module seam(){ translate([0,0,split-shadow/2]) linear_extrude(shadow) difference(){ square(100,center=true);outline(0.65); } }
 eps = 0.01;
 gap = 0.25;
 depth = 30;
@@ -24,7 +30,7 @@ module outline(i=0) { rr(38-2*i,72-2*i,12-i); }
 module envelope() {
   hull() for(a=[0:360/$fn:90]) {
     d=3.5*(1-sin(a)); h=3.5*(1-cos(a));
-    for(z=[7.5+h,depth-h-eps]) translate([0,0,z]) linear_extrude(eps) outline(d);
+    for(z=[7.5-rear+h,depth-h-eps]) translate([0,0,z]) linear_extrude(eps) outline(d);
   }
 }
 module ring(i,w){ difference(){outline(i); outline(i+w);} }
@@ -34,23 +40,26 @@ module key(x){translate([x,16,18.5]) rotate([0,90,0]) children();}
 module shell(){
   difference(){
     union(){
-      intersection(){envelope(); slab(7,split);}
-      for(x=[-6.5,6.5]) translate([x,0,0]) hull(){
-        hinge(6.6,3);
-        translate([0,28.5,9]) cube([3,8,1],center=true);
+      intersection(){envelope(); slab(7-rear,split);}
+      back() for(x=[-6.9,6.9]) translate([x,0,0]) hull(){
+        hinge(pin+2*2.6,3.8);
+        translate([0,28.5,9]) cube([3.8,8,1],center=true);
       }
       // Clearance beneath stainless cam and the positive retaining ledge.
-      translate([0,-35,8.9]) along_x(12) offset(r=0.5) square([3,2.4],center=true);
+      back() translate([0,-35,8.9]) along_x(12) offset(r=0.5) square([3,2.4],center=true);
     }
-    hinge(pin,24);
+    back() hinge(pin,24);
+    seam();
+    // Seat for a 15 x 15 x 3 plate with adhesive clearance below intact insulation.
+    translate([0,0,10-rear]) linear_extrude(rear+eps) rr(15+2*gap,15+2*gap,0.5);
     translate([0,0,10]) linear_extrude(20) rr(board.x+2*foam,board.y+2*foam,1.3);
     key(14.1) cylinder(h=3.9,d=13);
     // Continuous gasket channel, outside all four blind pilot bosses.
     translate([0,0,split-0.8]) linear_extrude(1) ring(1.65,1.15);
     corners(){
-      translate([0,0,21.75]) cylinder(h=8,r=2.2+gap);
+      translate([0,0,21.75]) cylinder(h=8,r=boss+gap);
       cylinder(h=23,d=2.4);
-      cylinder(h=9.6,d=4.6);
+      cylinder(h=9.6-rear,d=4.6);
     }
     // Shallow shoulder drains discharge into the USB rebate only.
     for(s=[-1,1]) translate([s*5.5,32.8,23]) rotate([0,90, s>0 ? 21 : 159]) cylinder(h=13,d=1.6);
@@ -63,7 +72,7 @@ module shell(){
       along_y(30.8,38) circle(d=2.8);
       along_y(30.7,33.3) circle(d=4.6);
     }
-    translate([0,-37,13]) cube([13,5,4.4],center=true);
+    back() translate([0,-37,13]) cube([13,5,4.4],center=true);
   }
   key(12.85) cylinder(h=5.55,d=3.6);
   key(18.9) cylinder(h=0.65,d1=6,d2=4.9);
@@ -73,8 +82,9 @@ module face(mark){
   difference(){
     union(){
       intersection(){envelope();slab(split,31);}
-      corners() translate([0,0,22]) cylinder(h=5.85,r=2.2);
+      corners() translate([0,0,22]) cylinder(h=5.85,r=boss);
     }
+    seam();
     corners() translate([0,0,21]) cylinder(h=7.6,d=1.65);
     translate([0,0,depth-0.32]) linear_extrude(1) ring(3.6,0.55);
     translate([0,0,depth-logo_depth]) linear_extrude(logo_depth+eps) {
@@ -104,12 +114,12 @@ function wave(y)=3.75+1.25*cos(360*y/15);
 module clip(){
   difference(){
     union(){
-      hinge(6.5,9.5);
+      hinge(pin+2*2.6,9.5);
       along_x(9.5) polygon([[20,-0.6],[28,0.25],[28,4.6],[20,2.5]]);
       along_x(18) polygon(concat([for(i=[-180:180]) [i/8,wave(i/8)]],
-        [for(i=[180:-1:-180]) [i/8,wave(i/8)-2.7]]));
+        [for(i=[180:-1:-180]) [i/8,wave(i/8)-3.1]]));
       // Longitudinal rails tie the two slotted spans to the hinge and socket.
-      for(x=[-7,7]) translate([x,0,0]) along_x(2.2)
+      for(x=[-7,7]) translate([x,0,0]) along_x(2.6)
         offset(r=0.65) polygon([[-25,-1.7],[-16,-3],[0,-3.6],[16,-3],[22,-0.7],[22,1],[0,2],[-25,1]]);
       along_x(18) offset(r=0.8) polygon([[-33.2,-2.5],[-24,-2.5],[-21,0.6],[-21,1.4],[-33.2,1.4]]);
     }
@@ -127,8 +137,8 @@ module latch(){
   difference(){
     union(){
       along_x(11.5) offset(r=0.15) offset(delta=-0.15) polygon([
-        [-24.75,-0.25-tongue/2],[-39.2,-0.25-tongue/2],[-39.2,11],[-37.7,13.4],[-35.6,12.65],
-        [-35.6,11.05],[-37.4,11.05],[-37.4,-0.25+tongue/2],[-24.75,-0.25+tongue/2]]);
+        [-24.75,-0.25-tongue/2],[-39.2,-0.25-tongue/2],[-39.2,11],[-37.7,13.4],[-37+snap,12.65],
+        [-37+snap,11.05],[-37.4,11.05],[-37.4,-0.25+tongue/2],[-24.75,-0.25+tongue/2]]);
       along_x(11.5) offset(r=0.5) polygon([[-38.4,-0.15],[-42,-2.1],[-42,-3.1],[-38.4,-1.3]]);
     }
     latch_holes(2.3);
@@ -156,8 +166,8 @@ module flap(){
 if(part==0) shell();
 else if(part==1) face("L");
 else if(part==2) face("R");
-else if(part==3) clip();
+else if(part==3) back() clip();
 else if(part==4) flap();
 else if(part==5) optic();
-else if(part==6) latch();
-else {shell(); face("L"); clip(); flap(); optic(); latch();}
+else if(part==6) back() latch();
+else {shell(); face("L"); back() clip(); flap(); optic(); back() latch();}

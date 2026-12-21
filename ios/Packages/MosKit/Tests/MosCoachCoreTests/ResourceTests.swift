@@ -9,6 +9,54 @@ final class ResourceTests: XCTestCase {
     private let repo = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { u, _ in u.deletingLastPathComponent() }
     private var resources: URL { repo.appendingPathComponent("ios/Mos/Resources") }
 
+    func testSlicedVoiceCoverage() throws {
+        let root = resources.appendingPathComponent("Voice")
+        let lines = try JSONDecoder().decode([String:String].self,from:Data(contentsOf:root.appendingPathComponent("english.json")))
+        struct Cut: Decodable { let block: Int; let start,end: Double }
+        let cuts = try JSONDecoder().decode([String:Cut].self,from:Data(contentsOf:root.appendingPathComponent("segments.json")))
+        XCTAssertEqual(lines.count,425)
+        XCTAssertEqual(cuts.count,150)
+        XCTAssertTrue(lines.values.allSatisfy { !$0.isEmpty })
+        XCTAssertEqual(Set(cuts.values.map(\.block)),Set(1...8))
+        for (id,cut) in cuts {
+            XCTAssertNotNil(lines[id])
+            XCTAssertGreaterThan(cut.end,cut.start)
+            let bytes = try Data(contentsOf:root.appendingPathComponent(id+".mp3"))
+            XCTAssertGreaterThan(bytes.count,1000)
+        }
+        for i in 1...60 { XCTAssertNotNil(cuts[String(format:"sum_%03d",i)]) }
+        for block in 1...8 {
+            let group = cuts.values.filter { $0.block == block }.sorted { $0.start < $1.start }
+            for (a,b) in zip(group,group.dropFirst()) { XCTAssertLessThanOrEqual(a.end,b.start+0.001) }
+        }
+    }
+
+    func testActiveCoach() {
+        var c = ActiveCoach()
+        for _ in 1...10 { XCTAssertFalse(c.turn([65,45,75,85]).ping) }
+        XCTAssertEqual(c.axis,.edging)
+        XCTAssertEqual(c.target,47)
+        for i in 1...30 {
+            let result = c.turn([75,60,78,86])
+            XCTAssertTrue(result.ping)
+            XCTAssertEqual(result.raised,i%10 == 0)
+            XCTAssertEqual(c.target,Double(47+i/10))
+        }
+        XCTAssertFalse(c.turn([70,49,82,88]).ping)
+        XCTAssertEqual(c.streak,0)
+    }
+
+    func testLiftDialogue() {
+        let r = LiftReview(iq:102,previous:107,left:47,right:48,scores:[70,80,61,45])
+        XCTAssertEqual(r.parts.count,4)
+        XCTAssertEqual(r.focus,.rhythm)
+        XCTAssertTrue(r.parts[0].contains("5 points down"))
+        XCTAssertTrue(LiftReview.answer("Wie war mein linker Kantwinkel?",review:r,temperatures:[])!.contains("47"))
+        XCTAssertTrue(LiftReview.answer("Wie warm?",review:nil,temperatures:[3,7])!.contains("3 and 7"))
+        XCTAssertTrue(LiftReview.answer("Next drill",review:r,temperatures:[])!.contains("Thousand Steps"))
+        XCTAssertNil(LiftReview.answer("xyz",review:r,temperatures:[]))
+    }
+
     func testOfflineEdgePalette() throws {
         let file = repo.appendingPathComponent("maps/mos_style.json")
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf:file)) as? [String:Any])

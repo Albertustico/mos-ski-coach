@@ -103,12 +103,14 @@ public enum MainTab: String, CaseIterable, Sendable {
     case piste = "Ski", runs = "Analyse", analysis = "Coach"
 }
 public enum SkiMode: String, CaseIterable, Sendable {
-    case flow = "Free Ski", monitor = "Monitor", pro = "Training", beat = "Rhythm Coach", challenge = "Challenges", restart = "Season Restart"
+    case track = "Track", flow = "Chairlift Chats", pro = "Skills Training", active = "Active Coach", monitor = "Turn Monitor"
+    case beat = "Skiing to the Beat", challenge = "Challenges", restart = "Season Restart"
+    public static let primary: [Self] = [.track,.flow,.pro,.active,.monitor]
 }
 public enum RunGeometry {
     public static func grade(descent: Double,distance: Double) -> Double? {
         guard distance >= 20, descent > 0 else { return nil }
-        return atan2(descent,distance)*180 / .pi
+        return ContextScore.grade(drop:descent,distanceH:distance,errH:0,errZ:0)?.center ?? atan2(descent,distance)*180 / .pi
     }
     public static let playbackRates: [Float] = [0.25,0.5,1]
 }

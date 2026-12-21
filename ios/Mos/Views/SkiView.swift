@@ -317,6 +317,10 @@ struct SkierFigure: View {
 extension AppModel {
     var programDetail: String {
         switch mode {
+        case .track: return "Stumme Aufzeichnung"
+        case .active:
+            guard let target = flowCoach.target else { return "Basis \(flowCoach.count) / 10" }
+            return "\(flowCoach.axis?.rawValue ?? "") ≥ \(Int(target)) · Serie \(flowCoach.streak)"
         case .flow: return "Erste gültige Abfahrt als Baseline · ein Tipp im Lift"
         case .restart: return "Vertraute Piste · Mitte und Parallelität"
         case .monitor: return metric.rawValue
@@ -335,8 +339,8 @@ struct ProgramView: View {
         @Bindable var model = model
         Screen(title:"Coach") {
             Card { Text(model.mode.rawValue).font(.headline); Text(model.programDetail).foregroundStyle(MosColor.secondary) }
-            if model.usesPhone { Text("Für die sechs Technikprogramme beide Skischuhsensoren verbinden und Skischuhe wählen. Das iPhone allein zeichnet den Lauf auf.") }
-            ForEach(SkiMode.allCases,id:\.self) { mode in
+            if model.usesPhone { Text("Für die Technikprogramme beide Skischuhsensoren verbinden und Skischuhe wählen. Das iPhone allein zeichnet den Lauf auf.") }
+            ForEach(SkiMode.primary,id:\.self) { mode in
                 Button {
                     model.mode = mode
                     if mode == .beat { model.rhythmIntro() }
@@ -351,9 +355,17 @@ struct ProgramView: View {
                             Text(model.beat.period.map { Show.int(60/$0)+" BPM" } ?? "Fünf gleichmäßige Schwünge zum Einzählen")
                         }
                     }
+                    if mode == .flow { Toggle("Regelmäßige Hinweise",isOn:$model.liveAudio) }
+                    if mode == .active {
+                        Picker("Fokus",selection:$model.axis) {
+                            Text("Automatisch").tag(nil as SkillAxis?)
+                            ForEach(SkillAxis.allCases,id:\.self) { Text($0.rawValue.capitalized).tag(Optional($0)) }
+                        }
+                    }
                     if mode == .monitor {
+                        Toggle("Turn Ski:IQ", isOn:$model.monitorIQ)
                         ForEach(Metric.allCases,id:\.self) { metric in
-                            Button(metric.rawValue) { model.metric = metric }.buttonStyle(BigButtonStyle(filled:model.metric == metric))
+                            Button(metric.rawValue) { model.monitorIQ = false; model.metric = metric }.buttonStyle(BigButtonStyle(filled:model.metric == metric))
                         }.padding(.leading,16)
                     }
                     if mode == .pro {
@@ -376,14 +388,30 @@ struct ProgramView: View {
                         }
                         Text("16 Treffer in 20 gültigen Kurven für die nächste Stufe.")
                     }
-                    if mode != .flow && mode != .restart {
+                    if mode != .track && mode != .flow && mode != .restart {
                         Toggle("Live-Audio zur Übung",isOn:$model.liveAudio).frame(minHeight:48)
                     }
                 }
             }
+            DisclosureGroup("Zusatzprogramme") {
+                ForEach([SkiMode.beat,.challenge,.restart],id:\.self) { item in
+                    Button(item.rawValue) { model.mode = item; if item == .beat { model.rhythmIntro() } }
+                        .buttonStyle(BigButtonStyle(filled:model.mode == item))
+                }
+                Text(model.programDetail)
+                Text("98 % Symmetrie · Bestwert \(model.symBest) %")
+                Text("10 High-Angle Turns · Serie \(model.angleChain) · Bestwert \(model.angleBest)")
+                Text("30s Rhythm & Carve · Rekord \(model.bestConsistency) %")
+            }
+            Picker("Musik",selection:$model.music) {
+                Text("Extern").tag(0)
+                Text("Glide").tag(1)
+                Text("Pulse").tag(2)
+                Text("Summit").tag(3)
+            }
             Picker("JARVIS",selection:Binding(get:{ model.muted ? 2 : model.liveAudio ? 1 : 0 },set:{ n in
                 model.muted = n == 2
-                if n == 1 && (model.mode == .flow || model.mode == .restart) { model.mode = .monitor }
+                if n == 1 && (model.mode == .track || model.mode == .restart) { model.mode = .monitor }
                 model.liveAudio = n == 1
             })) {
                 Text("Nur Lift").tag(0)
