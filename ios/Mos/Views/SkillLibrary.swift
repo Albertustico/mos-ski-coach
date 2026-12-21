@@ -234,3 +234,54 @@ struct TipJournal: View {
         }
     }
 }
+
+struct SeasonRecords:View {
+    let runs:[Run]
+    let segments:[SkillSegment]
+    let select:(Run)->Void
+    private var days:Int { Set(runs.map { Calendar.current.startOfDay(for:$0.start) }).count }
+    private var leaders:[Run] {
+        var winners = [String:Run]()
+        for run in runs {
+            let summary = run.summary
+            guard summary.phone == nil,summary.hasGap != true,let score = summary.moIQ ?? summary.quality?.iq else { continue }
+            let key = run.rough ? "Uneven" : "Smooth"
+            if let old = winners[key]?.summary, (old.moIQ ?? old.quality?.iq ?? 0) >= score { continue }
+            winners[key] = run
+        }
+        return ["Smooth","Uneven"].compactMap { winners[$0] }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("This season").font(.headline)
+            Grid(alignment:.leading,horizontalSpacing:18,verticalSpacing:10) {
+                GridRow {
+                    Text("\(days) days")
+                    Text("\(runs.count) runs")
+                }
+                GridRow {
+                    Text("\(runs.reduce(0) { $0+$1.turnCount }) turns")
+                    Text("\(segments.count) segments")
+                }
+                GridRow {
+                    Text(Show.int(runs.reduce(0.0) { $0+$1.descent })+" m vertical")
+                    Text(Show.decimal(runs.reduce(0.0) { $0+$1.distance }/1000)+" km")
+                }
+            }.font(.subheadline.monospacedDigit())
+            if !leaders.isEmpty {
+                Text("Highest Ski:IQ · estimated surface").font(.subheadline.bold())
+                ForEach(leaders) { run in
+                    Button { select(run) } label: {
+                        HStack {
+                            Text(run.rough ? "Uneven" : "Smooth")
+                            Spacer()
+                            Text(String(run.summary.moIQ ?? run.summary.quality?.iq ?? 0)).font(.headline)
+                            Image(systemName:"chevron.right")
+                        }.frame(minHeight:44)
+                    }
+                }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(20)
+            .background(.white.opacity(0.82),in:RoundedRectangle(cornerRadius:24))
+    }
+}

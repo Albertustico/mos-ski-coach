@@ -129,6 +129,10 @@ final class AppModel {
     var skillLevel = 1
     var skillHits = [Bool]()
     var scoreOnly = false
+    var reportIQ = true
+    var reportFocus = false
+    var reportTerrain = false
+    var reportAchievements = false
     var reportAngles = false
     var reportSpeed = false
     var liftOnly = false
@@ -433,6 +437,10 @@ final class AppModel {
             if let id = pendingReviewID, let review {
                 offered = scoreOnly ? nil : review.focus?.drill
                 var cues = scoreOnly ? [Cue.speech("Ski IQ \(review.iq)")] : liftBuilder.build(review,runID:id,stopped:true,enabled:!muted)
+                if !reportIQ && !scoreOnly && !cues.isEmpty { cues.removeFirst() }
+                if reportFocus,let value = review.focusReading { cues.append(.speech(value)) }
+                if reportTerrain,let kind = review.terrain { cues.append(.speech("Mostly " + kind)) }
+                if reportAchievements,review.personalBest == true { cues.append(.speech("New best since tracking began!")) }
                 if reportAngles, let left = review.left, let right = review.right {
                     cues.append(.speech("Left \(Int(left.rounded())), right \(Int(right.rounded())) degrees."))
                 }
@@ -726,6 +734,16 @@ final class AppModel {
                     left:valid.map { $0.isRight ? $0.maxEdge : $0.maxEdgeInside }.max(),
                     right:valid.map { $0.isRight ? $0.maxEdgeInside : $0.maxEdge }.max(),scores:q.axes)
                 item.analyze(valid,prior:review)
+                if let value = metric.meanValue(valid) {
+                    item.focusReading = metric.rawValue + " " + String(format:"%.1f",value) + metric.unit
+                }
+                let styles = valid.compactMap { Discipline($0) }
+                if styles.count >= 3, let style = Dictionary(grouping:styles,by:{ $0 }).first(where:{ $0.value.count > styles.count/2 })?.key {
+                    item.terrain = style.rawValue
+                }
+                let priorBest = UserDefaults.standard.integer(forKey:"spokenRunBest")
+                item.personalBest = priorBest > 0 && item.iq > priorBest
+                UserDefaults.standard.set(max(priorBest,item.iq),forKey:"spokenRunBest")
                 item.peakKPH = Int((run.summary.topSpeed*3.6).rounded())
                 pendingReviewID = String(run.summary.start)
                 review = item

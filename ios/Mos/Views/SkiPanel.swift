@@ -221,6 +221,10 @@ struct FeedbackOptions: View {
                 Toggle("During turns",isOn:$settings.liveAudio)
                 Text("When you stop").font(.headline)
                 Toggle("Chairlift only",isOn:$settings.liftOnly)
+                if !model.scoreOnly { Toggle("Ski:IQ",isOn:$settings.reportIQ) }
+                Toggle("Focus metric score",isOn:$settings.reportFocus)
+                Toggle("Achievements",isOn:$settings.reportAchievements)
+                Toggle("Terrain and style",isOn:$settings.reportTerrain)
                 Toggle("Edge angles",isOn:$settings.reportAngles)
                 Toggle("Max speed",isOn:$settings.reportSpeed)
             }

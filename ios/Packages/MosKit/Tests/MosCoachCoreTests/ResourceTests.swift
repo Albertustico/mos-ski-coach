@@ -74,6 +74,18 @@ final class ResourceTests: XCTestCase {
         for d in Discipline.allCases { XCTAssertEqual(d.weights.reduce(0,+),1,accuracy:0.00001) }
     }
 
+    func testWeightReleaseRequiresTransitionSamples() {
+        var t = TurnMetrics()
+        t.duration = 1
+        t.reliable = true
+        t.gPeak = 2
+        let track = [0.2,0.8,0.9].map { TrackPoint(t:$0,lat:0,lon:0,speed:0,alt:0,edgeLeft:0,edgeRight:0,g:1) }
+        XCTAssertEqual(releaseEstimate(turns:[t],samples:track),50)
+        XCTAssertNil(releaseEstimate(turns:[t],samples:Array(track.prefix(2))))
+        t.reliable = false
+        XCTAssertNil(releaseEstimate(turns:[t],samples:track))
+    }
+
     func testAdaptiveAndFixedGoals() {
         var coach = FocusTarget()
         for _ in 1...10 { XCTAssertFalse(coach.record(39,fixed:nil,limit:90)) }

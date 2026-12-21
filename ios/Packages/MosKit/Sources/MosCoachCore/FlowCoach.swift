@@ -67,6 +67,9 @@ public struct LiftReview: Codable, Sendable {
     public let previous: Int?
     public let left, right: Double?
     public let scores: [Double]
+    public var focusReading:String?
+    public var terrain:String?
+    public var personalBest:Bool?
     public var peakKPH: Int?
     public var previousScores: [Double]?
     public var evidence: String?

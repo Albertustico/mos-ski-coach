@@ -367,6 +367,9 @@ struct RootView: View {
             }
             if !showPhoto {
                 Versatility(best:SkillReport(newestFirst:segments,discipline:model.discipline).best)
+                if !runs.isEmpty {
+                    SeasonRecords(runs:runs.filter { $0.start >= seasonStart },segments:segments) { selectedRun = $0 }
+                }
                 if !runs.isEmpty { row("Latest runs","calendar") { detail = .history }.snow() }
             }
             if !showPhoto { Text("Technique").padding(.top,14) }

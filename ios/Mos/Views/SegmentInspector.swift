@@ -61,6 +61,9 @@ struct SegmentInspector: View {
                     LabeledContent("Terrain estimate",value:p.terrainLabel ?? "–")
                     if let grade = p.grade { LabeledContent("Slope pitch",value:Show.decimal(grade)+"°") }
                 }
+                if let release = releaseEstimate(turns:valid,samples:track) {
+                    LabeledContent("Weight release · estimate",value:Show.int(release)+"%")
+                }
                 if let g = valid.map(\.gPeak).max() { LabeledContent("Peak G-force",value:Show.decimal(g)+" g") }
                 if !valid.isEmpty {
                     let seconds = valid.map(\.duration).reduce(0,+)

@@ -177,3 +177,24 @@ public struct SkillReport: Sendable {
         discipline.skills.filter { averages[$0] != nil }.min { $0.level(averages[$0] ?? 0) < $1.level(averages[$1] ?? 0) }
     }
 }
+
+/// Mean relative decrease in boot acceleration near the transition, not a pressure measurement.
+/// Both arrays must be chronological and use the same time base.
+public func releaseEstimate(turns:[TurnMetrics],samples:[TrackPoint]) -> Double? {
+    var index = 0
+    var values = [Double]()
+    for turn in turns where turn.reliable == true && turn.duration > 0 && turn.gPeak > 0 {
+        let start = turn.end - min(0.35,turn.duration*0.25)
+        while index < samples.count && samples[index].t < start { index += 1 }
+        var readings = [Double]()
+        while index < samples.count && samples[index].t <= turn.end {
+            let g = samples[index].g
+            if g.isFinite && g > 0 { readings.append(g) }
+            index += 1
+        }
+        if readings.count >= 2,let g = OfflineCoach.median(readings) {
+            values.append(max(0,100*(1-g/turn.gPeak)))
+        }
+    }
+    return values.isEmpty ? nil : values.reduce(0,+)/Double(values.count)
+}
