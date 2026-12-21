@@ -2,9 +2,13 @@
 
 ## Stand der Auslieferung
 
-Branch codex/ski-coach-atom. Basis b581440. App 2.7 (9), Firmware für M5StickC PLUS2, Gehäuse M Λ L Luxury. 79 lokale Swift-Tests bestanden. Die folgenden Simulatorbilder stammen vom Vorgänger 2.6.
+Branch codex/ski-coach-atom. App 2.8 (10) auf 6bbef25. Firmware für M5StickC PLUS2 und Gehäuse M Λ L Luxury unverändert gegenüber 2.7. Lokal 82 Tests bestanden.
 
-[GitHub Actions 50858710782](https://github.com/Albertustico/mos-ski-coach/actions/runs/50858710782) auf 3ee414e erfolgreich. 81 Tests auf macOS ohne Fehler. ios/out/Mos.ipa ist das bytegleiche unsignierte Artefakt für com.mos.skicoach, Gerätefamilien 1 und 2. ZIP-Integrität, Version, drei PMTiles-Karten, 425 Sprachtexte und 150 bytegleiche MP3s geprüft. Größe 42.318.594 Bytes. SHA-256 a46514af8fb2b3f60314e1745b36b3f0129c63cc55d3fc10c72acd1fcd833e4c.
+[GitHub Actions 50892537498](https://github.com/Albertustico/mos-ski-coach/actions/runs/50892537498) erfolgreich mit 84 Tests auf macOS. ios/out/Mos.ipa ist das bytegleiche unsignierte Artefakt für com.mos.skicoach, Gerätefamilien 1 und 2. ZIP-Integrität, Version, drei PMTiles-Karten, 425 Sprachtexte und 150 bytegleiche MP3s geprüft. Größe 42.484.331 Bytes. SHA-256 78b76af26da62adf138263a32c203bcd11db171f6c09a3afaf902d953ad1d058.
+
+[Simulatorlauf 50892548435](https://github.com/Albertustico/mos-ski-coach/actions/runs/50892548435) auf iPhone 13 mini mit bestätigter Bewegungsfreigabe. 22 Debug-Startzustände unter ios/build/50892548435/view0.png bis view21.png. Lokaler interaktiver Vergleich mit den älteren Originalbildern unter ios/out/Vergleich-2.8.html. Private Bilddaten sind nicht im Repository.
+
+[Videoabgleich mit Zeitmarken und offenen Punkten](docs/VIDEO_REVIEW.md). Änderungen seit 711b639 in ios/Mos/App/AppModel.swift, den Views ActivityView, SeasonShell, SegmentInspector, SkiPanel, SkiView und SkillLibrary, den MosKit-Dateien MosVoice, FlowCoach, Programs, SeasonSkills und ResourceTests sowie ios/project.yml. Zuerst mit den beiden Sensoren eine Abfahrt mit wechselnden Schwungarten prüfen. Danach Abschnittsauswahl, Audioziele, Liftansagen und das Wiederöffnen der Saisonwerte testen. Die älteren Abschnitte unten beschreiben den bisherigen Stand.
 
 [Simulatorlauf 50848780492](https://github.com/Albertustico/mos-ski-coach/actions/runs/50848780492) auf iPhone 13 mini. MotionTests prüft die Core-Motion-Autorisierung vor der Serie. 22 Debug-Startzustände unter ios/build/50848780492/view0.png bis view21.png, lokale Gegenüberstellung in ios/out/Vergleich.html und Vergleich-1.jpg bis Vergleich-4.jpg. Private Referenzbilder bleiben außerhalb der Versionsverwaltung. Die Aufnahmen prüfen Darstellung und Berechtigungsstatus. Für die Funktionsprüfung reale Sensoren verwenden und die Navigation manuell durchgehen.
 
