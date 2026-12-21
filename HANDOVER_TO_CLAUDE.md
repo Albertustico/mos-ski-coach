@@ -2,11 +2,11 @@
 
 ## Stand der Auslieferung
 
-Branch codex/ski-coach-atom, Basis 91500d8. App 2.5 (7), Firmware 2.2 und Gehäuse M Λ L Pro unverändert gegenüber der Basis. Nur das eigenständige iOS-Projekt und diese Dokumentation wurden geändert. [GitHub Actions 50670945530](https://github.com/Albertustico/mos-ski-coach/actions/runs/50670945530) auf bcc3bc3 erfolgreich. 77 Tests der Pakete MosCoachCore und MosFusion ohne Fehler. Der Dokumentationscommit überspringt den Build.
+Branch codex/ski-coach-atom, Basis 2b59b11. App 2.6 (8), Firmware 2.2 und Gehäuse M Λ L Pro unverändert gegenüber der Basis. [GitHub Actions 50848780809](https://github.com/Albertustico/mos-ski-coach/actions/runs/50848780809) auf 304b960 erfolgreich. 77 Tests der Pakete MosCoachCore und MosFusion ohne Fehler. Der Dokumentationscommit überspringt den Build.
 
-ios/out/Mos.ipa stammt bytegleich aus dem Workflow. Unsigniert für Sideloadly, com.mos.skicoach, Gerätefamilien 1 und 2, 35481494 Bytes. ZIP-Integrität, Version und drei PMTiles-Karten geprüft. SHA-256 4059c8785c3caced347e9f7d0e2ac622283f262be702b1cc41e8672e6488fbe4.
+ios/out/Mos.ipa stammt bytegleich aus dem Workflow. Unsigniert für Sideloadly, com.mos.skicoach, Gerätefamilien 1 und 2, 35623254 Bytes. ZIP-Integrität, Version und drei PMTiles-Karten geprüft. SHA-256 fb7616cfe6c3641b335f3d5269f1861a8675fc23e969533cad2f8f4fdf5c7b94.
 
-[Simulatorlauf 50671247900](https://github.com/Albertustico/mos-ski-coach/actions/runs/50671247900) erfolgreich. Acht Screenshots lokal unter ios/build/50671247900. Sichtprüfung von Startkarte, iPhone-Demo, leerer Analyse und Coach. Der Bewegungsdialog verdeckt vier weitere Ansichten teilweise. Beim nächsten Test Bewegung erlauben und den Schwunginspektor mit realen Schuhdaten prüfen.
+[Simulatorlauf 50848780492](https://github.com/Albertustico/mos-ski-coach/actions/runs/50848780492) auf iPhone 13 mini. MotionTests prüft die Core-Motion-Autorisierung vor der Serie. 22 Debug-Startzustände unter ios/build/50848780492/view0.png bis view21.png, lokale Gegenüberstellung in ios/out/Vergleich.html und Vergleich-1.jpg bis Vergleich-4.jpg. Private Referenzbilder bleiben außerhalb der Versionsverwaltung. Die Aufnahmen prüfen Darstellung und Berechtigungsstatus. Für die Funktionsprüfung reale Sensoren verwenden und die Navigation manuell durchgehen.
 
 ## Montage und Abnahme am Mittwoch
 
@@ -24,13 +24,13 @@ Arduino CLI esp32:esp32:m5stack_stickc_plus2 mit M5GFX, firmware/build.ps1. C++-
 
 GPIO4 hält die Versorgung. Die MPU6886 an 0x68 nutzt SDA21/SCL22. 400-Hz-Abfrage der 1-kHz-Quelle. Nach 12 Sekunden niedriger Dynamik 10-Hz-Stream. Nach drei Minuten Stillstand Light-Sleep mit 80-ms-Abfrage, sofern weder USB-Hinweis noch Thermozyklus vorliegen.
 
-## Oberfläche der Version 2.5
+## Oberfläche der Version 2.6
 
-Die 22 Referenzbilder dienten als Vorlage. Die drei Tabs Ski, Analyse und Coach und die dunkle Glasoptik weichen von der hellen Referenz ab. Verdeckte Pro-Ansichten und proprietäre Messverfahren sind aus den Bildern nicht rekonstruierbar. Die Funktionen sind lokal implementiert, ohne Carv-Zugang, Abo oder Kontodaten. Die App startet keine Kartendownloads. Die eingebettete SkiWelt und frühere lokale Karten stehen zur Verfügung.
+Die 22 Referenzbilder dienten als Vorlage. Helle Startoberfläche mit You, Activity, Community und Coach sowie separater Aufnahmetaste. Die tieferen Analyse-, Sensor- und Trainingsansichten behalten die dunkle Glasoptik. Die [Coaching-Beschreibung](https://getcarv.com/coaching) und der [App Store](https://apps.apple.com/us/app/carv-digital-ski-coach/id1238683093) dienen zur Einordnung der Funktionen. Verdeckte Pro-Ansichten und proprietäre Messverfahren sind aus den Bildern nicht rekonstruierbar. Die Funktionen sind lokal implementiert, ohne Carv-Zugang, Abo oder Kontodaten. Die App startet keine Kartendownloads. Die eingebettete SkiWelt und frühere lokale Karten stehen zur Verfügung.
 
-Ski öffnet vor START die Karte mit Profilbild. Das Profil enthält Name, Bildauswahl, gespeicherte Skitage, Höhenmeter und die letzten 20 gewerteten Läufe im Diagramm. Die Historie unter Analyse hat keine solche Begrenzung. Crew tauscht Dateien lokal aus. Alte Crew-Dateien verwenden denselben Schlüssel msi für einen früheren Index. Für Vergleiche neu exportieren.
+You zeigt das Profil. Mit dem Avatar ein Foto wählen, mit der Wertung die Übersicht öffnen. Activity → View Activity führt zur Analyse, Community zur lokalen Crew und Coach → Open Coach zu den Programmen. In der Karte öffnet die Zeile Activity das Messcockpit. Das Profil enthält Name, Bildauswahl, gespeicherte Skitage, Höhenmeter und die letzten 20 gewerteten Läufe im Diagramm. Die Historie unter Analyse hat keine solche Begrenzung. Crew tauscht Dateien lokal aus. Alte Crew-Dateien verwenden denselben Schlüssel msi für einen früheren Index. Für Vergleiche neu exportieren.
 
-Die Glasflächen nutzen #06080B als Hintergrund, Weiß und #38BDF8 für Messwerte, 26 pt Radius und 0,5 pt Kontur. Auf dem Gerät mit Dynamic Type, Bewegungsreduktion und Instruments prüfen. 60 FPS und Sideloadly-Installation wurden nicht am Gerät nachgewiesen.
+Die dunklen Detailansichten nutzen #06080B als Hintergrund, Weiß und #38BDF8 für Messwerte, 26 pt Radius und 0,5 pt Kontur. Auf dem Gerät mit Dynamic Type, Bewegungsreduktion und Instruments prüfen. 60 FPS und Sideloadly-Installation wurden nicht am Gerät nachgewiesen.
 
 ## Neue Funktionen und Abnahme
 
@@ -46,7 +46,7 @@ Farbcodierte GPS-Spur, 3D-Ansicht und Video-Overlay übernehmen die neue Palette
 
 ## Bedienung
 
-- Ski zeigt die Messquelle, Aufnahme und Programm. Bei zwei Sticks Skischuhe wählen. Fünf Sekunden ruhig stehen. Zum Test der Zuordnung nach START im Stand unter Einstellungen die Seitenprüfung wählen und ausschließlich links bewegen. Ein deutlich größeres rechtes Gyrosignal sperrt die Wertung bis zur erfolgreichen Wiederholung in dieser Sitzung. BLE-Name und Seitenbyte werden zusätzlich abgeglichen. Der Bewegungstest ist freiwillig. Allein aus symmetrischem Stand ist eine physische Vertauschung nicht ableitbar. Die Achsenkalibrierung benötigt anschließend Fahrt.
+- Das Messcockpit zeigt die Messquelle, Aufnahme und Programm. Bei zwei Sticks Skischuhe wählen. Fünf Sekunden ruhig stehen. Zum Test der Zuordnung nach START im Stand unter Einstellungen die Seitenprüfung wählen und ausschließlich links bewegen. Ein deutlich größeres rechtes Gyrosignal sperrt die Wertung bis zur erfolgreichen Wiederholung in dieser Sitzung. BLE-Name und Seitenbyte werden zusätzlich abgeglichen. Der Bewegungstest ist freiwillig. Allein aus symmetrischem Stand ist eine physische Vertauschung nicht ableitbar. Die Achsenkalibrierung benötigt anschließend Fahrt.
 - Analyse enthält Verlauf, Karte, Profil, farbige Spur, 3D-Spur, Video und lokale Exporte. Timeline & Export legt Schnitt oder Verbindung zum nächsten Lauf derselben Sitzung als lokale Revision ab. Die Karte und die Dateien verwenden diese Fassung. Der JSON-Block summary enthält die ursprüngliche Gesamtwertung. Schnitte ordnen Kurven über ihren Startzeitpunkt zu. Originale bleiben unverändert. Ohne GPS wird kein GPX erzeugt.
 - Im Lauf öffnet „Video mit Kurvenmarkern“ den manuellen Abgleich. Erstes Kurvenbild suchen, Marker darauf setzen, Versatz feinjustieren. Zwei Punkte bilden eine Linie, der dritte einen Winkel am zweiten Punkt. Die Zeichnung ist eine temporäre Ansicht. 0,25× und 0,5× sowie Vergleich mit zweitem Clip sind verfügbar. Die Vision-Winkel hängen von der Perspektive ab. Aufnahmen vor Verlassen des Studios sichern.
 - Coach enthält die sechs Modi. Free Ski startet ohne Technikansage auf der Piste, Standard „Nur Lift“. Live-Töne und Monitor sind für gezielt gewählte Programme separat abschaltbar. Deutsche Systemstimme, voicePrompt und Ducking. 90 Sekunden Abstand für Briefings und identische Statusmeldungen. Aktive Übungen, manuelle Fragen und unterschiedliche Systemzustände sind davon ausgenommen. Der vorgegebene Abschlusswortlaut nennt „Runs“, erreichbar über Analyse. Offline-Sprachfragen benötigen das installierte deutsche Sprachmodell. Die mitgelieferten Karten decken die bisherige Region ab.
@@ -114,38 +114,15 @@ Die Sequenznummer wird pro Verbindung einschließlich UInt16-Überlauf ausgewert
 
 Byte 0 Seite (0 links, 1 rechts), 1 Major, 2 Minor, 3 Temperatur als Int8, 4–5 Akkuspannung in mV, 6 Betriebszustand, 7 Fehlerbits (IMU, Akku, Flash), 8 Akkuschätzung in Prozent. Version 2.2 sendet wie 2.1 neun Bytes. Byte 3 ist nun der ESP32-Chipwert, −128 steht für nicht verfügbar. Ältere Geräte melden die IMU. Das Cockpit zeigt beide Quellen getrennt je Schuh. Status alle fünf Sekunden. Der Decoder liest auch alte Acht-Byte-Statuspakete ohne Prozentwert.
 
-## Geänderte Dateien seit 91500d8
+## Geänderte Dateien seit 2b59b11
 
 - HANDOVER_TO_CLAUDE.md
-- ios/Health.entitlements
-- ios/Mos/App/AppModel.swift
+- .github/workflows/ios.yml
+- .github/workflows/simulator.yml
 - ios/Mos/App/MosApp.swift
-- ios/Mos/App/SkiSession.swift
-- ios/Mos/App/Theme.swift
-- ios/Mos/Views/ActivityView.swift
-- ios/Mos/Views/AnalysisStudio.swift
-- ios/Mos/Views/CoachDevice.swift
-- ios/Mos/Views/CrewView.swift
-- ios/Mos/Views/HealthExport.swift
-- ios/Mos/Views/HomeView.swift
-- ios/Mos/Views/RiderProfile.swift
 - ios/Mos/Views/RootView.swift
-- ios/Mos/Views/SettingsView.swift
-- ios/Mos/Views/SkiIQ.swift
-- ios/Mos/Views/SkiView.swift
-- ios/Mos/Views/TelemetryCamera.swift
-- ios/Mos/Views/VideoView.swift
-- ios/Packages/MosKit/Sources/MosCoach/MosVoice.swift
-- ios/Packages/MosKit/Sources/MosCoachCore/AdaptiveCoachAgent.swift
-- ios/Packages/MosKit/Sources/MosCoachCore/PhraseBook.swift
-- ios/Packages/MosKit/Sources/MosCoachCore/Programs.swift
-- ios/Packages/MosKit/Sources/MosFusion/SessionEngine.swift
-- ios/Packages/MosKit/Sources/MosFusion/TurnQuality.swift
-- ios/Packages/MosKit/Sources/MosFusion/Turns.swift
-- ios/Packages/MosKit/Sources/MosMap/MapDownloader.swift
+- ios/Mos/Views/SeasonShell.swift
 - ios/Packages/MosKit/Sources/MosMap/MosMapView.swift
-- ios/Packages/MosKit/Sources/MosVideo/VideoOverlay.swift
-- ios/Packages/MosKit/Tests/MosCoachCoreTests/CoachTests.swift
-- ios/Packages/MosKit/Tests/MosCoachCoreTests/ProgramTests.swift
-- ios/health.yml
+- ios/VisualTests/MotionTests.swift
 - ios/project.yml
+- ios/visual.yml
