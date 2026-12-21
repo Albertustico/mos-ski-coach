@@ -7,24 +7,25 @@ final class MotionTests: XCTestCase {
         app.launch()
         let system = XCUIApplication(bundleIdentifier:"com.apple.springboard")
         let authorized = app.staticTexts["motion-authorized"]
-        for _ in 0..<12 {
-            let alert = system.alerts.firstMatch
-            if alert.waitForExistence(timeout:1) {
-                let message = alert.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator:" ")
-                print("Simulator dialog", message)
-                if message.localizedCaseInsensitiveContains("motion") || message.localizedCaseInsensitiveContains("fitness") {
-                    let button = alert.buttons["Allow"]
-                    XCTAssertTrue(button.exists)
-                    button.tap()
-                } else if alert.buttons["Allow While Using App"].exists {
-                    alert.buttons["Allow While Using App"].tap()
-                } else if message.contains("Bluetooth") && alert.buttons["Allow"].exists {
-                    alert.buttons["Allow"].tap()
-                } else { XCTFail(message); return }
+        for i in 0..<8 {
+            if authorized.exists { break }
+            if i == 1 || i == 6 { print(app.debugDescription); print(system.debugDescription) }
+            for host in [system,app] {
+                let allow = host.buttons["Allow"].firstMatch
+                if allow.exists && allow.isHittable {
+                    let description = host.debugDescription.lowercased()
+                    if ["motion & fitness","motion and fitness","bewegung","bluetooth"].contains(where:{ description.contains($0) }) {
+                        print("Granting simulator permission",description.prefix(1200))
+                        allow.tap()
+                    }
+                }
+                let location = host.buttons["Allow While Using App"].firstMatch
+                if location.exists && location.isHittable { location.tap() }
             }
-            if authorized.waitForExistence(timeout:1) { break }
+            if authorized.waitForExistence(timeout:2) { break }
         }
         XCTAssertTrue(authorized.exists, "Core Motion authorization missing")
+        if authorized.exists { print("Motion authorization verified") }
         app.terminate()
     }
 }

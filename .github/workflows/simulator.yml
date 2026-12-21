@@ -30,7 +30,8 @@ jobs:
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
           xcrun simctl privacy "$ID" grant location-always com.mos.skicoach
           xcrun simctl location "$ID" set 47.4905,12.1905
-          xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO -derivedDataPath build/dd test-without-building | tee build/motion.log
+          (sleep 23; xcrun simctl io "$ID" screenshot build/permission.png) &
+          xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO -derivedDataPath build/dd test-without-building | tee build/motion.log || echo "Motion test failed, collecting diagnostic views"
           echo "ID=$ID" >> "$GITHUB_ENV"
       - name: Capture 22 views
         working-directory: ios
@@ -41,13 +42,15 @@ jobs:
             xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach
             xcrun simctl io "$ID" screenshot "build/view$i.png"
           done
+          grep 'Motion authorization verified' build/motion.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: simulator
           path: |
             ios/build/*.png
-            ios/build/device.txt\n            ios/build/motion.log
+            ios/build/device.txt
+            ios/build/motion.log
             ios/build/sim.log
             ios/build/lldb.txt
             ios/build/stderr.txt

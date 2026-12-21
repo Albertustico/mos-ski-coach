@@ -163,9 +163,22 @@ struct RootView: View {
     }
 
     #if DEBUG
+    private static let activityProbe = CMMotionActivityManager()
+    private static let stepsProbe = CMPedometer()
     private func previewRoute() {
         let d = UserDefaults.standard
-        if d.bool(forKey:"checkMotion") { model.prefersPhone=true; model.toggleSession(); return }
+        if d.bool(forKey:"checkMotion") {
+            let from = Date().addingTimeInterval(-120)
+            Self.activityProbe.queryActivityStarting(from:from,to:Date(),to:.main) { _, e in
+                print("Motion query",e?.localizedDescription ?? "done")
+            }
+            Self.stepsProbe.queryPedometerData(from:from,to:Date()) { _, e in
+                print("Step query",e?.localizedDescription ?? "done")
+            }
+            model.prefersPhone=true
+            model.toggleSession()
+            return
+        }
         guard let key = d.string(forKey:"review"),let id = Int(key), (0...21).contains(id) else { return }
         let pages:[Page] = [.you,.lesson,.segment,.settings,.preferences,.voices,.layers,.hardware,.audio,.expanded,.improve,.disconnected,.ski,.ski,.meaning,.ski,.coach,.you,.activity,.community,.you,.welcome]
         page = pages[id]
