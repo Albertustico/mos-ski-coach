@@ -50,7 +50,10 @@ jobs:
         run: |
           for i in {0..21}; do
             xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -review "$i"
-            sleep 5
+            case "$i" in
+              6|9|13|19) sleep 13 ;;
+              *) sleep 5 ;;
+            esac
             xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach
             xcrun simctl io "$ID" screenshot "build/view$i.png"
           done

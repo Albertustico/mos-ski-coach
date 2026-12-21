@@ -338,15 +338,17 @@ struct RootView: View {
             friends.id("friends")
         }.overlay(alignment:.top) {
             if showPhoto {
-                Color.clear.contentShape(Rectangle()).onTapGesture { showPhoto=false }
-                VStack(spacing:8) {
-                    Text("Add profile picture")
-                    Button("Take picture") {
-                        showPhoto=false
-                        if UIImagePickerController.isSourceTypeAvailable(.camera) { detail = .camera } else { error="Camera unavailable" }
-                    }.frame(maxWidth:.infinity,minHeight:46).background(.black.opacity(0.12),in:Capsule())
-                    Button("Choose Existing") { showPhoto=false; picker=true }.frame(maxWidth:.infinity,minHeight:46).background(.black.opacity(0.12),in:Capsule())
-                }.padding(14).frame(width:226).background(.regularMaterial,in:RoundedRectangle(cornerRadius:26)).shadow(radius:14).padding(.top,5)
+                ZStack(alignment:.top) {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { showPhoto=false }
+                    VStack(spacing:8) {
+                        Text("Add profile picture")
+                        Button("Take picture") {
+                            showPhoto=false
+                            if UIImagePickerController.isSourceTypeAvailable(.camera) { detail = .camera } else { error="Camera unavailable" }
+                        }.frame(maxWidth:.infinity,minHeight:46).background(.black.opacity(0.12),in:Capsule())
+                        Button("Choose Existing") { showPhoto=false; picker=true }.frame(maxWidth:.infinity,minHeight:46).background(.black.opacity(0.12),in:Capsule())
+                    }.padding(14).frame(width:226).background(.regularMaterial,in:RoundedRectangle(cornerRadius:26)).shadow(radius:14).padding(.top,5)
+                }
             }
         }
     }
@@ -584,7 +586,11 @@ struct RootView: View {
                 if page != .expanded { Rectangle().fill(.white.opacity(0.95)).frame(height:50).offset(y:49) }
             }
             if page == .layers || page == .disconnected {
-                Rectangle().fill(.ultraThinMaterial).opacity(page == .layers ? 0.26 : 1).ignoresSafeArea().onTapGesture { page = .ski }
+                if page == .layers {
+                    Color.clear.contentShape(Rectangle()).ignoresSafeArea().onTapGesture { page = .ski }
+                } else {
+                    Rectangle().fill(.ultraThinMaterial).ignoresSafeArea().onTapGesture { page = .ski }
+                }
                 if page == .layers { mapOptions }
                 else {
                     VStack(spacing:17) {
