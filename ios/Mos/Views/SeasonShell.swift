@@ -65,6 +65,7 @@ struct RootView: View {
     @State private var previous = Page.you
     @State private var detail:Detail?
     @State private var showPhoto = false
+    @State private var jumpToFriends = false
     @State private var picker = false
     @State private var photo:PhotosPickerItem?
     @AppStorage("riderPhoto") private var data = Data()
@@ -94,9 +95,14 @@ struct RootView: View {
             case .voices: voices
             default:
                 VStack(spacing:0) {
-                    ScrollView {
+                    ScrollViewReader { reader in
+                      ScrollView {
                         content.padding(.horizontal,16).padding(.top,10)
                             .frame(maxWidth:620).frame(maxWidth:.infinity)
+                      }
+                      .onChange(of:jumpToFriends) { _, jump in
+                          if jump { reader.scrollTo("friends",anchor:.bottom) }
+                      }
                     }
                     dock
                 }
@@ -175,14 +181,15 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from:from,to:Date()) { _, e in
                 print("Step query",e?.localizedDescription ?? "done")
             }
-            model.prefersPhone=true
-            model.toggleSession()
             return
         }
         guard let key = d.string(forKey:"review"),let id = Int(key), (0...21).contains(id) else { return }
         let pages:[Page] = [.you,.lesson,.segment,.settings,.preferences,.voices,.layers,.hardware,.audio,.expanded,.improve,.disconnected,.ski,.ski,.meaning,.ski,.coach,.you,.activity,.community,.you,.welcome]
         page = pages[id]
         showPhoto = id == 0
+        if id == 17 {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { jumpToFriends = true }
+        }
         if id == 12 || id == 15 { model.prefersPhone=true; if !model.active { model.toggleSession() } }
         if id == 15 { tilted=true }
     }
@@ -301,7 +308,7 @@ struct RootView: View {
                     HStack {
                         if let image=UIImage(data:data) {
                             Image(uiImage:image).resizable().scaledToFill().frame(width:38,height:38).clipShape(Circle())
-                        } else { Text(name.split(separator:" ").prefix(2).compactMap(\.first).map { String($0) }.joined().uppercased()).font(.headline) }
+                        } else { Text(model.userName == "Ich" ? "ML" : name.split(separator:" ").prefix(2).compactMap(\.first).map { String($0) }.joined().uppercased()).font(.headline) }
                         if !showPhoto { Text(name).font(.headline) }
                     }.padding(.horizontal,16).frame(height:56).floating()
                 }
@@ -318,15 +325,15 @@ struct RootView: View {
                         .background(LinearGradient(colors:[Color.pink.opacity(0.27),Color.cyan.opacity(0.23),Color.indigo.opacity(0.32)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:32))
                 }
             }
-            Text("Technique").padding(.top,12)
+            Text("Technique").padding(.top,showPhoto ? 0 : 14)
             Button { page = .lesson } label: {
                 HStack { Text("Welcome to Mo’s, \(name). Tap here to learn more about how Ski:IQ works…").font(MosFont.of(18,.medium)).multilineTextAlignment(.leading); Spacer(); Image(systemName:"chevron.right") }
-                    .foregroundStyle(.white).padding(20).frame(minHeight:140).background(dusk,in:RoundedRectangle(cornerRadius:28))
+                    .foregroundStyle(.white).padding(20).frame(minHeight:152).background(dusk,in:RoundedRectangle(cornerRadius:28))
             }
-            Text("My equipment").padding(.top,12)
+            Text("My sensors").padding(.top,12)
             sensorRow
             Text("Friends").padding(.top,12)
-            friends
+            friends.id("friends")
         }.overlay(alignment:.top) {
             if showPhoto {
                 VStack(spacing:8) {
@@ -336,7 +343,7 @@ struct RootView: View {
                         if UIImagePickerController.isSourceTypeAvailable(.camera) { detail = .camera } else { error="Camera unavailable" }
                     }.frame(maxWidth:.infinity,minHeight:46).background(.black.opacity(0.12),in:Capsule())
                     Button("Choose Existing") { showPhoto=false; picker=true }.frame(maxWidth:.infinity,minHeight:46).background(.black.opacity(0.12),in:Capsule())
-                }.padding(14).frame(width:226).background(.regularMaterial,in:RoundedRectangle(cornerRadius:26)).shadow(radius:14).padding(.top,26)
+                }.padding(14).frame(width:226).background(.regularMaterial,in:RoundedRectangle(cornerRadius:26)).shadow(radius:14).padding(.top,18)
             }
         }
     }
@@ -446,7 +453,7 @@ struct RootView: View {
     private var tutorial:some View {
         VStack(spacing:28) {
             HStack { circle("xmark") { page = .you }; Spacer() }
-            Text("How Ski:IQ works").font(.title2).padding(.top,40)
+            Text("How Ski:IQ works").font(.title2).padding(.top,10)
             Text(page == .lesson ? "Each time you stop skiing, you create a segment." : "Each segment has a Ski:IQ score.")
                 .multilineTextAlignment(.center).padding(.horizontal,32).padding(.top,22)
             ZStack {
@@ -465,17 +472,22 @@ struct RootView: View {
                 if page == .lesson { page = .segment } else { page = .you; detail = .score }
             }.frame(maxWidth:.infinity,minHeight:55).background(.white.opacity(0.3),in:Capsule()).padding(.bottom,36)
         }.padding(.horizontal,22).foregroundStyle(.white).frame(maxWidth:.infinity)
+            .toolbarColorScheme(.dark,for:.navigationBar)
             .background(Peaks().opacity(page == .segment ? 0.32 : 0).padding(.top,240))
             .background(dusk.ignoresSafeArea())
     }
     private var coach:some View {
         VStack(alignment:.leading,spacing:22) {
-            if page == .welcome { Spacer().frame(height:255) }
+            if page == .welcome { Spacer().frame(height:260) }
             if page == .coach || page == .welcome {
                 Button { page = page == .welcome ? .coach : .welcome } label: {
                     Label(welcome,systemImage:"waveform.circle.fill").font(MosFont.of(19,.medium)).multilineTextAlignment(.leading)
                 }
                 if page == .coach { Divider() }
+            }
+            if page == .improve || page == .meaning {
+                LinearGradient(colors:[Color.teal.opacity(0.35),Color.indigo.opacity(0.32)],startPoint:.top,endPoint:.bottom)
+                    .frame(height:160).clipShape(RoundedRectangle(cornerRadius:30))
             }
             if page != .welcome {
                 ForEach([Page.coach,.meaning,.improve],id:\.rawValue) { section in
@@ -559,7 +571,7 @@ struct RootView: View {
                 }
             }.padding(.horizontal,14).frame(maxWidth:620)
             if page == .layers || page == .disconnected {
-                Color.black.opacity(0.12).ignoresSafeArea().onTapGesture { page = .ski }
+                Rectangle().fill(.ultraThinMaterial).opacity(page == .layers ? 0.26 : 1).ignoresSafeArea().onTapGesture { page = .ski }
                 if page == .layers { mapOptions }
                 else {
                     VStack(spacing:17) {
@@ -569,7 +581,7 @@ struct RootView: View {
                         pill("CONNECT SENSORS") { page = .ski; detail = .configuration }
                         Button("RECORD WITHOUT SENSORS") { page = .ski; model.prefersPhone=true; if !model.active { model.toggleSession() } }
                             .frame(maxWidth:.infinity,minHeight:54).foregroundStyle(ocean).overlay(Capsule().stroke(ocean))
-                    }.padding().frame(maxWidth:405).snow().padding()
+                    }.padding(20).frame(maxWidth:405).snow().padding().offset(y:68)
                 }
             }
         }

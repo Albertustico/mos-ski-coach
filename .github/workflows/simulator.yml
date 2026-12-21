@@ -9,7 +9,9 @@ permissions:
 jobs:
   smoke:
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 50
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -23,6 +25,10 @@ jobs:
           xcodegen generate --spec visual.yml
           mkdir -p build
           ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; ds=[d for r,l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in l if 'iPhone' in d['name']]; print(min(ds,key=lambda d: ['iPhone 13 mini','iPhone 13','iPhone 16e','iPhone 16'].index(d['name']) if d['name'] in ['iPhone 13 mini','iPhone 13','iPhone 16e','iPhone 16'] else 5)['udid'])")
+          if xcrun simctl list devicetypes | grep -q 'iPhone-13-mini)'; then
+            RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['identifier']][-1])")
+            ID=$(xcrun simctl create "iPhone 13 mini" com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini "$RUNTIME" || echo "$ID")
+          fi
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           xcrun simctl list devices | grep "$ID" | tee build/device.txt
@@ -30,6 +36,12 @@ jobs:
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
           xcrun simctl privacy "$ID" grant location-always com.mos.skicoach
           xcrun simctl location "$ID" set 47.4905,12.1905
+          if ! xcrun simctl privacy "$ID" grant motion com.mos.skicoach; then
+            brew tap wix/brew
+            brew install applesimutils
+            applesimutils --byId "$ID" --bundle com.mos.skicoach --setPermissions motion=YES
+          fi
+          xcrun simctl bootstatus "$ID" -b
           (sleep 23; xcrun simctl io "$ID" screenshot build/permission.png) &
           xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO -derivedDataPath build/dd test-without-building | tee build/motion.log || echo "Motion test failed, collecting diagnostic views"
           echo "ID=$ID" >> "$GITHUB_ENV"
@@ -43,6 +55,7 @@ jobs:
             xcrun simctl io "$ID" screenshot "build/view$i.png"
           done
           grep 'Motion authorization verified' build/motion.log
+          grep 'TEST EXECUTE SUCCEEDED' build/motion.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
