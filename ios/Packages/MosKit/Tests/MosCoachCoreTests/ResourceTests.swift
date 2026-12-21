@@ -60,6 +60,20 @@ final class ResourceTests: XCTestCase {
         XCTAssertTrue(LiftReview.answer("Warum niedriger?",review:review,temperatures:[])!.contains("balance"))
     }
 
+    func testSeasonSkillsTopFiveOfLastFifty() {
+        let segments = (1...51).map { SkillSegment(discipline:.carving,iq:$0,metrics:[.angle:Double($0)]) }
+        let report = SkillReport(newestFirst:segments,discipline:.carving)
+        XCTAssertEqual(report.included,5)
+        XCTAssertEqual(report.best[.carving],51)
+        XCTAssertEqual(report.averages[.angle],48)
+        XCTAssertEqual(report.recommended,.angle)
+        XCTAssertNil(SkillReport(newestFirst:segments,discipline:.moguls).recommended)
+        for skill in SkiSkill.allCases {
+            for level in 1...30 { XCTAssertEqual(skill.level(skill.target(level)),level) }
+        }
+        for d in Discipline.allCases { XCTAssertEqual(d.weights.reduce(0,+),1,accuracy:0.00001) }
+    }
+
     func testLiftDialogue() {
         let r = LiftReview(iq:102,previous:107,left:47,right:48,scores:[70,80,61,45])
         XCTAssertEqual(r.parts.count,4)

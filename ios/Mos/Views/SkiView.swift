@@ -324,7 +324,9 @@ extension AppModel {
         case .flow: return "Erste gültige Abfahrt als Baseline · ein Tipp im Lift"
         case .restart: return "Vertraute Piste · Mitte und Parallelität"
         case .monitor: return monitorIQ ? "Turn Ski:IQ" : metric.rawValue
-        case .pro: return "\(exercise.rawValue) · Stufe \(window.level)/20 · \(window.hits) Treffer in \(window.window.count) Kurven"
+        case .pro:
+            if let skill { return "\(skill.rawValue) · Level \(skillLevel) · \(skillHits.filter { $0 }.count)/20" }
+            return "\(exercise.rawValue) · Stufe \(window.level)/20 · \(window.hits) Treffer in \(window.window.count) Kurven"
         case .beat: return beat.period.map { String(format:"Takt %.2f s",$0) } ?? "Fünf gleichmäßige Kurven zum Einstieg"
         case .challenge:
             if countdown > 0 && challenge.start != nil { return "Start in \(countdown)" }
@@ -374,7 +376,7 @@ struct ProgramView: View {
                             }
                         }
                         ForEach(Exercise.allCases,id:\.self) { item in
-                            Button(item.rawValue) { model.exercise = item }.buttonStyle(BigButtonStyle(filled:model.exercise == item))
+                            Button(item.rawValue) { model.skill = nil; model.exercise = item }.buttonStyle(BigButtonStyle(filled:model.exercise == item))
                         }.padding(.leading,16)
                         Text(model.exercise.instruction)
                         if let drill = model.progress {
@@ -387,7 +389,13 @@ struct ProgramView: View {
                     }
                 }
             }
-            DisclosureGroup("Zusatzprogramme") {
+            DisclosureGroup("Custom feedback") {
+                Toggle("Ski:IQ only",isOn:$model.scoreOnly)
+                Toggle("Lifts only",isOn:$model.liftOnly)
+                Toggle("Peak edge angles",isOn:$model.reportAngles)
+                Toggle("Max speed",isOn:$model.reportSpeed)
+            }
+            DisclosureGroup("Legacy Mode") {
                 ForEach([SkiMode.beat,.challenge,.restart],id:\.self) { item in
                     Button(item.rawValue) { model.mode = item; if item == .beat { model.rhythmIntro() } }
                         .buttonStyle(BigButtonStyle(filled:model.mode == item))

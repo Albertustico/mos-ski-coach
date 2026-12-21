@@ -8,6 +8,7 @@ import MosCoachCore
 @MainActor
 public final class MosVoice: NSObject {
     public var muted = false { didSet { if muted { stop() } } }
+    public var onSpoken: ((String) -> Void)?
     public var onMarker: (() -> Void)?
     public var onMode: (() -> Void)?
     public func media(title: String, mode: String) {
@@ -162,7 +163,7 @@ public final class MosVoice: NSObject {
         if english[cue.id] != nil, let clip = try? AVAudioPlayer(contentsOf:url) {
             player = clip
             clip.delegate = self
-            if clip.play() { return }
+            if clip.play() { onSpoken?(fallback); return }
             player = nil
         }
         speakFallback(fallback)
@@ -183,6 +184,7 @@ public final class MosVoice: NSObject {
         u.voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "en-US")
         currentSpeech = u
         synthesizer.speak(u)
+        onSpoken?(text)
     }
 
     // MARK: AirPods tap, best effort

@@ -67,6 +67,7 @@ public struct LiftReview: Codable, Sendable {
     public let previous: Int?
     public let left, right: Double?
     public let scores: [Double]
+    public var peakKPH: Int?
     public var previousScores: [Double]?
     public var evidence: String?
     public var shortRhythm: Bool?

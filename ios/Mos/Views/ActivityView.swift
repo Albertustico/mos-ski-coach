@@ -119,6 +119,7 @@ struct RunDetailView: View {
     @State private var relief = false
     @State private var speedColour = false
     @State private var video = false
+    @State private var inspectMetrics = false
     @State private var confirmDelete = false
 
     var body: some View {
@@ -185,6 +186,8 @@ struct RunDetailView: View {
             .frame(height: 340)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             if !measured.isEmpty {
+                Button("View details · All metrics") { inspectMetrics = true }.buttonStyle(BigButtonStyle())
+                    .sheet(isPresented:$inspectMetrics) { SegmentInspector(rows:measured,track:track) }
                 Text("Schwünge · \(measured.count)").font(.headline)
                 ScrollView(.horizontal,showsIndicators:false) {
                     LazyHStack {

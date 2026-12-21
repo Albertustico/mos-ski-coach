@@ -96,6 +96,37 @@ final class AppModel {
     func verifyLeft() { ski.verifyLeft() }
     var skew: Double?
     var liveAudio = false { didSet { if !liveAudio { voice.stop() } } }
+    struct Tip: Codable, Identifiable {
+        let id: UUID
+        let text: String
+        let time: Date
+    }
+    private(set) var tips = UserDefaults.standard.data(forKey:"spokenTips").flatMap {
+        try? PropertyListDecoder().decode([Tip].self,from:$0)
+    } ?? []
+    private func remember(_ text: String) {
+        guard mode != .monitor, text.count > 12, tips.first?.text != text else { return }
+        tips.removeAll { !Calendar.current.isDateInToday($0.time) }
+        tips.insert(Tip(id:UUID(),text:text,time:Date()),at:0)
+        UserDefaults.standard.set(try? PropertyListEncoder().encode(tips),forKey:"spokenTips")
+    }
+    func repeatTip(_ text:String) { if live.state != .run { announce(text) } }
+    var discipline = Discipline.carving
+    var skill: SkiSkill?
+    var skillLevel = 1
+    var skillHits = [Bool]()
+    var scoreOnly = false
+    var reportAngles = false
+    var reportSpeed = false
+    var liftOnly = false
+    func train(_ next:SkiSkill,discipline:Discipline,level:Int) {
+        mode = .pro
+        exercise = next.exercise
+        skill = next
+        self.discipline = discipline
+        skillLevel = min(30,max(1,level))
+        skillHits = []
+    }
     var flowCoach = ActiveCoach()
     var axis: SkillAxis? { didSet { flowCoach = ActiveCoach() } }
     var monitorIQ = false
@@ -110,7 +141,7 @@ final class AppModel {
         didSet {
             if oldValue != mode {
                 feedbackMotor.tap()
-                progress = nil; voice.stop(); lastCue = ""
+                progress = nil; voice.stop(); lastCue = ""; skill = nil; skillHits = []
                 beat = BeatSession(); challenge = Consistency()
                 flowCoach = ActiveCoach(); offered = nil; pendingBrief = nil; angleChain = 0
                 voice.music(mode == .track ? 0 : music)
@@ -277,6 +308,18 @@ final class AppModel {
                 if liveAudio && !assistant.listening { voice.latest(text) }
             }
         case .pro:
+            if let skill {
+                guard Discipline(m) == discipline, let value = skill.measurement(m) else { return }
+                let hit = value >= skill.target(skillLevel)
+                skillHits = Array((skillHits+[hit]).suffix(20))
+                if liveAudio && !assistant.listening && hit { voice.ping(angle:m.maxEdge) }
+                if skillHits.count == 20 && skillHits.filter({$0}).count >= 16 && skillLevel < 30 {
+                    skillLevel += 1
+                    skillHits = []
+                    lastCue = "Level \(skillLevel) · \(skill.rawValue)"
+                }
+                return
+            }
             let pass = exercise.check(m,level:window.level)
             window.record(pass)
             UserDefaults.standard.set(try? PropertyListEncoder().encode(window),forKey:windowKey)
@@ -342,12 +385,19 @@ final class AppModel {
             }
         }
         if let since = gpsSince, now-since > 10 { status("GPS accuracy is low.") }
-        if let brief = pendingBrief, mode != .track, !assistant.listening {
+        if let brief = pendingBrief, mode != .track, !assistant.listening, !liftOnly || l.state == .lift {
             lastBrief = Date()
             pendingBrief = nil
             if let id = pendingReviewID, let review {
-                offered = review.focus?.drill
-                voice.say(liftBuilder.build(review,runID:id,stopped:true,enabled:!muted))
+                offered = scoreOnly ? nil : review.focus?.drill
+                var cues = scoreOnly ? [Cue.speech("Ski IQ \(review.iq)")] : liftBuilder.build(review,runID:id,stopped:true,enabled:!muted)
+                if reportAngles, let left = review.left, let right = review.right {
+                    cues.append(.speech("Left \(Int(left.rounded())), right \(Int(right.rounded())) degrees."))
+                }
+                if reportSpeed, let peak = review.peakKPH {
+                    cues.append(.speech("Top speed \(peak) kilometers per hour."))
+                }
+                voice.say(cues)
             } else { announce(brief) }
             pendingReviewID = nil
         }
@@ -403,6 +453,7 @@ final class AppModel {
         focus = memory.plan.focus
         crew = d.data(forKey: "crew").flatMap { try? CrewEntry.decode($0) } ?? []
         voice.muted = muted
+        voice.onSpoken = { [weak self] text in self?.remember(text) }
         voice.onMarker = { [weak self] in self?.markRun() }
         voice.onMode = { [weak self] in self?.nextMode() }
         voice.onMuteToggle = { [weak self] in guard let self else { return }
@@ -633,6 +684,7 @@ final class AppModel {
                     left:valid.map { $0.isRight ? $0.maxEdge : $0.maxEdgeInside }.max(),
                     right:valid.map { $0.isRight ? $0.maxEdgeInside : $0.maxEdge }.max(),scores:q.axes)
                 item.analyze(valid,prior:review)
+                item.peakKPH = Int((run.summary.topSpeed*3.6).rounded())
                 pendingReviewID = String(run.summary.start)
                 review = item
                 UserDefaults.standard.set(try? PropertyListEncoder().encode(item),forKey:"liftReview")

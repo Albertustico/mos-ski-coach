@@ -81,8 +81,10 @@ struct RootView: View {
     @State private var stop = false
     @State private var showName = false
     @State private var error = ""
-    private let tabs = ["You","Activity","Community","Coach"]
-    private let symbols = ["person","calendar","person.2","mountain.2"]
+    @State private var segments = [SkillSegment]()
+    private let tabs = ["Home","Coaching","Ski","Community","Activity"]
+    private let destinations: [Page] = [.you,.coach,.ski,.community,.activity]
+    private let symbols = ["house","scope","record.circle","person.2","calendar"]
     private var name:String { model.userName == "Ich" ? "Moritz" : model.userName }
     private var score:Int? { runs.compactMap { $0.summary.quality?.iq }.max() }
     private var welcome:String { "Welcome to Mo’s, \(name). I'm your ski coach for this season!" }
@@ -148,7 +150,17 @@ struct RootView: View {
     }
 
     var body: some View {
-        panels.photosPicker(isPresented:$picker,selection:$photo,matching:.images)
+        panels.task(id:runs.map(\.persistentModelID)) {
+            var result = [SkillSegment]()
+            for run in runs where run.summary.phone == nil && run.summary.hasGap != true {
+                if Task.isCancelled { return }
+                let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }
+                result.append(contentsOf:SkillSegment.split(turns.sorted { $0.start < $1.start }).reversed())
+                await Task.yield()
+            }
+            segments = result
+        }
+        .photosPicker(isPresented:$picker,selection:$photo,matching:.images)
         .task(id:photo) {
             guard let photo else { return }
             if let bytes = try? await photo.loadTransferable(type:Data.self),let image = UIImage(data:bytes) { save(image) }
@@ -210,9 +222,9 @@ struct RootView: View {
     private var dock:some View {
         HStack(spacing:10) {
             HStack(spacing:0) {
-                ForEach(0..<4,id:\.self) { i in
-                    let selected = page.rawValue == i || (i == 0 && [.settings,.preferences].contains(page)) || (i == 3 && [.welcome,.improve,.meaning].contains(page))
-                    Button { showPhoto=false; page=Page(rawValue:i) ?? .you } label: {
+                ForEach(0..<5,id:\.self) { i in
+                    let selected = page == destinations[i] || (i == 0 && [.settings,.preferences].contains(page)) || (i == 1 && [.welcome,.improve,.meaning].contains(page))
+                    Button { showPhoto=false; previous=page; page=destinations[i] } label: {
                         VStack(spacing:3) {
                             Image(systemName:symbols[i]).font(.system(size:20))
                             Text(tabs[i]).font(MosFont.of(10,.semibold)).minimumScaleFactor(0.75).lineLimit(1)
@@ -222,10 +234,6 @@ struct RootView: View {
                     }.accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }.padding(4).floating()
-            Button { previous=page; page = .ski } label: {
-                Image(systemName:model.active ? "record.circle.fill" : "record.circle")
-                    .font(.system(size:30)).foregroundStyle(model.active ? Color.red : ink).frame(width:60,height:60).floating()
-            }.accessibilityLabel("Ski")
         }.padding(.horizontal,14).padding(.vertical,6).frame(maxWidth:620)
     }
 
@@ -303,7 +311,10 @@ struct RootView: View {
                     }
                 }
             }
-        case .coach,.meaning,.improve,.welcome: coach
+        case .coach:
+            SkillLibrary(segments:segments) { page = .ski }
+            Button("How Ski:IQ works") { page = .meaning }.padding()
+        case .meaning,.improve,.welcome: coach
         default: EmptyView()
         }
     }
@@ -337,6 +348,10 @@ struct RootView: View {
                     }.padding(12).background(Peaks().padding(.leading,100))
                         .background(LinearGradient(colors:[Color.pink.opacity(0.27),Color.cyan.opacity(0.23),Color.indigo.opacity(0.32)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:32))
                 }
+            }
+            if !showPhoto {
+                Versatility(best:SkillReport(newestFirst:segments,discipline:model.discipline).best)
+                if !runs.isEmpty { row("Latest runs","calendar") { detail = .history }.snow() }
             }
             if !showPhoto { Text("Technique").padding(.top,14) }
             Button { page = .lesson } label: {
@@ -567,17 +582,14 @@ struct RootView: View {
                 }
                 Text(MosMapView.attribution).font(.system(size:9)).padding(3).background(.white.opacity(0.8))
                 if page != .expanded {
-                    VStack(alignment:.leading,spacing:16) {
-                        Label("PERSONALIZED COACHING",systemImage:"waveform.circle.fill").font(.caption.bold()).tracking(1).foregroundStyle(.white)
-                        if let drill = model.offered {
-                            Button("Start \(drill.rawValue)") { model.acceptDrill() }.foregroundStyle(.white)
-                        }
-                        pill("OPEN COACH  ›",teal:true) { detail = .programs }
-                    }.padding(20).background(dusk,in:RoundedRectangle(cornerRadius:28))
-                    VStack(spacing:15) {
+                    VStack(spacing:10) {
                         Capsule().fill(.gray).frame(width:56,height:4)
+                        SkiPanel(report:SkillReport(newestFirst:segments,discipline:model.discipline),
+                                 dayBest:runs.filter { Calendar.current.isDateInToday($0.start) }.compactMap { $0.summary.quality?.iq }.max(),
+                                 recent:runs.first?.summary.quality?.iq,programs:{ detail = .programs },openHistory:{ detail = .history })
+                        if let drill = model.offered { Button("Start " + drill.rawValue) { model.acceptDrill() } }
                         Button { detail = .cockpit } label: {
-                            HStack { Text("Activity").font(.title3.bold()); Spacer(); Image(systemName:"chevron.up") }.frame(minHeight:36)
+                            HStack { Text("Live cockpit").font(.headline); Spacer(); Image(systemName:"chevron.up") }.frame(minHeight:40)
                         }
                         if model.active {
                             HStack {
