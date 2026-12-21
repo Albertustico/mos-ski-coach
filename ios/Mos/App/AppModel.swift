@@ -56,7 +56,12 @@ final class AppModel {
         let request = FetchDescriptor<Run>()
         return ((try? store.context.fetch(request)) ?? []).sorted { $0.start > $1.start }.map(\.summary)
     }
-    var metric = Metric.angle
+    var targetStyle = TargetStyle.monitor { didSet { focusTarget = FocusTarget() } }
+    var fixedGoal = 40.0 { didSet { focusTarget = FocusTarget() } }
+    var focusTarget = FocusTarget()
+    var streakSpeech = true
+    var rewardSounds = true
+    var metric = Metric.angle { didSet { focusTarget = FocusTarget() } }
     private(set) var latestTurn: TurnMetrics?
     @ObservationIgnored private let feedbackMotor = SkiHaptics()
     @ObservationIgnored private var lastMedia = -1.0
@@ -90,6 +95,9 @@ final class AppModel {
     var window = LevelWindow()
     var beat = BeatSession()
     var challenge = Consistency()
+    var fastBest = UserDefaults.standard.integer(forKey:"fastBest")
+    var peakBest = UserDefaults.standard.double(forKey:"peakBest")
+    var legacyGoal = "Rhythm"
     var bestConsistency = UserDefaults.standard.integer(forKey:"consistent30")
     var gpsOK = false
     var sideResult = ""
@@ -113,6 +121,11 @@ final class AppModel {
     func repeatTip(_ text:String) { if live.state != .run { announce(text) } }
     var discipline = Discipline.carving
     var skill: SkiSkill?
+    private var earned = UserDefaults.standard.dictionary(forKey:"skillLevels.v1") as? [String:Int] ?? [:]
+    func earnedLevel(_ skill:SkiSkill,discipline:Discipline,average:Double?) -> Int? {
+        let saved = earned[discipline.rawValue + "." + skill.rawValue]
+        return [saved,average.map(skill.level)].compactMap { $0 }.max()
+    }
     var skillLevel = 1
     var skillHits = [Bool]()
     var scoreOnly = false
@@ -143,7 +156,7 @@ final class AppModel {
                 feedbackMotor.tap()
                 progress = nil; voice.stop(); lastCue = ""; skill = nil; skillHits = []
                 beat = BeatSession(); challenge = Consistency()
-                flowCoach = ActiveCoach(); offered = nil; pendingBrief = nil; angleChain = 0
+                focusTarget = FocusTarget(); flowCoach = ActiveCoach(); offered = nil; pendingBrief = nil; angleChain = 0
                 voice.music(mode == .track ? 0 : music)
                 liveAudio = mode != .track && mode != .flow && mode != .restart
             }
@@ -232,6 +245,8 @@ final class AppModel {
         case .focus(let choice):
             coaching = choice
             mode = .monitor
+            targetStyle = .monitor
+            monitorIQ = false
             metric = choice == .rhythm ? .rhythm : choice == .angle ? .angle : .sync
             result = usesPhone && choice != .rhythm
                 ? "Connect both boot sensors for this focus."
@@ -255,7 +270,7 @@ final class AppModel {
         guard active && !recordsWithPhone && live.state == .run else { return }
         let now = MosClock.now
         guard m.reliable == true, now-m.end < 1 else {
-            flowCoach.interrupt(); angleChain = 0
+            focusTarget = FocusTarget(); flowCoach.interrupt(); angleChain = 0
             beat.pause(); voice.stopBeat()
             if mode == .challenge { challenge = Consistency(); countdown = -1 }
             return
@@ -286,8 +301,8 @@ final class AppModel {
             let event = flowCoach.turn(q.axes,selected:axis,adjustment:offset)
             if flowCoach.streak > longest { longest = flowCoach.streak; d.set(longest,forKey:"longest") }
             guard liveAudio, !assistant.listening else { return }
-            if event.ping { voice.ping(angle:m.maxEdge) }
-            if event.raised {
+            if event.ping && rewardSounds { voice.ping(angle:m.maxEdge) }
+            if event.raised && streakSpeech {
                 let streak = flowCoach.streak
                 Task { @MainActor in
                     try? await Task.sleep(for:.milliseconds(180))
@@ -299,6 +314,16 @@ final class AppModel {
                 announce("\(axis.rawValue) target, \(Int(target)).")
             }
         case .monitor:
+            if targetStyle != .monitor && !monitorIQ {
+                let hit = focusTarget.record(metric.reading(m),fixed:targetStyle == .fixed ? fixedGoal : nil,
+                                             limit:metric == .angle ? 90 : 100)
+                if liveAudio && !assistant.listening {
+                    if hit && streakSpeech && focusTarget.streak.isMultiple(of:10) {
+                        voice.latest("\(focusTarget.streak) in a row.")
+                    } else if hit && rewardSounds { voice.ping(angle:m.maxEdge) }
+                }
+                return
+            }
             let number = monitorIQ ? m.quality.map { String($0.iq) } : metric.message(m)
             if let text = number?.replacingOccurrences(of:"Grad pro Sekunde",with:"degrees per second")
                 .replacingOccurrences(of:"Grad",with:"degrees").replacingOccurrences(of:"Millisekunden",with:"milliseconds")
@@ -313,8 +338,11 @@ final class AppModel {
                 let hit = value >= skill.target(skillLevel)
                 skillHits = Array((skillHits+[hit]).suffix(20))
                 if liveAudio && !assistant.listening && hit { voice.ping(angle:m.maxEdge) }
-                if skillHits.count == 20 && skillHits.filter({$0}).count >= 16 && skillLevel < 30 {
-                    skillLevel += 1
+                if skillHits.count == 20 && skillHits.filter({$0}).count >= 16 {
+                    let key = discipline.rawValue + "." + skill.rawValue
+                    earned[key] = max(earned[key] ?? 0,skillLevel)
+                    UserDefaults.standard.set(earned,forKey:"skillLevels.v1")
+                    skillLevel = min(30,skillLevel + 1)
                     skillHits = []
                     lastCue = "Level \(skillLevel) · \(skill.rawValue)"
                 }
@@ -340,7 +368,11 @@ final class AppModel {
             if similarity > symBest { symBest = similarity; UserDefaults.standard.set(similarity,forKey:"symBest") }
             guard clean else { challenge = Consistency(); countdown = -1; return }
             if challenge.start == nil { challenge.begin(now); countdown = -1 }
+            let before = challenge.turnCount
             _ = challenge.tick(now,duration:m.duration)
+            if challenge.turnCount > before {
+                challenge.peakAngle = max(challenge.peakAngle,m.maxEdge)
+            }
         }
     }
 
@@ -355,6 +387,16 @@ final class AppModel {
             } else if let n = challenge.tick(now), countdown != n {
                 countdown = n
                 if liveAudio && !assistant.listening { voice.latest(n == 0 ? "Start" : String(n)) }
+            }
+            if challenge.score != nil {
+                if challenge.turnCount > fastBest {
+                    fastBest = challenge.turnCount
+                    UserDefaults.standard.set(fastBest,forKey:"fastBest")
+                }
+                if challenge.peakAngle > peakBest {
+                    peakBest = challenge.peakAngle
+                    UserDefaults.standard.set(peakBest,forKey:"peakBest")
+                }
             }
             if let result = challenge.score, result > bestConsistency {
                 bestConsistency = result
@@ -616,7 +658,7 @@ final class AppModel {
             if mode == .monitor || mode == .active { voice.stop() }
         }
         if l.state == .run && live.state != .run {
-            pendingBrief = nil; pendingReviewID = nil; offered = nil; flowCoach = ActiveCoach(); angleChain = 0
+            pendingBrief = nil; pendingReviewID = nil; offered = nil; focusTarget = FocusTarget(); flowCoach = ActiveCoach(); angleChain = 0
             if challenge.score != nil { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
         }

@@ -323,13 +323,19 @@ extension AppModel {
             return "\(flowCoach.axis?.rawValue ?? "") ≥ \(Int(target)) · Serie \(flowCoach.streak)"
         case .flow: return "Erste gültige Abfahrt als Baseline · ein Tipp im Lift"
         case .restart: return "Vertraute Piste · Mitte und Parallelität"
-        case .monitor: return monitorIQ ? "Turn Ski:IQ" : metric.rawValue
+        case .monitor:
+            if monitorIQ { return "Turn Ski:IQ" }
+            if targetStyle == .monitor { return metric.rawValue }
+            let value = targetStyle == .fixed ? fixedGoal : focusTarget.target
+            return metric.rawValue + " · " + (value.map { Show.int($0)+metric.unit } ?? "Calibrating") + " · ×\(focusTarget.streak)"
         case .pro:
             if let skill { return "\(skill.rawValue) · Level \(skillLevel) · \(skillHits.filter { $0 }.count)/20" }
             return "\(exercise.rawValue) · Stufe \(window.level)/20 · \(window.hits) Treffer in \(window.window.count) Kurven"
         case .beat: return beat.period.map { String(format:"Takt %.2f s",$0) } ?? "Fünf gleichmäßige Kurven zum Einstieg"
         case .challenge:
             if countdown > 0 && challenge.start != nil { return "Start in \(countdown)" }
+            if legacyGoal == "Fast Turns" { return "30 s · \(challenge.turnCount) turns · Best \(fastBest)" }
+            if legacyGoal == "Edge Angle" { return "30 s · \(Show.int(challenge.peakAngle))° · Best \(Show.int(peakBest))°" }
             if let result = challenge.score { return "Gleichmäßigkeit \(result) % · Bestwert \(bestConsistency) %" }
             return "30 Sekunden · Bestwert \(bestConsistency) % gleichmäßig"
         }
@@ -361,7 +367,7 @@ struct ProgramView: View {
                     if mode == .monitor {
                         Toggle("Turn Ski:IQ", isOn:$model.monitorIQ)
                         ForEach(Metric.allCases,id:\.self) { metric in
-                            Button(metric.rawValue) { model.monitorIQ = false; model.metric = metric }.buttonStyle(BigButtonStyle(filled:!model.monitorIQ && model.metric == metric))
+                            Button(metric.rawValue) { model.monitorIQ = false; model.targetStyle = .monitor; model.metric = metric }.buttonStyle(BigButtonStyle(filled:!model.monitorIQ && model.metric == metric))
                         }.padding(.leading,16)
                     }
                     if mode == .pro {

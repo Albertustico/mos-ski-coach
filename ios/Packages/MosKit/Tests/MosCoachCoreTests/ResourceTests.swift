@@ -74,6 +74,19 @@ final class ResourceTests: XCTestCase {
         for d in Discipline.allCases { XCTAssertEqual(d.weights.reduce(0,+),1,accuracy:0.00001) }
     }
 
+    func testAdaptiveAndFixedGoals() {
+        var coach = FocusTarget()
+        for _ in 1...10 { XCTAssertFalse(coach.record(39,fixed:nil,limit:90)) }
+        XCTAssertEqual(coach.target,40)
+        for _ in 1...10 { XCTAssertTrue(coach.record(42,fixed:nil,limit:90)) }
+        XCTAssertEqual(coach.streak,10)
+        XCTAssertEqual(coach.target,43)
+        XCTAssertFalse(coach.record(nil,fixed:nil,limit:90))
+        XCTAssertEqual(coach.streak,0)
+        XCTAssertTrue(coach.record(40,fixed:40,limit:90))
+        XCTAssertFalse(coach.record(39,fixed:40,limit:90))
+    }
+
     func testLiftDialogue() {
         let r = LiftReview(iq:102,previous:107,left:47,right:48,scores:[70,80,61,45])
         XCTAssertEqual(r.parts.count,4)

@@ -81,10 +81,11 @@ struct RootView: View {
     @State private var stop = false
     @State private var showName = false
     @State private var error = ""
+    @State private var selectedRun:Run?
     @State private var segments = [SkillSegment]()
-    private let tabs = ["Home","Coaching","Ski","Community","Activity"]
+    private let tabs = ["Home","Coaching","Ski","Community","More"]
     private let destinations: [Page] = [.you,.coach,.ski,.community,.activity]
-    private let symbols = ["house","scope","record.circle","person.2","calendar"]
+    private let symbols = ["house","scope","record.circle","person.2","ellipsis"]
     private var name:String { model.userName == "Ich" ? "Moritz" : model.userName }
     private var score:Int? { runs.compactMap { $0.summary.quality?.iq }.max() }
     private var welcome:String { "Welcome to Mo’s, \(name). I'm your ski coach for this season!" }
@@ -152,13 +153,16 @@ struct RootView: View {
     var body: some View {
         panels.task(id:runs.map(\.persistentModelID)) {
             var result = [SkillSegment]()
-            for run in runs where run.summary.phone == nil && run.summary.hasGap != true {
+            for run in runs where run.start >= seasonStart && run.summary.phone == nil && run.summary.hasGap != true {
                 if Task.isCancelled { return }
                 let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }
                 result.append(contentsOf:SkillSegment.split(turns.sorted { $0.start < $1.start }).reversed())
                 await Task.yield()
             }
             segments = result
+        }
+        .sheet(item:$selectedRun) { run in
+            NavigationStack { RunDetailView(run:run) }.preferredColorScheme(.dark)
         }
         .photosPicker(isPresented:$picker,selection:$photo,matching:.images)
         .task(id:photo) {
@@ -299,6 +303,12 @@ struct RootView: View {
             }
         case .activity:
             VStack(spacing:32) {
+                Text("More").font(.headline)
+                VStack(spacing:0) {
+                    row("Settings","gearshape") { previous = page; page = .settings }
+                    row("Audio coaching","waveform") { previous = page; page = .audio }
+                    row("Training & challenges","medal") { detail = .programs }
+                }.snow()
                 Text(season).font(.caption.bold()).tracking(1).padding().floating()
                 VStack(spacing:24) {
                     Text(score.map { "Personal best · \($0) Ski:IQ" } ?? "Find out your Ski:IQ").font(.headline)
@@ -307,7 +317,7 @@ struct RootView: View {
                 if runs.isEmpty { Text("⛷  Start skiing to see your activity here!").padding(.top,90) }
                 else {
                     ForEach(runs.prefix(12)) { run in
-                        row(Show.day(run.start)+" · "+Show.int(run.descent)+" m","figure.skiing.downhill") { detail = .history }.snow()
+                        row(Show.day(run.start)+" · "+Show.int(run.descent)+" m","figure.skiing.downhill") { selectedRun = run }.snow()
                     }
                 }
             }
@@ -317,6 +327,12 @@ struct RootView: View {
         case .meaning,.improve,.welcome: coach
         default: EmptyView()
         }
+    }
+    private var seasonStart:Date {
+        let c = Calendar.current
+        let now = Date()
+        let year = c.component(.year,from:now) - (c.component(.month,from:now) < 7 ? 1 : 0)
+        return c.date(from:DateComponents(year:year,month:7,day:1)) ?? .distantPast
     }
     private var season:String {
         let c = Calendar.current
@@ -464,20 +480,43 @@ struct RootView: View {
     private var audio:some View {
         VStack(spacing:22) {
             bar("Audio") { page=previous }
-            VStack(alignment:.leading,spacing:22) {
-                Text("AI Coach Audio").font(.title2.bold())
-                Text("Get personal feedback on the lift or turn by turn as you ski.")
-                pill("CHOOSE COACHING  ›",teal:true) { detail = .programs }
-            }.padding(22).foregroundStyle(.white).background(dusk,in:RoundedRectangle(cornerRadius:30))
-            VStack(spacing:0) {
-                ForEach(["Off","Lift only","Live"],id:\.self) { label in
-                    let selected = model.muted ? "Off" : model.liveAudio ? "Live" : "Lift only"
-                    row(label,selected == label ? "checkmark" : "speaker") {
-                        model.muted = label == "Off"; model.liveAudio = label == "Live"
-                    }
+            ScrollView {
+                VStack(alignment:.leading,spacing:16) {
+                    Text("Audio coaching").font(.title2.bold())
+                    VStack(spacing:0) {
+                        row("Off",model.muted || model.mode == .track ? "checkmark" : "speaker.slash") {
+                            model.muted = true
+                        }
+                        ForEach([true,false],id:\.self) { only in
+                            let on = !model.muted && model.mode == .flow && model.scoreOnly == only
+                            row(only ? "Ski:IQ only" : "Ski:IQ + Tips",on ? "checkmark" : "headphones") {
+                                model.mode = .flow
+                                model.muted = false
+                                model.liveAudio = false
+                                model.scoreOnly = only
+                            }
+                        }
+                        ForEach([SkiMode.active,.monitor],id:\.self) { choice in
+                            row(choice.menuTitle,!model.muted && model.mode == choice ? "checkmark" : "waveform") {
+                                model.mode = choice
+                                model.muted = false
+                                model.liveAudio = true
+                                model.scoreOnly = false
+                            }
+                        }
+                        row("Custom","slider.horizontal.3") {
+                            model.mode = .monitor
+                            model.monitorIQ = false
+                            model.muted = false
+                            model.liveAudio = true
+                            model.scoreOnly = false
+                        }
+                    }.snow()
+                    FeedbackOptions()
+                    row("Coach voices","waveform") { page = .voices }.snow()
+                    pill("ALL PROGRAMS  ›",teal:true) { detail = .programs }
                 }
-                row("Coach voices","waveform") { page = .voices }
-            }.snow()
+            }
             Spacer()
         }.padding(.horizontal,16).frame(maxWidth:620)
     }
@@ -561,7 +600,7 @@ struct RootView: View {
                                 Image(systemName:"headphones")
                                 Text("A U D I O").font(.caption2)
                                 Spacer()
-                                Text(model.muted ? "Off" : model.liveAudio ? "Live" : "Lift")
+                                Text(model.muted || model.mode == .track ? "Off" : model.liveAudio ? "Live" : "Lift")
                                 Image(systemName:"chevron.up.chevron.down")
                             }.padding(.horizontal,14).frame(height:46).floating()
                         }

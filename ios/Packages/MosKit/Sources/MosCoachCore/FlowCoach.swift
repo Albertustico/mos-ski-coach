@@ -177,3 +177,33 @@ public struct LiftBuilder {
         return result
     }
 }
+
+public enum TargetStyle:String,CaseIterable,Sendable {
+    case monitor = "Monitor", adaptive = "Adaptive", fixed = "Fixed"
+}
+
+/// Feedback targets in degrees or percent. Recalculate after each block of ten valid turns.
+public struct FocusTarget:Sendable {
+    public private(set) var target:Double?
+    public private(set) var streak = 0
+    private var block = [Double]()
+    public init() {}
+    public mutating func record(_ reading:Double?,fixed:Double?,limit:Double) -> Bool {
+        guard let reading,reading.isFinite,reading >= 0 else {
+            streak = 0
+            block.removeAll()
+            return false
+        }
+        if let fixed { target = min(limit,max(0,fixed)) }
+        let hit = target.map { reading >= $0 } ?? false
+        streak = hit ? streak+1 : 0
+        if fixed == nil {
+            block.append(reading)
+            if block.count == 10 {
+                target = min(limit,(OfflineCoach.median(block) ?? 0).rounded()+1)
+                block.removeAll()
+            }
+        }
+        return hit
+    }
+}

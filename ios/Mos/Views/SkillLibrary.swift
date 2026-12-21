@@ -58,6 +58,27 @@ struct SkillLibrary: View {
                 Spacer()
                 Button("Today’s tips") { tips = true }
             }.padding(16).background(.white.opacity(0.57),in:RoundedRectangle(cornerRadius:23))
+            DisclosureGroup("Recent performance") {
+                if data.leaders.isEmpty {
+                    Text("Record a segment with three consecutive turns in this style.").font(.subheadline)
+                } else {
+                    Text("Top \(data.included) · last 50 segments").font(.caption)
+                    HStack(alignment:.bottom,spacing:10) {
+                        ForEach(data.leaders.indices,id:\.self) { i in
+                            Text(String(data.leaders[i])).font(.caption.bold()).foregroundStyle(.white)
+                                .frame(maxWidth:.infinity,minHeight:max(24,CGFloat(data.leaders[i])*0.8),alignment:.top)
+                                .padding(.top,5).background(navy,in:RoundedRectangle(cornerRadius:5))
+                        }
+                    }
+                    ForEach(discipline.skills,id:\.self) { skill in
+                        if let value = data.averages[skill] {
+                            LabeledContent(skill.rawValue,value:String(format:"%.1f",value)+skill.unit)
+                                .font(.subheadline).padding(.vertical,4)
+                            ProgressView(value:min(1,max(0,value/skill.target(30)))).tint(teal)
+                        }
+                    }
+                }
+            }.padding(16).background(.white,in:RoundedRectangle(cornerRadius:23))
             if let pick = data.recommended {
                 Button { selected = pick } label: {
                     Label("Recommended · " + pick.rawValue,systemImage:"scope")
@@ -65,9 +86,9 @@ struct SkillLibrary: View {
                         .foregroundStyle(.white).background(navy,in:RoundedRectangle(cornerRadius:20))
                 }
             }
-            ForEach(Array(SkiSkill.allCases.enumerated()),id:\.offset) { index,skill in
+            ForEach(Array(discipline.skills.enumerated()),id:\.offset) { index,skill in
                 let value = data.averages[skill]
-                let level = value.map(skill.level)
+                let level = model.earnedLevel(skill,discipline:discipline,average:value)
                 Button {
                     targets = false
                     selected = skill
@@ -103,7 +124,7 @@ struct SkillLibrary: View {
     }
 
     private func lesson(_ skill:SkiSkill) -> some View {
-        let current = report.averages[skill].map(skill.level)
+        let current = model.earnedLevel(skill,discipline:discipline,average:report.averages[skill])
         let next = min(30,(current ?? 0)+1)
         return VStack(alignment:.leading,spacing:16) {
             Text(skill.rawValue).font(.title2.bold())
@@ -139,16 +160,16 @@ private struct TurnStory: View {
         TimelineView(.animation(minimumInterval:1/30,paused:reduce)) { clock in
             Canvas { context,size in
                 let t = reduce ? 0.75 : clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:5)/5
-                let amplitude = size.width * (skill == .linking ? 0.22 : 0.30)
+                let amplitude = Double(size.width) * (skill == .linking ? 0.22 : 0.30)
                 for side in [-1.0,1.0] {
                     var path = Path()
                     for i in 0...100 {
                         let u = Double(i)/100
-                        let x = size.width/2 + side*6 + sin(u*2*Double.pi)*amplitude
-                        let p = CGPoint(x:x,y:18+u*(size.height-36))
+                        let x = Double(size.width)/2 + side*6 + sin(u*2*Double.pi)*amplitude
+                        let p = CGPoint(x:x,y:18+u*(Double(size.height)-36))
                         if i == 0 { path.move(to:p) } else { path.addLine(to:p) }
                         if i == Int(t*100) {
-                            context.fill(Path(ellipseIn:CGRect(x:x-5,y:p.y-5,width:10,height:10)),with:.color(teal))
+                            context.fill(Path(ellipseIn:CGRect(x:x-5,y:Double(p.y)-5,width:10,height:10)),with:.color(teal))
                         }
                     }
                     context.stroke(path,with:.color(navy.opacity(0.68)),style:StrokeStyle(lineWidth:4,lineCap:.round))
@@ -166,10 +187,10 @@ struct Versatility: View {
             Text("Versatility").font(.headline)
             Canvas { c,s in
                 let center = CGPoint(x:s.width/2,y:s.height/2)
-                let radius = min(s.width/2-55,s.height/2-30)
+                let radius = max(1,min(Double(s.width)/2-55,Double(s.height)/2-30))
                 func point(_ i:Int,_ r:Double) -> CGPoint {
                     let a = Double(i)*2*Double.pi/5-Double.pi/2
-                    return CGPoint(x:center.x+r*cos(a),y:center.y+r*sin(a))
+                    return CGPoint(x:Double(center.x)+r*cos(a),y:Double(center.y)+r*sin(a))
                 }
                 for ring in 1...4 {
                     let points = (0...5).map { point($0,radius*Double(ring)/4) }

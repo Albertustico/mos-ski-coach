@@ -17,6 +17,16 @@ public enum Discipline: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    public var skills:[SkiSkill] {
+        switch self {
+        case .parallel: return [.parallel,.linking,.balance,.control]
+        case .carving: return [.control,.grip,.dynamic,.linking,.angle,.force]
+        case .short: return [.linking,.parallel,.grip,.dynamic]
+        case .moguls: return [.control,.absorption,.linking]
+        case .powder: return [.balance,.linking,.parallel]
+        }
+    }
+
     // Local weights, ordered balance / edging / rotary / rhythm.
     public var weights: [Double] {
         switch self {
@@ -30,6 +40,9 @@ public enum Discipline: String, CaseIterable, Codable, Sendable {
 }
 
 public enum SkiSkill: String, CaseIterable, Sendable {
+    case parallel = "Bringing your skis parallel"
+    case balance = "Refining your pace balance"
+    case absorption = "Absorbing moguls"
     case control = "Turning without skidding"
     case grip = "Starting turns with grip"
     case dynamic = "Skiing dynamically"
@@ -39,6 +52,8 @@ public enum SkiSkill: String, CaseIterable, Sendable {
 
     public var exercise: Exercise {
         switch self {
+        case .parallel: return .tracks
+        case .balance,.absorption: return .steps
         case .control: return .outside
         case .grip,.angle: return .tracks
         case .dynamic: return .leapers
@@ -56,6 +71,9 @@ public enum SkiSkill: String, CaseIterable, Sendable {
     public func measurement(_ t: TurnMetrics) -> Double? {
         guard t.reliable == true else { return nil }
         switch self {
+        case .parallel: return Metric.parallel.reading(t)
+        case .balance: return t.quality?.balance
+        case .absorption: return Metric.stability.reading(t).map { max(0,100-10*abs($0)) }
         case .control: return t.quality?.rotary
         case .grip: return t.earlyEdging
         case .dynamic: return t.quality?.edging
@@ -78,6 +96,9 @@ public enum SkiSkill: String, CaseIterable, Sendable {
 
     public var tip: String {
         switch self {
+        case .parallel: return "Match the direction of your skis through the arc. Watch the difference between the two boots."
+        case .balance: return "Keep both feet underneath you as the pitch changes. Compare your centered balance across turns."
+        case .absorption: return "Let the legs flex over each bump. Fore/aft stability is a proxy for this drill."
         case .control: return "Trace a rounded arc. Keep the two skis pointing together through the finish."
         case .grip: return "Release the old edges together and roll progressively into the next arc."
         case .dynamic: return "Let both legs soften through the transition. Build the new edge gradually."
@@ -92,6 +113,7 @@ public struct SkillSegment: Sendable {
     public let discipline: Discipline
     public let iq: Int
     public let metrics: [SkiSkill:Double]
+    public private(set) var turnRange = 0..<0
     public init(discipline: Discipline, iq: Int, metrics: [SkiSkill:Double]) {
         self.discipline = discipline
         self.iq = iq
@@ -103,6 +125,7 @@ public struct SkillSegment: Sendable {
         var segments = [Self]()
         var group = [TurnMetrics]()
         var style: Discipline?
+        var startIndex = 0
         func emit() {
             defer { group.removeAll(keepingCapacity:true) }
             guard group.count >= 3, let style, let quality = TurnQuality.average(group.compactMap(\.quality)) else { return }
@@ -112,13 +135,18 @@ public struct SkillSegment: Sendable {
                 let values = group.compactMap(skill.measurement).filter(\.isFinite)
                 if !values.isEmpty { metrics[skill] = values.reduce(0,+)/Double(values.count) }
             }
-            segments.append(Self(discipline:style,iq:Int((weighted*1.6).rounded()),metrics:metrics))
+            var result = Self(discipline:style,iq:Int((weighted*1.6).rounded()),metrics:metrics)
+            result.turnRange = startIndex..<(startIndex + group.count)
+            segments.append(result)
         }
-        for t in turns {
+        for (index,t) in turns.enumerated() {
             let next = Discipline(t)
             if next != style || (group.last.map { t.start-$0.end > 2 } ?? false) { emit() }
             style = next
-            if style != nil { group.append(t) }
+            if style != nil {
+                if group.isEmpty { startIndex = index }
+                group.append(t)
+            }
         }
         emit()
         return segments
@@ -128,11 +156,15 @@ public struct SkillSegment: Sendable {
 public struct SkillReport: Sendable {
     public let best: [Discipline:Int]
     public let averages: [SkiSkill:Double]
+    private let discipline: Discipline
+    public let leaders:[Int]
     public let included: Int
     public init(newestFirst: [SkillSegment], discipline: Discipline) {
+        self.discipline = discipline
         let window = newestFirst.prefix(50)
         best = Dictionary(grouping:newestFirst,by:\.discipline).compactMapValues { $0.map(\.iq).max() }
         let top = window.filter { $0.discipline == discipline }.sorted { $0.iq > $1.iq }.prefix(5)
+        leaders = top.map(\.iq)
         included = top.count
         var result = [SkiSkill:Double]()
         for skill in SkiSkill.allCases {
@@ -142,6 +174,6 @@ public struct SkillReport: Sendable {
         averages = result
     }
     public var recommended: SkiSkill? {
-        SkiSkill.allCases.filter { averages[$0] != nil }.min { $0.level(averages[$0] ?? 0) < $1.level(averages[$1] ?? 0) }
+        discipline.skills.filter { averages[$0] != nil }.min { $0.level(averages[$0] ?? 0) < $1.level(averages[$1] ?? 0) }
     }
 }

@@ -3,7 +3,18 @@ import MosCoachCore
 import MosFusion
 
 struct SegmentInspector: View {
-    let rows:[TurnMetrics]
+    let allRows:[TurnMetrics]
+    @State private var selected:Int?
+    init(rows:[TurnMetrics],track:[TrackPoint]) {
+        self.allRows = rows.sorted { $0.start < $1.start }
+        self.track = track.sorted { $0.t < $1.t }
+        self.segments = SkillSegment.split(self.allRows)
+    }
+    private let segments:[SkillSegment]
+    private var rows:[TurnMetrics] {
+        guard let selected else { return allRows }
+        return Array(allRows[segments[selected].turnRange])
+    }
     let track:[TrackPoint]
     @Environment(\.dismiss) private var dismiss
     @State private var metric:Metric?
@@ -31,13 +42,18 @@ struct SegmentInspector: View {
 
     private var overview:some View {
         VStack(spacing:15) {
-            ForEach(Array(SkillSegment.split(rows).enumerated()),id:\.offset) { i,s in
+            if selected != nil { Button("All turns") { selected = nil } }
+            ForEach(Array(segments.enumerated()),id:\.offset) { i,s in
+                Button { selected = i } label: {
                 HStack {
                     Text("\(s.iq)").font(.title.bold())
                     Text("Ski:IQ")
+                    Text("· \(s.turnRange.lowerBound+1)–\(s.turnRange.upperBound)").font(.caption)
+                    if selected == i { Image(systemName:"checkmark.circle.fill").foregroundStyle(mint) }
                     Spacer()
                     Text(s.discipline.rawValue.uppercased()).font(.caption.bold())
                 }.padding().background(.white,in:RoundedRectangle(cornerRadius:20))
+                }
             }
             Text("All metrics").font(.headline)
             VStack(spacing:20) {
@@ -71,7 +87,8 @@ struct SegmentInspector: View {
     }
 
     private func detail(_ field:Metric) -> some View {
-        let values = rows.map(field.reading)
+        let turns = rows
+        let values = turns.map { $0.reliable == true ? field.reading($0) : nil }
         let highest = max(1,values.compactMap { $0 }.max() ?? 1)
         return VStack(spacing:14) {
             Text(field.rawValue).font(.headline)
@@ -84,7 +101,7 @@ struct SegmentInspector: View {
                     ForEach(values.indices,id:\.self) { i in
                         Button { pick = i } label: {
                             VStack {
-                                Capsule().fill(pick == i ? ink : rows[i].isRight ? mint : ink.opacity(0.5))
+                                Capsule().fill(pick == i ? ink : turns[i].isRight ? mint : ink.opacity(0.5))
                                     .frame(width:12,height:max(3,155*(values[i] ?? 0)/highest))
                                 Text("\(i+1)").font(.caption2)
                             }.frame(width:26,height:180,alignment:.bottom)
@@ -124,7 +141,7 @@ private struct AverageTrack: View {
         return Canvas { c,s in
             var x = 0.0
             let dx = bins.map { sin(($0 ?? 0)*Double.pi/180) }
-            let scale = min(8.0,s.width*0.4/max(1,dx.prefix(20).reduce(0,+)))
+            let scale:Double = min(8.0,Double(s.width)*0.4/max(1,dx.prefix(20).reduce(0,+)))
             for (i,v) in bins.enumerated() {
                 let u = Double(i%20)/20
                 let nx = x + scale*dx[i]*cos(u*Double.pi)*(i < 20 ? 1 : -1)
@@ -132,8 +149,8 @@ private struct AverageTrack: View {
                 guard let angle = v else { continue }
                 for side in [-6.0,6.0] {
                     var path = Path()
-                    path.move(to:CGPoint(x:s.width/2+x+side,y:Double(i)*s.height/40))
-                    path.addLine(to:CGPoint(x:s.width/2+nx+side,y:Double(i+1)*s.height/40))
+                    path.move(to:CGPoint(x:Double(s.width)/2+x+side,y:Double(i)*Double(s.height)/40))
+                    path.addLine(to:CGPoint(x:Double(s.width)/2+nx+side,y:Double(i+1)*Double(s.height)/40))
                     c.stroke(path,with:.color(Color(hex:0x172C45).opacity(min(1,0.12+angle/65))),
                              style:StrokeStyle(lineWidth:5,lineCap:.round))
                 }

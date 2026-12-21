@@ -136,6 +136,8 @@ public struct Consistency: Sendable {
     public private(set) var start: Double?
     public private(set) var score: Int?
     private var samples = [Double]()
+    public var turnCount:Int { samples.count }
+    public var peakAngle:Double = 0
     public init() {}
     public mutating func begin(_ now: Double) { self = Self(); start = now+3 }
     public mutating func tick(_ now: Double, duration: Double? = nil) -> Int? {
