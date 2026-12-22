@@ -28,7 +28,7 @@ public enum MapStyleLoader {
         let files = StyleBuilder.Files(
             base: maps.appendingPathComponent("skiwelt_base.pmtiles"),
             austria: downloaded("at_base.pmtiles"),
-            ski: maps.appendingPathComponent("ski_at.pmtiles"),
+            ski: downloaded("ski_alps.pmtiles") ?? maps.appendingPathComponent("ski_at.pmtiles"),
             contours: downloaded("contours_at.pmtiles") ?? maps.appendingPathComponent("contours_skiwelt.pmtiles"))
         // file:// instead of asset://, so that map files and fonts are loaded in the same way
         let glyphs = resources.absoluteURL.absoluteString + (resources.absoluteString.hasSuffix("/") ? "" : "/") + "Glyphs"
@@ -61,7 +61,7 @@ public enum TrackColour: Sendable { case edge, speed }
 final class PinAnnotation: MLNPointAnnotation { var pin = MapPin(id: "", title: "", lat: 0, lon: 0) }
 
 public struct MosMapView: UIViewRepresentable {
-    public static let attribution = "Daten von OpenSkiData / OpenSkiMap.org, © OpenStreetMap-Mitwirkende (ODbL), Skimap.org, Who's On First, © Mapterhorn · Karten © Protomaps"
+    public static let attribution = "Daten von OpenSkiData / OpenSkiMap.org, © OpenStreetMap-Mitwirkende (ODbL), Skimap.org, Who's On First, © Mapterhorn · Höhen AWS Terrain Tiles · Karten © Protomaps"
     public static let skiwelt = CLLocationCoordinate2D(latitude: 47.475, longitude: 12.22)
 
     var track: [TrackPoint]

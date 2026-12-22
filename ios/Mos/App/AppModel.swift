@@ -157,6 +157,7 @@ final class AppModel {
     var mode = SkiMode.flow {
         didSet {
             if oldValue != mode {
+                assistant.finish(cancel:true)
                 feedbackMotor.tap()
                 progress = nil; voice.stop(); lastCue = ""; skill = nil; skillHits = []
                 beat = BeatSession(); challenge = Consistency()
@@ -227,17 +228,26 @@ final class AppModel {
         announce("\(drill.rawValue) selected.")
     }
 
+    var awards = [Trophy]()
+    var awardMessage = ""
+    var wakeEnabled = UserDefaults.standard.bool(forKey:"wakeEnabled") {
+        didSet {
+            UserDefaults.standard.set(wakeEnabled,forKey:"wakeEnabled")
+            if !wakeEnabled { assistant.finish(cancel:true) }
+        }
+    }
     func listen() {
         guard live.state != .run, mode != .track else { return }
         voice.stop()
-        assistant.begin { [weak self] phrase in
-            guard let self else { return }
+        assistant.begin { [weak self] phrase in self?.handlePhrase(phrase) }
+    }
+    private func handlePhrase(_ phrase:String) {
+            if let intent = Ask.parse(phrase) { answer(intent); return }
             if ["ja","yes","okay","ok"].contains(phrase.lowercased().trimmingCharacters(in:.punctuationCharacters)), self.offered != nil {
                 self.acceptDrill()
             } else if let reply = LiftReview.answer(phrase,review:self.review,temperatures:self.sensors.values.compactMap({ $0.connected ? $0.temperature : nil })) {
                 self.announce(reply)
             } else { self.respond(to:CoachCommand(phrase)) }
-        }
     }
 
     func respond(to command: CoachCommand) {
@@ -270,6 +280,22 @@ final class AppModel {
         voice.say([.speech(text)])
     }
 
+    private func contextualTip(_ m:TurnMetrics) -> Cue? {
+        let hour = Calendar.current.component(.hour,from:Date())
+        var themes = [hour < 11 ? "morning" : hour < 14 ? "noon" : "late","fun"]
+        if m.maxEdge >= 30 { themes.append(m.maxEdge < 35 ? "edge30" : m.maxEdge < 42 ? "edge35" : m.maxEdge < 48 ? "edge42" : "edge48") }
+        if let p = m.prediction {
+            if let grade = p.grade,grade > 25 { themes.append("steep") }
+            if let grade = p.grade,grade >= 0 && grade < 5 { themes.append("flat") }
+            if (p.surfaceConfidence ?? 0) >= 55 {
+                if p.chopped == true { themes.append("bumps") }
+                else if p.surface == .soft { themes.append("slush") }
+                else if p.surface == .ice { themes.append("ice") }
+            }
+        }
+        return voice.contextual(themes)
+    }
+
     private func evaluate(_ m: TurnMetrics) {
         guard active && !recordsWithPhone && live.state == .run else { return }
         let now = MosClock.now
@@ -293,7 +319,8 @@ final class AppModel {
                 let ids = ["bal_001","edg_001","rot_001","rhy_001"]
                 if let i = q.axes.indices.min(by:{ q.axes[$0] < q.axes[$1] }) {
                     lastSpeech = Date()
-                    voice.say([Cue(ids[i])])
+                    if let tip = contextualTip(m) { voice.say([tip]) }
+                    else { voice.say([Cue(ids[i])]) }
                 }
             }
         case .active:
@@ -447,6 +474,13 @@ final class AppModel {
                 if reportSpeed, let peak = review.peakKPH {
                     cues.append(.speech("Top speed \(peak) kilometers per hour."))
                 }
+                if !scoreOnly, let record = review.recordBefore {
+                    let delta = record-review.iq
+                    let options = delta > 0 ? ["\(delta) points to match your best.", "Your previous best was \(record).","The gap to your record is \(delta)."] :
+                        delta == 0 ? ["You matched your best.","That's a tie with your record."] :
+                        ["You beat your best by \(-delta).","New record, up \(-delta) points."]
+                    if let phrase = voice.newLine(options) { cues.append(.speech(phrase)) }
+                }
                 voice.say(cues)
             } else { announce(brief) }
             pendingReviewID = nil
@@ -481,6 +515,46 @@ final class AppModel {
         didSet { UserDefaults.standard.set(userName, forKey: "name") }
     }
 
+    var mapNotice = ""
+    var importing = false
+    func installMap(_ url:URL) {
+        guard !active,!importing else { return }
+        importing = true
+        Task {
+            defer { importing = false }
+            do {
+                let folder = MapStyleLoader.downloads
+                let result = try await Task.detached(priority:.utility) { () throws -> PisteIndex? in
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    let name = url.lastPathComponent
+                    guard ["ski_lines_alps.json","ski_alps.pmtiles"].contains(name),
+                          let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+                          size > 127, size <= (name.hasSuffix("json") ? 32000000 : 300000000) else { throw CocoaError(.fileReadCorruptFile) }
+                    let data = try Data(contentsOf:url,options:.mappedIfSafe)
+                    var index:PisteIndex?
+                    if name.hasSuffix("json") {
+                        let map = try PisteIndex(json:data)
+                        guard map.counts.runs > 0 else { throw CocoaError(.fileReadCorruptFile) }
+                        index = map
+                    } else {
+                        guard data.starts(with:Array("PMTiles".utf8)+[3]) else { throw CocoaError(.fileReadCorruptFile) }
+                        for i in [8,24,40,56] {
+                            let offset = data.withUnsafeBytes { UInt64(littleEndian:$0.loadUnaligned(fromByteOffset:i,as:UInt64.self)) }
+                            let length = data.withUnsafeBytes { UInt64(littleEndian:$0.loadUnaligned(fromByteOffset:i+8,as:UInt64.self)) }
+                            guard offset <= UInt64(data.count), length <= UInt64(data.count)-offset else { throw CocoaError(.fileReadCorruptFile) }
+                        }
+                    }
+                    try data.write(to:folder.appendingPathComponent(name),options:.atomic)
+                    return index
+                }.value
+                if let result {
+                    ski.useAlps(result)
+                    mapNotice = "\(result.counts.runs) runs · \(result.counts.lifts) lifts · next recording"
+                } else { maps.refreshImported(); mapNotice = "Alpine trail layer installed" }
+            } catch { mapNotice = "Import failed. Choose ski_lines_alps.json or ski_alps.pmtiles." }
+        }
+    }
     let store = MosStore()
     let maps = MapDownloader(baseURL:nil)
     @ObservationIgnored private let voice: MosVoice
@@ -566,6 +640,7 @@ final class AppModel {
     func toggleSession() { guard closing == nil else { return }; active ? stop() : start() }
 
     private func start() {
+        voice.newSession()
         progress = nil
         sideResult = ""
         beat = BeatSession(); challenge = Consistency()
@@ -679,7 +754,11 @@ final class AppModel {
         }
         live = l
         guard active else { return }
+        if assistant.armed && (pendingBrief != nil || voice.speaking) { assistant.finish(cancel:true) }
         feedback(l)
+        let eligible = wakeEnabled && !muted && mode != .track && !voice.speaking && pendingBrief == nil &&
+            Wake.allowed(speed:l.speed,lift:l.state == .lift,wind:false)
+        assistant.update(eligible) { [weak self] in self?.handlePhrase($0) }
         rolls.append(l.roll)
         if rolls.count > 120 { rolls.removeFirst(rolls.count - 120) }
         if let p, l.state != .pause, track.last.map({ $0.lat != p.lat || $0.lon != p.lon }) ?? true { track.append(p) }
@@ -742,6 +821,7 @@ final class AppModel {
                     item.terrain = style.rawValue
                 }
                 let priorBest = UserDefaults.standard.integer(forKey:"spokenRunBest")
+                item.recordBefore = priorBest > 0 ? priorBest : nil
                 item.personalBest = priorBest > 0 && item.iq > priorBest
                 UserDefaults.standard.set(max(priorBest,item.iq),forKey:"spokenRunBest")
                 item.peakKPH = Int((run.summary.topSpeed*3.6).rounded())
@@ -806,4 +886,84 @@ final class AppModel {
     }
 
     private func saveCrew() { UserDefaults.standard.set(try? CrewEntry.encode(crew), forKey: "crew") }
+}
+
+extension AppModel {
+    private func answer(_ intent:Ask) {
+        let runs = (try? store.context.fetch(FetchDescriptor<Run>(sortBy:[SortDescriptor(\Run.start,order:.reverse)]))) ?? []
+        let cal = Calendar.current
+        let today = runs.filter { cal.isDateInToday($0.start) }
+        let vertical = Int(today.reduce(0.0){ $0+$1.descent })
+        func score(_ r:Run) -> Int? { let s = r.summary; return s.moIQ ?? s.quality?.iq }
+        let missing = "I need more recorded turns for that."
+        let reply:String
+        switch intent {
+        case .symmetry:
+            let turns = runs.first?.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }
+                .filter { $0.reliable == true }.sorted { $0.start > $1.start }.prefix(5)
+            if let turns, turns.count == 5 {
+                reply = "Edge similarity over your last five turns was \(Int(turns.reduce(0.0){$0+$1.edgeSimilarity}/5)) percent."
+            } else { reply = missing }
+        case .improvement:
+            if let now = today.compactMap(score).max(),let old = runs.filter({ cal.isDateInYesterday($0.start) }).compactMap(score).max() {
+                reply = "Your best today is \(now), compared with \(old) yesterday."
+            } else { reply = "I need a score for both days." }
+        case .remaining: reply = "\(max(0,10000-vertical)) vertical meters to your ten thousand meter goal."
+        case .edging: mode = .active; axis = .edging; liveAudio = true; reply = "Active Coach. Edging selected."
+        case .beat: music = music%3+1; reply = "Beat \(music)."
+        case .musicOff: music = 0; reply = "Music off."
+        case .vertical: reply = "\(vertical) vertical meters in completed runs today."
+        case .turns: reply = "\(today.reduce(0){$0+$1.turnCount}) turns in completed runs today."
+        case .runs: reply = "\(today.count) completed runs today."
+        case .streak: reply = "Longest Active Coach streak, \(longest)."
+        case .best: reply = runs.compactMap(score).max().map { "Best ski IQ, \($0)." } ?? missing
+        case .speed: reply = runs.first.map { "Peak speed, \(Int($0.topSpeed*3.6)) kilometers per hour." } ?? missing
+        case .duration: reply = runs.first.map { "Last run, \(Int($0.end.timeIntervalSince($0.start))) seconds." } ?? missing
+        case .angle: reply = runs.first.flatMap { $0.summary.phone == nil ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing
+        case .tempo:
+            if let r = runs.first, r.end > r.start {
+                reply = "\(Int(60*Double(r.turnCount)/r.end.timeIntervalSince(r.start))) turns per minute."
+            } else { reply = missing }
+        }
+        announce(reply)
+    }
+
+    func rebuildAwards(_ runs:[Run]) {
+        let cal = Calendar.current
+        var days = [Date:Double]()
+        var best = 0, angle = 0, chain = 0
+        var early = false
+        var snow = Set<String>()
+        for r in runs {
+            days[cal.startOfDay(for:r.start),default:0] += r.descent
+            if cal.component(.hour,from:r.start) < 9 && r.descent > 0 { early = true }
+            let s = r.summary
+            guard s.phone == nil, s.hasGap != true else { continue }
+            best = max(best,s.moIQ ?? s.quality?.iq ?? 0)
+            var streak = 0
+            var end:Double?
+            for rec in r.turns.sorted(by:{$0.start < $1.start}) {
+                guard let m = try? JSONDecoder().decode(TurnMetrics.self,from:rec.metricsData), m.reliable == true else { streak = 0; continue }
+                if let end, m.start-end > 2 { streak = 0 }
+                end = m.end
+                angle = max(angle,Int(m.maxEdge))
+                let clean = m.parallelism >= 90 && (m.edgeReversal ?? 100) < 5 && m.prediction != nil && m.prediction?.kind != .drift
+                streak = clean ? streak+1 : 0
+                chain = max(chain,streak)
+                if clean,let p = m.prediction,(p.surfaceConfidence ?? 0) >= 55, let surface = p.surface {
+                    snow.insert(p.chopped == true ? "bumps" : surface == .ice ? "ice" : surface == .soft ? "soft" : "groomed")
+                }
+            }
+        }
+        awards = Trophy.wall(iq:best,angle:angle,chain:chain,vertical:Int(days.values.max() ?? 0),early:early,conditions:snow.count)
+        let keys = awards.filter(\.unlocked).map(\.name)
+        let d = UserDefaults.standard
+        let known = Set(d.stringArray(forKey:"awards29") ?? [])
+        let fresh = keys.filter { !known.contains($0) }
+        if !fresh.isEmpty {
+            awardMessage = fresh.joined(separator:" · ")
+            feedbackMotor.tap()
+            d.set(Array(known.union(keys)),forKey:"awards29")
+        }
+    }
 }

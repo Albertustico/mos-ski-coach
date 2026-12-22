@@ -14,6 +14,7 @@ public final class MapDownloader: NSObject {
     public private(set) var state = State.idle
     /// Changes when new files are there. Pass it to MosMapView.styleVersion.
     public private(set) var version = 0
+    public func refreshImported() { version += 1 }
 
     @ObservationIgnored private let baseURL: URL?
     @ObservationIgnored private var session: URLSession?

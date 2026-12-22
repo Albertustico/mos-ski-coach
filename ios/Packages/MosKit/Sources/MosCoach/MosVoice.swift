@@ -27,7 +27,19 @@ public final class MosVoice: NSObject {
     private var currentSpeech: AVSpeechUtterance?
     private var fallback = ""
     private let english: [String:String]
-    private var speaking = false
+    public private(set) var speaking = false
+    private var history = RecentCueHistory()
+    public func newSession() { history = RecentCueHistory() }
+    public func contextual(_ themes:[String])->Cue? {
+        for theme in themes.shuffled() {
+            let pool = english.filter { $0.key.hasPrefix("mx_"+theme+"_") }
+            if let text = history.fresh(Array(pool.values)), let key = pool.first(where: { $0.value == text })?.key {
+                return Cue(key)
+            }
+        }
+        return nil
+    }
+    public func newLine(_ options:[String])->String? { history.fresh(options) }
     private var generation = 0      // invalidates delayed steps after stop()
 
     public init(folder: URL) {
@@ -163,7 +175,7 @@ public final class MosVoice: NSObject {
         if english[cue.id] != nil, let clip = try? AVAudioPlayer(contentsOf:url) {
             player = clip
             clip.delegate = self
-            if clip.play() { onSpoken?(fallback); return }
+            if clip.play() { history.played(fallback); onSpoken?(fallback); return }
             player = nil
         }
         speakFallback(fallback)
@@ -184,7 +196,7 @@ public final class MosVoice: NSObject {
         u.voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "en-US")
         currentSpeech = u
         synthesizer.speak(u)
-        onSpoken?(text)
+        history.played(text); onSpoken?(text)
     }
 
     // MARK: AirPods tap, best effort

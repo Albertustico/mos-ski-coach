@@ -44,6 +44,7 @@ def main(source,out):
             records[key]=dict(block=int(i),start=a/24000,end=b/24000)
         print(i,len(marks),flush=True)
     assert len(records)==150
+    lines.update(read("voice_matrix.json"))
     for name,value in [('english',lines),('segments',records)]:
         (out/(name+'.json')).write_text(json.dumps(value,indent=2),'utf8')
     print(len(records),'studio clips,',len(lines)-len(records),'synthesized')

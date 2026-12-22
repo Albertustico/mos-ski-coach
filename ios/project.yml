@@ -48,8 +48,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mos.skicoach
         PRODUCT_NAME: Mos
-        MARKETING_VERSION: "2.8"
-        CURRENT_PROJECT_VERSION: "10"
+        MARKETING_VERSION: "2.9"
+        CURRENT_PROJECT_VERSION: "11"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: targeted

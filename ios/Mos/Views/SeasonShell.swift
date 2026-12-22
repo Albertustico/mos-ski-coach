@@ -8,6 +8,7 @@ import MosBLE
 import CoreMotion
 import AVFoundation
 import PhotosUI
+import UniformTypeIdentifiers
 
 private enum Detail: String, Identifiable {
     case history, cockpit, friends, programs, configuration, score, camera
@@ -70,6 +71,7 @@ struct RootView: View {
     @State private var showPhoto = false
     @State private var jumpToFriends = false
     @State private var picker = false
+    @State private var mapPicker = false
     @State private var photo:PhotosPickerItem?
     @AppStorage("riderPhoto") private var data = Data()
     @AppStorage("voiceID") private var voice = ""
@@ -160,9 +162,13 @@ struct RootView: View {
                 await Task.yield()
             }
             segments = result
+            model.rebuildAwards(runs)
         }
         .sheet(item:$selectedRun) { run in
             NavigationStack { RunDetailView(run:run) }.preferredColorScheme(.dark)
+        }
+        .fileImporter(isPresented:$mapPicker,allowedContentTypes:[.data]) { result in
+            if case .success(let url) = result { model.installMap(url) }
         }
         .photosPicker(isPresented:$picker,selection:$photo,matching:.images)
         .task(id:photo) {
@@ -354,7 +360,11 @@ struct RootView: View {
                 Spacer()
                 circle("gearshape") { page = .settings }
             }
-            Button("Rider profile · Personal Bests") { showRider = true }.padding(16).snow()
+            if !model.awardMessage.isEmpty {
+                Button { showRider = true; model.awardMessage = "" } label: {
+                    Label("Unlocked · " + model.awardMessage,systemImage:"medal.fill").padding().snow()
+                }
+            }
             if !showPhoto {
                 Button { detail = .score } label: {
                     HStack {
@@ -376,6 +386,9 @@ struct RootView: View {
             Button { page = .lesson } label: {
                 HStack { Text("Welcome to Mo’s, \(name). Tap here to learn more about how Ski:IQ works…").font(MosFont.of(18,.medium)).multilineTextAlignment(.leading); Spacer(); Image(systemName:"chevron.right") }
                     .foregroundStyle(.white).padding(20).frame(minHeight:152).background(dusk,in:RoundedRectangle(cornerRadius:28))
+            }
+            Button { showRider = true } label: {
+                Label("Trophies · Personal Bests",systemImage:"medal").frame(maxWidth:.infinity,minHeight:52).snow()
             }
             Text("My sensors").padding(.top,showPhoto ? 2 : 12)
             sensorRow
@@ -417,6 +430,10 @@ struct RootView: View {
             VStack(spacing:0) {
                 row("Audio","waveform") { previous=page; page = .audio }
                 row("Coach voices","speaker.wave.2") { previous=page; page = .voices }
+                row("Import Alpine trails or elevation","square.and.arrow.down") { mapPicker = true }
+                    .disabled(model.active || model.importing)
+                if model.importing { ProgressView() }
+                if !model.mapNotice.isEmpty { Text(model.mapNotice).font(.caption) }
                 row("Map settings","map") { previous=page; page = .layers }
             }.snow()
             if page == .settings { row("All app settings","slider.horizontal.3") { page = .preferences }.snow() }

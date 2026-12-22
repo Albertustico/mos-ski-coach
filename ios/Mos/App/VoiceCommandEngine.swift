@@ -1,10 +1,60 @@
 import AVFoundation
 import Observation
 import Speech
+import MosCoachCore
+
+private final class NoiseWindow: @unchecked Sendable {
+    // Only the input tap updates this counter.
+    private var loud = 0.0
+    func sustained(_ b:AVAudioPCMBuffer) -> Bool {
+        guard let x = b.floatChannelData?[0], b.frameLength > 0 else { return false }
+        let count = Int(b.frameLength)
+        var energy:Float = 0
+        for i in stride(from:0,to:count,by:8) { energy += x[i]*x[i] }
+        let dt = Double(count)/b.format.sampleRate
+        loud = max(0,loud + (energy*8/Float(count) > 0.025 ? dt : -dt*2))
+        return loud > 1.2
+    }
+}
 
 @MainActor @Observable
 final class VoiceCommandEngine {
     private(set) var listening = false
+    private(set) var armed = false
+    private var running = false
+    private var retry = Date.distantPast
+    private var deadline:Task<Void,Never>?
+    private let bell = AVAudioPlayerNode()
+    private let tone = AVAudioFormat(standardFormatWithSampleRate:44100,channels:1)!
+    init() {
+        audio.attach(bell)
+        audio.connect(bell,to:audio.mainMixerNode,format:tone)
+    }
+    private func confirm() {
+        guard audio.isRunning, let b = AVAudioPCMBuffer(pcmFormat:tone,frameCapacity:4410),
+              let p = b.floatChannelData?[0] else { return }
+        b.frameLength = 4410
+        for i in 0..<4410 {
+            let t = Double(i)/44100
+            p[i] = Float(0.13*sin(2*Double.pi*880*t)*exp(-45*t))
+        }
+        bell.scheduleBuffer(b)
+        bell.play()
+    }
+    func update(_ enabled:Bool,answer:@escaping(String)->Void) {
+        if !enabled {
+            if armed { finish(cancel:true) }
+        } else if !running && Date() >= retry {
+            begin(wake:true,answer)
+        }
+    }
+    private func timeout(_ seconds:Int,_ token:Int) {
+        deadline?.cancel()
+        deadline = Task {
+            try? await Task.sleep(for:.seconds(seconds))
+            if !Task.isCancelled && generation == token { finish(cancel:armed) }
+        }
+    }
     private(set) var message = ""
     private let audio = AVAudioEngine()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "de-DE"))
@@ -16,8 +66,10 @@ final class VoiceCommandEngine {
     private var answer: ((String) -> Void)?
     private var silence: Task<Void,Never>?
 
-    func begin(_ callback: @escaping (String) -> Void) {
+    func begin(wake:Bool = false,_ callback: @escaping (String) -> Void) {
         if listening { finish(); return }
+        if armed { finish(cancel:true) }
+        retry = Date().addingTimeInterval(30)
         guard let recognizer, recognizer.supportsOnDeviceRecognition else {
             message = "Deutsche Offline-Spracherkennung fehlt. Nutze die Tasten."
             return
@@ -26,7 +78,9 @@ final class VoiceCommandEngine {
         let token = generation
         transcript = ""
         answer = callback
-        listening = true
+        running = true
+        armed = wake
+        listening = !wake
         message = "Mikrofon wird vorbereitet …"
         Task {
             let auth = await withCheckedContinuation { continuation in
@@ -40,7 +94,7 @@ final class VoiceCommandEngine {
             guard token == generation else { return }
             do {
                 let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playAndRecord,mode: .measurement,options: [.allowBluetooth,.defaultToSpeaker])
+                try session.setCategory(.playAndRecord,mode: .measurement,options: [.allowBluetooth,.defaultToSpeaker,.mixWithOthers])
                 try session.setActive(true)
                 let input = audio.inputNode
                 let format = input.outputFormat(forBus: 0)
@@ -50,9 +104,19 @@ final class VoiceCommandEngine {
                 let req = SFSpeechAudioBufferRecognitionRequest()
                 req.requiresOnDeviceRecognition = true
                 req.shouldReportPartialResults = true
-                req.contextualStrings = ["Kantenwinkel","Symmetrie","Flow Modus","letzter Run","Rhythmus"]
+                req.contextualStrings = ["Hey Coach","Active Coach","Kantenwinkel","Symmetrie","Flow Modus","letzter Run","Rhythmus"]
                 request = req
-                input.installTap(onBus: 0,bufferSize: 1024,format: format) { buffer,_ in req.append(buffer) }
+                let noise = NoiseWindow()
+                input.installTap(onBus: 0,bufferSize: 1024,format: format) { [weak self] buffer,_ in
+                    req.append(buffer)
+                    if wake && noise.sustained(buffer) {
+                        Task { @MainActor in
+                            guard let self, self.generation == token, self.armed else { return }
+                            self.finish(cancel:true)
+                            self.retry = Date().addingTimeInterval(10)
+                        }
+                    }
+                }
                 hasTap = true
                 task = recognizer.recognitionTask(with: req) { [weak self] result,error in
                     let text = result?.bestTranscription.formattedString
@@ -60,7 +124,18 @@ final class VoiceCommandEngine {
                     let failed = error != nil
                     Task { @MainActor in
                         guard let self, self.generation == token else { return }
-                        if let text {
+                        if self.armed {
+                            guard let text, Wake.tail(text) != nil else {
+                                if final || failed { self.finish(cancel:true) }
+                                return
+                            }
+                            self.armed = false
+                            self.listening = true
+                            self.message = "Ich höre zu …"
+                            self.confirm()
+                            self.timeout(6,token)
+                        }
+                        if let text = wake ? text.flatMap(Wake.tail) : text, !text.isEmpty {
                             self.transcript = text
                             self.message = text
                             self.silence?.cancel()
@@ -74,15 +149,19 @@ final class VoiceCommandEngine {
                 }
                 audio.prepare()
                 try audio.start()
-                message = "Ich höre zu …"
-                try? await Task.sleep(for: .seconds(6))
-                if generation == token { finish() }
+                message = wake ? "Hey Coach · aktiv" : "Ich höre zu …"
+                timeout(wake ? 48 : 6,token)
             } catch { finish(error: "Offline-Erkennung nicht verfügbar.") }
         }
     }
 
     func finish(error: String? = nil, cancel: Bool = false) {
-        guard listening else { return }
+        guard running else { return }
+        running = false
+        armed = false
+        deadline?.cancel()
+        bell.stop()
+        retry = Date().addingTimeInterval(error == nil ? 1 : 60)
         generation += 1
         listening = false
         silence?.cancel()

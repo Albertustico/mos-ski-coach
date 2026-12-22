@@ -80,7 +80,7 @@ jobs:
           root = pathlib.Path(sys.argv[1])
           clips = json.loads((root / "segments.json").read_text())
           texts = json.loads((root / "english.json").read_text())
-          assert len(clips) == 150 and len(texts) == 425 and clips.keys() <= texts.keys()
+          assert len(clips) == 150 and len(texts) == 971 and clips.keys() <= texts.keys()
           for key in clips:
               assert (root / (key + ".mp3")).stat().st_size > 1000, key
           PY

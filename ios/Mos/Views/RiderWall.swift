@@ -1,4 +1,5 @@
 import SwiftUI
+import MosCoachCore
 import MosFusion
 import MosStore
 
@@ -37,6 +38,17 @@ struct RiderWall: View {
                     LabeledContent("Active Coach",value:"\(model.longest)")
                     LabeledContent("Heute",value:"\(Int(today)) m")
                 }
+                Section {
+                    ForEach(model.awards) { award in
+                        VStack(alignment:.leading,spacing:6) {
+                            Label(award.name,systemImage:award.unlocked ? "medal.fill" : "lock")
+                                .foregroundStyle(award.unlocked ? Color.mint : Color.secondary)
+                            ProgressView(value:award.progress).tint(.mint)
+                            Text("\(award.value) / \(award.goal)").font(.caption.monospacedDigit())
+                        }.padding(.vertical,4)
+                    }
+                } header: { Text("Trophies · \(model.awards.filter(\.unlocked).count) / 19") }
+                footer: { Text("First Chair counts a descent before 9 am. All-Weather counts clean turns on groomed, icy, soft and chopped snow. Surface estimates come from the boot sensors.") }
                 Section("Season badges") {
                     let now = Date()
                     let year = Calendar.current.component(.year,from:now)

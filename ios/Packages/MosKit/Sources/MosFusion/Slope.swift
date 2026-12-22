@@ -43,6 +43,20 @@ public final class PisteIndex: @unchecked Sendable {   // immutable after init
 
     public init(json: Data) throws {
         let f = try JSONDecoder().decode(File.self, from: json)
+        var budget = 4000000
+        for line in f.runs + f.lifts {
+            guard line.count >= 6, line.count % 3 == 0 else { throw CocoaError(.fileReadCorruptFile) }
+            for i in stride(from:0,to:line.count,by:3) {
+                guard (-180...180).contains(line[i]),(-90...90).contains(line[i+1]),
+                      (-500...9000).contains(line[i+2]) else { throw CocoaError(.fileReadCorruptFile) }
+                if i > 0 {
+                    let x = abs(Int(line[i]/Self.cell)-Int(line[i-3]/Self.cell))+1
+                    let y = abs(Int(line[i+1]/Self.cell)-Int(line[i-2]/Self.cell))+1
+                    budget -= x*y
+                    guard budget >= 0 else { throw CocoaError(.fileReadCorruptFile) }
+                }
+            }
+        }
         runs = f.runs.compactMap { Self.line($0, downhill: true) }
         lifts = f.lifts.compactMap { Self.line($0, downhill: false) }
         runGrid = Self.grid(runs)

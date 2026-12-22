@@ -14,7 +14,8 @@ final class ResourceTests: XCTestCase {
         let lines = try JSONDecoder().decode([String:String].self,from:Data(contentsOf:root.appendingPathComponent("english.json")))
         struct Cut: Decodable { let block: Int; let start,end: Double }
         let cuts = try JSONDecoder().decode([String:Cut].self,from:Data(contentsOf:root.appendingPathComponent("segments.json")))
-        XCTAssertEqual(lines.count,425)
+        XCTAssertEqual(lines.count,971)
+        XCTAssertEqual(Set(lines.filter { $0.key.hasPrefix("mx_") }.values).count,546)
         XCTAssertEqual(cuts.count,150)
         XCTAssertTrue(lines.values.allSatisfy { !$0.isEmpty })
         XCTAssertEqual(Set(cuts.values.map(\.block)),Set(1...8))

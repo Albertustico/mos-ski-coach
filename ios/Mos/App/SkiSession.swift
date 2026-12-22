@@ -4,6 +4,7 @@ import Foundation
 import MosBLE
 import MosCoachCore
 import MosFusion
+import MosMap
 
 /// Brings sensors, GPS and barometer into the engine and asks the coach. Runs on `queue`, reports on the main queue.
 final class SkiSession: NSObject, @unchecked Sendable {
@@ -48,6 +49,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var begin = 0.0
     private var phone = false             // main thread only
     private var index: PisteIndex?
+    func useAlps(_ value:PisteIndex) { queue.async { self.index = value } }
     private var engine: SessionEngine?
     private var coach = Coach()
     private var selected = CoachingFocus.automatic
@@ -110,7 +112,10 @@ final class SkiSession: NSObject, @unchecked Sendable {
         sensors.onProblem = { [weak self] text in self?.main { $0.onSensorProblem?(text) } }
         queue.async { [self] in
             // about 14000 pistes, takes a moment
-            if let u = Bundle.main.resourceURL?.appendingPathComponent("Maps/ski_lines_at.json"), let d = try? Data(contentsOf: u) {
+            let imported = MapStyleLoader.downloads.appendingPathComponent("ski_lines_alps.json")
+            if let data = try? Data(contentsOf:imported), let alps = try? PisteIndex(json:data) {
+                index = alps
+            } else if let u = Bundle.main.resourceURL?.appendingPathComponent("Maps/ski_lines_at.json"), let d = try? Data(contentsOf: u) {
                 index = try? PisteIndex(json: d)
             }
         }

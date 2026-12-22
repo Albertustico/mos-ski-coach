@@ -218,6 +218,10 @@ struct FeedbackOptions: View {
                 Toggle("Sound FX",isOn:$settings.rewardSounds)
             }
             if model.mode != .track {
+                Toggle("Hey Coach · offline",isOn:$settings.wakeEnabled)
+                if model.wakeEnabled {
+                    Text(model.assistant.armed ? "Microphone active · say Hey Coach" : "Listening pauses at speed or in sustained noise. German offline speech required.").font(.caption)
+                }
                 Toggle("During turns",isOn:$settings.liveAudio)
                 Text("When you stop").font(.headline)
                 Toggle("Chairlift only",isOn:$settings.liftOnly)

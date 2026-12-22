@@ -96,7 +96,7 @@ public final class SessionEngine {
     private var lastTick: Double?
     private var lastTrack = -1.0
 
-    private var impactTime = -Double.infinity
+    private var pauseGate = PauseGate()
     private var excludedUntil = -Double.infinity
     private var turns: [TurnMetrics] = [], jumps: [Jump] = [], track: [TrackPoint] = []
     private var run = RunSummary()
@@ -281,20 +281,18 @@ public final class SessionEngine {
         live.roll = s.meanRoll
         live.g = s.g
         if !usesPhone && live.state == .run {
-            if s.g > 3.5 { impactTime = s.t }
-            if live.speed < 1, let fix, s.t-fix.t < 2 {
-                excludedUntil = s.t + 0.4
-                if s.t-impactTime < 3 {
+            let cutoff = pauseGate.sample(t:t,g:s.g,speed:fix.flatMap { t-$0.t < 2 ? live.speed : nil })
+            excludedUntil = pauseGate.until
+            if let cutoff {
                     let before = turns.count
-                    turns.removeAll { $0.end >= impactTime-0.25 }
+                    turns.removeAll { $0.end >= cutoff }
                     if turns.count != before {
                         live.turnsTotal = max(0,live.turnsTotal-(before-turns.count))
                         live.turns = turns.count
                         live.quality = turns.last?.quality
                         live.msi = RunSummary(turns:turns,config:cfg).msi
                     }
-                    excludedUntil = s.t+2
-                }
+
             }
         }
         if t - lastTrack >= 0.1 {
@@ -431,7 +429,7 @@ public final class SessionEngine {
 
     private func finishRun(at t: Double) -> [Event] {
         defer {
-            missingData = false; pausedAt = nil
+            missingData = false; pausedAt = nil; pauseGate = PauseGate(); excludedUntil = -.infinity
             turns = []; jumps = []; track = []
             run = RunSummary()
             live.turns = 0
