@@ -48,16 +48,21 @@ struct SkiView: View {
                                 .font(MosFont.of(16)).foregroundStyle(MosColor.secondary)
                         }.frame(maxWidth: .infinity,alignment: .leading).padding(14)
                     } else {
-                        ZStack {
-                            CurveTrail(rolls: model.rolls)
-                            if model.usesPhone || !model.live.stale {
-                                SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.signedLeft,
-                                            right: model.usesPhone ? model.live.roll : model.live.signedRight)
-                                    .frame(width: 290,height: 160)
-                            } else {
-                                Text("No current sensor data").font(MosFont.of(15,.medium)).foregroundStyle(MosColor.secondary).frame(height: 160)
+                        VStack(spacing: 0) {
+                            ZStack {
+                                CurveTrail(rolls: model.rolls)
+                                if model.usesPhone || !model.live.stale {
+                                    SkierFigure(left: measured(.left, model.live.signedLeft), right: measured(.right, model.live.signedRight))
+                                        .frame(width: 290,height: 160)
+                                } else {
+                                    Text("No current sensor data").font(MosFont.of(15,.medium)).foregroundStyle(MosColor.secondary).frame(height: 160)
+                                }
                             }
-                        }.instrumentCard()
+                            Text(model.usesPhone ? "The line is your estimated lean. Skis and body are not measured with the iPhone."
+                                 : "The skis show the measured edge angles. Your body is not measured and stays still.")
+                                .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                                .padding(.horizontal, 18).padding(.vertical, 12)
+                        }.frame(maxWidth: .infinity).instrumentCard()
                     }
                 }
             }
@@ -205,13 +210,19 @@ struct SkiView: View {
         }.padding(.top,18).background(MosColor.background)
     }
 
+    /// The edge angle of a boot, nil unless its sensor is measuring right now.
+    private func measured(_ side: Side, _ degrees: Double) -> Double? {
+        let sensor = model.sensors[side]
+        let valid = !model.usesPhone && sensor?.connected == true && model.active && model.live.t > 0 && !model.live.stale
+            && sensor?.imuError == false && model.sensorProblem == nil && degrees.isFinite
+        return valid ? degrees : nil
+    }
+
     private func gauge(_ side: Side, _ degrees: Double) -> some View {
         let sensor = model.sensors[side]
         let online = sensor?.connected == true
-        let valid = online && model.active && model.live.t > 0 && !model.live.stale && sensor?.imuError == false
-            && model.sensorProblem == nil && degrees.isFinite
         return EdgeGauge(name: side == .left ? "Left" : "Right",
-                         angle: valid ? degrees : nil, battery: online ? sensor?.battery : nil,
+                         angle: measured(side, degrees), battery: online ? sensor?.battery : nil,
                          temperature: online ? sensor?.temperature : nil,
                          source: sensor?.firmware == "2.2" ? "ESP32" : "IMU")
     }
@@ -277,11 +288,11 @@ struct CurveTrail: View {
     }
 }
 
-/// Own simple figure made of rounded bars, seen from behind. Positive roll leans to the right.
+/// Own simple figure made of rounded bars, seen from behind. Only the skis move, because only the boots are measured.
+/// A ski without a measurement lies flat and grey.
 struct SkierFigure: View {
-    var roll: Double
-    var left: Double
-    var right: Double
+    var left: Double?
+    var right: Double?
 
     private static func limb(_ c: GraphicsContext, _ a: CGPoint, _ b: CGPoint, _ width: CGFloat, _ color: Color) {
         var p = Path()
@@ -292,31 +303,27 @@ struct SkierFigure: View {
 
     var body: some View {
         Canvas { ctx, size in
-            // drawn 150 wide in the middle, the rest is room for leaning to the side
+            // drawn 150 wide in the middle
             let w: CGFloat = 150, h = size.height
             var ctx = ctx
             ctx.translateBy(x: (size.width - w) / 2, y: 0)
-            let lean = max(min(roll, 55), -55)
-            var body = ctx
-            body.translateBy(x: w / 2, y: h * 0.92)
-            body.rotate(by: .degrees(lean))
-            body.translateBy(x: -w / 2, y: -h * 0.92)
             let hip = CGPoint(x: w * 0.5, y: h * 0.52)
             let chest = CGPoint(x: w * 0.5, y: h * 0.28)
             for isRight in [false, true] {
                 let sign: CGFloat = isRight ? 1 : -1
                 let foot = CGPoint(x: w * (0.5 + 0.1 * sign), y: h * 0.86)
                 let hand = CGPoint(x: w * (0.5 + 0.28 * sign), y: h * 0.44)
-                Self.limb(body, hip, foot, 13, MosColor.text)
-                Self.limb(body, chest, hand, 9, MosColor.text)
-                var ski = body
+                Self.limb(ctx, hip, foot, 13, MosColor.grey)
+                Self.limb(ctx, chest, hand, 9, MosColor.grey)
+                let angle = isRight ? right : left
+                var ski = ctx
                 ski.translateBy(x: foot.x, y: foot.y + 8)
-                ski.rotate(by: .degrees((isRight ? right : left) - lean))
-                Self.limb(ski, CGPoint(x: -13, y: 0), CGPoint(x: 13, y: 0), 6, MosColor.iceBlue)
+                ski.rotate(by: .degrees(max(-90, min(90, angle ?? 0))))
+                Self.limb(ski, CGPoint(x: -13, y: 0), CGPoint(x: 13, y: 0), 6, angle == nil ? MosColor.line : MosColor.iceBlue)
             }
-            Self.limb(body, hip, chest, 24, MosColor.text)
+            Self.limb(ctx, hip, chest, 24, MosColor.grey)
             let head = CGRect(x: w * 0.5 - 14, y: h * 0.06, width: 28, height: 30)
-            body.fill(Path(ellipseIn: head), with: .color(MosColor.glacier))
+            ctx.fill(Path(ellipseIn: head), with: .color(MosColor.grey))
         }
         .accessibilityHidden(true)
     }

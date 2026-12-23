@@ -60,12 +60,27 @@ struct ActivityView: View {
         return VStack(alignment: .leading, spacing: 17) {
             Caps("Personal records", size: 12, color: MosColor.text)
             HStack {
-                Stat(title: ScoreName.title, value: boots.iq.map(String.init) ?? "--")
-                Stat(title: "Edge", value: boots.edge > 0 ? Show.int(boots.edge) + "°" : "--")
-                Stat(title: "Speed", value: all.speed > 0 ? Show.speed(all.speed) : "--")
-                Stat(title: "Vert", value: all.descent > 0 ? Show.grouped(all.descent) + " m" : "--")
+                record(ScoreName.title, boots.iq.map(String.init), holder { $0.rated ? ($0.moIQ ?? $0.quality?.iq).map(Double.init) : nil }) { .figure($0, nil, .iq) }
+                record("Edge", boots.edge > 0 ? Show.int(boots.edge) + "°" : nil, holder { $0.rated ? $0.maxEdge : nil }) { .metric($0, nil, .angle) }
+                record("Speed", all.speed > 0 ? Show.speed(all.speed) : nil, holder { $0.topSpeed }) { .trace($0, nil, .speed) }
+                record("Vert", all.descent > 0 ? Show.grouped(all.descent) + " m" : nil, holder { $0.descent }) { .trace($0, nil, .altitude) }
             }
         }.padding(22).instrumentCard()
+    }
+
+    /// Run that holds the record. Same choice of runs as `PersonalRecords`.
+    private func holder(_ value: (RunSummary) -> Double?) -> PersistentIdentifier? {
+        var best: (PersistentIdentifier, Double)?
+        for run in runs {
+            let s = run.summary
+            guard s.countsInTotals, s.phone?.manual != true, let v = value(s), v > 0, v > (best?.1 ?? 0) else { continue }
+            best = (run.persistentModelID, v)
+        }
+        return best?.0
+    }
+
+    @ViewBuilder private func record(_ title: String, _ value: String?, _ run: PersistentIdentifier?, _ route: (PersistentIdentifier) -> Route) -> some View {
+        if let value, let run { StatLink(title: title, value: value, route: route(run)) } else { Stat(title: title, value: value ?? "--") }
     }
 
     private func total(_ day: Day) -> String {
@@ -106,6 +121,7 @@ struct RunDetailView: View {
     @State private var video = false
     @State private var confirmDelete = false
     @State private var deleteFailed = false
+    @State private var edgeTime: Double?
 
     var body: some View {
         let a = RunAnalysis.of(run)
@@ -119,9 +135,7 @@ struct RunDetailView: View {
                 }.padding(.horizontal, 6)
                 if summary.hasQuestion { RunDecision(run: run) }
                 if summary.phone == nil {
-                    if summary.turnCount == 0 { notice("No turns were detected, so no technique was measured. Distance, height and speed come from GPS and barometer.") }
-                    else if !summary.measured { notice("No reliable boot measurement. Edge angles and technique are unknown for this run.") }
-                    else if summary.hasGap == true { notice("The sensor data has a gap, so this run gets no technique values and no score.") }
+                    if let reason = summary.unratedReason { notice(reason + (summary.turnCount == 0 ? " Distance, height and speed come from GPS and barometer." : "")) }
                 }
                 if summary.interrupted == true { notice("Restored after an interruption. The run is incomplete.") }
                 if summary.phone == nil { score(a, summary) }
@@ -138,11 +152,7 @@ struct RunDetailView: View {
         .background(MosColor.tile).foregroundStyle(MosColor.text)
         .navigationTitle(summary.phone?.manual == true ? "Recording" : "Run \(run.number)").navigationBarTitleDisplayMode(.inline)
         .task {
-            let step = max(1, (a.track.count + 499) / 500)
-            altitude = a.track.indices.compactMap { i in
-                guard i % step == 0 || i == a.track.count - 1, let height = a.track[i].shownAltitude else { return nil }
-                return TracePoint(id: i, value: height)
-            }
+            altitude = TracePoint.make(a.track) { $0.shownAltitude }
             shown = a.track.count
         }
         .task(id: playing) {
@@ -155,9 +165,11 @@ struct RunDetailView: View {
         }
         .sheet(item: $selection) { pick in
             if a.rows.indices.contains(pick.id) {
-                IQDetail(title: "Turn \(pick.id + 1)", quality: a.rows[pick.id].quality, rows: [a.rows[pick.id]], single: true)
+                IQDetail(title: "Turn \(pick.id + 1)", quality: a.rows[pick.id].reliable == true ? a.rows[pick.id].quality : nil, rows: [a.rows[pick.id]], single: true,
+                         run: run, turn: pick.id, reason: summary.unratedReason)
             } else {
-                IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: a.technique ? summary.quality : nil, rows: a.rows)
+                IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: a.technique ? summary.quality : nil, rows: a.technique ? a.rows : [], run: run,
+                         reason: summary.unratedReason)
             }
         }
         .sheet(isPresented: $video) { VideoView(run: run, track: a.track) }
@@ -206,10 +218,9 @@ struct RunDetailView: View {
             }
             if let q = quality {
                 HStack {
-                    Stat(title: "Balance", value: Show.int(q.balance))
-                    Stat(title: "Edging", value: Show.int(q.edging))
-                    Stat(title: "Rotary", value: Show.int(q.rotary))
-                    Stat(title: "Rhythm", value: Show.int(q.rhythm))
+                    ForEach(Array([q.balance, q.edging, q.rotary, q.rhythm].enumerated()), id: \.offset) { i, v in
+                        StatLink(title: Metric.pillars[i], value: Show.int(v), route: .figure(run.persistentModelID, nil, .pillar(i)))
+                    }
                 }.padding(.horizontal, 22).padding(.bottom, 18)
             }
             if a.technique {
@@ -245,7 +256,7 @@ struct RunDetailView: View {
                 }.pickerStyle(.segmented)
                 Text(edge ? "Light to dark blue: estimated edge angle, 0 to 70°. Grey: not measured." : "Light to dark blue: speed, 0 to 70 km/h. Grey: not measured.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             } else {
-                Text("No GPS track for this run.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                Text("No map. There was no GPS signal during this run.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
         }
     }
@@ -277,9 +288,12 @@ struct RunDetailView: View {
                 }
             HStack {
                 Stat(title: "Time", value: Show.time(p.t - (track.first?.t ?? p.t)))
-                Stat(title: "Altitude", value: p.shownAltitude.map { Show.grouped($0) + " m" } ?? "--")
-                Stat(title: "Speed", value: p.shownSpeed.map { Show.speed($0) } ?? "--")
-                if a.technique { Stat(title: "Edge L / R", value: [p.edges().left, p.edges().right].map { $0.map { Show.int($0) + "°" } ?? "--" }.joined(separator: " / ")) }
+                StatLink(title: "Altitude", value: p.shownAltitude.map { Show.grouped($0) + " m" } ?? "--", route: .trace(run.persistentModelID, nil, .altitude))
+                StatLink(title: "Speed", value: p.shownSpeed.map { Show.speed($0) } ?? "--", route: .trace(run.persistentModelID, nil, .speed))
+                if a.technique {
+                    StatLink(title: "Edge L / R", value: [p.edges().left, p.edges().right].map { $0.map { Show.int($0) + "°" } ?? "--" }.joined(separator: " / "),
+                             route: .metric(run.persistentModelID, nil, .angle))
+                }
             }
         }.padding(22).instrumentCard()
     }
@@ -315,27 +329,38 @@ struct RunDetailView: View {
         if let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo {
             AngleCanvas(left: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().left ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
                         right: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().right ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
-                        rangeT: lo...hi, summary: "Edge angle of both boots over the run")
+                        rangeT: lo...hi, summary: "Edge angle of both boots over the run", cursor: edgeTime,
+                        reading: edgeTime.map { edgeReading(a, $0, from: lo) }, onPick: { edgeTime = $0 })
+            if let t = edgeTime, let i = a.rows.firstIndex(where: { $0.start <= t && t < $0.end }) { TurnPick(run: run, rows: a.rows, pick: i).padding(.horizontal, 8) }
         }
+    }
+
+    private func edgeReading(_ a: RunAnalysis, _ t: Double, from lo: Double) -> String {
+        let next = a.track.firstIndex { $0.t >= t } ?? a.track.count - 1
+        let near = next > 0 && t - a.track[next - 1].t < a.track[next].t - t ? next - 1 : next
+        let point = a.track[near]
+        // further away than the longest gap that is drawn as a line
+        let edges = abs(point.t - t) <= 1 ? [point.edges().left, point.edges().right] : [nil, nil]
+        return "\(Show.time(t - lo)) · Left \(edges[0].map { Show.int($0) + "°" } ?? "--") · Right \(edges[1].map { Show.int($0) + "°" } ?? "--")"
     }
 
     // MARK: Values
 
     private func values(_ a: RunAnalysis, _ s: RunSummary) -> some View {
-        let known = a.technique && s.turnCount > 0
+        let known = a.technique && s.turnCount > 0, id = run.persistentModelID
         return VStack(spacing: 19) {
             HStack {
-                Stat(title: "Turns", value: Show.turns(s.turnCount))
-                Stat(title: "Edge median", value: known ? Show.int(s.medianEdge) + "°" : "--")
-                Stat(title: "Edge max", value: known ? Show.int(s.maxEdge) + "°" : "--")
+                StatLink(title: "Turns", value: Show.turns(s.turnCount), route: .metrics(id, nil))
+                StatLink(title: "Edge median", value: known ? Show.int(s.medianEdge) + "°" : "--", route: .metric(id, nil, .angle))
+                StatLink(title: "Edge max", value: known ? Show.int(s.maxEdge) + "°" : "--", route: .metric(id, nil, .angle))
             }
             HStack {
-                Stat(title: "G median", value: known ? Show.decimal(s.gPeak) + " g" : "--")
-                Stat(title: "Top speed", value: Show.topSpeed(s.topSpeed))
+                StatLink(title: "G median", value: known ? Show.decimal(s.gPeak) + " g" : "--", route: .figure(id, nil, .peakG))
+                StatLink(title: "Top speed", value: Show.topSpeed(s.topSpeed), route: .trace(id, nil, .speed))
                 Stat(title: "Avg pitch", value: RunGeometry.grade(descent: s.descent, distance: s.distance).map { Show.decimal($0) + "°" } ?? "--")
             }
             HStack {
-                Stat(title: "Vertical", value: Show.height(s.descent))
+                StatLink(title: "Vertical", value: Show.height(s.descent), route: .trace(id, nil, .altitude))
                 Stat(title: "Distance", value: Show.distance(s.distance))
                 Stat(title: "Time", value: Show.time(s.end - s.start))
             }
@@ -344,12 +369,12 @@ struct RunDetailView: View {
 
     private func phoneValues(_ s: RunSummary, _ p: PhoneSummary) -> some View {
         let seconds = { (v: Double?) in v.map { Show.decimal($0) + " s" } ?? "--" }
-        let turned = s.turnCount > 0
+        let turned = s.turnCount > 0, id = run.persistentModelID
         return VStack(alignment: .leading, spacing: 19) {
             HStack {
-                Stat(title: "Turns", value: Show.turns(s.turnCount))
-                Stat(title: "Lean (est.)", value: turned ? Show.int(p.inclination) + "°" : "--")
-                Stat(title: "Lean max", value: turned ? Show.int(p.maxInclination) + "°" : "--")
+                StatLink(title: "Turns", value: Show.turns(s.turnCount), route: .figure(id, nil, .lean))
+                StatLink(title: "Lean (est.)", value: turned ? Show.int(p.inclination) + "°" : "--", route: .figure(id, nil, .lean))
+                StatLink(title: "Lean max", value: turned ? Show.int(p.maxInclination) + "°" : "--", route: .figure(id, nil, .lean))
             }
             HStack {
                 Stat(title: "Left turn", value: seconds(p.leftSeconds))
@@ -357,9 +382,9 @@ struct RunDetailView: View {
                 Stat(title: "Rhythm", value: p.rhythm.map { Show.int($0) + "%" } ?? "--")
             }
             HStack {
-                Stat(title: "Vertical", value: Show.height(s.descent))
+                StatLink(title: "Vertical", value: Show.height(s.descent), route: .trace(id, nil, .altitude))
                 Stat(title: "Distance", value: Show.distance(s.distance))
-                Stat(title: "Top speed", value: Show.topSpeed(s.topSpeed))
+                StatLink(title: "Top speed", value: Show.topSpeed(s.topSpeed), route: .trace(id, nil, .speed))
             }
             if p.manual == true { Text("Saved without a detected descent.").font(MosFont.of(14, .medium)) }
             Text("Measured with the iPhone in your pocket. Lean is estimated from speed and turning and is not an edge angle. Edges, balance and \(ScoreName.title) need the boot sensors.")
@@ -370,24 +395,32 @@ struct RunDetailView: View {
     private func subScores(_ s: RunSummary) -> some View {
         VStack(alignment: .leading, spacing: 15) {
             Caps("Score parts", size: 12, color: MosColor.text)
-            bar("Edge angle", s.sub.edge)
-            bar("Early edging", s.sub.early)
-            bar("Edging similarity", s.sub.similarity)
-            bar("Parallel skis", s.sub.parallel)
-            bar("Balance", s.sub.balance)
-            bar("Dynamics", s.sub.dynamics)
-            bar("Rhythm", s.sub.rhythm)
+            let id = run.persistentModelID
+            bar("Edge angle", s.sub.edge, .metric(id, nil, .angle))
+            bar("Early edging", s.sub.early, .metric(id, nil, .early))
+            bar("Edging similarity", s.sub.similarity, .metric(id, nil, .similarity))
+            bar("Parallel skis", s.sub.parallel, .metric(id, nil, .parallel))
+            bar("Balance", s.sub.balance, .metric(id, nil, .centered))
+            bar("Dynamics", s.sub.dynamics, .figure(id, nil, .peakG))
+            bar("Rhythm", s.sub.rhythm, .metric(id, nil, .duration))
             if s.rough { Text("Rough terrain: edge values do not count here.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
         }.padding(22).instrumentCard()
     }
-    private func bar(_ title: String, _ v: Double) -> some View {
-        VStack(spacing: 7) {
-            HStack { Text(title); Spacer(); Text(Show.int(v)).monospacedDigit() }.font(MosFont.of(14))
-            GeometryReader { geo in
-                Capsule().fill(MosColor.tile)
-                Capsule().fill(MosColor.navy).frame(width: geo.size.width * CGFloat(min(100, max(0, v))) / 100)
-            }.frame(height: 7)
-        }.accessibilityElement(children: .combine)
+    private func bar(_ title: String, _ v: Double, _ route: Route) -> some View {
+        NavigationLink(value: route) {
+            VStack(spacing: 7) {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    Text(Show.int(v)).monospacedDigit()
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                }.font(MosFont.of(14))
+                GeometryReader { geo in
+                    Capsule().fill(MosColor.tile)
+                    Capsule().fill(MosColor.navy).frame(width: geo.size.width * CGFloat(min(100, max(0, v))) / 100)
+                }.frame(height: 7)
+            }.frame(minHeight: 36).contentShape(Rectangle())
+        }.accessibilityElement(children: .combine).accessibilityHint("Opens the chart")
     }
 
     // MARK: Tools

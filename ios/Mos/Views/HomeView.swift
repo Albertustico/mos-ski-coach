@@ -34,7 +34,7 @@ struct HomeView: View {
             .navigationTitle("Score history").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
-        .sheet(item: $detail) { run in IQDetail(title: "Run \(run.number), \(Show.shortDay(run.start))", quality: run.summary.quality, rows: RunAnalysis.of(run).rows) }
+        .sheet(item: $detail) { run in IQDetail(title: "Run \(run.number), \(Show.shortDay(run.start))", quality: run.summary.quality, rows: RunAnalysis.of(run).rows, run: run) }
     }
 
     private func history(_ points: [Point]) -> some View {

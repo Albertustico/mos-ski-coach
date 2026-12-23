@@ -5,6 +5,10 @@ struct AngleCanvas: View {
     let left, right: AnglePlot.Snapshot
     let rangeT: ClosedRange<Double>
     let summary: String
+    /// Selected time and what was measured there.
+    var cursor: Double? = nil
+    var reading: String? = nil
+    var onPick: (Double) -> Void = { _ in }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
@@ -42,8 +46,22 @@ struct AngleCanvas: View {
                 draw(right,StrokeStyle(lineWidth:2,dash:[5,4]),MosColor.navy)
             }
             .frame(height:136)
+            .overlay {
+                if let cursor, rangeT.contains(cursor), rangeT.upperBound > rangeT.lowerBound {
+                    GeometryReader { geo in
+                        Rectangle().fill(MosColor.iceBlue).frame(width:2)
+                            .offset(x:geo.size.width*CGFloat((cursor-rangeT.lowerBound)/(rangeT.upperBound-rangeT.lowerBound))-1)
+                    }
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius:22))
-            .accessibilityHidden(true)
+            .scrub { onPick(rangeT.lowerBound+$0*(rangeT.upperBound-rangeT.lowerBound)) }
+            .accessibilityElement().accessibilityLabel(summary).accessibilityValue(reading ?? "Nothing selected")
+            .accessibilityAdjustableAction { direction in
+                let step = (rangeT.upperBound-rangeT.lowerBound)/40
+                onPick(min(rangeT.upperBound,max(rangeT.lowerBound,(cursor ?? rangeT.lowerBound)+(direction == .increment ? step : -step))))
+            }
+            Text(reading ?? "Tap or drag to read both angles.").font(MosFont.of(13,.medium)).monospacedDigit()
             Text(summary).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             if left.status != .ready || right.status != .ready {
                 Text("At least one line has gaps.").font(.footnote)
