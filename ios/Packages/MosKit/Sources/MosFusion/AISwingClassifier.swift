@@ -37,7 +37,7 @@ public struct SwingPrediction: Codable, Equatable, Sendable {
     public var chopped: Bool?
     public var terrainLabel: String? {
         guard let surface else { return nil }
-        if chopped == true { return "Chopped / moguls" }
+        if chopped == true { return "Chopped / bumps" }
         switch surface {
         case .ice: return "Ice"
         case .hard,.grip: return "Groomed"
