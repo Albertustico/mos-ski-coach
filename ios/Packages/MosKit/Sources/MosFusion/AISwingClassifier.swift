@@ -9,8 +9,8 @@ public enum SwingKind: String, Codable, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .short: return "Short turn"
-        case .medium: return "Medium turn"
-        case .gs: return "GS carve"
+        case .medium: return "Medium radius"
+        case .gs: return "Long radius"
         case .drift: return "Skidded"
         }
     }
