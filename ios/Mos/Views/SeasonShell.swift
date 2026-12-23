@@ -238,7 +238,7 @@ struct RootView: View {
 
     /// Screens for the simulator views in .github/workflows/ios.yml. Number 9 and up use made-up runs that exist only in debug builds.
     /// 0 to 21 main screens, 22 to 48 more screens and incomplete data, 49 to 54 without any run again,
-    /// 55 and 56 the 3D motion with and without usable data.
+    /// 55 and 56 the 3D motion with and without usable data, 57 to 63 a staged recording with boot sensors.
     private func review() {
         let d = UserDefaults.standard
         if d.bool(forKey: "checkMotion") {
@@ -247,10 +247,16 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...56).contains(id) else { return }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...63).contains(id) else { return }
         if (49...54).contains(id) { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
         if id >= 22 { model.mode = .flow }
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
+        func stage(_ state: AppModel.StagedRecording, _ start: SkiScreen.Start = .none) {
+            tab = .ski
+            model.prefersPhone = false
+            skiStart = start
+            model.stage(state, from: reviewRun(nil))
+        }
         func detail(_ kind: ReviewSeed.Case) { open(kind) { [.run($0.persistentModelID)] } }
         switch id {
         case 1: tab = .more; more = [.lesson]
@@ -308,6 +314,13 @@ struct RootView: View {
         case 54: reviewSheet = .friends
         case 55: reviewMotion = reviewRun(nil)
         case 56: reviewMotion = reviewRun(.gap)
+        case 57: model.train(.grip, discipline: .carving, level: 5); stage(.measured)
+        case 58: stage(.measured, .cockpit)
+        case 59: stage(.stale, .cockpit)
+        case 60: stage(.crooked)
+        case 61: stage(.sensorLost, .cockpit)
+        case 62: stage(.noSpeed, .cockpit)
+        case 63: stage(.lift)
         default: break
         }
     }
