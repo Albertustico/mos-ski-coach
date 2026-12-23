@@ -21,6 +21,20 @@ public enum RideSafety {
     }
 }
 
+/// What one live state means for the voice.
+public struct RideMoment: Sendable {
+    public let phase: VoicePhase
+    /// Neither a run nor a lift ride is recognised, and no measured speed says that the rider moves. The speed may be
+    /// unknown, for example indoors. That is enough for the voice test the rider asks for, and for nothing else.
+    public let allowsVoiceTest: Bool
+
+    /// `turn`: the last reliable turn of this run.
+    public init(_ live: LiveState, turn: TurnMetrics?) {
+        phase = VoicePhase(live, turn: turn)
+        allowsVoiceTest = live.state == .pause && (RideSafety.known(live.knownSpeed) ?? 0) < 1
+    }
+}
+
 public extension VoicePhase {
     /// What `MosVoice.enter` has to be told. `uncertain` is silence: nothing starts, and what is running stops.
     init(state: SkiState, speed: Double?, turn: TurnMetrics?) {
