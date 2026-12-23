@@ -337,7 +337,8 @@ private struct MotionScrubber: View {
     let range: ClosedRange<Double>
     let time: Double
     let seek: (Double) -> Void
-    @State private var left = [[AnglePlot.Sample]](), right = [[AnglePlot.Sample]]()
+    @State private var left: [[AnglePlot.Sample]] = []
+    @State private var right: [[AnglePlot.Sample]] = []
     private let limit = 70.0
 
     var body: some View {
