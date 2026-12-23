@@ -236,7 +236,6 @@ struct SkillLesson: View {
                         goals(next)
                         Button {
                             model.train(skill, discipline: route.discipline, level: next)
-                            model.muted = false
                             openSki()
                         } label: { HStack(spacing: 12) { Text("TRAIN NOW"); Image(systemName: "chevron.right") } }
                             .buttonStyle(MainPillStyle(outlined: true))
