@@ -32,11 +32,11 @@ struct RiderWall: View {
                     Stepper("Boot flex \(flex)",value:$flex,in:40...170,step:5)
                 }
                 Section("Personal bests") {
-                    let today = runs.filter { Calendar.current.isDateInToday($0.start) }.reduce(0.0) { $0 + $1.descent }
+                    let today = runs.counted.filter { Calendar.current.isDateInToday($0.start) }.reduce(0.0) { $0 + $1.descent }
                     LabeledContent(ScoreName.title,value:ranking.first.map(String.init) ?? "--")
                     LabeledContent("Max edge L / R",value:edges.isEmpty ? "--" : edges.map { "\(Int($0.rounded()))°" }.joined(separator:" / "))
-                    LabeledContent("Active Coach streak",value:"\(model.longest)")
-                    LabeledContent("Vertical today",value:Show.grouped(today)+" m")
+                    LabeledContent("Active Coach streak",value:model.longest > 0 || runs.contains { $0.summary.rated } ? "\(model.longest)" : "--")
+                    LabeledContent("Vertical today",value:Show.height(today))
                 }
                 Section {
                     ForEach(model.awards) { award in
@@ -54,7 +54,7 @@ struct RiderWall: View {
                     let year = Calendar.current.component(.year,from:now)
                     let startYear = Calendar.current.component(.month,from:now) >= 7 ? year : year-1
                     let start = Calendar.current.date(from:DateComponents(year:startYear,month:7,day:1)) ?? now
-                    let season = runs.filter { $0.start >= start }
+                    let season = runs.counted.filter { $0.start >= start }
                     badge("10,000 vertical metres",season.reduce(0.0) { $0 + $1.descent } >= 10000)
                     badge("\(ScoreName.title) Club, 120",season.contains { $0.summary.rated && ($0.summary.moIQ ?? $0.summary.quality?.iq ?? 0) >= 120 })
                     badge("98 % symmetry",model.symBest >= 98)
@@ -72,7 +72,7 @@ struct RiderWall: View {
             .toolbar { Button("Save") { complete = true; dismiss() } }
             .task {
                 var left = 0.0, right = 0.0
-                for run in runs {
+                for run in runs where run.summary.rated {
                     for row in run.turns {
                         guard let m = try? JSONDecoder().decode(TurnMetrics.self,from:row.metricsData), m.reliable == true else { continue }
                         left = max(left,m.isRight ? m.maxEdge : m.maxEdgeInside)

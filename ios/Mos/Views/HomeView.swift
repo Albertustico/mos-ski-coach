@@ -17,7 +17,7 @@ struct HomeView: View {
         let scored = runs.filter { $0.summary.rated && $0.summary.quality != nil }.prefix(20).reversed()
         return scored.enumerated().compactMap { i, run in run.summary.quality.map { Point(id: i, score: $0.iq, run: run) } }
     }
-    private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == SeasonIndex.year(of: Date()) } }
+    private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == SeasonIndex.year(of: Date()) }.counted }
 
     var body: some View {
         let points = points

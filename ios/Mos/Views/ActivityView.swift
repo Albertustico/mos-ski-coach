@@ -41,6 +41,7 @@ struct ActivityView: View {
                         ForEach(day.runs) { run in
                             Rectangle().fill(MosColor.line).frame(height: 1).padding(.horizontal, 22)
                             NavigationLink(value: Route.run(run.persistentModelID)) { row(run) }
+                            if run.summary.needsConfirmation { RunDecision(run: run).padding(.horizontal, 10).padding(.bottom, 12) }
                         }
                     }.instrumentCard()
                 }
@@ -52,7 +53,7 @@ struct ActivityView: View {
     }
 
     private var records: some View {
-        let summaries = runs.map(\.summary)
+        let summaries = runs.map(\.summary).filter(\.countsInTotals)
         let all = PersonalRecords(summaries)
         // edge and score fields of a run without boot measurement are unknown, not zero
         let boots = PersonalRecords(summaries.filter { $0.rated })
@@ -68,8 +69,9 @@ struct ActivityView: View {
     }
 
     private func total(_ day: Day) -> String {
-        let turns = day.runs.reduce(0) { $0 + $1.turnCount }, height = day.runs.reduce(0.0) { $0 + $1.descent }
-        return "\(day.runs.count) \(day.runs.count == 1 ? "run" : "runs") · \(Show.turnText(turns)) · \(Show.height(height))"
+        let counted = day.runs.counted
+        let turns = counted.reduce(0) { $0 + $1.turnCount }, height = counted.reduce(0.0) { $0 + $1.descent }
+        return counted.isEmpty ? day.runs.countText : "\(day.runs.countText) · \(Show.turnText(turns)) · \(Show.height(height))"
     }
 
     private func row(_ run: Run) -> some View {
@@ -78,6 +80,7 @@ struct ActivityView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)") · \(Show.clock(run.start))").font(MosFont.of(15, .medium))
                 Text("\(Show.turnText(run.turnCount)) · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                if let open = summary.openLabel { Text(open).font(MosFont.of(12, .medium)).foregroundStyle(MosColor.deepTeal) }
             }
             Spacer()
             if summary.phone != nil { Image(systemName: "iphone").foregroundStyle(MosColor.secondary).accessibilityLabel("Recorded with the iPhone") }
@@ -112,6 +115,7 @@ struct RunDetailView: View {
                     Spacer()
                     Text("\(Show.clock(run.start)) to \(Show.clock(run.end))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                 }.padding(.horizontal, 6)
+                if summary.hasQuestion { RunDecision(run: run) }
                 if summary.phone == nil {
                     if summary.turnCount == 0 { notice("No turns were detected, so no technique was measured. Distance, height and speed come from GPS and barometer.") }
                     else if !summary.measured { notice("No reliable boot measurement. Edge angles and technique are unknown for this run.") }

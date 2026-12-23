@@ -73,7 +73,7 @@ struct CoachView: View {
         guard !q.isEmpty else { return }
         input = ""
         messages.append(Message(mine: true, text: q))
-        let today = runs.filter { Calendar.current.isDateInToday($0.start) }.map(\.summary)
+        let today = runs.filter { Calendar.current.isDateInToday($0.start) }.map(\.summary).filter(\.countsInTotals)
         messages.append(Message(mine: false, text: CoachChat.answer(q, runs: today, memory: model.memory)))
     }
 }

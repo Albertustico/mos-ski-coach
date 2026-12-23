@@ -139,7 +139,8 @@ struct SettingsView: View {
                     Text("\(voice.name) · \(voice.language)").tag(voice.identifier)
                 }
             }.frame(minHeight:48)
-            Button("Test voice and music ducking") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
+            Button("Test voice and music ducking") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.voiceTestBlock != nil)
+            if let block = model.voiceTestBlock { Text(block).font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
             PrivateRecordings()
         }
     }
