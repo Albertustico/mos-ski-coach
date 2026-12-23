@@ -132,13 +132,13 @@ public enum CoachCommand: Equatable, Sendable {
         let s = phrase.lowercased()
         if s.contains("flow") || s.contains("free ski") { self = .mode(.flow) }
         else if s.contains("challenge") { self = .mode(.challenge) }
-        else if s.contains("pro coach") || s.contains("profi") { self = .mode(.pro) }
+        else if s.contains("pro coach") || s.contains("profi") || s.contains("skills training") || s.contains("training mode") { self = .mode(.pro) }
         else if s.contains("symmetr") { self = .focus(.symmetry) }
         else if s.contains("rhythm") { self = .focus(.rhythm) }
-        else if s.contains("kantenwinkel") { self = .focus(.angle) }
+        else if s.contains("kantenwinkel") || s.contains("edge angle") || s.contains("edging") { self = .focus(.angle) }
         else if s.contains("parallel") { self = .focus(.parallel) }
-        else if s.contains("wechsel") { self = .focus(.transition) }
-        else if s.contains("letzt") || s.contains("wie war") { self = .lastRun }
+        else if s.contains("wechsel") || s.contains("transition") || s.contains("edge change") { self = .focus(.transition) }
+        else if s.contains("letzt") || s.contains("wie war") || s.contains("last run") || s.contains("how was") || s.contains("how did") { self = .lastRun }
         else { self = .unknown }
     }
     public static func report(_ s: RunSummary) -> String {

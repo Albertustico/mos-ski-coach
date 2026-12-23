@@ -79,7 +79,10 @@ final class VoiceCommandEngine {
     }
     private(set) var message = ""
     @ObservationIgnored private var audio = AVAudioEngine()
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "de-DE"))
+    /// The coach speaks and listens in English. Only on an iPhone without offline English is German used, because the
+    /// German phrases are still understood and a coach that does not listen at all would be worse.
+    private let recognizer = ["en-US","de-DE"].lazy.compactMap { SFSpeechRecognizer(locale: Locale(identifier: $0)) }
+        .first(where: \.supportsOnDeviceRecognition)
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var generation = 0
@@ -93,7 +96,7 @@ final class VoiceCommandEngine {
         if armed { finish(cancel:true) }
         retry = Date().addingTimeInterval(30)
         guard let recognizer, recognizer.supportsOnDeviceRecognition else {
-            message = "German on-device speech recognition isn't installed. Use the buttons."
+            message = "Offline English speech recognition isn't installed. Use the buttons."
             return
         }
         generation += 1
@@ -126,7 +129,7 @@ final class VoiceCommandEngine {
                 let req = SFSpeechAudioBufferRecognitionRequest()
                 req.requiresOnDeviceRecognition = true
                 req.shouldReportPartialResults = true
-                req.contextualStrings = ["Hey Coach","Active Coach","Kantenwinkel","Symmetrie","Flow Modus","letzter Run","Rhythmus"]
+                req.contextualStrings = ["Hey Coach","Active Coach","edge angle","symmetry","flow mode","last run","rhythm","next drill"]
                 request = req
                 let noise = NoiseWindow()
                 input.installTap(onBus: 0,bufferSize: 1024,format: format) { [weak self] buffer,_ in
