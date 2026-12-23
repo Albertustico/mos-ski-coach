@@ -15,11 +15,18 @@ public struct FusionConfig: Sendable {
     public var axisMinSpeed = 3.0         // m/s
     public var refineAlpha = 0.02
     public var slipAngle = 10.0           // deg
+    public var slipTurns = 3              // consecutive turns that must agree before the mounting is dropped
+
+    public var mountDoubtAngle = 8.0      // deg, constant difference between the boots in turns to both sides
+    public var mountDoubtTurns = 3        // turns to each side before that is judged
 
     // Turn segmentation
     public var hysteresis = 5.0           // deg
     public var minTurn = 0.6              // s
     public var maxTurn = 6.0
+    public var edgeDwell = 0.06           // s beyond the hysteresis before an edge change counts
+    public var maxRoll = 90.0             // deg, beyond this the boot lies on its side or upside down: a fall
+    public var maxPitch = 75.0            // deg, near 90 the roll angle is undefined
 
     // Metrics
     public var aFrameDiff = 8.0           // deg
