@@ -110,6 +110,7 @@ struct TurnSeries {
     var top: Double?
     var missing: String
     var text: (Int, Double) -> String
+    var goal: SkillGoal?
 
     init(title: String, values: [Double?], top: Double?, missing: String, text: @escaping (Int, Double) -> String) {
         self.title = title; self.values = values; self.top = top; self.missing = missing; self.text = text
@@ -117,6 +118,11 @@ struct TurnSeries {
     init(_ metric: Metric, _ rows: [TurnMetrics]) {
         self.init(title: metric.label, values: rows.map { metric.reading($0).flatMap { $0.isFinite ? $0 : nil } },
                   top: metric.unit == "%" ? 100 : nil, missing: metric.missing) { _, v in metric.text(v) }
+    }
+    func aiming(at goal: SkillGoal?) -> Self {
+        var copy = self
+        copy.goal = goal
+        return copy
     }
     /// If the whole run has no technique, that is the reason to show.
     func because(_ run: Run) -> Self {
@@ -170,10 +176,19 @@ struct TurnPick: View {
 
 /// One value over all turns of a run, with its meaning and the turn behind each bar.
 struct FigureView: View {
+    @Environment(AppModel.self) private var model
     let run: Run
     var segment: Int?
     let figure: TurnFigure
     @State var pick: Int? = nil
+
+    private func series(_ a: RunAnalysis, _ track: [TrackPoint], _ values: [Double]) -> TurnSeries {
+        let all = figure.series(a.rows, track)
+        // the lean is measured with the iPhone alone, so a run without technique still has it
+        if figure == .lean { return all }
+        guard case .skill(let skill) = figure else { return all.because(run) }
+        return all.because(run).aiming(at: model.goal(skill, average: values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)))
+    }
 
     var body: some View {
         let a = RunAnalysis.of(run)
@@ -201,9 +216,10 @@ struct FigureView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
                 VStack(alignment: .leading, spacing: 10) {
                     Caps("Turn-by-turn analysis", color: MosColor.text)
-                    TurnBars(rows: a.rows, scored: a.technique ? a.range(segment) : nil, series: figure == .lean ? figure.series(a.rows, track) : figure.series(a.rows, track).because(run), run: run, pick: $pick)
+                    TurnBars(rows: a.rows, scored: a.technique ? a.range(segment) : nil, series: series(a, track, values), run: run, pick: $pick)
                     if !values.isEmpty { TurnPick(run: run, rows: a.rows, pick: pick) }
                 }.padding(21).instrumentCard()
+                if TrendValue.all.contains(.figure(figure)) { TrendLink(date: run.start, value: .figure(figure)) }
             }
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
@@ -212,6 +228,17 @@ struct FigureView: View {
         #if DEBUG
         .onAppear { if pick == nil, UserDefaults.standard.string(forKey: "review") != nil { pick = a.range(segment).first.map { $0 + part.count / 2 } } }
         #endif
+    }
+}
+
+/// Leads from a value of one run to its course over the season.
+struct TrendLink: View {
+    let date: Date
+    let value: TrendValue
+    var body: some View {
+        NavigationLink(value: Route.trend(SeasonIndex.year(of: date), value)) {
+            RowLabel(title: "Over the season", symbol: "chart.xyaxis.line").instrumentCard()
+        }
     }
 }
 
@@ -356,6 +383,7 @@ struct StatLink: View {
 
 enum SeasonValue: String, CaseIterable, Hashable {
     case runs = "Runs", turns = "Turns", vertical = "Vertical", distance = "Distance", speed = "Top speed", segments = "Segments"
+    case skiing = "Skiing time", recording = "Recording time", altitude = "Highest point"
 
     @MainActor func total(_ runs: [Run]) -> Double {
         switch self {
@@ -365,6 +393,9 @@ enum SeasonValue: String, CaseIterable, Hashable {
         case .distance: return runs.reduce(0) { $0 + $1.distance }
         case .speed: return runs.map(\.topSpeed).max() ?? 0
         case .segments: return Double(runs.reduce(0) { $0 + RunAnalysis.of($1).segments.count })
+        case .skiing: return SkiTime.skiing(runs)
+        case .recording: return SkiTime.recording(runs)
+        case .altitude: return Peak.highest(runs)?.metres ?? 0
         }
     }
     func text(_ v: Double) -> String {
@@ -374,6 +405,8 @@ enum SeasonValue: String, CaseIterable, Hashable {
         case .vertical: return Show.height(v)
         case .distance: return Show.distance(v)
         case .speed: return Show.topSpeed(v)
+        case .skiing, .recording: return Show.hours(v)
+        case .altitude: return Show.height(v)
         }
     }
 }

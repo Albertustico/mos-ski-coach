@@ -118,6 +118,9 @@ enum Route: Hashable {
     case trace(PersistentIdentifier, Int?, TraceKind)
     case style(Discipline)
     case season(Int, SeasonValue)
+    case kind(Period, SwingKind)
+    case trend(Int, TrendValue)
+    case recap(Int)
 }
 
 /// Resolves a route to its screen and handles a run that has been deleted meanwhile.
@@ -138,6 +141,9 @@ struct RouteScreen: View {
         case .trace(let id, let i, let kind): found(id) { TraceView(run: $0, segment: i, kind: kind) }
         case .style(let d): StyleView(discipline: d, runs: runs)
         case .season(let year, let value): SeasonView(year: year, value: value, runs: runs)
+        case .kind(let period, let kind): KindView(period: period, kind: kind, runs: runs)
+        case .trend(let year, let value): TrendView(year: year, value: value, runs: runs)
+        case .recap(let year): RecapView(year: year, runs: runs)
         }
     }
 
@@ -185,6 +191,7 @@ struct DayView: View {
                         if i > 0, let climb = climb(from: runs[i - 1], to: run) { ascent(climb) }
                         card(run)
                     }
+                    DaySummary(date: date, runs: runs)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 16)
                 .frame(maxWidth: 620).frame(maxWidth: .infinity)
@@ -707,6 +714,7 @@ struct MetricsView: View {
 }
 
 struct MetricView: View {
+    @Environment(AppModel.self) private var model
     let run: Run
     var segment: Int?
     @State var metric: Metric
@@ -724,7 +732,7 @@ struct MetricView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
                 VStack(alignment: .leading, spacing: 10) {
                     Caps("Turn-by-turn analysis", size: 12, color: MosColor.text)
-                    TurnBars(rows: a.rows, scored: a.range(segment), series: TurnSeries(metric, a.rows).because(run), run: run, pick: $pick)
+                    TurnBars(rows: a.rows, scored: a.range(segment), series: TurnSeries(metric, a.rows).because(run).aiming(at: model.goal(metric.skill, average: metric.meanValue(scored))), run: run, pick: $pick)
                     if metric.meanValue(a.rows) != nil { TurnPick(run: run, rows: a.rows, pick: pick) }
                 }.padding(21).instrumentCard()
                 VStack(alignment: .leading, spacing: 14) {
@@ -732,6 +740,7 @@ struct MetricView: View {
                     AverageTurnPath(rows: scored.filter { $0.reliable == true }, points: a.track)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
                 MotionCard(run: run, turn: pick)
+                TrendLink(date: run.start, value: .metric(metric))
             }
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
@@ -795,6 +804,7 @@ struct TurnBars: View {
                     let room = geo.size.width - axis
                     let step = max(13, room / CGFloat(max(1, shown.count)))
                     ZStack(alignment: .topLeading) {
+                        if let goal = series.goal, goal.value < limit { zone(goal, limit, width: geo.size.width) }
                         grid(limit, width: geo.size.width)
                         ScrollView(.horizontal, showsIndicators: false) {
                             bars(shown, limit: limit, step: step, room: room)
@@ -808,6 +818,10 @@ struct TurnBars: View {
                         key(MosColor.teal, "\(ScoreName.title) turns")
                         if scored.count < rows.count { key(MosColor.grey, "Other turns") }
                     }.frame(maxWidth: .infinity)
+                }
+                if let goal = series.goal {
+                    Text("Shaded: goal of level \(goal.level), from \(goal.text). Alto's own levels.")
+                        .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).frame(maxWidth: .infinity)
                 }
             }
         }
@@ -824,6 +838,16 @@ struct TurnBars: View {
 
     private func key(_ color: Color, _ text: String) -> some View {
         HStack(spacing: 6) { Circle().fill(color).frame(width: 7, height: 7); Text(text).font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
+    }
+
+    private func zone(_ goal: SkillGoal, _ limit: Double, width: CGFloat) -> some View {
+        let height = plotHeight * CGFloat(1 - max(0, goal.value) / limit)
+        return ZStack(alignment: .bottom) {
+            Rectangle().fill(MosColor.glacier.opacity(0.18))
+            Path { p in p.move(to: CGPoint(x: 0, y: height)); p.addLine(to: CGPoint(x: width - axis, y: height)) }
+                .stroke(MosColor.iceBlue, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+        }
+        .frame(width: width - axis, height: height).offset(x: axis, y: top).accessibilityHidden(true)
     }
 
     private func grid(_ limit: Double, width: CGFloat) -> some View {

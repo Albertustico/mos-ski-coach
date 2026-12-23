@@ -249,7 +249,7 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...64).contains(id) else { return }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...67).contains(id) else { return }
         if (49...54).contains(id) { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
         if id >= 22 { model.mode = .flow }
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
@@ -324,6 +324,9 @@ struct RootView: View {
         case 62: stage(.noSpeed, .cockpit)
         case 63: stage(.lift)
         case 64: reviewVideo = reviewRun(nil)
+        case 65: path = [.recap(SeasonIndex.year(of: Date()))]
+        case 66: path = [.trend(SeasonIndex.year(of: Date()), .figure(.iq))]
+        case 67: path = [.kind(.season(SeasonIndex.year(of: Date())), .medium)]
         default: break
         }
     }

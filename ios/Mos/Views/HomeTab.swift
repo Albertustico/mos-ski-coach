@@ -39,6 +39,9 @@ struct HomeTab: View {
                             hero
                             if season.isEmpty { empty }
                             ForEach(months) { month in card(month) }
+                            if !season.isEmpty {
+                                NavigationLink(value: Route.recap(year)) { RowLabel(title: "Season recap", symbol: "chart.xyaxis.line").instrumentCard(39) }
+                            }
                         }
                     } header: { seasonBar }
                 }

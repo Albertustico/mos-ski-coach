@@ -139,6 +139,12 @@ enum Show {
     static func turns(_ n: Int) -> String { n > 0 ? grouped(Double(n)) : "--" }
     static func turnText(_ n: Int) -> String { n == 1 ? "1 turn" : turns(n) + " turns" }
     static func height(_ v: Double) -> String { v.isFinite && v > 0 ? grouped(v) + " m" : "--" }
+    /// "3 h 12 min"
+    static func hours(_ s: Double) -> String {
+        guard s.isFinite, s > 0 else { return "--" }
+        let minutes = max(1, Int((s / 60).rounded()))
+        return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min"
+    }
     static func distance(_ v: Double) -> String { v.isFinite && v > 0 ? km(v) : "--" }
     static func day(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).day().month().locale(Locale(identifier: "en_GB"))) }
     static func shortDay(_ d: Date) -> String { d.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "en_GB"))) }

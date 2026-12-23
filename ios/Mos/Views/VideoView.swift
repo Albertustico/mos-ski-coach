@@ -9,20 +9,20 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-final class FilmLayer: UIView {
+final class CoachFilmLayer: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var picture: AVPlayerLayer { layer as! AVPlayerLayer }
 }
 struct FilmPicture: UIViewRepresentable {
     let player: AVPlayer
     var fills = false
-    func makeUIView(context: Context) -> FilmLayer {
-        let v = FilmLayer()
+    func makeUIView(context: Context) -> CoachFilmLayer {
+        let v = CoachFilmLayer()
         v.picture.videoGravity = fills ? .resizeAspectFill : .resizeAspect
         v.picture.player = player
         return v
     }
-    func updateUIView(_ v: FilmLayer, context: Context) {
+    func updateUIView(_ v: CoachFilmLayer, context: Context) {
         v.picture.videoGravity = fills ? .resizeAspectFill : .resizeAspect
         v.picture.player = player
     }
