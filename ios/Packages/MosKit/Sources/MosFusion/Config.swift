@@ -74,10 +74,14 @@ public struct FusionConfig: Sendable {
     // Without a known speed only a clear descent with turns is a run. Stairs and walking stay below 1 m/s.
     public var blindSink = -1.0           // m/s
     public var blindEdgeChanges = 3       // in 10 s
-    /// s in which boots and barometer show no movement at all end a run without a known speed. A traverse without
-    /// a turn lasts less, and it still sinks.
+    /// Without a known speed a run also ends when the height has not changed for a while: after this many s if the boots
+    /// do not move or send nothing. A traverse without a turn lasts less, and it still sinks.
     public var quietSeconds = 60.0
+    /// The same if the boots move. Steps in a hut look like turns, but nobody makes turns on the level for so long.
+    public var levelSeconds = 180.0
     public var quietClimb = 0.2           // m/s, up or down
+    /// m below the place of the last stop. Until then a skier whose speed gets lost while standing counts as still there.
+    public var leftStop = 5.0
 
     public var bootGap = 1.0              // s without boot data that make a run incomplete
     public var minDescent = 30.0          // m, a run without turns must be at least this high

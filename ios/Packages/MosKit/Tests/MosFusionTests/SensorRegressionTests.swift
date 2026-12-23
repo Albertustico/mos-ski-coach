@@ -454,14 +454,59 @@ final class SensorRegressionTests: XCTestCase {
         XCTAssertGreaterThan(runs(events)[1].summary.start, 599)
     }
 
-    /// Without the barometer or the boots nobody can tell, and the run stays open.
-    func testABreakWithoutEvidenceKeepsTheRunOpen() {
-        for (boots, barometer) in [(true, false), (false, true)] {
+    /// Without the barometer nobody can tell. The run stays open, but it does not get longer.
+    func testABreakWithoutBarometerKeepsTheRunOpen() throws {
+        for boots in [true, false] {
+            let e = rated()
+            let events = go(e, 0..<60, from: 2000) + go(e, 60..<300, .stand, from: 1820, boots: boots, gps: nil, barometer: false)
+            XCTAssertTrue(runs(events).isEmpty)
+            XCTAssertEqual(e.live.phase, .run)
+            XCTAssertLessThan(try XCTUnwrap(runs(e.finish()).first).summary.end, 65)
+        }
+    }
+
+    /// GPS is lost at the moment of stopping, and then the rider walks: 1 s steps with 15 degrees of roll.
+    func testStepsOnTheLevelEndTheRun() throws {
+        let e = rated()
+        var events = go(e, 0..<60, from: 2000)
+        for i in 6000..<30000 {
+            let t = Double(i) / 100, b = BodySample(roll: 15 * sin(.pi * t))
+            events += e.process(t: t, b, b)
+            if i % 100 == 0 { events += e.barometer(altitude: 1820, t: t) }
+        }
+        let run = try XCTUnwrap(runs(events).first)
+        XCTAssertEqual(run.summary.end, 60, accuracy: 3)
+        XCTAssertLessThan(run.turns.count, 65)
+        XCTAssertTrue(run.turns.allSatisfy { $0.end <= run.summary.end })
+    }
+
+    /// GPS is lost during a short stop, and the rider goes on. The barometer shows it, so the run goes on as well.
+    func testSkiingOnFromAStopWithoutGPS() throws {
+        let e = rated()
+        var events = go(e, 0..<60, from: 2000)
+        events += go(e, 60..<68, .stand, from: 1820, gps: 0)
+        events += go(e, 68..<120, from: 1820, gps: nil)
+        events += go(e, 120..<150, from: 1664)
+        XCTAssertTrue(runs(events).isEmpty)
+        let s = try XCTUnwrap(runs(events + e.finish()).first).summary
+        XCTAssertGreaterThan(s.end, 145)
+        XCTAssertGreaterThan(s.turnCount, 120)
+        XCTAssertNotEqual(s.hasGap, true)
+    }
+
+    /// Standing explains only the silence while standing.
+    func testSilenceThatGoesOnAfterAStopIsAGap() throws {
+        for (silent, gap) in [(62..<66, false), (62..<78, true)] {
             let e = rated()
             var events = go(e, 0..<60, from: 2000)
-            events += go(e, 60..<300, .stand, from: 1820, boots: boots, gps: nil, barometer: barometer)
-            XCTAssertTrue(runs(events).isEmpty)
-            XCTAssertNotEqual(e.live.phase, .stopped)
+            for t in 60..<90 {
+                let standing = t < 70
+                events += go(e, t..<(t + 1), standing ? .stand : .ski, from: standing ? 1820 : 1820 - 3 * Double(t - 70),
+                             boots: !silent.contains(t), gps: standing ? 0 : 11)
+            }
+            let s = try XCTUnwrap(runs(events + e.finish()).first).summary
+            XCTAssertEqual(s.hasGap == true, gap, "\(silent)")
+            XCTAssertEqual(s.quality == nil, gap)
         }
     }
 
