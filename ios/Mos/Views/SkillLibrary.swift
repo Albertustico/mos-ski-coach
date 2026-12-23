@@ -22,18 +22,18 @@ struct CoachingTab: View {
         NavigationStack {
             // The styles stay in place, the cards run through below them.
             VStack(spacing: 0) {
-            styles.padding(.bottom, 9)
-            ScrollView {
-                VStack(spacing: 16) {
-                    seasonBest(report)
-                    ForEach(Array(discipline.skills.enumerated()), id: \.element) { i, skill in
-                        Button { lesson = SkillRoute(skill: skill, discipline: discipline) } label: { card(i, skill, report) }
-                    }
-                    Text(report.included == 0 ? "Ski three turns in a row in this style to get your first levels."
-                         : "Based on your best \(report.included) of the last 50 segments. Estimated from boot motion.")
-                        .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center).padding(.horizontal, 20)
-                }.padding(.top, 4).padding(.bottom, 20).frame(maxWidth: 650).frame(maxWidth: .infinity)
-            }
+                styles.padding(.bottom, 9)
+                ScrollView {
+                    VStack(spacing: 16) {
+                        seasonBest(report)
+                        ForEach(Array(discipline.skills.enumerated()), id: \.element) { i, skill in
+                            Button { lesson = SkillRoute(skill: skill, discipline: discipline) } label: { card(i, skill, report) }
+                        }
+                        Text(report.included == 0 ? "Ski three turns in a row in this style to get your first levels."
+                             : "Based on your best \(report.included) of the last 50 segments. Estimated from boot motion.")
+                            .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center).padding(.horizontal, 20)
+                    }.padding(.top, 4).padding(.bottom, 20).frame(maxWidth: 650).frame(maxWidth: .infinity)
+                }
             }
             .background(MosColor.background)
             .pageTitle("Coaching", root: true)
@@ -229,13 +229,13 @@ struct SkillLesson: View {
                     }
                     LessonStory(skill: skill)
                     VStack(spacing: 10) {
-                    goals(next)
-                    Button {
-                        model.train(skill, discipline: route.discipline, level: next)
-                        model.muted = false
-                        openSki()
-                    } label: { HStack(spacing: 12) { Text("TRAIN NOW"); Image(systemName: "chevron.right") } }
-                        .buttonStyle(MainPillStyle(outlined: true))
+                        goals(next)
+                        Button {
+                            model.train(skill, discipline: route.discipline, level: next)
+                            model.muted = false
+                            openSki()
+                        } label: { HStack(spacing: 12) { Text("TRAIN NOW"); Image(systemName: "chevron.right") } }
+                            .buttonStyle(MainPillStyle(outlined: true))
                     }
                 }.padding(.horizontal, 16).padding(.vertical, 22).instrumentCard()
                 ScrollView(.horizontal, showsIndicators: false) {
