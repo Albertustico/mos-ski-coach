@@ -28,10 +28,13 @@ public func metres(_ lat1: Double, _ lon1: Double, _ lat2: Double, _ lon2: Doubl
 /// Where the skier was at one moment of the replay.
 public struct ReplayPosition: Equatable, Sendable {
     public let lat, lon: Double
-    /// How far the real path can leave this position between two GPS fixes, in metres. The error of the fixes
-    /// themselves is not part of it, because the track does not store their accuracy.
+    /// How far the real path can leave this position between two GPS fixes, in metres, without the error of the fixes.
     public let spread: Double
+    /// Accuracy of the fixes as the phone reported it, the worse one between two. nil if it was not recorded.
+    public let accuracy: Double?
     public let isFix: Bool
+    /// Radius of the area of uncertainty. Without a recorded accuracy the error of the GPS is missing in it.
+    public var radius: Double { spread + (accuracy ?? 0) }
 }
 
 /// A finished track, looked up by time instead of by row. The rows come at 10 Hz but a GPS fix only about once per second,
@@ -44,20 +47,28 @@ public struct TrackReplay: Sendable {
     public let points: [TrackPoint]
     /// `RunSummary.measured`
     public let measured: Bool
-    /// Indices of the rows with a new position.
-    public let fixes: [Int]
+    /// The first row of every new position. Its `t` is the time of the fix, in older tracks without it the time of the row.
+    public let fixes: [TrackPoint]
 
     public init(_ track: [TrackPoint], measured: Bool = true) {
-        var rows: [TrackPoint] = [], fixes: [Int] = []
+        var rows: [TrackPoint] = [], fixes: [TrackPoint] = []
         for p in track where p.t.isFinite && p.t > (rows.last?.t ?? -.infinity) {
+            let before = rows.last?.t ?? -.infinity
             rows.append(p)
             guard p.hasPosition else { continue }
-            if let f = fixes.last {
-                let a = rows[f], before = rows[rows.count - 2]
-                // after an interruption the repeated position is still the old one
-                if a.lat == p.lat && a.lon == p.lon && p.t - before.t < Self.maxGap { continue }
+            let measuredAt = p.fixTime.flatMap { $0.isFinite ? $0 : nil }
+            if let a = fixes.last {
+                if let measuredAt, let old = a.fixTime, old.isFinite {
+                    if measuredAt <= old { continue }
+                } else if a.lat == p.lat && a.lon == p.lon && p.t - before < Self.maxGap {
+                    // after an interruption the repeated position is still the old one
+                    continue
+                }
             }
-            fixes.append(rows.count - 1)
+            var fix = p
+            fix.t = min(measuredAt ?? p.t, p.t)
+            if let a = fixes.last, fix.t <= a.t { continue }
+            fixes.append(fix)
         }
         points = rows
         self.fixes = fixes
@@ -75,12 +86,12 @@ public struct TrackReplay: Sendable {
         return dt < Self.maxGap && metres(a.lat, a.lon, b.lat, b.lon) <= Self.maxSpeed * max(dt, 1)
     }
 
-    /// First element of `indices` whose row is later than `t`.
-    private func after(_ t: Double, in indices: some RandomAccessCollection<Int>) -> Int {
-        var lo = 0, hi = indices.count
+    /// Index of the first row that is later than `t`.
+    private func after(_ t: Double, in rows: [TrackPoint]) -> Int {
+        var lo = 0, hi = rows.count
         while lo < hi {
             let mid = (lo + hi) / 2
-            if points[indices[indices.index(indices.startIndex, offsetBy: mid)]].t <= t { lo = mid + 1 } else { hi = mid }
+            if rows[mid].t <= t { lo = mid + 1 } else { hi = mid }
         }
         return lo
     }
@@ -88,7 +99,7 @@ public struct TrackReplay: Sendable {
     /// Measured row at this time, nil in a gap.
     public func row(at t: Double) -> TrackPoint? {
         guard t.isFinite else { return nil }
-        let n = after(t, in: points.indices)
+        let n = after(t, in: points)
         let near = [n - 1, n].filter(points.indices.contains).map { points[$0] }.min { abs($0.t - t) < abs($1.t - t) }
         return near.flatMap { abs($0.t - t) <= Self.valueAge ? $0 : nil }
     }
@@ -97,17 +108,18 @@ public struct TrackReplay: Sendable {
         guard t.isFinite, let range, range.contains(t) else { return nil }
         let n = after(t, in: fixes)
         guard n > 0 else { return nil }
-        let a = points[fixes[n - 1]]
-        if a.t == t { return ReplayPosition(lat: a.lat, lon: a.lon, spread: 0, isFix: true) }
+        let a = fixes[n - 1], known = Self.accuracy(a)
+        if a.t == t { return ReplayPosition(lat: a.lat, lon: a.lon, spread: 0, accuracy: known, isFix: true) }
         guard n < fixes.count else {
             // after the last fix only the distance covered since then is known
             let age = t - a.t
-            return age < Self.maxGap ? ReplayPosition(lat: a.lat, lon: a.lon, spread: fastest(a.t, t) * age, isFix: false) : nil
+            return age < Self.maxGap
+                ? ReplayPosition(lat: a.lat, lon: a.lon, spread: max(fastest(a.t, t), speed(a)) * age, accuracy: known, isFix: false) : nil
         }
-        let b = points[fixes[n]]
+        let b = fixes[n]
         guard connected(a, b) else { return nil }
         let dt = b.t - a.t, f = (t - a.t) / dt
-        let d = metres(a.lat, a.lon, b.lat, b.lon), s = max(fastest(a.t, b.t) * dt, d)
+        let d = metres(a.lat, a.lon, b.lat, b.lon), s = max(max(fastest(a.t, b.t), speed(a), speed(b)) * dt, d)
         // The skier was at most s·f away from the first fix and s·(1-f) from the second. The farthest point of that
         // overlap is one of its two ends on the line between the fixes or the corner where both circles meet.
         let x = f * d, r1 = s * f, r2 = s * (1 - f)
@@ -116,12 +128,16 @@ public struct TrackReplay: Sendable {
             let corner = (d * d + r1 * r1 - r2 * r2) / (2 * d), h = r1 * r1 - corner * corner
             if h > 0 { reach = max(reach, hypot(corner - x, h.squareRoot())) }
         }
-        return ReplayPosition(lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f, spread: reach, isFix: false)
+        let worst = known.flatMap { x in Self.accuracy(b).map { max(x, $0) } }
+        return ReplayPosition(lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f, spread: reach, accuracy: worst, isFix: false)
     }
+
+    private static func accuracy(_ p: TrackPoint) -> Double? { p.accuracy.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }
+    private func speed(_ p: TrackPoint) -> Double { p.speed.isFinite ? min(p.speed, Self.maxSpeed) : 0 }
 
     /// Highest recorded speed between two times.
     private func fastest(_ from: Double, _ to: Double) -> Double {
-        var i = max(after(from, in: points.indices) - 1, 0), top = 0.0
+        var i = max(after(from, in: points) - 1, 0), top = 0.0
         while i < points.count, points[i].t <= to {
             if points[i].speed.isFinite { top = max(top, points[i].speed) }
             i += 1
@@ -131,8 +147,7 @@ public struct TrackReplay: Sendable {
 
     /// Steps between neighbouring fixes that lie completely inside `range`. Gaps and GPS jumps are left out.
     public func steps(in range: ClosedRange<Double>? = nil) -> [(from: TrackPoint, to: TrackPoint)] {
-        zip(fixes, fixes.dropFirst()).compactMap { i, j in
-            let a = points[i], b = points[j]
+        zip(fixes, fixes.dropFirst()).compactMap { a, b in
             if let range, a.t < range.lowerBound || b.t > range.upperBound { return nil }
             return connected(a, b) ? (a, b) : nil
         }
@@ -141,7 +156,7 @@ public struct TrackReplay: Sendable {
     /// Time of the track point next to a coordinate. Runs that cross themselves pass a place more than once,
     /// then the pass closest to `current` wins.
     public func time(nearLat lat: Double, lon: Double, within limit: Double, current: Double) -> Double? {
-        let near = fixes.map { (t: points[$0].t, d: metres(lat, lon, points[$0].lat, points[$0].lon)) }.filter { $0.d <= limit }
+        let near = fixes.map { (t: max($0.t, points[0].t), d: metres(lat, lon, $0.lat, $0.lon)) }.filter { $0.d <= limit }
         guard let best = near.map(\.d).min() else { return nil }
         return near.filter { $0.d <= best + 5 }.min { abs($0.t - current) < abs($1.t - current) }?.t
     }
