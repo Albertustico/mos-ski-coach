@@ -83,9 +83,11 @@ public struct RunSummary: Codable, Equatable, Sendable {
 
     public init(turns: [TurnMetrics], config: FusionConfig = FusionConfig()) {
         guard !turns.isEmpty else { return }
-        let n = Double(turns.count)
         turnCount = turns.count
         quality = TurnQuality.average(turns.compactMap(\.quality))
+        // Rejected turns are counted, but their numbers are not shown as measurements.
+        let turns = turns.filter { $0.reliable != false }
+        guard !turns.isEmpty else { hasGap = true; return }
         medianEdge = median(turns.map(\.maxEdge))
         maxEdge = turns.map(\.maxEdge).max() ?? 0
         medianEdgeLeftTurns = median(turns.filter { !$0.isRight }.map(\.maxEdge))
@@ -95,6 +97,7 @@ public struct RunSummary: Codable, Equatable, Sendable {
         parallelism = median(turns.map(\.parallelism))
         rollRate = median(turns.map(\.rollRate))
         gPeak = median(turns.map(\.gPeak))
+        let n = Double(turns.count)
         backseatShare = Double(turns.filter { $0.backseat }.count) / n
         forwardShare = Double(turns.filter { $0.forwardMove }.count) / n
         rough = standardDeviation(turns.map(\.gPeak)) > config.roughGStd && mean(turns.map(\.speed)) < config.roughSpeed
