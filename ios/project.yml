@@ -73,7 +73,7 @@ targets:
         NSBluetoothAlwaysUsageDescription: "Alto connects to the two sensors on your ski boots over Bluetooth."
         NSLocationWhenInUseUsageDescription: "Alto records your track and speed while you ski."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Alto keeps recording your run while the iPhone is in your pocket."
-        NSHealthShareUsageDescription: "For the optional Health export, Alto uses only the workout data you share."
+        NSHealthShareUsageDescription: "Alto looks up the ski days it saved before, so that a corrected day does not appear twice."
         NSHealthUpdateUsageDescription: "Saves finished ski days as downhill skiing workouts."
         NSMotionUsageDescription: "Alto uses the motion sensor and barometer for turns, vertical meters and lift detection."
         NSMicrophoneUsageDescription: "For your spoken questions and the sound of ski videos you record."
