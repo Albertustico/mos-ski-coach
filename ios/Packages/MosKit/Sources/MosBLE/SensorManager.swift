@@ -38,7 +38,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
     public var onSamples: (([SensorSample], Side) -> Void)?
     public var onInfo: ((Side, SensorInfo) -> Void)?
     public var onCalibration: ((Side, MountCalibration) -> Void)?
-    /// Bluetooth switched off or not allowed: German text for the UI, nil when everything is fine.
+    /// Bluetooth switched off or not allowed: text for the UI, nil when everything is fine.
     public var onProblem: ((String?) -> Void)?
 
     private final class Link {
@@ -184,8 +184,8 @@ extension SensorManager: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state {
         case .poweredOn: onProblem?(nil)
-        case .unauthorized: onProblem?("Bluetooth ist für Mo's nicht erlaubt. Einstellungen → Datenschutz → Bluetooth.")
-        case .poweredOff: onProblem?("Bluetooth ist ausgeschaltet.")
+        case .unauthorized: onProblem?("Bluetooth is not allowed for this app. Open Settings → Privacy & Security → Bluetooth.")
+        case .poweredOff: onProblem?("Bluetooth is off.")
         default: return
         }
         guard central.state == .poweredOn else {
@@ -267,7 +267,7 @@ extension SensorManager: CBPeripheralDelegate {
             link.info.temperature = s.temperature == -128 ? nil : s.temperature
             link.info.battery = s.battery
             link.info.imuError = s.imuError || side != s.side || !s.firmware.hasPrefix("2.")
-            if side != s.side { onProblem?("Sensorseite stimmt nicht mit BLE-Zuordnung überein.") }
+            if side != s.side { onProblem?("The sensor reports a different side than the one it is paired as.") }
             onInfo?(side, link.info)
         case Self.battery:
             link.info.battery = data.first.map(Int.init)

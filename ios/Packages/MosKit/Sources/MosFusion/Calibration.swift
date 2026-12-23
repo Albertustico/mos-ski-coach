@@ -76,9 +76,9 @@ public struct MountCalibration: Codable, Equatable, Sendable {
 /// Automatic mounting calibration of one sensor.
 public struct Calibrator: Sendable {
     public enum Phase: String, Sendable {
-        case stand = "Stehe ruhig …"
-        case ride = "Fahre los …"
-        case done = "Kalibriert"
+        case stand = "Stand still …"
+        case ride = "Start skiing …"
+        case done = "Calibrated"
     }
     public enum Event: Equatable, Sendable { case calibrated, slipped }
 
