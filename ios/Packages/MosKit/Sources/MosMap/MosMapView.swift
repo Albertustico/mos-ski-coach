@@ -16,32 +16,29 @@ public enum MapStyleLoader {
         return d
     }
 
+    /// Map file by name: the imported or downloaded one if it is intact, otherwise the one in the app. nil if none can be read.
+    public static func file(_ name: String, bundled: String? = nil, bundle: Bundle = .main) -> URL? {
+        let own = downloads.appendingPathComponent(name)
+        if (try? PMTilesFile(contentsOf: own)) != nil { return own }
+        guard let bundled, let url = bundle.resourceURL?.appendingPathComponent("Maps").appendingPathComponent(bundled),
+              (try? PMTilesFile(contentsOf: url)) != nil else { return nil }
+        return url
+    }
+
     public static func styleURL(bundle: Bundle = .main, daylight: Bool = false) -> URL? {
         guard let resources = bundle.resourceURL,
               let template = bundle.url(forResource: "mos_style", withExtension: "json"),
               let data = try? Data(contentsOf: template) else { return nil }
-        let maps = resources.appendingPathComponent("Maps")
-        func downloaded(_ name: String) -> URL? {
-            let f = downloads.appendingPathComponent(name)
-            return FileManager.default.fileExists(atPath: f.path) ? f : nil
-        }
         let files = StyleBuilder.Files(
-            base: maps.appendingPathComponent("skiwelt_base.pmtiles"),
-            austria: downloaded("at_base.pmtiles"),
-            ski: downloaded("ski_alps.pmtiles") ?? maps.appendingPathComponent("ski_at.pmtiles"),
-            contours: downloaded("contours_at.pmtiles") ?? maps.appendingPathComponent("contours_skiwelt.pmtiles"))
+            base: file("skiwelt_base.pmtiles", bundled: "skiwelt_base.pmtiles", bundle: bundle),
+            austria: file("at_base.pmtiles"),
+            ski: file("ski_alps.pmtiles", bundled: "ski_at.pmtiles", bundle: bundle),
+            contours: file("contours_at.pmtiles", bundled: "contours_skiwelt.pmtiles", bundle: bundle))
         // file:// instead of asset://, so that map files and fonts are loaded in the same way
         let glyphs = resources.absoluteURL.absoluteString + (resources.absoluteString.hasSuffix("/") ? "" : "/") + "Glyphs"
-        var templateData = data
-        if daylight, var text = String(data:data,encoding:.utf8) {
-            let colors = ["#0F141B":"#F9FAFC","#12201A":"#E3EDF0","#0A2A3A":"#9DDFF7",
-                          "#2A3646":"#E5E9EC","#3C4B60":"#CEDCE4","#232B36":"#D9D5C9",
-                          "#1B222C":"#EAE5E1","#FFFFFF":"#384657","#090B0E":"#FEFEFE","#AAB7C5":"#677888"]
-            for (from,to) in colors { text = text.replacingOccurrences(of:from,with:to) }
-            templateData = Data(text.utf8)
-        }
-        guard let style = try? StyleBuilder.build(template: templateData, files: files, glyphs: glyphs) else { return nil }
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("mos_style_\(daylight ? "day" : "night")_\(files.austria == nil ? "sw" : "at").json")
+        guard let style = try? StyleBuilder.build(template: data, files: files, glyphs: glyphs, daylight: daylight) else { return nil }
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mos_style_\(daylight ? "day" : "night")_\(files.austria == nil ? "sw" : "at").json")
         do { try style.write(to: out, options: .atomic) } catch { return nil }
         return out
     }
@@ -61,7 +58,9 @@ public enum TrackColour: Sendable { case edge, speed }
 final class PinAnnotation: MLNPointAnnotation { var pin = MapPin(id: "", title: "", lat: 0, lon: 0) }
 
 public struct MosMapView: UIViewRepresentable {
-    public static let attribution = "Daten von OpenSkiData / OpenSkiMap.org, © OpenStreetMap-Mitwirkende (ODbL), Skimap.org, Who's On First, © Mapterhorn · Höhen AWS Terrain Tiles · Karten © Protomaps"
+    public static let attribution = "Data from OpenSkiData / OpenSkiMap.org, © OpenStreetMap contributors (ODbL), Skimap.org, Who's On First, © Mapterhorn · Elevation AWS Terrain Tiles · Maps © Protomaps"
+    /// Complete wording for the info screen, see maps/DATA_SOURCES.md. The short line stays on the map.
+    public static let fullAttribution = attribution + "\n\nElevation: Austria terrain data © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich; Europe terrain data produced using Copernicus data and information funded by the European Union - EU-DEM layers; global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey."
     public static let skiwelt = CLLocationCoordinate2D(latitude: 47.475, longitude: 12.22)
 
     var track: [TrackPoint]
@@ -79,6 +78,9 @@ public struct MosMapView: UIViewRepresentable {
         var copy = self; copy.selection = action; return copy
     }
     var center: CLLocationCoordinate2D?
+    var cursor: ReplayPosition?
+    var section: ClosedRange<Double>?
+    var tap: ((Double, Double, Double) -> Void)?
 
     /// Increase `styleVersion` after a download to load the new map files.
     public init(track: [TrackPoint] = [], tilted: Bool = false, follow: Bool = false, fitTrack: Bool = false, styleVersion: Int = 0) {
@@ -94,6 +96,13 @@ public struct MosMapView: UIViewRepresentable {
     public func colour(_ c: TrackColour) -> MosMapView { var v = self; v.colour = c; return v }
     public func center(lat: Double, lon: Double) -> MosMapView { var v = self; v.center = CLLocationCoordinate2D(latitude: lat, longitude: lon); return v }
 
+    /// Position of the replay. The disc around it shows how far the skier can have been away from it.
+    public func cursor(_ p: ReplayPosition?) -> MosMapView { var v = self; v.cursor = p; return v }
+    /// Highlights the part of the track between two times.
+    public func section(_ r: ClosedRange<Double>?) -> MosMapView { var v = self; v.section = r; return v }
+    /// Gives latitude, longitude and the metres that a finger covers at the current zoom.
+    public func onTap(_ f: ((Double, Double, Double) -> Void)?) -> MosMapView { var v = self; v.tap = f; return v }
+
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
     public func makeUIView(context: Context) -> MLNMapView {
@@ -106,6 +115,12 @@ public struct MosMapView: UIViewRepresentable {
         v.maximumZoomLevel = 17
         v.setCenter(center ?? Self.skiwelt, zoomLevel: center == nil ? 11 : 13, animated: false)
         v.addGestureRecognizer(UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.press(_:))))
+        if tap != nil {
+            let single = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+            // the map's own taps (zoom, pins) go first
+            for r in v.gestureRecognizers ?? [] where r is UITapGestureRecognizer { single.require(toFail: r) }
+            v.addGestureRecognizer(single)
+        }
         context.coordinator.styleVersion = styleVersion
         return v
     }
@@ -130,10 +145,12 @@ public struct MosMapView: UIViewRepresentable {
         c.fitTrack = fitTrack
         c.onPress = onPress
         c.selection = selection
+        c.tap = tap
         if c.colour != colour { c.colour = colour; c.redraw() }
         c.show(pins, on: v)
         c.track = track
         c.draw(on: v)
+        c.show(cursor: cursor, section: section, on: v)
     }
 
     @MainActor
@@ -150,11 +167,50 @@ public struct MosMapView: UIViewRepresentable {
             mapView.deselectAnnotation(annotation, animated:false)
             selection(pin.pin.id)
         }
-        private var drawn = -1
+        var tap: ((Double, Double, Double) -> Void)?
+        private struct Drawn: Equatable { var count: Int; var first, last: Double? }
+        private var drawn: Drawn?
+        private var cursor: ReplayPosition?
+        private var section: ClosedRange<Double>?
+        private var overlaid = false
         private var fitted = false
         private var shown: [MapPin] = []
 
-        func redraw() { drawn = -1 }
+        func redraw() { drawn = nil }
+
+        @objc func tapped(_ g: UITapGestureRecognizer) {
+            guard g.state == .ended, let v = g.view as? MLNMapView else { return }
+            let c = v.convert(g.location(in: v), toCoordinateFrom: v)
+            tap?(c.latitude, c.longitude, 28 * v.metersPerPoint(atLatitude: c.latitude))
+        }
+
+        func show(cursor: ReplayPosition?, section: ClosedRange<Double>?, on v: MLNMapView) {
+            guard !overlaid || cursor != self.cursor || section != self.section else { return }
+            let newSection = !overlaid || section != self.section
+            self.cursor = cursor
+            self.section = section
+            guard let style = v.style, let dot = style.source(withIdentifier: "cursor") as? MLNShapeSource,
+                  let area = style.source(withIdentifier: "area") as? MLNShapeSource,
+                  let line = style.source(withIdentifier: "section") as? MLNShapeSource else { overlaid = false; return }
+            overlaid = true
+            if let p = cursor {
+                let f = MLNPointFeature()
+                f.coordinate = CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)
+                dot.shape = f
+                var ring = TrackReplay.ring(lat: p.lat, lon: p.lon, radius: max(p.spread, 0.1))
+                    .map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                area.shape = MLNPolygonFeature(coordinates: &ring, count: UInt(ring.count))
+            } else {
+                dot.shape = nil
+                area.shape = nil
+            }
+            guard newSection else { return }
+            let steps = section.map { TrackReplay(track).steps(in: $0) } ?? []
+            line.shape = steps.isEmpty ? nil : MLNShapeCollectionFeature(shapes: steps.map { a, b in
+                var c = [CLLocationCoordinate2D(latitude: a.lat, longitude: a.lon), CLLocationCoordinate2D(latitude: b.lat, longitude: b.lon)]
+                return MLNPolylineFeature(coordinates: &c, count: 2)
+            })
+        }
 
         @objc func press(_ g: UILongPressGestureRecognizer) {
             guard g.state == .began, let v = g.view as? MLNMapView, let onPress else { return }
@@ -191,33 +247,34 @@ public struct MosMapView: UIViewRepresentable {
         public func mapView(_ mapView: MLNMapView, annotationCanShowCallout annotation: MLNAnnotation) -> Bool { annotation is PinAnnotation }
 
         public func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
-            drawn = -1
+            drawn = nil
+            overlaid = false
             draw(on: mapView)
+            show(cursor: cursor, section: section, on: mapView)
         }
 
-        /// One line feature per GPS step with the edge angle as property `ea`. The colours are in mos_style.json.
+        /// One line feature per GPS step with its value as property `ea`. Without a measured value the property is missing
+        /// and the line is grey. The colours are in TrackScale.
         func draw(on v: MLNMapView) {
-            guard track.count != drawn, let source = v.style?.source(withIdentifier: "track") as? MLNShapeSource else { return }
-            drawn = track.count
-            var features: [MLNPolylineFeature] = []
-            var last: TrackPoint?
-            for p in track {
-                guard let a = last else { last = p; continue }
-                guard a.lat != p.lat || a.lon != p.lon else { continue }    // GPS is slower than the track rate
-                last = p
-                guard p.t - a.t < 5 else { continue }
+            let now = Drawn(count: track.count, first: track.first?.t, last: track.last?.t)
+            guard now != drawn, let source = v.style?.source(withIdentifier: "track") as? MLNShapeSource else { return }
+            drawn = now
+            overlaid = false        // the section belongs to the old track
+            let features = TrackReplay(track).steps().map { a, p in
                 var line = [CLLocationCoordinate2D(latitude: a.lat, longitude: a.lon),
                             CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)]
                 let f = MLNPolylineFeature(coordinates: &line, count: UInt(line.count))
-                // the style has one colour ramp from 0 to 70, so speed uses km/h on the same scale
-                f.attributes = ["ea": colour == .speed ? p.speed * 3.6 : max(abs(p.edgeLeft), abs(p.edgeRight))]
-                features.append(f)
+                // one colour ramp from 0 to 70, so speed uses km/h on the same scale
+                let value = colour == .speed ? (p.speed.isFinite ? p.speed * 3.6 : nil) : p.strongestEdge()
+                if let value { f.attributes = ["ea": value] }
+                return f
             }
             source.shape = MLNShapeCollectionFeature(shapes: features)
-            guard fitTrack, !fitted, let first = track.first else { return }
+            let placed = track.filter(\.hasPosition)
+            guard fitTrack, !fitted, let first = placed.first else { return }
             fitted = true       // only once, the replay shows growing parts of the same track
             var sw = CLLocationCoordinate2D(latitude: first.lat, longitude: first.lon), ne = sw
-            for p in track {
+            for p in placed {
                 sw.latitude = min(sw.latitude, p.lat); sw.longitude = min(sw.longitude, p.lon)
                 ne.latitude = max(ne.latitude, p.lat); ne.longitude = max(ne.longitude, p.lon)
             }

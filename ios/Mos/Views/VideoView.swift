@@ -1,5 +1,7 @@
+import AVFoundation
 import MosCoachCore
 import MosFusion
+import MosMapCore
 import MosStore
 import MosVideo
 import Photos
@@ -7,7 +9,22 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Choose a video, adjust the time, render the HUD, save to Photos.
+private final class PictureLayer: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var picture: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+private struct Picture: UIViewRepresentable {
+    let player: AVPlayer
+    func makeUIView(context: Context) -> PictureLayer {
+        let v = PictureLayer()
+        v.picture.videoGravity = .resizeAspect
+        v.picture.player = player
+        return v
+    }
+    func updateUIView(_ v: PictureLayer, context: Context) { v.picture.player = player }
+}
+
+/// Choose a video, match it with turns of the run, render the HUD, save to Photos.
 struct VideoView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -16,49 +33,63 @@ struct VideoView: View {
     @State private var fromFiles = false
     @State private var picking = false
     @State private var video: URL?
+    @State private var player = AVPlayer()
+    @State private var clock: FrameClock?
+    @State private var picture = 0
     @State private var recorded: Date?
-    @State private var offset = 0.0
+    @State private var shift = 0.0
+    @State private var turns: [TurnMetrics] = []
+    @State private var turn = 0
+    @State private var anchors: [VideoSync.Anchor] = []
     @State private var progress: Double?
     @State private var message: String?
 
+    /// nil as long as nothing says when the video was recorded. It is never assumed to start with the run.
+    private var sync: Result<VideoSync, Error>? {
+        if !anchors.isEmpty { return Result { try VideoSync(anchors: anchors) } }
+        return recorded.map { .success(VideoSync(recorded: $0, start: run.start, t0: run.summary.start, shift: shift)) }
+    }
+    private var match: VideoSync? { try? sync?.get() }
+
     var body: some View {
-        Screen(title: "Video-Overlay") {
+        Screen(title: "Video overlay") {
             Card {
-                Text("Wähle ein Video, das während Lauf \(run.number) aufgenommen wurde. Die Aufnahmezeit bestimmt, welche Messwerte zu sehen sind.")
-                    .font(MosFont.of(16))
-                Button("AirDrop · Dateien") { fromFiles = true }.buttonStyle(BigButtonStyle())
-                Button(video == nil ? "Video wählen" : "Anderes Video wählen") { picking = true }.buttonStyle(BigButtonStyle())
-                if video != nil {
-                    Text(recordedText).font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
-                }
+                Text("Choose a video that was filmed during run \(run.number).").font(MosFont.of(16))
+                Button(video == nil ? "Choose from Photos" : "Choose another video") { picking = true }.buttonStyle(BigButtonStyle())
+                Button("AirDrop · Files") { fromFiles = true }.buttonStyle(BigButtonStyle())
             }
-            Card {
-                Text("Versatz: \(Show.decimal(offset)) s").font(MosFont.number(20))
-                Slider(value: $offset, in: -5...5, step: 0.1).frame(minHeight: 64)
+            if video != nil, let clock {
+                preview(clock)
+                matching(clock)
+            } else if video != nil {
+                ProgressView("Reading the video")
             }
             if let progress {
                 Card {
-                    Text("Rendern: \(Show.int(progress * 100)) %").font(MosFont.number(18))
+                    Text("Rendering: \(Show.int(progress * 100)) %").font(MosFont.number(18))
                     ProgressView(value: progress)
                 }
             }
             if let message { Text(message).font(MosFont.of(16, .medium)) }
-            Button("Erstellen und in Fotos sichern") { Task { await export() } }
+            Button("Create and save to Photos") { Task { await export() } }
                 .buttonStyle(BigButtonStyle(filled: true))
-                .disabled(video == nil || progress != nil)
-            Button("Schließen") { dismiss() }.buttonStyle(BigButtonStyle())
+                .disabled(clock == nil || match == nil || progress != nil)
+            Button("Close") { dismiss() }.buttonStyle(BigButtonStyle()).disabled(progress != nil)
         }
         .padding(.top, 16)
         .background(MosColor.background)
         .interactiveDismissDisabled(progress != nil)
-        .fileImporter(isPresented:$fromFiles,allowedContentTypes:[.movie]) { result in
+        .onAppear {
+            turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
+        }
+        .fileImporter(isPresented: $fromFiles, allowedContentTypes: [.movie]) { result in
             do {
                 let source = try result.get()
                 let scoped = source.startAccessingSecurityScopedResource()
                 defer { if scoped { source.stopAccessingSecurityScopedResource() } }
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
-                try FileManager.default.copyItem(at:source,to:url)
-                picked(url,nil)
+                try FileManager.default.copyItem(at: source, to: url)
+                picked(url, nil)
             } catch { message = error.localizedDescription }
         }
         .sheet(isPresented: $picking) {
@@ -66,32 +97,131 @@ struct VideoView: View {
         }
     }
 
-    private var recordedText: String {
-        guard let r = recorded else { return "Keine Aufnahmezeit im Video. Es beginnt dann am Anfang des Laufs." }
-        return "Aufnahme: \(Show.day(r)), \(Show.clock(r)) Uhr"
+    // MARK: picture and values
+
+    private func preview(_ clock: FrameClock) -> some View {
+        let t = clock.times[picture]
+        let row = match.flatMap { TrackReplay(track, hasGap: run.summary.hasGap == true).row(at: $0.trackTime(t)) }
+        let edges = row?.edges(gap: run.summary.hasGap == true)
+        return Card {
+            Picture(player: player).frame(height: 260).background(.black).clipShape(RoundedRectangle(cornerRadius: 16))
+            HStack {
+                Button { show(picture - 1) } label: { Image(systemName: "chevron.left") }
+                    .buttonStyle(BigButtonStyle()).frame(width: 64).accessibilityLabel("Previous picture")
+                Slider(value: Binding(get: { Double(picture) }, set: { show(Int($0.rounded())) }), in: 0...Double(max(clock.times.count - 1, 1)))
+                    .accessibilityLabel("Position in the video").accessibilityValue("\(Show.decimal(t)) seconds")
+                Button { show(picture + 1) } label: { Image(systemName: "chevron.right") }
+                    .buttonStyle(BigButtonStyle()).frame(width: 64).accessibilityLabel("Next picture")
+            }
+            HStack {
+                Value(title: "Video", value: String(format: "%.2f s", t), size: 18)
+                Value(title: "km/h", value: row.map { Show.int($0.speed * 3.6) } ?? "–", size: 18)
+                if run.summary.phone == nil {
+                    Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "–", size: 18)
+                    Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "–", size: 18)
+                }
+            }
+        }
+    }
+
+    private func show(_ i: Int) {
+        guard let clock else { return }
+        picture = min(max(i, 0), clock.times.count - 1)
+        player.seek(to: CMTime(seconds: clock.middle(of: picture), preferredTimescale: 90_000), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    // MARK: matching
+
+    private func matching(_ clock: FrameClock) -> some View {
+        Card {
+            Text("Match video and run").font(MosFont.of(18, .semibold))
+            Text(status).font(MosFont.of(15))
+            if turns.indices.contains(turn) {
+                Stepper(value: $turn, in: 0...(turns.count - 1)) {
+                    Text("Turn \(turn + 1) · \(turns[turn].isRight ? "right" : "left") · \(Show.time(turns[turn].start - run.summary.start))")
+                        .font(MosFont.of(16, .medium))
+                }.frame(minHeight: 48)
+                if let match {
+                    Button("Go to this turn in the video") { show(clock.index(at: match.videoTime(turns[turn].start))) }
+                        .buttonStyle(BigButtonStyle())
+                        .disabled(!(0...clock.duration).contains(match.videoTime(turns[turn].start)))
+                }
+                Button("Turn \(turn + 1) starts in this picture") { mark(clock) }.buttonStyle(BigButtonStyle(filled: anchors.isEmpty))
+            }
+            ForEach(anchors) { a in
+                HStack {
+                    let n = turns.firstIndex { $0.start == a.track }.map { "Turn \($0 + 1)" } ?? "Turn"
+                    Text("\(n) at \(String(format: "%.2f", a.video)) s").font(MosFont.number(16))
+                    Spacer()
+                    Button("Remove") { anchors.removeAll { $0 == a } }.frame(minHeight: 44)
+                }
+            }
+            if anchors.isEmpty, recorded != nil {
+                Text("Shift: \(Show.decimal(shift)) s").font(MosFont.number(16))
+                Slider(value: $shift, in: -5...5, step: 0.1).frame(minHeight: 48).accessibilityLabel("Shift of the measured values")
+            }
+        }
+    }
+
+    private var status: String {
+        switch sync {
+        case nil:
+            return turns.isEmpty ? "This video has no recording time and the run has no turns. The values cannot be matched."
+                : "This video has no recording time. Find the picture in which a turn starts and mark it."
+        case .failure(let e)?:
+            var by = ""
+            if case .contradiction(let s)? = e as? VideoSync.Failure { by = " by \(Show.decimal(s)) s" }
+            return "The marked turns contradict each other\(by). Check the turn numbers. A slow-motion video cannot be matched."
+        case .success(let s)?:
+            switch s.basis {
+            case .recordingTime: return "Matched by the recording time, about ±1 s. Mark the start of a turn for a closer match."
+            case .anchors(1): return "Matched by one turn, about ±\(Show.decimal(s.uncertainty)) s. Mark a second turn to check it."
+            case .anchors(let n): return "Matched by \(n) turns, about ±\(Show.decimal(s.uncertainty)) s."
+            }
+        }
+    }
+
+    private func mark(_ clock: FrameClock) {
+        let a = VideoSync.Anchor(video: clock.times[picture], track: turns[turn].start)
+        anchors.removeAll { $0.track == a.track || $0.video == a.video }
+        anchors.append(a)
+        anchors.sort { $0.video < $1.video }
+        message = nil
     }
 
     private func picked(_ url: URL?, _ date: Date?) {
         picking = false
         guard let url else { return }
         video = url
+        clock = nil; recorded = nil; anchors = []; shift = 0; picture = 0; message = nil
+        player.replaceCurrentItem(with: AVPlayerItem(url: url))
+        player.isMuted = true
         Task {
-            let own = await VideoOverlay.creationDate(of: url)
-            recorded = own ?? date
+            do {
+                let own = await VideoOverlay.creationDate(of: url)
+                let frames = try await VideoOverlay.frames(of: url)
+                guard video == url else { return }      // another video was chosen in the meantime
+                recorded = own ?? date
+                clock = frames
+                show(0)
+            } catch {
+                guard video == url else { return }
+                video = nil
+                message = error.localizedDescription
+            }
         }
     }
 
     private func export() async {
-        guard let video, let first = track.first else { return }
+        guard let video, let match else { return }
         message = nil
         progress = 0
         let summary = run.summary
         let focus = summary.phone == nil ? model.focus : .rhythm
-        var data = HUDData(track: track, turnEnds: run.turns.map { $0.start + $0.duration }.sorted(), t0: summary.start,
-                           start: run.start, msi: summary.quality?.iq, focus: focus.title,
+        var data = HUDData(track: track, turnEnds: turns.map(\.end), msi: summary.quality?.iq, focus: focus.title,
                            focusProgress: share(focus, summary.sub))
-        let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }.sorted { $0.start < $1.start }
-        if turns.contains(where:{ $0.quality != nil }) {
+        data.hasGap = summary.hasGap == true
+        if turns.contains(where: { $0.quality != nil }) {
             var i = 0
             data.scores = track.map { p -> Int? in
                 while i < turns.count && turns[i].end < p.t { i += 1 }
@@ -100,12 +230,10 @@ struct VideoView: View {
             }
         }
         do {
-            // without a recording time the video starts with the first track point
-            let date = recorded ?? run.start.addingTimeInterval(first.t - data.t0)
-            let out = try await VideoOverlay.render(video: video, recorded: date, offset: offset, data: data) { p in progress = p }
+            let out = try await VideoOverlay.render(video: video, sync: match, data: data) { p in progress = p }
             defer { try? FileManager.default.removeItem(at: out) }
             try await VideoOverlay.saveToPhotos(out)
-            message = "Fertig. Das Video liegt in Fotos."
+            message = "Done. The video is in Photos."
         } catch {
             message = error.localizedDescription
         }
