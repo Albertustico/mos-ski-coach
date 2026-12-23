@@ -28,6 +28,8 @@ struct ReportView: View {
                 } }.buttonStyle(.plain)
             }
             checks
+            // the current value, because a failed save adds the reason while the sheet is open
+            if let failure = (model.report ?? report).failure { Text(failure).font(MosFont.of(14)).foregroundStyle(MosColor.warning) }
             if report.runs == 0 && report.whole != nil {
                 Button("Save anyway") { model.saveWhole() }.buttonStyle(BigButtonStyle(filled: true))
                 Button("Discard", role: .destructive) { model.report = nil }.buttonStyle(BigButtonStyle())
