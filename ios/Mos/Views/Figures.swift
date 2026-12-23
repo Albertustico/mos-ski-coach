@@ -201,7 +201,7 @@ struct FigureView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
                 VStack(alignment: .leading, spacing: 10) {
                     Caps("Turn-by-turn analysis", color: MosColor.text)
-                    TurnBars(rows: a.rows, scored: a.technique ? a.range(segment) : nil, series: figure == .lean ? figure.series(a.rows, track) : figure.series(a.rows, track).because(run), pick: $pick)
+                    TurnBars(rows: a.rows, scored: a.technique ? a.range(segment) : nil, series: figure == .lean ? figure.series(a.rows, track) : figure.series(a.rows, track).because(run), run: run, pick: $pick)
                     if !values.isEmpty { TurnPick(run: run, rows: a.rows, pick: pick) }
                 }.padding(21).instrumentCard()
             }
