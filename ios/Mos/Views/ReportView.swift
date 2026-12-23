@@ -5,6 +5,7 @@ import SwiftUI
 struct ReportView: View {
     @Environment(AppModel.self) private var model
     let report: AppModel.Report
+    @State private var day: RouteSheet?
 
     var body: some View {
         Screen(title: report.runs == 0 ? "No descent detected" : "Saved") {
@@ -14,7 +15,7 @@ struct ReportView: View {
                         .font(MosFont.of(16))
                 }
             } else {
-                Card {
+                Button { day = RouteSheet(route: .day(Calendar.current.startOfDay(for: report.start))) } label: { Card {
                     HStack {
                         Value(title: report.runs == 1 ? "Run" : "Runs", value: "\(report.runs)", size: 34, color: MosColor.text)
                         Value(title: "Turns", value: Show.turns(report.turns), size: 34)
@@ -23,7 +24,8 @@ struct ReportView: View {
                         Value(title: "Vertical", value: Show.height(report.descent))
                         Value(title: "Top speed", value: Show.topSpeed(report.topSpeed))
                     }
-                }
+                    HStack { Text("Open the day").font(MosFont.of(15, .medium)); Spacer(); Image(systemName: "chevron.right") }.frame(minHeight: 44)
+                } }.buttonStyle(.plain)
             }
             checks
             if report.runs == 0 && report.whole != nil {
@@ -36,6 +38,7 @@ struct ReportView: View {
         .padding(.top, 16)
         .background(MosColor.background)
         .foregroundStyle(MosColor.text)
+        .sheet(item: $day) { RouteSheetView(route: $0.route) }
         .interactiveDismissDisabled(report.runs == 0 && report.whole != nil)
     }
 

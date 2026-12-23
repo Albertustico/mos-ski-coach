@@ -16,8 +16,10 @@ struct EdgeGauge: View {
             HStack {
                 Text(name.uppercased()).tracking(1)
                 Spacer()
-                Image(systemName: "battery.\(min(4, max(0, (battery ?? 0) / 25)) * 25)percent")
-                    .accessibilityLabel("Battery")
+                if let battery {
+                    Image(systemName: "battery.\(min(4, max(0, battery / 25)) * 25)percent")
+                        .accessibilityLabel("Battery")
+                }
                 Text(battery.map { "\($0) %" } ?? "--").monospacedDigit()
             }.font(.caption.bold()).foregroundStyle(MosColor.secondary)
             ZStack {
@@ -91,6 +93,8 @@ struct ModeTile: View {
 struct TracePoint: Identifiable {
     let id: Int
     let value: Double
+    /// Points of different parts are not connected.
+    var part = 0
 }
 
 struct TraceChart: View {
@@ -105,9 +109,9 @@ struct TraceChart: View {
         Chart {
             ForEach(points) { point in
                 AreaMark(x: .value("Position", point.id), yStart: .value("Minimum", lo),
-                         yEnd: .value(title, point.value))
+                         yEnd: .value(title, point.value), series: .value("Part", point.part))
                     .interpolationMethod(.monotone).foregroundStyle(fill)
-                LineMark(x: .value("Position", point.id), y: .value(title, point.value))
+                LineMark(x: .value("Position", point.id), y: .value(title, point.value), series: .value("Part", point.part))
                     .interpolationMethod(.monotone).foregroundStyle(MosColor.teal)
                     .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
             }

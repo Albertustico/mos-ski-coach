@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Map with floating controls. Ready state and recording share the same layout.
 struct SkiScreen: View {
-    enum Start { case none, modes, coaching, metrics, sensors }
+    enum Start { case none, modes, coaching, metrics, sensors, cockpit }
     private enum Sheet: String, Identifiable {
         case modes, focus, metric, cockpit, programs, layers, studio
         var id: String { rawValue }
@@ -39,7 +39,7 @@ struct SkiScreen: View {
                 } else { header.padding(.horizontal, 15) }
                 Spacer(minLength: 0)
                 mapButtons
-                if expanded { MapCredit().frame(maxWidth: .infinity, alignment: .leading) } else { panel }
+                if expanded { HStack { MapCredit(); Spacer(minLength: 0); if model.track.count > 1 { MapLegend(speed: speed || model.usesPhone) } } } else { panel }
             }.frame(maxWidth: 620)
             if missing { sensorsMissing }
         }
@@ -50,6 +50,7 @@ struct SkiScreen: View {
             case .coaching: section = .coaching
             case .metrics: sheet = .metric
             case .sensors: missing = true
+            case .cockpit: sheet = .cockpit
             case .none: if model.mode == .pro { section = .coaching }
             }
         }
@@ -60,8 +61,8 @@ struct SkiScreen: View {
             case .metric: MetricPicker()
             case .cockpit: SkiView()
             case .programs: ProgramView().padding(.top, 16).background(MosColor.background).presentationDragIndicator(.visible)
-            case .layers: NavigationStack { MapPage().toolbar { Button("Done") { sheet = nil } } }.presentationDetents([.medium, .large])
-            case .studio: NavigationStack { AnalysisStudio().toolbar { Button("Done") { sheet = nil } } }
+            case .layers: NavigationStack { MapPage().environment(\.pageRoot, true).toolbar { Button("Done") { sheet = nil } } }.presentationDetents([.medium, .large])
+            case .studio: NavigationStack { AnalysisStudio().pageTitle("", root: true).toolbar { Button("Done") { sheet = nil } } }
             }
         }
         .fullScreenCover(isPresented: $camera) { TelemetryCamera() }
@@ -176,7 +177,7 @@ struct SkiScreen: View {
                     if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem) {
                         Text(problem).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    SkiPanel(index: index, section: $section, openHistory: { leave(.history) }, openPrograms: { sheet = .programs })
+                    SkiPanel(index: index, section: $section, openPrograms: { sheet = .programs })
                     if let drill = model.offered {
                         Button("START \(drill.rawValue.uppercased())") { model.acceptDrill() }.buttonStyle(MainPillStyle(outlined: true))
                     }

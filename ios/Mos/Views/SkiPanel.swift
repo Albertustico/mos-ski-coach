@@ -33,10 +33,11 @@ struct SkiPanel: View {
     @Environment(AppModel.self) private var model
     let index: SeasonIndex
     @Binding var section: Section
-    let openHistory: () -> Void
     let openPrograms: () -> Void
     @State private var crew = false
     @State private var skills = false
+    @State private var detail: RouteSheet?
+    @State private var lesson = false
     @Namespace private var selection
 
     var body: some View {
@@ -45,7 +46,7 @@ struct SkiPanel: View {
                 ForEach(Section.allCases, id: \.self) { item in
                     Button { withAnimation(.spring(duration: 0.3)) { section = item } } label: {
                         Caps(item.rawValue, size: 11, color: section == item ? .white : MosColor.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 39)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .background {
                                 if section == item { Capsule().fill(MosColor.iceBlue).matchedGeometryEffect(id: "tab", in: selection) }
                             }.contentShape(Capsule())
@@ -60,13 +61,24 @@ struct SkiPanel: View {
         }
         .sheet(isPresented: $crew) { CrewView() }
         .sheet(isPresented: $skills) { SkillPicker() }
+        .sheet(item: $detail) { RouteSheetView(route: $0.route) }
+        .sheet(isPresented: $lesson) {
+            if let skill = model.skill {
+                let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline)
+                NavigationStack {
+                    SkillLesson(route: SkillRoute(skill: skill, discipline: model.discipline), average: report.averages[skill]) { lesson = false }
+                        .environment(\.pageRoot, true)
+                        .toolbar { Button("Done") { lesson = false } }
+                }.buttonStyle(.plain)
+            }
+        }
     }
 
     private var activity: some View {
         VStack(spacing: 11) {
             HStack(spacing: 9) {
-                tile("Most recent", index.entries.first?.segment.iq)
-                tile("Day best", index.best(on: Date()))
+                tile("Most recent", index.entries.first, "No segment yet")
+                tile("Day best", index.top(on: Date()), "No segment today")
             }
             VStack(alignment: .leading, spacing: 11) {
                 Caps("Today's tips", size: 12, color: MosColor.text)
@@ -74,13 +86,14 @@ struct SkiPanel: View {
             }.padding(20).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 37, style: .continuous))
         }
     }
-    private func tile(_ title: String, _ value: Int?) -> some View {
-        Button(action: openHistory) {
+    private func tile(_ title: String, _ entry: SeasonIndex.Entry?, _ empty: String) -> some View {
+        Button { detail = entry.map { RouteSheet(route: $0.route) } } label: {
             VStack(spacing: 13) {
-                ScoreText(score: value, size: 26)
+                ScoreText(score: entry?.segment.iq, size: 26)
                 Caps(title, size: 11, color: MosColor.text)
+                if entry == nil { Text(empty).font(MosFont.of(11)).foregroundStyle(MosColor.secondary) }
             }.frame(maxWidth: .infinity, minHeight: 136).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
-        }
+        }.disabled(entry == nil).accessibilityHint(entry == nil ? "" : "Opens the segment")
     }
 
     private var coaching: some View {
@@ -100,17 +113,21 @@ struct SkiPanel: View {
                     }.padding(.horizontal, 20).frame(minHeight: 58).background(MosColor.card, in: Capsule())
                 }
                 if skill != nil {
-                    HStack(alignment: .top) {
-                        VStack(spacing: 9) {
-                            LevelBadge(level: model.skillLevel, reached: false, width: 52)
-                            Caps("Training", size: 10)
-                        }.frame(maxWidth: .infinity)
-                        VStack(spacing: 9) {
-                            LevelBadge(level: best, width: 52)
-                            Caps("Best ever", size: 10)
-                        }.frame(maxWidth: .infinity)
-                    }
-                    HitDots(hits: model.skillHits)
+                    Button { lesson = true } label: {
+                        VStack(spacing: 16) {
+                            HStack(alignment: .top) {
+                                VStack(spacing: 9) {
+                                    LevelBadge(level: model.skillLevel, reached: false, width: 52)
+                                    Caps("Training", size: 10)
+                                }.frame(maxWidth: .infinity)
+                                VStack(spacing: 9) {
+                                    LevelBadge(level: best, width: 52)
+                                    Caps("Best ever", size: 10)
+                                }.frame(maxWidth: .infinity)
+                            }
+                            HitDots(hits: model.skillHits)
+                        }.contentShape(Rectangle())
+                    }.accessibilityHint("Opens the lesson of this skill")
                 }
                 Text(model.programDetail).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
             }.padding(13).padding(.bottom, 5).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 37, style: .continuous))
@@ -126,11 +143,14 @@ struct SkiPanel: View {
         return VStack(spacing: 9) {
             if others.isEmpty { Text("No friends added yet.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary).frame(minHeight: 70) }
             ForEach(others.prefix(4)) { friend in
-                HStack {
-                    Text(friend.name).font(MosFont.of(15, .medium))
-                    Spacer()
-                    ScoreText(score: friend.msi > 0 ? friend.msi : nil, size: 18)
-                }.padding(.horizontal, 22).frame(minHeight: 60).background(MosColor.tile, in: Capsule())
+                Button { crew = true } label: {
+                    HStack {
+                        Text(friend.name).font(MosFont.of(15, .medium))
+                        Spacer()
+                        ScoreText(score: friend.msi > 0 ? friend.msi : nil, size: 18)
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                    }.padding(.horizontal, 22).frame(minHeight: 60).background(MosColor.tile, in: Capsule())
+                }.accessibilityHint("Compares your scores")
             }
             Button("MANAGE FRIENDS") { crew = true }.buttonStyle(MainPillStyle(outlined: true))
         }
@@ -195,7 +215,7 @@ struct ModePicker: View {
     }
 
     @ViewBuilder private var modes: some View {
-        row(.track, "Record all of your skiing and get your \(ScoreName.title) each time you stop.")
+        row(.track, "Record all of your skiing without audio. With both boot sensors you see your \(ScoreName.title) after each run.")
         row(.flow, "Also get tips to improve your \(ScoreName.title) when you stop or ride the lift.")
         row(.pro, "Also get skill coaching to beat your best level.")
         Spacer().frame(height: 26)

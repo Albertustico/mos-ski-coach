@@ -11,7 +11,6 @@ struct HomeTab: View {
     let index: SeasonIndex
     @Binding var path: [Route]
     @State private var year = SeasonIndex.year(of: Date())
-    @State private var records = false
     @State private var history = false
 
     private struct Day: Identifiable { let id: Date; let runs: [Run] }
@@ -46,8 +45,10 @@ struct HomeTab: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }
-        .sheet(isPresented: $records) { RiderWall(runs: runs) }
         .sheet(isPresented: $history) { HomeView() }
+        #if DEBUG
+        .onAppear { if UserDefaults.standard.string(forKey: "review") == "44" { year = SeasonIndex.year(of: Date()) - 1 } }
+        #endif
     }
 
     private var header: some View {
@@ -89,31 +90,30 @@ struct HomeTab: View {
     }
 
     private var hero: some View {
-        let best = index.segments(year).max { $0.iq < $1.iq }
+        let best = index.entries(year).max { $0.segment.iq < $1.segment.iq }
         let counted = season.counted
         let days = Set(counted.map { Calendar.current.startOfDay(for: $0.start) }).count
-        return Button { records = true } label: {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    ScoreTile(score: best?.iq)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Caps("Season best", size: 13, color: .white)
-                        if let best { Caps(best.discipline.rawValue, size: 10, color: .white) }
-                    }
-                    Spacer()
-                    Image(systemName: "figure.skiing.downhill").font(.system(size: 62, weight: .ultraLight)).foregroundStyle(.white.opacity(0.35))
-                        .padding(.trailing, 10).accessibilityHidden(true)
-                }
-                HStack {
-                    Stat(title: "Days", value: counted.isEmpty ? "--" : String(days))
-                    Stat(title: "Turns", value: Show.turns(counted.reduce(0) { $0 + $1.turnCount }))
-                    Stat(title: "Vert", value: Show.height(counted.reduce(0.0) { $0 + $1.descent }))
-                    Stat(title: "Top speed", value: counted.map(\.topSpeed).max().flatMap { $0 > 0 ? Show.decimal($0 * 3.6) + " km/h" : nil } ?? "--")
-                }.padding(.horizontal, 10)
+        let banner = HStack(spacing: 12) {
+            ScoreTile(score: best?.segment.iq)
+            VStack(alignment: .leading, spacing: 4) {
+                Caps("Season best", size: 13, color: .white)
+                Caps(best.map { $0.segment.discipline.rawValue + " segment" } ?? "No scored segment yet", size: 10, color: .white)
             }
-            .padding(12).frame(minHeight: 158)
-            .background(MosColor.coaching, in: RoundedRectangle(cornerRadius: 39, style: .continuous))
-        }.accessibilityHint("Opens records and trophies")
+            Spacer()
+            Image(systemName: "figure.skiing.downhill").font(.system(size: 62, weight: .ultraLight)).foregroundStyle(.white.opacity(0.35))
+                .padding(.trailing, 10).accessibilityHidden(true)
+        }.contentShape(Rectangle())
+        return VStack(alignment: .leading, spacing: 14) {
+            if let best { NavigationLink(value: best.route) { banner }.accessibilityHint("Opens the segment") } else { banner }
+            HStack {
+                StatLink(title: "Days", value: counted.isEmpty ? "--" : String(days), route: .season(year, .runs))
+                StatLink(title: "Turns", value: Show.turns(counted.reduce(0) { $0 + $1.turnCount }), route: .season(year, .turns))
+                StatLink(title: "Vert", value: Show.height(counted.reduce(0.0) { $0 + $1.descent }), route: .season(year, .vertical))
+                StatLink(title: "Top speed", value: Show.topSpeed(counted.map(\.topSpeed).max() ?? 0), route: .season(year, .speed))
+            }.padding(.horizontal, 10)
+        }
+        .padding(12).frame(minHeight: 158)
+        .background(MosColor.coaching, in: RoundedRectangle(cornerRadius: 39, style: .continuous))
     }
 
     private func card(_ month: Month) -> some View {
@@ -146,6 +146,7 @@ struct HomeTab: View {
             Image(systemName: "figure.skiing.downhill").font(.system(size: 36, weight: .light)).foregroundStyle(MosColor.teal)
             Text(runs.isEmpty ? "Start skiing to see your days here." : "No runs in this season.").font(MosFont.of(15, .medium))
             Text("With both boot sensors you also get your \(ScoreName.title).").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            OpenSkiButton().padding(.top, 6)
         }
         .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(28).instrumentCard(39)
     }
@@ -246,9 +247,10 @@ struct ProfileView: View {
             .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background).foregroundStyle(MosColor.text)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-        .task {
-            index.entries = runs.reversed().flatMap { run in RunAnalysis.of(run).segments.reversed().map { SeasonIndex.Entry(day: run.start, segment: $0) } }
+        .pageTitle("")
+        .task(id: runs.map { "\($0.persistentModelID.hashValue) \($0.summary.countsInTotals)" }) {
+            let all = await SeasonIndex.load(runs.reversed())
+            if !Task.isCancelled { index.entries = all }
         }
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
         .task(id: photo) {
@@ -267,7 +269,10 @@ struct ProfileView: View {
         .alert(problem, isPresented: Binding(get: { !problem.isEmpty }, set: { if !$0 { problem = "" } })) { Button("OK") {} }
     }
 
-    private var bestEver: some View {
+    @ViewBuilder private var bestEver: some View {
+        if let top = index.top { NavigationLink(value: top.route) { bestCard }.accessibilityHint("Opens the segment") } else { bestCard }
+    }
+    private var bestCard: some View {
         HStack {
             ScoreTile(score: index.best?.iq)
             Spacer()
@@ -280,18 +285,24 @@ struct ProfileView: View {
     }
 
     private var skills: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        VStack(alignment: .leading, spacing: 4) {
             Caps("\(ScoreName.title) by style", size: 12, color: MosColor.text)
             ForEach(Discipline.allCases, id: \.self) { d in
-                HStack(spacing: 12) {
-                    DisciplineIcon(discipline: d)
-                    Text(d.rawValue).font(MosFont.of(14)).frame(width: 88, alignment: .leading)
-                    GeometryReader { geo in
-                        Capsule().fill(MosColor.tile)
-                        Capsule().fill(MosColor.teal).frame(width: geo.size.width * CGFloat(min(160, bests[d] ?? 0)) / 160)
-                    }.frame(height: 7)
-                    Text(bests[d].map(String.init) ?? "--").font(MosFont.of(15, .medium)).monospacedDigit().frame(width: 34, alignment: .trailing)
-                }.accessibilityElement(children: .combine)
+                NavigationLink(value: Route.style(d)) {
+                    HStack(spacing: 12) {
+                        DisciplineIcon(discipline: d)
+                        Text(d.rawValue).font(MosFont.of(14)).frame(width: 88, alignment: .leading)
+                        GeometryReader { geo in
+                            // an empty bar would look like 0
+                            if let best = bests[d] {
+                                Capsule().fill(MosColor.tile)
+                                Capsule().fill(MosColor.teal).frame(width: geo.size.width * CGFloat(min(160, best)) / 160)
+                            }
+                        }.frame(height: 7)
+                        Text(bests[d].map(String.init) ?? "--").font(MosFont.of(15, .medium)).monospacedDigit().frame(width: 34, alignment: .trailing)
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.accessibilityElement(children: .combine).accessibilityHint("Opens all segments in this style")
             }
         }.padding(22).instrumentCard(37)
     }
@@ -321,11 +332,13 @@ struct Radar: View {
                     p.closeSubpath()
                 }.fill(RadialGradient(colors: [MosColor.mint, Color(hex: 0x86A2EC)], center: .center, startRadius: 2, endRadius: r))
                 ForEach(order.indices, id: \.self) { i in
-                    VStack(spacing: 5) {
-                        HStack(spacing: 5) { DisciplineIcon(discipline: order[i], size: 17); Caps(order[i].rawValue, size: 8) }
-                        Text(best[order[i]].map(String.init) ?? "--").font(MosFont.of(16, .medium)).monospacedDigit()
+                    NavigationLink(value: Route.style(order[i])) {
+                        VStack(spacing: 5) {
+                            HStack(spacing: 5) { DisciplineIcon(discipline: order[i], size: 17); Caps(order[i].rawValue, size: 8) }
+                            Text(best[order[i]].map(String.init) ?? "--").font(MosFont.of(16, .medium)).monospacedDigit()
+                        }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
-                    .fixedSize().accessibilityElement(children: .combine)
+                    .fixedSize().accessibilityElement(children: .combine).accessibilityHint("Opens all segments in this style")
                     .position(at(i, i == 2 ? r + 32 : r + 52, c))
                 }
             }

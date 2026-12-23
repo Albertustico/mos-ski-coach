@@ -9,6 +9,8 @@ import SwiftUI
 struct HomeView: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Run.start, order: .reverse) private var runs: [Run]
+    /// Under the finger, nil after lifting it.
+    @State private var touch: Int?
     @State private var pick: Int?
     @State private var detail: Run?
 
@@ -31,10 +33,11 @@ struct HomeView: View {
                 }.padding(14).frame(maxWidth: 620).frame(maxWidth: .infinity)
             }
             .background(MosColor.background).foregroundStyle(MosColor.text).buttonStyle(.plain)
-            .navigationTitle("Score history").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("Score history", root: true)
             .toolbar { Button("Done") { dismiss() } }
+            .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }
-        .sheet(item: $detail) { run in IQDetail(title: "Run \(run.number), \(Show.shortDay(run.start))", quality: run.summary.quality, rows: RunAnalysis.of(run).rows) }
+        .sheet(item: $detail) { run in IQDetail(title: "Run \(run.number), \(Show.shortDay(run.start))", quality: run.summary.quality, rows: RunAnalysis.of(run).rows, run: run) }
     }
 
     private func history(_ points: [Point]) -> some View {
@@ -55,29 +58,32 @@ struct HomeView: View {
                     PointMark(x: .value("Run", p.id), y: .value(ScoreName.title, p.score))
                         .foregroundStyle(p.id == chosen.id ? MosColor.navy : MosColor.teal).symbolSize(p.id == chosen.id ? 110 : 42)
                 }
-                .chartXSelection(value: $pick).chartXAxis(.hidden).chartYScale(domain: 0...160)
+                .chartXSelection(value: $touch).chartXAxis(.hidden).chartYScale(domain: 0...160)
                 .chartYAxis { AxisMarks(position: .leading, values: [0, 40, 80, 120, 160]) { _ in AxisGridLine().foregroundStyle(MosColor.line); AxisValueLabel().font(MosFont.of(10)) } }
                 .frame(height: 165).sensoryFeedback(.selection, trigger: pick)
+                .onChange(of: touch) { _, now in if let now { pick = min(points.count - 1, max(0, now)) } }
                 Text("Last \(points.count) scored runs, scale 0 to 160").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             } else {
                 Text("No scored run yet").font(MosFont.of(18, .medium))
                 Text("Your \(ScoreName.title) appears after the first run with both boot sensors.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                OpenSkiButton()
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(22).instrumentCard()
     }
 
     private var totals: some View {
-        VStack(alignment: .leading, spacing: 17) {
-            Caps(SeasonIndex.name(SeasonIndex.year(of: Date())), size: 12, color: MosColor.text)
+        let year = SeasonIndex.year(of: Date())
+        return VStack(alignment: .leading, spacing: 17) {
+            Caps(SeasonIndex.name(year), size: 12, color: MosColor.text)
             HStack {
-                Stat(title: "Days", value: String(Set(season.map { Calendar.current.startOfDay(for: $0.start) }).count))
-                Stat(title: "Runs", value: String(season.count))
-                Stat(title: "Turns", value: Show.turns(season.reduce(0) { $0 + $1.turnCount }))
+                StatLink(title: "Days", value: String(Set(season.map { Calendar.current.startOfDay(for: $0.start) }).count), route: .season(year, .runs))
+                StatLink(title: "Runs", value: String(season.count), route: .season(year, .runs))
+                StatLink(title: "Turns", value: Show.turns(season.reduce(0) { $0 + $1.turnCount }), route: .season(year, .turns))
             }
             HStack {
-                Stat(title: "Segments", value: String(season.reduce(0) { $0 + RunAnalysis.of($1).segments.count }))
-                Stat(title: "Vertical", value: Show.height(season.reduce(0.0) { $0 + $1.descent }))
-                Stat(title: "Distance", value: Show.distance(season.reduce(0.0) { $0 + $1.distance }))
+                StatLink(title: "Segments", value: String(season.reduce(0) { $0 + RunAnalysis.of($1).segments.count }), route: .season(year, .segments))
+                StatLink(title: "Vertical", value: Show.height(season.reduce(0.0) { $0 + $1.descent }), route: .season(year, .vertical))
+                StatLink(title: "Distance", value: Show.distance(season.reduce(0.0) { $0 + $1.distance }), route: .season(year, .distance))
             }
         }.padding(22).instrumentCard()
     }
@@ -85,7 +91,7 @@ struct HomeView: View {
     @ViewBuilder private var leaders: some View {
         let scored = season.filter { $0.summary.rated && value($0) != nil }
         if !scored.isEmpty {
-            RowGroup(title: "Best by estimated surface") {
+            RowGroup(title: "Best run by estimated surface") {
                 ForEach([false, true], id: \.self) { rough in
                     if let best = scored.filter({ $0.rough == rough }).max(by: { (value($0) ?? 0) < (value($1) ?? 0) }) {
                         Button { detail = best } label: { RowLabel(title: rough ? "Rough" : "Smooth", symbol: rough ? "water.waves" : "minus", value: value(best).map(String.init) ?? "--") }
