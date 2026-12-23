@@ -27,13 +27,44 @@ extension SkiMode {
     }
 }
 
+/// The three main modes share a ring that gains one part per step. The other modes use system symbols.
+struct ModeIcon: View {
+    let mode: SkiMode
+    var size: CGFloat = 22
+    var body: some View {
+        switch mode {
+        case .track, .flow, .pro: rings.frame(width: size, height: size).accessibilityHidden(true)
+        default: Image(systemName: mode.symbol).font(.system(size: size * 0.82)).frame(width: size, height: size).accessibilityHidden(true)
+        }
+    }
+    private var rings: some View {
+        Canvas { context, area in
+            let s = area.width, c = CGPoint(x: s / 2, y: s / 2)
+            let pen = StrokeStyle(lineWidth: s * 0.075, lineCap: .round, lineJoin: .round)
+            func arc(_ radius: CGFloat, _ from: Double, _ to: Double) {
+                var p = Path()
+                p.addArc(center: c, radius: radius * s, startAngle: .degrees(from), endAngle: .degrees(to), clockwise: false)
+                context.stroke(p, with: .foreground, style: pen)
+            }
+            arc(0.43, -15, 285)
+            if mode == .track { return }
+            arc(0.23, mode == .flow ? 20 : -5, mode == .flow ? 250 : 275)
+            if mode == .flow { return }
+            var arrow = Path()
+            arrow.move(to: c)
+            arrow.addLine(to: CGPoint(x: s * 0.78, y: s * 0.22))
+            arrow.addLines([CGPoint(x: s * 0.74, y: s * 0.10), CGPoint(x: s * 0.74, y: s * 0.26), CGPoint(x: s * 0.90, y: s * 0.26)])
+            context.stroke(arrow, with: .foreground, style: pen)
+        }
+    }
+}
+
 /// Content of the sheet on the ski screen.
 struct SkiPanel: View {
     enum Section: String, CaseIterable { case activity = "Activity", coaching = "Coaching", friends = "Friends" }
     @Environment(AppModel.self) private var model
     let index: SeasonIndex
     @Binding var section: Section
-    let openPrograms: () -> Void
     @State private var crew = false
     @State private var skills = false
     @State private var detail: RouteSheet?
@@ -46,13 +77,13 @@ struct SkiPanel: View {
                 ForEach(Section.allCases, id: \.self) { item in
                     Button { withAnimation(.spring(duration: 0.3)) { section = item } } label: {
                         Caps(item.rawValue, size: 11, color: section == item ? .white : MosColor.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: 36)
                             .background {
                                 if section == item { Capsule().fill(MosColor.iceBlue).matchedGeometryEffect(id: "tab", in: selection) }
-                            }.contentShape(Capsule())
+                            }.padding(.vertical, 4).contentShape(Rectangle())
                     }.accessibilityAddTraits(section == item ? .isSelected : [])
                 }
-            }.background(MosColor.background, in: Capsule()).sensoryFeedback(.selection, trigger: section)
+            }.background { Capsule().fill(MosColor.background).padding(.vertical, 4) }.sensoryFeedback(.selection, trigger: section)
             switch section {
             case .activity: activity
             case .coaching: coaching
@@ -60,7 +91,7 @@ struct SkiPanel: View {
             }
         }
         .sheet(isPresented: $crew) { CrewView() }
-        .sheet(isPresented: $skills) { SkillPicker() }
+        .fullScreenCover(isPresented: $skills) { SkillPicker() }
         .sheet(item: $detail) { RouteSheetView(route: $0.route) }
         .sheet(isPresented: $lesson) {
             if let skill = model.skill {
@@ -75,15 +106,9 @@ struct SkiPanel: View {
     }
 
     private var activity: some View {
-        VStack(spacing: 11) {
-            HStack(spacing: 9) {
-                tile("Most recent", index.entries.first, "No segment yet")
-                tile("Day best", index.top(on: Date()), "No segment today")
-            }
-            VStack(alignment: .leading, spacing: 11) {
-                Caps("Today's tips", size: 12, color: MosColor.text)
-                TipList()
-            }.padding(20).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 37, style: .continuous))
+        HStack(spacing: 10) {
+            tile("Most recent", index.entries.first, "No segment yet")
+            tile("Day best", index.top(on: Date()), "No segment today")
         }
     }
     private func tile(_ title: String, _ entry: SeasonIndex.Entry?, _ empty: String) -> some View {
@@ -92,50 +117,70 @@ struct SkiPanel: View {
                 ScoreText(score: entry?.segment.iq, size: 26)
                 Caps(title, size: 11, color: MosColor.text)
                 if entry == nil { Text(empty).font(MosFont.of(11)).foregroundStyle(MosColor.secondary) }
-            }.frame(maxWidth: .infinity, minHeight: 136).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
+            }.frame(maxWidth: .infinity, minHeight: 140).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
         }.disabled(entry == nil).accessibilityHint(entry == nil ? "" : "Opens the segment")
     }
 
-    private var coaching: some View {
+    /// Train shows its skill, every other mode the tips of the day.
+    @ViewBuilder private var coaching: some View {
+        VStack(spacing: 12) {
+            if model.mode == .pro {
+                training
+                if model.usesPhone { note("Technique coaching needs both boot sensors.") }
+            } else if [SkiMode.beat, .challenge, .restart].contains(model.mode) {
+                note(model.programDetail)
+            }
+            if model.mode != .pro || model.tips.contains(where: { Calendar.current.isDateInToday($0.time) }) {
+                VStack(alignment: .leading, spacing: 13) {
+                    Caps("Today's tips", size: 12, color: MosColor.text).padding(.leading, 12)
+                    TipList()
+                }.padding(14).padding(.top, 10).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
+            }
+        }
+    }
+    private func note(_ text: String) -> some View {
+        Text(text).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+    }
+
+    private var training: some View {
         let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline)
         let skill = model.skill
         let best = skill.flatMap { model.earnedLevel($0, discipline: model.discipline, average: report.averages[$0]) }
-        return VStack(spacing: 11) {
-            VStack(spacing: 16) {
-                Button { skills = true } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Caps(skill.map { s in "Skill \((model.discipline.skills.firstIndex(of: s) ?? 0) + 1)" + (report.recommended == s ? " (recommended)" : "") } ?? model.mode.menuTitle, size: 10)
-                            Text(skill?.rawValue ?? "Choose a skill to train").font(MosFont.of(14, .medium)).multilineTextAlignment(.leading)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 14))
-                    }.padding(.horizontal, 20).frame(minHeight: 58).background(MosColor.card, in: Capsule())
-                }
-                if skill != nil {
-                    Button { lesson = true } label: {
-                        VStack(spacing: 16) {
-                            HStack(alignment: .top) {
-                                VStack(spacing: 9) {
-                                    LevelBadge(level: model.skillLevel, reached: false, width: 52)
-                                    Caps("Training", size: 10)
-                                }.frame(maxWidth: .infinity)
-                                VStack(spacing: 9) {
-                                    LevelBadge(level: best, width: 52)
-                                    Caps("Best ever", size: 10)
-                                }.frame(maxWidth: .infinity)
-                            }
-                            HitDots(hits: model.skillHits)
-                        }.contentShape(Rectangle())
-                    }.accessibilityHint("Opens the lesson of this skill")
-                }
-                Text(model.programDetail).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
-            }.padding(13).padding(.bottom, 5).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 37, style: .continuous))
-            if model.usesPhone {
-                Text("Technique coaching needs both boot sensors.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+        return VStack(spacing: 14) {
+            Button { skills = true } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Caps(skill.map { s in "Skill \((model.discipline.skills.firstIndex(of: s) ?? 0) + 1)" + (report.recommended == s ? " (recommended)" : "") } ?? model.mode.menuTitle, size: 9)
+                        Text(skill?.rawValue ?? "Choose a skill to train").font(MosFont.of(13, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 14))
+                }.padding(.horizontal, 20).frame(minHeight: 53).background(MosColor.card, in: Capsule())
             }
-            Button(action: openPrograms) { RowLabel(title: "Training and challenges", symbol: "medal").background(MosColor.tile, in: Capsule()) }
-        }
+            if skill != nil {
+                Button { lesson = true } label: {
+                    HStack(spacing: 0) {
+                        VStack(spacing: 11) {
+                            ShieldBand(level: model.active ? model.skillLevel : nil)
+                            Caps(model.active ? "Training" : "Start skiing", size: 9)
+                        }.frame(maxWidth: .infinity)
+                        Rectangle().fill(MosColor.line).frame(width: 1, height: 66)
+                        HStack(spacing: 14) {
+                            VStack(spacing: 11) {
+                                LevelBadge(level: best, width: 48).frame(height: 40)
+                                Caps("Best ever", size: 9)
+                            }
+                            Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+                        }.padding(.leading, 18).padding(.trailing, 6)
+                    }.contentShape(Rectangle())
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Training level \(model.skillLevel). " + (best.map { "Best ever level \($0)" } ?? "No level yet"))
+                .accessibilityAddTraits(.isButton).accessibilityHint("Opens the lesson of this skill")
+                if model.active { HitDots(hits: model.skillHits) }
+            }
+            if model.active { note(model.programDetail) }
+        }.padding(14).padding(.bottom, 2).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
     }
 
     private var friends: some View {
@@ -157,6 +202,26 @@ struct SkiPanel: View {
     }
 }
 
+/// Shield of the level in training between small empty ones. The outer ones are cut off by the edge of the band.
+private struct ShieldBand: View {
+    let level: Int?
+    var body: some View {
+        Color.clear.frame(height: 40).overlay {
+            HStack(spacing: 11) {
+                small; small; small
+                LevelBadge(level: level, reached: false, width: 46)
+                small; small; small
+            }.fixedSize()
+        }.clipped()
+    }
+    private var small: some View {
+        ZStack {
+            LevelShield().fill(MosColor.background)
+            LevelShield().stroke(MosColor.grey.opacity(0.6), lineWidth: 1)
+        }.frame(width: 22, height: 18)
+    }
+}
+
 /// Last 20 judged turns of the current exercise.
 struct HitDots: View {
     let hits: [Bool]
@@ -172,28 +237,55 @@ struct HitDots: View {
 }
 
 /// White or pale card of the pickers.
-private struct PickCard: View {
+private struct PickCard<Icon: View>: View {
     var title: String
     var text = ""
-    var symbol = ""
-    var discipline: Discipline?
     var on = false
     var pale = false
+    var height: CGFloat = 68
+    var size: CGFloat = 16
+    @ViewBuilder var icon: Icon
     var body: some View {
-        HStack(alignment: text.isEmpty ? .center : .top, spacing: 15) {
-            if let discipline { DisciplineIcon(discipline: discipline, size: 28) }
-            else { Image(systemName: symbol).font(.system(size: 20)).frame(width: 25) }
-            VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(MosFont.of(17, .medium))
-                if !text.isEmpty { Text(text).font(MosFont.of(14)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading) }
+        HStack(alignment: text.isEmpty ? .center : .top, spacing: 13) {
+            icon.frame(minWidth: 23)
+            VStack(alignment: .leading, spacing: 7) {
+                Text(title).font(MosFont.of(size, .medium)).multilineTextAlignment(.leading)
+                if !text.isEmpty { Text(text).font(MosFont.of(13.5)).foregroundStyle(MosColor.secondary).lineSpacing(2).multilineTextAlignment(.leading) }
             }
             Spacer(minLength: 4)
             if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .medium)).frame(maxHeight: .infinity) }
         }
-        .padding(.horizontal, 25).padding(.vertical, 18).frame(minHeight: 64)
+        .padding(.horizontal, 24).padding(.vertical, text.isEmpty ? 10 : 17).frame(minHeight: height)
         .fixedSize(horizontal: false, vertical: true)
-        .background(pale ? MosColor.tile : MosColor.card, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+        .background(pale ? MosColor.tile : MosColor.card, in: RoundedRectangle(cornerRadius: 37, style: .continuous))
         .accessibilityElement(children: .combine).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Full screen above the blurred ski screen. A tap next to the cards closes it without a choice.
+private struct PickPage<Content: View>: View {
+    let title: String
+    /// Distance from the title to the first card. The styles start low, where the thumb is.
+    var gap: CGFloat = 14
+    var spacing: CGFloat = 15
+    @ViewBuilder var content: Content
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: spacing) {
+                    Text(title).font(MosFont.of(13.5, .medium)).frame(height: 20).padding(.bottom, gap - spacing).accessibilityAddTraits(.isHeader)
+                    content
+                }
+                .padding(.horizontal, 17).padding(.bottom, 14).frame(maxWidth: 620)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
+                .background { Color.clear.contentShape(Rectangle()).onTapGesture { dismiss() } }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .foregroundStyle(MosColor.text).buttonStyle(.plain)
+        .presentationBackground(.ultraThinMaterial)
+        .accessibilityAction(.escape) { dismiss() }
     }
 }
 
@@ -204,28 +296,21 @@ struct ModePicker: View {
     @State private var legacy = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                Text(legacy ? "Legacy Mode" : "Select Mode").font(MosFont.of(15, .medium)).frame(minHeight: 48)
-                if legacy { old } else { modes }
-            }.padding(.horizontal, 15).padding(.vertical, 10).frame(maxWidth: 620).frame(maxWidth: .infinity)
-        }
-        .foregroundStyle(MosColor.text).buttonStyle(.plain)
-        .presentationBackground(.thinMaterial).presentationDragIndicator(.visible)
+        PickPage(title: legacy ? "Legacy Mode" : "Select Mode") { if legacy { old } else { modes } }
     }
 
     @ViewBuilder private var modes: some View {
         row(.track, "Record all of your skiing without audio. With both boot sensors you see your \(ScoreName.title) after each run.")
         row(.flow, "Also get tips to improve your \(ScoreName.title) when you stop or ride the lift.")
         row(.pro, "Also get skill coaching to beat your best level.")
-        Spacer().frame(height: 26)
+        Spacer().frame(height: 53)
         row(.active, "", pale: true)
         row(.monitor, "", pale: true)
-        Button { withAnimation(.spring(duration: 0.3)) { legacy = true } } label: { PickCard(title: "Legacy Mode", symbol: "stopwatch", pale: true) }
+        Button { withAnimation(.spring(duration: 0.3)) { legacy = true } } label: { PickCard(title: "Legacy Mode", pale: true) { Image(systemName: "stopwatch").font(.system(size: 19)) } }
     }
 
     private func row(_ mode: SkiMode, _ text: String, pale: Bool = false) -> some View {
-        Button { select(mode) } label: { PickCard(title: mode.menuTitle, text: text, symbol: mode.symbol, on: model.mode == mode, pale: pale) }
+        Button { select(mode) } label: { PickCard(title: mode.menuTitle, text: text, on: model.mode == mode, pale: pale, height: pale ? 68 : 106) { ModeIcon(mode: mode) } }
     }
 
     private func select(_ mode: SkiMode) {
@@ -257,10 +342,11 @@ struct ModePicker: View {
             }
         }
     }
+    /// Only evenness shows a best value. A record for edge angle or fast turns would push for more speed.
     private func best(_ goal: String) -> String {
         switch goal {
-        case "Edge Angle": return "Clean, even edges at your own pace." + (model.peakBest > 0 ? " Best: \(Show.int(model.peakBest))°" : "")
-        case "Fast Turns": return "Tidy short turns at an easy speed." + (model.fastBest > 0 ? " Best: \(model.fastBest) turns" : "")
+        case "Edge Angle": return "Clean, even edges at your own pace."
+        case "Fast Turns": return "Tidy short turns at an easy speed."
         default: return "Keep every turn the same length." + (model.bestConsistency > 0 ? " Best: \(model.bestConsistency) % even" : "")
         }
     }
@@ -270,7 +356,7 @@ struct ModePicker: View {
             model.muted = false
             model.liveAudio = true
             dismiss()
-        } label: { PickCard(title: title, text: text, symbol: symbol) }
+        } label: { PickCard(title: title, text: text) { Image(systemName: symbol).font(.system(size: 19)) } }
     }
 }
 
@@ -279,21 +365,16 @@ struct FocusPicker: View {
     @Environment(\.dismiss) private var dismiss
     let index: SeasonIndex
     var body: some View {
-        ScrollView {
-            VStack(spacing: 13) {
-                Text("Select Focus").font(MosFont.of(15, .medium)).frame(minHeight: 48)
-                ForEach([Discipline.short, .moguls, .powder, .carving, .parallel], id: \.self) { d in
-                    Button {
-                        let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: d)
-                        let skill = report.recommended ?? d.skills[0]
-                        model.train(skill, discipline: d, level: min(30, (model.earnedLevel(skill, discipline: d, average: report.averages[skill]) ?? 0) + 1))
-                        dismiss()
-                    } label: { PickCard(title: d.rawValue, discipline: d, on: model.discipline == d) }
-                }
-            }.padding(.horizontal, 15).padding(.vertical, 10).frame(maxWidth: 620).frame(maxWidth: .infinity)
-        }
-        .foregroundStyle(MosColor.text).buttonStyle(.plain)
-        .presentationBackground(.thinMaterial).presentationDragIndicator(.visible)
+        PickPage(title: "Select Focus", gap: 129) {
+            ForEach([Discipline.short, .moguls, .powder, .carving, .parallel], id: \.self) { d in
+                Button {
+                    let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: d)
+                    let skill = report.recommended ?? d.skills[0]
+                    model.train(skill, discipline: d, level: min(30, (model.earnedLevel(skill, discipline: d, average: report.averages[skill]) ?? 0) + 1))
+                    dismiss()
+                } label: { PickCard(title: d.rawValue, on: model.discipline == d, height: 74, size: 14.5) { DisciplineIcon(discipline: d, size: 28) } }
+            }
+        }.padding(.top, 22)
     }
 }
 
@@ -302,22 +383,17 @@ struct SkillPicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        ScrollView {
-            VStack(spacing: 13) {
-                Text("Select Skill").font(MosFont.of(15, .medium)).frame(minHeight: 48)
-                ForEach(model.discipline.skills, id: \.self) { skill in
-                    let level = model.earnedLevel(skill, discipline: model.discipline, average: nil)
-                    Button {
-                        model.train(skill, discipline: model.discipline, level: min(30, (level ?? 0) + 1))
-                        dismiss()
-                    } label: {
-                        PickCard(title: skill.rawValue, text: level.map { "Best level \($0)" } ?? "No level yet", symbol: "target", on: model.skill == skill)
-                    }
+        PickPage(title: "Select Skill") {
+            ForEach(model.discipline.skills, id: \.self) { skill in
+                let level = model.earnedLevel(skill, discipline: model.discipline, average: nil)
+                Button {
+                    model.train(skill, discipline: model.discipline, level: min(30, (level ?? 0) + 1))
+                    dismiss()
+                } label: {
+                    PickCard(title: skill.rawValue, text: level.map { "Best level \($0)" } ?? "No level yet", on: model.skill == skill) { ModeIcon(mode: .pro) }
                 }
-            }.padding(.horizontal, 15).padding(.vertical, 10).frame(maxWidth: 620).frame(maxWidth: .infinity)
+            }
         }
-        .foregroundStyle(MosColor.text).buttonStyle(.plain)
-        .presentationBackground(.thinMaterial).presentationDragIndicator(.visible)
     }
 }
 
@@ -328,12 +404,12 @@ struct MetricPicker: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Text("Select focus metric").font(MosFont.of(16, .semibold))
+                Text("Select focus metric").font(MosFont.of(15, .semibold))
                 HStack {
                     Spacer()
                     Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 17, weight: .medium)).frame(width: 48, height: 48) }.accessibilityLabel("Close")
                 }
-            }.padding(.horizontal, 8).padding(.vertical, 6).background(MosColor.card)
+            }.padding(.horizontal, 8).padding(.vertical, 6)
             ScrollView {
                 VStack(alignment: .leading, spacing: 13) {
                     if model.mode == .active {
@@ -347,7 +423,7 @@ struct MetricPicker: View {
                 }.padding(14).frame(maxWidth: 620).frame(maxWidth: .infinity)
             }
         }
-        .background(MosColor.tile).foregroundStyle(MosColor.text).buttonStyle(.plain)
+        .background(Color(hex: 0xF7F7F9)).foregroundStyle(MosColor.text).buttonStyle(.plain)
         .presentationDragIndicator(.hidden)
     }
     private struct Option: Identifiable { let id, text: String; let on: Bool; let action: () -> Void }
@@ -361,7 +437,7 @@ struct MetricPicker: View {
     }
     private func group(_ title: String, _ items: [Option]) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            if !title.isEmpty { Caps(title, size: 10).padding(.leading, 6) }
+            if !title.isEmpty { Text(title).font(MosFont.of(17, .bold)).padding(.leading, 6).padding(.top, 8) }
             VStack(spacing: 0) {
                 ForEach(items) { item in
                     Button { item.action(); dismiss() } label: {
@@ -372,11 +448,11 @@ struct MetricPicker: View {
                             }
                             Spacer()
                             if item.on { Image(systemName: "checkmark").foregroundStyle(MosColor.iceBlue) }
-                        }.padding(.horizontal, 17).frame(minHeight: 57).contentShape(Rectangle())
+                        }.padding(.horizontal, 17).frame(minHeight: 64).contentShape(Rectangle())
                     }.accessibilityAddTraits(item.on ? .isSelected : [])
                     if item.id != items.last?.id { Rectangle().fill(MosColor.line).frame(height: 1).padding(.horizontal, 17) }
                 }
-            }.instrumentCard(15)
+            }.background(Color(hex: 0xFEFEFE), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
     }
 }

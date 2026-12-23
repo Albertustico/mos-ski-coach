@@ -320,19 +320,22 @@ struct TipList: View {
     var body: some View {
         let tips = model.tips.filter { Calendar.current.isDateInToday($0.time) }
         if tips.isEmpty {
-            Text("Start skiing to see coaching here!").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
-                .frame(maxWidth: .infinity, minHeight: 70)
+            HStack(spacing: 14) {
+                Image(systemName: "figure.skiing.downhill").font(.system(size: 19)).foregroundStyle(MosColor.deepTeal)
+                Text("Start skiing to see coaching here!").font(MosFont.of(14)).lineLimit(1).minimumScaleFactor(0.8)
+            }.frame(maxWidth: .infinity, minHeight: 73).padding(.horizontal, 14).background(MosColor.card, in: Capsule())
         }
         ForEach(tips) { tip in
             Button { model.repeatTip(tip.text) } label: {
-                HStack(alignment: .top, spacing: 13) {
-                    Image(systemName: "speaker.wave.2").foregroundStyle(MosColor.iceBlue)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(tip.text).font(MosFont.of(14)).multilineTextAlignment(.leading)
-                        Text(Show.clock(tip.time)).font(MosFont.of(11)).foregroundStyle(MosColor.secondary)
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "speaker.wave.2").font(.system(size: 10)).foregroundStyle(MosColor.navy)
+                            .frame(width: 22, height: 22).background(Color(hex: 0xC3D2DE), in: Circle())
+                        Caps(Show.clock(tip.time), size: 10.5, color: MosColor.text)
                     }
-                    Spacer(minLength: 0)
-                }.padding(17).background(MosColor.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    Text(tip.text).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).lineSpacing(3).multilineTextAlignment(.leading)
+                }.frame(maxWidth: .infinity, minHeight: 111, alignment: .leading).padding(.horizontal, 24)
+                    .background(MosColor.card, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
             }.accessibilityHint("Plays the tip again while you are not skiing")
         }
     }
@@ -342,7 +345,7 @@ struct TipJournal: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
-            ScrollView { VStack(spacing: 10) { TipList() }.padding(14) }
+            ScrollView { VStack(spacing: 12) { TipList() }.padding(14) }
                 .background(MosColor.tile).foregroundStyle(MosColor.text)
                 .pageTitle("Today's tips", color: MosColor.tile, root: true)
                 .toolbar { Button("Done") { dismiss() } }
