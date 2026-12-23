@@ -69,58 +69,91 @@ enum HealthExport {
         guard available, !waiting.isEmpty else { return }
         var seen = Set<String>()
         for session in sessions where seen.insert(name(session)).inserted {
-            if let correction = waiting[name(session)], correction || enabled { write(session, correction: correction) }
+            if let correction = waiting[name(session)], correction || enabled { write(session, correction: correction, resuming: true) }
         }
     }
 
-    /// Removes the app's own entry of the day and writes it again, so a day never appears twice.
-    private static func write(_ session: Session, correction: Bool) {
+    /// Every write marks its objects with a new revision. Old entries of the day go only after the new one is stored.
+    /// `written` keeps the stored revision until they are gone, so a repeat then only cleans up and never adds a copy.
+    private static let revisionKey = "AltoRevision", writtenKey = "healthWrittenDays"
+    private static var written: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: writtenKey) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: writtenKey) }
+    }
+    /// Newest revision per day in this app run. An older write still in the queue is skipped.
+    private static var newest: [String: String] = [:]
+
+    private static func write(_ session: Session, correction: Bool, resuming: Bool = false) {
         guard let day = SkiDay(session) else { return }
         let key = name(session), before = last
+        // a new answer changes the day, so an entry stored for the state before it is outdated
+        if !resuming { written[key] = nil }
+        let stored = written[key]
+        let revision = stored ?? UUID().uuidString
+        newest[key] = revision
         waiting[key] = correction || waiting[key] == true
         last = Task {
             await before?.value
+            guard newest[key] == revision else { return }
+            var saved = stored != nil
             do {
-                try await remove(day)
-                if !day.runs.isEmpty { try await save(day) }
+                if !saved, !day.runs.isEmpty {
+                    try await save(day, revision: revision)
+                    saved = true
+                    if newest[key] == revision { written[key] = revision }
+                }
+                try await removeOthers(day, keeping: revision)
+                // a newer answer for this day is still to be written
+                guard newest[key] == revision else { return }
                 waiting[key] = nil
+                written[key] = nil
                 UserDefaults.standard.set(correction ? "Ski day corrected" : day.runs.isEmpty ? "No confirmed run to save yet" : "Last ski day saved", forKey: "healthResult")
             } catch {
-                UserDefaults.standard.set((correction ? "The ski day could not be corrected in Health. " : "") + error.localizedDescription, forKey: "healthResult")
+                let text = saved ? "The ski day is saved, but its older entry is still in Health. Alto tries again at the next start. "
+                    : correction ? "The ski day could not be corrected in Health. " : ""
+                UserDefaults.standard.set(text + error.localizedDescription, forKey: "healthResult")
             }
         }
     }
 
-    /// Health lets an app delete only what it wrote itself, and only while it may write that type.
-    private static func remove(_ day: SkiDay) async throws {
+    /// Deletes what the app wrote for this day, except the given revision. Entries of older versions carry no revision.
+    /// Health lets an app delete only its own objects, and only while it may write that type.
+    private static func removeOthers(_ day: SkiDay, keeping revision: String) async throws {
         let range = HKQuery.predicateForSamples(withStart: day.start.addingTimeInterval(-1), end: day.end.addingTimeInterval(1), options: [.strictStartDate, .strictEndDate])
-        for type in [HKObjectType.workoutType(), distance, energy] as [HKSampleType] {
-            // without permission for distance or energy the workout alone is still handled
-            guard type == HKObjectType.workoutType() || store.authorizationStatus(for: type) == .sharingAuthorized else { continue }
-            do { _ = try await store.deleteObjects(of: type, predicate: range) }
-            catch let error as HKError where error.code == .errorNoData { continue }
+        let unmarked = NSCompoundPredicate(notPredicateWithSubpredicate: HKQuery.predicateForObjects(withMetadataKey: revisionKey))
+        let other = HKQuery.predicateForObjects(withMetadataKey: revisionKey, operatorType: .notEqualTo, value: revision)
+        for part in [unmarked, other] {
+            let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [range, part])
+            for type in [HKObjectType.workoutType(), distance, energy] as [HKSampleType] {
+                // without permission for distance or energy the workout alone is still handled
+                guard type == HKObjectType.workoutType() || store.authorizationStatus(for: type) == .sharingAuthorized else { continue }
+                do { _ = try await store.deleteObjects(of: type, predicate: predicate) }
+                catch let error as HKError where error.code == .errorNoData { continue }
+            }
         }
     }
 
-    private static func save(_ day: SkiDay) async throws {
+    private static func save(_ day: SkiDay, revision: String) async throws {
         let kg = UserDefaults.standard.double(forKey: "skiWeight")
         let config = HKWorkoutConfiguration()
         config.activityType = .downhillSkiing
         config.locationType = .outdoor
         let builder = HKWorkoutBuilder(healthStore: store, configuration: config, device: .local())
+        let mark = [revisionKey: revision]
         var samples = [HKSample]()
         for run in day.runs {
             if run.distance > 0, store.authorizationStatus(for: distance) == .sharingAuthorized {
-                samples.append(HKQuantitySample(type: distance, quantity: HKQuantity(unit: .meter(), doubleValue: run.distance), start: run.start, end: run.end))
+                samples.append(HKQuantitySample(type: distance, quantity: HKQuantity(unit: .meter(), doubleValue: run.distance), start: run.start, end: run.end, metadata: mark))
             }
             if kg > 0, store.authorizationStatus(for: energy) == .sharingAuthorized {
                 // Compendium 19150, active minutes only, less resting metabolic rate.
                 let kcal = 3.3 * kg * run.end.timeIntervalSince(run.start) / 3600
-                samples.append(HKQuantitySample(type: energy, quantity: HKQuantity(unit: .kilocalorie(), doubleValue: kcal), start: run.start, end: run.end))
+                samples.append(HKQuantitySample(type: energy, quantity: HKQuantity(unit: .kilocalorie(), doubleValue: kcal), start: run.start, end: run.end, metadata: mark))
             }
         }
         do {
             try await builder.beginCollection(at: day.start)
+            try await builder.addMetadata(mark)
             // 0 means the height is unknown
             if day.height > 0 { try await builder.addMetadata([HKMetadataKeyElevationDescended: HKQuantity(unit: .meter(), doubleValue: day.height)]) }
             if !samples.isEmpty {
