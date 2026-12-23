@@ -408,7 +408,7 @@ final class AppModel {
     private func evaluate(_ m: TurnMetrics) {
         guard active && !recordsWithPhone && live.state == .run else { return }
         let now = MosClock.now
-        guard m.reliable == true, now-m.end < 1 else {
+        guard m.reliable == true, m.justEnded(at: now) else {
             focusTarget = FocusTarget(); flowCoach.interrupt(); rideCoach.interrupt(); angleChain = 0
             beat.pause(); voice.stopBeat()
             if mode == .challenge { challenge = Consistency(); countdown = -1 }
@@ -1042,27 +1042,28 @@ final class AppModel {
         if let reference {
             let key = mode.rawValue + "." + reference.context
             let d = UserDefaults.standard
-            run.summary.moIQ = reference.iq
-            run.summary.baselineIQ = d.object(forKey:"base."+key) as? Int ?? reference.iq
+            // a baseline holds only for scores that were made the same way
+            run.summary.baselineIQ = run.summary.altoIQ.map { d.object(forKey:"base."+AltoScore.currentVersion+"."+key) as? Int ?? $0 }
         }
         guard store.add(run,number:r.number,start:MosClock.date(run.summary.start),end:MosClock.date(run.summary.end),to:s,id:r.id) else {
             indexed = false; problem = "The run could not be saved."; return
         }
         if let reference {
             let key = mode.rawValue + "." + reference.context
-            UserDefaults.standard.set(run.summary.baselineIQ,forKey:"base."+key)
+            if let base = run.summary.baselineIQ { UserDefaults.standard.set(base,forKey:"base."+AltoScore.currentVersion+"."+key) }
             UserDefaults.standard.set(try? PropertyListEncoder().encode(reference),forKey:key)
         }
         voice.stopBeat()
         if mode == .beat { beat.finish() }
         runHadGap = run.summary.hasGap == true
         if run.summary.phone == nil {
-            if let q = run.summary.quality, run.summary.hasGap != true {
+            if let iq = run.summary.altoIQ, let q = run.summary.scoredQuality {
                 let valid = run.turns.filter { $0.reliable == true }
-                var item = LiftReview(iq:run.summary.moIQ ?? q.iq, previous:review?.iq,
+                let prior = UserDefaults.standard.string(forKey:"liftReview.version") == AltoScore.currentVersion ? review : nil
+                var item = LiftReview(iq:iq, previous:prior?.iq,
                     left:valid.map { $0.isRight ? $0.maxEdge : $0.maxEdgeInside }.max(),
                     right:valid.map { $0.isRight ? $0.maxEdgeInside : $0.maxEdge }.max(),scores:q.axes)
-                item.analyze(valid,prior:review)
+                item.analyze(valid,prior:prior)
                 if let value = metric.meanValue(valid) {
                     item.focusReading = metric.rawValue + " " + String(format:"%.1f",value) + metric.unit
                 }
@@ -1070,10 +1071,12 @@ final class AppModel {
                 if styles.count >= 3, let style = Dictionary(grouping:styles,by:{ $0 }).first(where:{ $0.value.count > styles.count/2 })?.key {
                     item.terrain = style.rawValue
                 }
-                let priorBest = UserDefaults.standard.integer(forKey:"spokenRunBest")
+                let bestKey = "spokenRunBest." + AltoScore.currentVersion
+                let priorBest = UserDefaults.standard.integer(forKey:bestKey)
                 item.recordBefore = priorBest > 0 ? priorBest : nil
                 item.personalBest = priorBest > 0 && item.iq > priorBest
-                UserDefaults.standard.set(max(priorBest,item.iq),forKey:"spokenRunBest")
+                UserDefaults.standard.set(max(priorBest,item.iq),forKey:bestKey)
+                UserDefaults.standard.set(AltoScore.currentVersion,forKey:"liftReview.version")
                 item.peakKPH = run.summary.measuredTopSpeed.map { Int(($0*3.6).rounded()) }
                 pendingReviewID = String(run.summary.start)
                 review = item
@@ -1107,9 +1110,9 @@ final class AppModel {
 
     func updateCrew() {
         let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.countsInTotals }
-        let best = runs.compactMap { $0.summary.quality?.iq }.max() ?? 0
+        let best = runs.compactMap { $0.summary.comparableIQ }.max() ?? 0
         let edge = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.map(\.medianEdge).max() ?? 0
-        let moguls = runs.filter(\.rough).compactMap { $0.summary.quality?.iq }.max() ?? 0
+        let moguls = runs.filter(\.rough).compactMap { $0.summary.comparableIQ }.max() ?? 0
         let me = CrewEntry(id: userID, name: userName, msi: best, edge: Int(edge.rounded()), moguls: moguls, updated: Date())
         crew = CrewEntry.merge(crew, [me])
         saveCrew()
@@ -1148,7 +1151,7 @@ extension AppModel {
         let vertical = Int(today.reduce(0.0){ $0+$1.descent })
         // a finished run always goes down, so 0 means that no height was measured
         let heightKnown = today.isEmpty || vertical > 0
-        func score(_ r:Run) -> Int? { let s = r.summary; return s.moIQ ?? s.quality?.iq }
+        func score(_ r:Run) -> Int? { r.summary.comparableIQ }
         let missing = "I need more recorded turns for that."
         let reply:String
         switch intent {
@@ -1199,7 +1202,7 @@ extension AppModel {
             if cal.component(.hour,from:r.start) < 9 && r.descent > 0 { early = true }
             let s = r.summary
             guard s.phone == nil, s.hasGap != true else { continue }
-            best = max(best,s.moIQ ?? s.quality?.iq ?? 0)
+            best = max(best,s.comparableIQ ?? 0)
             var streak = 0
             var end:Double?
             for rec in r.turns.sorted(by:{$0.start < $1.start}) {
@@ -1226,4 +1229,9 @@ extension AppModel {
             d.set(Array(known.union(unlocked.map(\.name))),forKey:"awards29")
         }
     }
+}
+
+private extension RunSummary {
+    /// Alto:IQ for records and comparisons: only values made the same way as today's.
+    var comparableIQ: Int? { scoreVersion == AltoScore.currentVersion ? altoIQ : nil }
 }

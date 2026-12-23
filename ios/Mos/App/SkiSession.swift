@@ -426,7 +426,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     }
     private static func recentMount(_ side: Side) -> MountCalibration? {
         guard let d = UserDefaults.standard.data(forKey: mountKey(side)),
-              let s = try? JSONDecoder().decode(StoredMount.self, from: d), -s.date.timeIntervalSinceNow < 3 * 3600 else { return nil }
+              let s = try? JSONDecoder().decode(StoredMount.self, from: d), -s.date.timeIntervalSinceNow < 3 * 3600, s.mount.isValid else { return nil }
         return s.mount
     }
 }

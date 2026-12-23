@@ -77,12 +77,15 @@ public struct RunExport: Codable {
         func date(_ t: Double) -> String { dates.string(from:start.addingTimeInterval(t-summary.start)) }
         switch format {
         case "gpx":
-            // one segment per stretch that was really recorded: no line over an unknown position, a gap or a GPS jump
+            // one segment per stretch that was really recorded: no line over an unknown position, a gap or a GPS jump.
+            // Which step between two fixes is a jump is the same rule as in the replay.
+            let fixes = TrackReplay(track).fixes
+            var jumps = Set(zip(fixes, fixes.dropFirst()).filter { !TrackReplay.connected($0, $1) }.map { $1.fixTime ?? $1.t })
             var segments = [[String]](), last: TrackPoint?
             for p in track {
                 guard p.hasPosition, p.t.isFinite else { last = nil; continue }
-                if let a = last, p.t - a.t >= 0, p.t - a.t < TrackReplay.maxGap,
-                   metres(a.lat, a.lon, p.lat, p.lon) <= TrackReplay.maxSpeed * max(p.t - a.t, 1) {} else { segments.append([]) }
+                let jumped = jumps.remove(p.fixTime ?? p.t) != nil
+                if let a = last, !jumped, p.t >= a.t, p.t - a.t < TrackReplay.maxGap {} else { segments.append([]) }
                 segments[segments.count - 1].append(
                     "<trkpt lat=\"\(p.lat)\" lon=\"\(p.lon)\">\(p.knownAltitude.map { "<ele>\($0)</ele>" } ?? "")<time>\(date(p.t))</time></trkpt>")
                 last = p
@@ -132,6 +135,11 @@ extension RunSummary {
     public func known() throws -> JSONValue {
         var o = try JSONValue(self)
         o["status"] = .string(status)
+        o["altoIQ"] = altoIQ.map { .int($0) } ?? .null
+        if let score, altoIQ != nil { o["score", "turnRange"] = try JSONValue([score.turnRange.lowerBound, score.turnRange.upperBound]) }
+        if altoIQ == nil { o["score"] = .null }
+        // how the boot brakes, not how the rider stands: no technique value
+        o["forwardShare"] = .null
         if !measured {
             for k in ["medianEdge", "maxEdge", "medianEdgeLeftTurns", "medianEdgeRightTurns", "earlyEdging", "edgeSimilarity",
                       "parallelism", "rollRate", "backseatShare", "forwardShare", "rough", "sub"] { o[k] = .null }
@@ -156,6 +164,7 @@ extension TurnMetrics {
             for k in ["maxEdge", "maxEdgeInside", "edgeDifference", "timeTo80", "earlyEdging", "edgeSimilarity", "parallelism",
                       "rollRate", "aFrame", "lean", "backseat", "forwardMove"] { o[k] = .null }
         }
+        o["forwardMove"] = .null
         if reliable == false { o["gPeak"] = .null; o["gIntegral"] = .null; o["edgingSmoothness"] = .null }
         if speed <= 0 { o["speed"] = .null }        // nobody turns while standing still
         return o

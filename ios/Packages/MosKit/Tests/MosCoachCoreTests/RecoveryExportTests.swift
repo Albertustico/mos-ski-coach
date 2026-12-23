@@ -145,3 +145,20 @@ final class ExportScopeTests: XCTestCase {
 private extension JSONDecoder {
     static var iso: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
 }
+
+/// The exported JSON carries the one Alto:IQ and no value of how the boot brakes.
+final class ExportScoreTests: XCTestCase {
+    func testJSONCarriesAltoIQAndNoForwardValues() throws {
+        var turn = TurnMetrics()
+        turn.duration = 2; turn.maxEdge = 40; turn.reliable = true; turn.forwardMove = true
+        let summary = RunSummary(turns: [turn])
+        let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: summary, track: [], turns: [turn])
+        let json = try JSONDecoder().decode(JSONValue.self, from: e.data("json"))
+        let unknown: JSONValue? = .null
+        XCTAssertEqual(json["summary"]?["scoreVersion"], JSONValue.string(AltoScore.currentVersion))
+        XCTAssertEqual(json["summary"]?["altoIQ"], unknown)      // one turn gives no score
+        XCTAssertEqual(json["summary"]?["forwardShare"], unknown)
+        guard case .array(let rows)? = json["turns"] else { return XCTFail() }
+        XCTAssertEqual(rows.first?["forwardMove"], unknown)
+    }
+}
