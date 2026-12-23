@@ -65,7 +65,7 @@ struct RunAnalysis {
 
     /// Most common snow type with the mean certainty of its turns.
     func terrain(_ segment: Int?) -> (name: String, confidence: Int?)? {
-        let named = turns(segment).compactMap(\.prediction).filter { $0.terrainLabel != nil }
+        let named = turns(segment).filter { $0.reliable == true }.compactMap(\.prediction).filter { $0.terrainLabel != nil }
         let groups = Dictionary(grouping: named, by: { $0.terrainLabel ?? "" })
         guard let best = groups.max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) }) else { return nil }
         let sure = best.value.compactMap(\.surfaceConfidence)
@@ -731,6 +731,15 @@ struct MetricView: View {
         ScrollView {
             VStack(spacing: 13) {
                 selector(scored)
+                // the tiles that lead here name the median and the highest, so the same numbers come first
+                if metric == .angle {
+                    let edges = scored.compactMap(metric.reading)
+                    HStack {
+                        Stat(title: "Edge median", value: edges.isEmpty ? "--" : metric.text(median(edges)))
+                        Stat(title: "Edge max", value: metric.text(edges.max()))
+                        Stat(title: "Average", value: metric.text(metric.meanValue(scored)))
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
+                }
                 VStack(alignment: .leading, spacing: 11) {
                     Caps("Definition", size: 12, color: MosColor.text)
                     Text(metric.definition).font(MosFont.of(14)).foregroundStyle(MosColor.secondary)

@@ -58,8 +58,8 @@ enum TurnFigure: Hashable {
         case .tempo: value = m.reliable == true && m.duration > 0 ? 60 / m.duration : nil
         case .release: value = releaseEstimate(turns: [m], samples: track)
         case .peakG: value = m.reliable == true ? m.gPeak : nil
-        case .pitch: value = m.prediction?.grade
-        case .surface: value = m.prediction?.terrainLabel == nil ? nil : m.prediction?.surfaceConfidence.map(Double.init)
+        case .pitch: value = m.reliable == true ? m.prediction?.grade : nil
+        case .surface: value = m.reliable != true || m.prediction?.terrainLabel == nil ? nil : m.prediction?.surfaceConfidence.map(Double.init)
         case .lean: value = m.inclination
         case .smoothness: value = m.reliable == true ? m.edgingSmoothness?.value : nil
         }
@@ -213,7 +213,19 @@ struct FigureView: View {
                             Stat(title: "Median", value: all.map { figure.text($0.value) } ?? "--")
                             Stat(title: "Certainty", value: all?.confidence.rawValue.capitalized ?? "--")
                         } else {
-                            Stat(title: "Average", value: values.isEmpty ? "--" : figure.text(values.reduce(0, +) / Double(values.count)))
+                            // first the number and name of the tile that leads here, then the average
+                            let average = values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+                            if figure == .tempo {
+                                Stat(title: "Tempo", value: RunAnalysis.tempo(part).map(figure.text) ?? "--")
+                            } else if figure == .peakG {
+                                Stat(title: "G median", value: values.isEmpty ? "--" : figure.text(median(values)))
+                                Stat(title: "Average", value: average.map(figure.text) ?? "--")
+                            } else if figure == .iq, let segment, a.segments.indices.contains(segment) {
+                                Stat(title: "Segment score", value: String(a.segments[segment].iq))
+                                Stat(title: "Average", value: average.map(figure.text) ?? "--")
+                            } else {
+                                Stat(title: "Average", value: average.map(figure.text) ?? "--")
+                            }
                             Stat(title: "Highest", value: values.max().map(figure.text) ?? "--")
                         }
                         Stat(title: "Turns with a value", value: "\(values.count) of \(part.count)")
