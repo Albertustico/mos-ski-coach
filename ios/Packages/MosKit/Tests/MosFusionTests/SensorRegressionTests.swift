@@ -234,6 +234,15 @@ final class SensorRegressionTests: XCTestCase {
         XCTAssertTrue(track.contains { $0.t < 30 && $0.strongestEdge() != nil && $0.knownG != nil })
     }
 
+    func testHeightNeedsABase() {
+        XCTAssertEqual(trackHeight(base: 1800, relative: -120), 1680)
+        XCTAssertEqual(trackHeight(base: nil, relative: -120), 0)
+        XCTAssertEqual(trackHeight(base: nil, relative: -120, gps: 1700, gpsAccuracy: 5), 0)    // two different scales
+        XCTAssertEqual(trackHeight(base: nil, relative: nil, gps: 1700, gpsAccuracy: 5), 1700)
+        XCTAssertEqual(trackHeight(base: nil, relative: nil, gps: 1700, gpsAccuracy: 60), 0)
+        XCTAssertEqual(trackHeight(base: nil, relative: nil, gps: 1700, gpsAccuracy: -1), 0)
+    }
+
     /// Without GPS and barometer only the other boot can tell that one of them has gone silent.
     func testOldAnglesAreMarkedByTheOtherBoot() {
         let e = SessionEngine()

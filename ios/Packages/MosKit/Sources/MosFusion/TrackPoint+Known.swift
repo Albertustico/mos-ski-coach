@@ -1,3 +1,11 @@
+/// Height above sea level for a track point, 0 if unknown. The barometer alone knows only changes, so it needs a base.
+/// Without a barometer the height of the location counts, but only if it is accurate enough.
+public func trackHeight(base: Double?, relative: Double?, gps: Double? = nil, gpsAccuracy: Double = -1) -> Double {
+    if let base, let relative { return base + relative }
+    if relative == nil, let gps, gps.isFinite, gpsAccuracy > 0, gpsAccuracy <= 20 { return gps }
+    return 0
+}
+
 /// A track point has plain numbers only. Where the boots sent nothing current, both angles and g are 0, so that the
 /// position is kept and nobody takes an old angle for a measurement.
 public extension TrackPoint {
