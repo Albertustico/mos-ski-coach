@@ -121,6 +121,8 @@ final class AppModel {
         let id: UUID
         let text: String
         let time: Date
+        /// Measured style of the turn the tip followed. nil: unknown, or saved by an older version.
+        var discipline: Discipline?
     }
     private(set) var tips = UserDefaults.standard.data(forKey:"spokenTips").flatMap {
         try? PropertyListDecoder().decode([Tip].self,from:$0)
@@ -128,7 +130,7 @@ final class AppModel {
     private func remember(_ text: String) {
         guard mode != .monitor, text.count > 12, tips.first?.text != text else { return }
         tips.removeAll { !Calendar.current.isDateInToday($0.time) }
-        tips.insert(Tip(id:UUID(),text:text,time:Date()),at:0)
+        tips.insert(Tip(id:UUID(),text:text,time:Date(),discipline:active ? latestTurn.flatMap(Discipline.init) : nil),at:0)
         UserDefaults.standard.set(try? PropertyListEncoder().encode(tips),forKey:"spokenTips")
     }
     func repeatTip(_ text:String) { if live.state != .run { announce(text) } }
