@@ -138,7 +138,7 @@ public final class MosVoice: NSObject {
         }
         guard gate.active?.cues != [cue], !gate.waiting.contains(where: { $0.cues == [cue] }) else { return false }
         // a hint about the last turn is worthless a few seconds later
-        let step = gate.submit([cue], priority: trigger.priority, phases: trigger.phases, patience: phase == .ride ? 3 : 30, now: now)
+        let step = gate.submit([cue], priority: trigger.priority, phases: trigger.phases, patience: phase == .ride ? 3 : 60, now: now)
         let accepted = gate.active?.cues == [cue] || gate.waiting.contains { $0.cues == [cue] }
         if accepted && cue.spoken != nil { remember(trigger.id, nil) }
         perform(step)
