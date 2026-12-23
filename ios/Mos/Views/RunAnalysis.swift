@@ -204,7 +204,10 @@ struct DayView: View {
                     }
                     bestByStyle
                     DaySummary(date: date, runs: runs)
-                    if !runs.isEmpty { DayNoteCard(date: date) }
+                    if !runs.isEmpty {
+                        DayNoteCard(date: date)
+                        DayPhotosCard(date: date)
+                    }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 16)
                 .frame(maxWidth: 620).frame(maxWidth: .infinity)

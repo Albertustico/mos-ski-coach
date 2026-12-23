@@ -57,10 +57,17 @@ struct ActivityView: View {
         let all = PersonalRecords(summaries)
         // edge and score fields of a run without boot measurement are unknown, not zero
         let boots = PersonalRecords(summaries.filter { $0.rated })
+        // Alto:IQ records only compare runs of the same group as the latest scored run
+        let scored = runs.filter { $0.summary.countsInTotals && $0.summary.altoIQ != nil }
+        let latest = scored.max { $0.start < $1.start }?.summary
+        let best = scored.filter { $0.summary.scoreGroup == latest?.scoreGroup }.compactMap(\.summary.altoIQ).max()
         return VStack(alignment: .leading, spacing: 17) {
             Caps("Personal records, one run", size: 12, color: MosColor.text)
+            if let style = latest?.score?.style {
+                Text("\(ScoreName.title): \(style.title.lowercased())").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+            }
             HStack {
-                record(ScoreName.title, boots.iq.map(String.init), holder { $0.altoIQ.map(Double.init) }) { .figure($0, nil, .iq) }
+                record(ScoreName.title, best.map(String.init), holder { $0.scoreGroup == latest?.scoreGroup ? $0.altoIQ.map(Double.init) : nil }) { .figure($0, nil, .iq) }
                 record("Edge", boots.edge > 0 ? Show.int(boots.edge) + "°" : nil, holder { $0.rated ? $0.maxEdge : nil }) { .metric($0, nil, .angle) }
                 record("Speed", all.speed > 0 ? Show.speed(all.speed) : nil, holder { $0.topSpeed }) { .trace($0, nil, .speed) }
                 record("Vert", all.descent > 0 ? Show.grouped(all.descent) + " m" : nil, holder { $0.descent }) { .trace($0, nil, .altitude) }

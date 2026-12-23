@@ -263,6 +263,9 @@ struct SkiScreen: View {
                     model.prefersPhone = true
                     if !model.active { model.toggleSession() }
                 }.buttonStyle(MainPillStyle(outlined: true)).disabled(RawDataCleaner.shared.working)
+                Button { withAnimation { missing = false } } label: {
+                    Text("Cancel").font(MosFont.of(15, .medium)).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }.padding(26).frame(maxWidth: 405).instrumentCard(38).padding(.horizontal, 15).frame(maxHeight: .infinity)
         }.transition(.opacity)
     }
