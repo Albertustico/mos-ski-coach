@@ -265,7 +265,7 @@ public struct MosMapView: UIViewRepresentable {
                             CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)]
                 let f = MLNPolylineFeature(coordinates: &line, count: UInt(line.count))
                 // one colour ramp from 0 to 70, so speed uses km/h on the same scale
-                let value = colour == .speed ? (p.speed.isFinite ? p.speed * 3.6 : nil) : p.strongestEdge()
+                let value = colour == .speed ? p.knownSpeed.map { $0 * 3.6 } : p.strongestEdge()
                 if let value { f.attributes = ["ea": value] }
                 return f
             }

@@ -22,7 +22,7 @@ final class VideoSyncTests: XCTestCase {
         // counting pictures at 10 per second would be 0.4 s behind at the end
         XCTAssertEqual(rows[10].point!.edgeLeft - (10 + 10 * 10 / 10), 4, accuracy: 1e-6)
         XCTAssertEqual(rows.map(\.turns), [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2])
-        XCTAssertEqual(rows[10].distance, 14, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(rows[10].distance), 14, accuracy: 1e-6)
     }
 
     func testPicturesAreFoundByTime() throws {
@@ -78,12 +78,18 @@ final class VideoSyncTests: XCTestCase {
         XCTAssertThrowsError(try VideoSync(anchors: []))
     }
 
-    func testNoValuesOutsideOfTheRunAndInGaps() {
+    func testNoValuesOutsideOfTheRunAndInGaps() throws {
         var rows = track(4)
         rows.removeAll { $0.t > 51 && $0.t < 53 }
         let v = VideoTelemetry(frames: [0, 1, 2, 3, 4, 5, 6], sync: .init(offset: 49, uncertainty: 0), track: rows, turnEnds: [])
         XCTAssertEqual(v.rows.map { $0.point != nil }, [false, true, true, false, true, true, false])
-        XCTAssertEqual(v.rows[5].distance, 20, accuracy: 1e-6)       // 1 s before and 1 s after the gap
+        XCTAssertEqual(try XCTUnwrap(v.rows[5].distance), 20, accuracy: 1e-6)       // 1 s before and 1 s after the gap
+        XCTAssertNil(v.rows[0].distance)
+        XCTAssertEqual(v.rows[1].distance, 0)
+        for i in rows.indices { rows[i].speed = -1 }
+        let slow = VideoTelemetry(frames: [1, 2], sync: .init(offset: 49, uncertainty: 0), track: rows, turnEnds: [])
+        XCTAssertNotNil(slow.rows[1].point)
+        XCTAssertNil(slow.rows[1].distance)      // no speed, so no 0 m
         XCTAssertTrue(VideoTelemetry(frames: [0, 1], sync: .init(offset: 900, uncertainty: 0), track: rows, turnEnds: []).isEmpty)
         XCTAssertTrue(VideoTelemetry(frames: [0], sync: .init(offset: 0, uncertainty: 0), track: [], turnEnds: []).isEmpty)
     }

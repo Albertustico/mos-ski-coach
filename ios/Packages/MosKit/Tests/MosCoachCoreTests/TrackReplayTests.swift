@@ -127,9 +127,53 @@ final class TrackReplayTests: XCTestCase {
         XCTAssertLessThan(gap.coverage, 0.6)
         let phone = TrackSection(TrackReplay(track(5, edge: 0)), 100...105)
         XCTAssertNil(phone.medianEdge)
-        XCTAssertNil(TrackSection(TrackReplay(track(5), measured: false), 100...105).medianEdge)
+        XCTAssertNil(TrackSection(TrackReplay(track(5), rated: false), 100...105).medianEdge)
         let empty = TrackSection(r, 500...501)
         XCTAssertNil(empty.distance); XCTAssertNil(empty.descent); XCTAssertNil(empty.topSpeed)
+    }
+
+    /// Runs with a gap, tracks without a speed or a height: nothing of it may come back as 0 or as an old value.
+    func testUnknownValuesDoNotLookMeasured() throws {
+        let gap = TrackReplay(track(10), rated: false)
+        XCTAssertTrue(gap.points.allSatisfy { $0.strongestEdge() == nil })
+        XCTAssertEqual(gap.row(at: 105)?.knownSpeed, 10)
+
+        var rows = track(10)
+        for i in rows.indices { rows[i].speed = 0; rows[i].alt = 0 }
+        let bare = TrackReplay(rows)
+        XCTAssertNil(try XCTUnwrap(bare.row(at: 105)).knownSpeed)
+        XCTAssertNil(try XCTUnwrap(bare.row(at: 105)).height)
+        XCTAssertGreaterThan(try XCTUnwrap(bare.position(at: 104.5)).spread, 20)     // the way in between is unknown
+        let s = TrackSection(bare, 102...108)
+        XCTAssertNil(s.topSpeed); XCTAssertNil(s.descent)
+        XCTAssertNotNil(s.distance)
+
+        rows = track(10)
+        rows[50].speed = 0                       // a real stop
+        rows[60].speed = -1                      // no speed from GPS
+        rows[70].alt = 0
+        for i in 80...100 { rows[i].fixTime = 106.5 }
+        let r = TrackReplay(rows)
+        XCTAssertEqual(r.points[50].knownSpeed, 0)
+        XCTAssertNil(r.points[60].knownSpeed)
+        XCTAssertNil(r.points[70].height)
+        XCTAssertEqual(r.points[90].knownSpeed, 10)
+        XCTAssertNil(r.points[100].knownSpeed)
+        XCTAssertEqual(try XCTUnwrap(TrackSection(r, 105...107).descent), 1.9, accuracy: 0.01)
+    }
+
+    /// -1 stands for an unknown speed. It must neither shrink the uncertainty nor become the top speed of a section.
+    func testNegativeSpeedIsNotCalculatedWith() throws {
+        var rows = track(6)
+        rows.removeLast()        // the row at 106 s would be another fix
+        for i in rows.indices { rows[i].speed = -1 }
+        let r = TrackReplay(rows)
+        XCTAssertGreaterThan(try XCTUnwrap(r.position(at: 102.5)).spread, 20)
+        XCTAssertGreaterThan(try XCTUnwrap(r.position(at: 105.9)).spread, 40)
+        XCTAssertNil(TrackSection(r, 100...106).topSpeed)
+        for i in rows.indices where rows[i].t < 103 { rows[i].speed = 10 }
+        XCTAssertEqual(TrackSection(TrackReplay(rows), 100...106).topSpeed, 10)
+        XCTAssertFalse(TrackReplay(rows).points.contains { $0.speed.isNaN || $0.alt.isNaN })
     }
 
     func testTapPicksThePassNextToTheCursor() throws {
