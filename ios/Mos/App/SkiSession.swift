@@ -12,19 +12,32 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     private var journal: RunJournal?
     private var writeFailed = false
+    private var journalPhone = false
+    /// Everything is on disk again: called once a second and at the end.
+    private func flushJournal() {
+        persist {
+            try $0.flush()
+            if writeFailed { writeFailed = false; main { $0.onProblem?(nil) } }
+        }
+    }
     private var flusher: DispatchSourceTimer?
     var onCommit: (@MainActor (Bool) -> Void)?
     var onReady: (@MainActor () -> Void)?
     var onGPS: (@MainActor (Bool) -> Void)?
     var onSkew: (@MainActor (Double?) -> Void)?
     private func persist(_ block: (RunJournal) throws -> Void) {
-        guard !writeFailed else { return }
         do {
-            if journal == nil { journal = try RunJournal() }
+            if journal == nil {
+                let j = try RunJournal()
+                journal = j
+                // also if the journal opens only later in the day; what fails here is kept and reported by the next flush
+                try? j.begin(epoch:MosClock.date(0),phone:journalPhone)
+            }
             if let journal { try block(journal) }
         } catch {
+            // The journal keeps what it could not write and tries again.
+            if !writeFailed { main { $0.onProblem?("Journal not available. Check the free storage.") } }
             writeFailed = true
-            main { $0.onProblem?("Journal nicht verfügbar. Freien Speicher prüfen.") }
         }
     }
     let queue: DispatchQueue
@@ -75,12 +88,12 @@ final class SkiSession: NSObject, @unchecked Sendable {
             guard engine?.usesPhone == false, engine?.live.state == .pause, !checkingSide else { return }
             checkingSide = true
             leftPeak = 0; rightPeak = 0
-            main { $0.onSideCheck?("Jetzt nur den linken Schuh für fünf Sekunden bewegen.") }
+            main { $0.onSideCheck?("Now move only the left boot for five seconds.") }
             queue.asyncAfter(deadline:.now()+5) { [self] in
                 checkingSide = false
                 let result = SideCheck.resolve(left:leftPeak,right:rightPeak)
                 if result != .unknown { engine?.wrongSide = result == .swapped }
-                main { $0.onSideCheck?(result.rawValue) }
+                main { $0.onSideCheck?(result.title) }
             }
         }
     }
@@ -105,7 +118,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         location.pausesLocationUpdatesAutomatically = false
         sensors.onPacket = { [weak self] side,data in
             guard let self, self.engine?.usesPhone == false else { return }
-            self.persist { try $0.append(.init(side:side,packet:data)) }
+            self.persist { try $0.append(.init(side:side,packet:data,arrival:self.sensors.packetArrival)) }
         }
         sensors.onSamples = { [weak self] samples, side in self?.samples(samples, side) }
         sensors.onInfo = { [weak self] side, info in self?.update(side, info) }
@@ -142,10 +155,12 @@ final class SkiSession: NSObject, @unchecked Sendable {
             let e = SessionEngine(index:index,config:config,phone:phone)
             writeFailed = false
             e.enforceQuality = !phone
-            persist { try $0.begin(epoch:MosClock.date(0),phone:phone) }
+            journal = nil
+            journalPhone = phone
+            persist { _ in }
             let timer = DispatchSource.makeTimerSource(queue:queue)
             timer.schedule(deadline:.now()+1,repeating:1)
-            timer.setEventHandler { [weak self] in self?.persist { try $0.flush() } }
+            timer.setEventHandler { [weak self] in self?.flushJournal() }
             timer.resume()
             flusher = timer
             coach = Coach(memory: memory, phone: phone)
@@ -227,7 +242,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     }
 
     private func onMotionMissing() {
-        main { $0.onProblem?("Dieses Gerät liefert keine Bewegungsdaten. Schwünge werden nicht erkannt.") }
+        main { $0.onProblem?("This device provides no motion data. Turns are not detected.") }
     }
 
     func stop() {
@@ -250,7 +265,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             }
             flusher?.cancel()
             flusher = nil
-            persist { try $0.flush() }
+            flushJournal()
             journal = nil
             let ok = !writeFailed
             main { $0.onCommit?(ok) }
@@ -470,11 +485,11 @@ extension SkiSession: CLLocationManagerDelegate {
     private func warnAboutAccuracy() {
         let s = location.authorizationStatus
         guard wantsLocation, s == .authorizedWhenInUse || s == .authorizedAlways, location.accuracyAuthorization == .reducedAccuracy else { return }
-        main { $0.onProblem?("„Genauer Standort“ ist aus. Einstellungen → Datenschutz → Ortungsdienste → Alto einschalten.") }
+        main { $0.onProblem?("Precise Location is off. Turn it on under Settings → Privacy & Security → Location Services → Alto.") }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard (error as? CLError)?.code == .denied else { return }
-        main { $0.onProblem?("Der Standort ist für Alto nicht erlaubt. Einstellungen → Datenschutz → Ortungsdienste.") }
+        main { $0.onProblem?("Alto may not use your location. Allow it under Settings → Privacy & Security → Location Services.") }
     }
 }

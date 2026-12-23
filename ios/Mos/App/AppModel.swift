@@ -52,6 +52,24 @@ final class AppModel {
     private(set) var progress: DrillProgress?
     private(set) var profileRuns = 0
     private var lastSpeech = Date.distantPast
+    @ObservationIgnored private var rideCoach = RideCoach()
+    @ObservationIgnored private var runHadGap = false
+    @ObservationIgnored private var afterRun: [VoiceEvent] = []       // events of the descent that are announced at the next stop
+    /// Which private recordings are on this phone, for the settings.
+    private(set) var voicePacks: [String: VoiceLibrary.Pack] = [:]
+    func refreshVoicePacks() { voicePacks = voice.packs }
+    func importVoicePacks(_ folder: URL) async throws -> Int {
+        let count = try await voice.importPacks(from: folder)
+        voicePacks = voice.packs
+        return count
+    }
+    private func voicePhase(_ l: LiveState) -> VoicePhase {
+        switch l.state {
+        case .run: return .ride
+        case .lift: return .lift
+        case .pause: return l.speed < 1 ? .stopped : .uncertain
+        }
+    }
     private var history: [RunSummary] {
         let request = FetchDescriptor<Run>()
         return ((try? store.context.fetch(request)) ?? []).sorted { $0.start > $1.start }.map(\.summary)
@@ -83,7 +101,7 @@ final class AppModel {
         var marks = d.array(forKey:"runMarkers") as? [Date] ?? []
         marks.append(Date())
         d.set(marks,forKey:"runMarkers")
-        lastCue = "Markierung gesetzt"
+        lastCue = "Marker set"
         feedbackMotor.tap()
     }
     func nextMode() {
@@ -101,7 +119,7 @@ final class AppModel {
     var bestConsistency = UserDefaults.standard.integer(forKey:"consistent30")
     var gpsOK = false
     var sideResult = ""
-    func verifyLeft() { ski.verifyLeft() }
+    func verifyLeft() { voice.play(.sidesCheck); ski.verifyLeft() }
     var skew: Double?
     var liveAudio = false { didSet { if !liveAudio { voice.stop() } } }
     struct Tip: Codable, Identifiable {
@@ -164,6 +182,12 @@ final class AppModel {
                 focusTarget = FocusTarget(); flowCoach = ActiveCoach(); offered = nil; pendingBrief = nil; angleChain = 0
                 voice.music(mode == .track ? 0 : music)
                 liveAudio = mode != .track && mode != .flow && mode != .restart
+                switch mode {
+                case .restart: voice.play(.modeRestart)
+                case .beat: voice.play(.beatReady)
+                case .challenge: voice.play(.challengeReady)
+                default: break
+                }
             }
         }
     }
@@ -192,26 +216,28 @@ final class AppModel {
             let journal = try RunJournal()
             let entries = try journal.recover()
             guard !entries.isEmpty, !store.isTemporary else { return }
-            var known = try store.context.fetch(FetchDescriptor<Run>()).map(\.start)
+            var known = try store.context.fetch(FetchDescriptor<Run>()).map { ($0.start,$0.end) }
             for entry in entries {
                 let start = entry.epoch.addingTimeInterval(entry.run.summary.start)
-                if known.contains(where:{ abs($0.timeIntervalSince(start)) < 0.001 }) { continue }
-                let session = store.beginSession(at:start)
                 let end = entry.epoch.addingTimeInterval(entry.run.summary.end)
+                let cut = entry.run.summary.interrupted == true
+                if known.contains(where:{ abs($0.0.timeIntervalSince(start)) < 0.001 || (cut && $0.0 <= start.addingTimeInterval(1) && end <= $0.1.addingTimeInterval(1)) }) { continue }
+                let session = store.beginSession(at:start)
                 guard store.add(entry.run,number:1,start:start,end:end,to:session) else { throw CocoaError(.fileWriteUnknown) }
                 store.finish(session,at:end)
-                known.append(start)
+                known.append((start,end))
             }
             try journal.flush(end:true)
-            lastCue = "Aufzeichnung aus dem Journal wiederhergestellt."
-        } catch { problem = "Wiederherstellung fehlgeschlagen. Journal bleibt erhalten."; indexed = false }
+            lastCue = "Recording restored from the journal."
+            if journal.unreadable > 0 { problem = "Restored, but \(journal.unreadable) journal records were damaged." }
+        } catch { problem = "Restoring failed. The journal is kept."; indexed = false }
     }
     private func completeJournal(_ ok: Bool) {
-        guard ok, indexed, !store.isTemporary else { problem = "Speicherung unvollständig. Journal prüfen."; return }
+        guard ok, indexed, !store.isTemporary else { problem = "Not everything was saved. Check the journal."; return }
         do {
             try RunJournal().flush(end:true)
-            status("Ski day saved. Find your runs under Activity.")
-        } catch { problem = "Journalabschluss fehlgeschlagen." }
+            voice.play(.sessionSaved, otherwise: "Ski day saved. Find your runs under Activity.")
+        } catch { problem = "The journal could not be closed." }
     }
     var coaching = CoachingFocus.automatic {
         didSet { updateCoaching(); if coaching != oldValue { progress = nil } }
@@ -225,7 +251,8 @@ final class AppModel {
         mode = .pro
         exercise = drill
         offered = nil
-        announce("\(drill.rawValue) selected.")
+        lastCue = "\(drill.rawValue) selected."
+        voice.play(.drillSelected, otherwise: lastCue)
     }
 
     var awards = [Trophy]()
@@ -243,6 +270,7 @@ final class AppModel {
     }
     private func handlePhrase(_ phrase:String) {
             if let intent = Ask.parse(phrase) { answer(intent); return }
+            if let event = CoachQuestion.parse(phrase) { voice.play(event); return }
             if ["ja","yes","okay","ok"].contains(phrase.lowercased().trimmingCharacters(in:.punctuationCharacters)), self.offered != nil {
                 self.acceptDrill()
             } else if let reply = LiftReview.answer(phrase,review:self.review,temperatures:self.sensors.values.compactMap({ $0.connected ? $0.temperature : nil })) {
@@ -300,7 +328,7 @@ final class AppModel {
         guard active && !recordsWithPhone && live.state == .run else { return }
         let now = MosClock.now
         guard m.reliable == true, now-m.end < 1 else {
-            focusTarget = FocusTarget(); flowCoach.interrupt(); angleChain = 0
+            focusTarget = FocusTarget(); flowCoach.interrupt(); rideCoach.interrupt(); angleChain = 0
             beat.pause(); voice.stopBeat()
             if mode == .challenge { challenge = Consistency(); countdown = -1 }
             return
@@ -315,13 +343,10 @@ final class AppModel {
         switch mode {
         case .track, .restart: break
         case .flow:
-            if liveAudio, !assistant.listening, Date().timeIntervalSince(lastSpeech) >= 90, let q = m.quality {
-                let ids = ["bal_001","edg_001","rot_001","rhy_001"]
-                if let i = q.axes.indices.min(by:{ q.axes[$0] < q.axes[$1] }) {
-                    lastSpeech = Date()
-                    if let tip = contextualTip(m) { voice.say([tip]) }
-                    else { voice.say([Cue(ids[i])]) }
-                }
+            let steep = (m.prediction?.grade ?? 0) >= 18
+            if liveAudio, !assistant.listening,
+               let event = rideCoach.turn(m, now: now, personal: { agent.profile.risk($0, steep: steep, afternoon: pm) }) {
+                voice.play(event)
             }
         case .active:
             guard let q = m.quality else { flowCoach.interrupt(); return }
@@ -380,14 +405,19 @@ final class AppModel {
                 return
             }
             let pass = exercise.check(m,level:window.level)
+            let level = window.level, hits = window.hits
             window.record(pass)
+            if window.level > level { afterRun = [.levelUp] }
+            else if window.hits > hits, let event = [5: VoiceEvent.drillHits5, 10: .drillHits10, 15: .drillHits15][window.hits] { afterRun = [event] }
             UserDefaults.standard.set(try? PropertyListEncoder().encode(window),forKey:windowKey)
             if let pass {
-                lastCue = pass ? "Treffer" : "Außerhalb des Zielbereichs"
+                lastCue = pass ? "On target" : "Outside the target range"
                 if liveAudio && !assistant.listening { voice.ping(angle:pass ? 70 : 20) }
             }
         case .beat:
+            let searching = beat.period == nil
             beat.turn(m.duration)
+            if searching && beat.period != nil && liveAudio && !assistant.listening { voice.play(.beatFound) }
             if let period = beat.period, liveAudio && !assistant.listening {
                 voice.beat(after:m.end+period-now)
             }
@@ -419,6 +449,10 @@ final class AppModel {
                 countdown = n
                 if liveAudio && !assistant.listening { voice.latest(n == 0 ? "Start" : String(n)) }
             }
+            if let start = challenge.start, challenge.score == nil, liveAudio, !assistant.listening {
+                if (15..<16).contains(now-start) { voice.play(.challengeHalfway) }
+                if (20..<21).contains(now-start) { voice.play(.challengeTenSeconds) }
+            }
             if challenge.score != nil {
                 if challenge.turnCount > fastBest {
                     fastBest = challenge.turnCount
@@ -446,7 +480,8 @@ final class AppModel {
             for side in Side.allCases {
                 let name = side == .left ? "left" : "right"
                 if let time = absent[side], now-time > 3 {
-                    status("The \(name) sensor is missing. Feedback paused.")
+                    lastCue = "The \(name) sensor is missing. Feedback paused."
+                    if mode != .track && !assistant.listening { voice.play(side == .left ? .sensorLeftMissing : .sensorRightMissing) }
                 }
                 guard sensors[side]?.connected == true, let b = sensors[side]?.battery else { continue }
                 let threshold = b <= 10 ? 10 : 20
@@ -482,9 +517,13 @@ final class AppModel {
                     if let phrase = voice.newLine(options) { cues.append(.speech(phrase)) }
                 }
                 voice.say(cues)
-            } else { announce(brief) }
+                if mode == .beat { voice.play(.nextWithoutBeat) }
+                else if mode == .pro { voice.play(.nextDrill) }
+                else if !scoreOnly, let next = LiftBuilder.next(review) { voice.play(next) }
+            } else if !voice.play(runHadGap ? .dataGap : .dataTooFewTurns) { announce(brief) }
             pendingReviewID = nil
         }
+        if mode != .track, !assistant.listening, !voice.speaking, !afterRun.isEmpty { voice.play(afterRun.removeFirst()) }
     }
 
     func resetLearning() {
@@ -577,6 +616,7 @@ final class AppModel {
         focus = memory.plan.focus
         crew = d.data(forKey: "crew").flatMap { try? CrewEntry.decode($0) } ?? []
         voice.muted = muted
+        voice.enter(.stopped)
         voice.onSpoken = { [weak self] text in self?.remember(text) }
         voice.onMarker = { [weak self] in self?.markRun() }
         voice.onMode = { [weak self] in self?.nextMode() }
@@ -602,9 +642,16 @@ final class AppModel {
         ping = d.bool(forKey: "carvePing")
         loadWindow()
         recover()
-        ski.onSideCheck = { [weak self] value in self?.sideResult = value }
+        ski.onSideCheck = { [weak self] value in
+            self?.sideResult = value
+            if value == SideCheck.swapped.title { self?.voice.play(.sidesMismatch) }
+        }
         ski.onCommit = { [weak self] ok in self?.completeJournal(ok) }
-        ski.onReady = { [weak self] in self?.status("Both sensors ready. Recording your ski day.") }
+        ski.onReady = { [weak self] in
+            guard let self else { return }
+            self.lastCue = "Both sensors ready. Recording your ski day."
+            if self.mode != .track { self.voice.play(.sensorBothReady) }
+        }
         ski.onGPS = { [weak self] ok in self?.gpsOK = ok }
         ski.onSkew = { [weak self] value in self?.skew = value }
         if let data = d.data(forKey: Self.profileKey), let learned = try? RiderProfile.decode(data) {
@@ -641,6 +688,15 @@ final class AppModel {
 
     private func start() {
         voice.newSession()
+        voice.enter(.stopped)
+        rideCoach = RideCoach(); afterRun = []
+        if mode != .track {
+            let hour = Calendar.current.component(.hour,from: Date())
+            // the morning lines talk about setting up the boots
+            if hour >= 14 { voice.play(.greetingAfternoon) }
+            else if hour >= 11 { voice.play(.greetingMidday) }
+            else if !usesPhone { voice.play(.greetingMorning) }
+        }
         progress = nil
         sideResult = ""
         beat = BeatSession(); challenge = Consistency()
@@ -687,6 +743,7 @@ final class AppModel {
         music = 0
         assistant.finish(cancel: true)
         voice.stop()
+        voice.enter(.stopped)
         active = false
         started = nil
         UIApplication.shared.isIdleTimerDisabled = false
@@ -741,6 +798,7 @@ final class AppModel {
             if mode == .monitor || mode == .active { voice.stop() }
         }
         if l.state == .run && live.state != .run {
+            rideCoach.runStarted(); afterRun = []
             pendingBrief = nil; pendingReviewID = nil; offered = nil; focusTarget = FocusTarget(); flowCoach = ActiveCoach(); angleChain = 0
             if challenge.score != nil { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
@@ -752,8 +810,16 @@ final class AppModel {
             let angle = recordsWithPhone ? "iPhone" : l.stale ? "L –  R –" : "L \(Show.int(l.edgeLeft))°  R \(Show.int(l.edgeRight))°"
             voice.media(title:"\(ScoreName.title) \(score)  ·  \(angle)", mode:mode.rawValue)
         }
+        let boarding = active && l.state == .lift && live.state != .lift
         live = l
         guard active else { return }
+        voice.enter(voicePhase(l))      // a debrief ends here when the descent begins
+        if boarding && pendingBrief == nil && mode != .track && !assistant.listening {
+            if !voice.play(.liftStarted), liveAudio, let turn = latestTurn, Date().timeIntervalSince(lastSpeech) >= 90, let tip = contextualTip(turn) {
+                lastSpeech = Date()
+                voice.say([tip])
+            }
+        }
         if assistant.armed && (pendingBrief != nil || voice.speaking) { assistant.finish(cancel:true) }
         feedback(l)
         let eligible = wakeEnabled && !muted && mode != .track && !voice.speaking && pendingBrief == nil &&
@@ -766,12 +832,10 @@ final class AppModel {
 
     private func say(_ cues: [Cue]) {
         guard mode != .track, !assistant.listening else { return }
-        if let cue = cues.first, ["calib_start","calib_done","shifted_run"].contains(cue.id), live.state != .run {
-            let ids = ["calib_start":"sys_003","calib_done":"sys_004","shifted_run":"sys_011"]
-            if let id = ids[cue.id], Date().timeIntervalSince(lastStatus[id] ?? .distantPast) >= 90 {
-                lastStatus[id] = Date()
-                voice.say([Cue(id)])
-            }
+        for cue in cues {
+            guard let event = VoiceEvent(cue, phone: recordsWithPhone) else { continue }
+            if (event == .rideRhythm || event == .praiseRhythm) && !liveAudio { continue }
+            voice.play(event)       // phase, cooldown and choice of the recording are decided there
         }
     }
 
@@ -797,7 +861,7 @@ final class AppModel {
             run.summary.baselineIQ = d.object(forKey:"base."+key) as? Int ?? reference.iq
         }
         guard store.add(run,number:r.number,start:MosClock.date(run.summary.start),end:MosClock.date(run.summary.end),to:s) else {
-            indexed = false; problem = "Lauf konnte nicht gespeichert werden."; return
+            indexed = false; problem = "The run could not be saved."; return
         }
         if let reference {
             let key = mode.rawValue + "." + reference.context
@@ -806,6 +870,7 @@ final class AppModel {
         }
         voice.stopBeat()
         if mode == .beat { beat.finish() }
+        runHadGap = run.summary.hasGap == true
         if run.summary.phone == nil {
             if let q = run.summary.quality, run.summary.hasGap != true {
                 let valid = run.turns.filter { $0.reliable == true }
@@ -843,6 +908,7 @@ final class AppModel {
             }
             else if live.speed < 1 && Date().timeIntervalSince(lastBrief) >= 90 { announce(brief); lastBrief = Date() }
         }
+        else if active, mode != .track, afterRun.isEmpty { afterRun = [.runSaved] }
         updateCrew()
     }
 
