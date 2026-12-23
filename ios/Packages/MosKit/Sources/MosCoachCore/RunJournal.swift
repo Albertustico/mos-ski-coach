@@ -164,6 +164,13 @@ public final class RunJournal {
         try write(end: end)
     }
 
+    /// The rider has paused by hand. Points and turns since the last finished run were too few for a run and do not belong to the
+    /// next one. They stay in the file, but `recover()` passes over them. Written by the next `flush`.
+    public func cut() throws {
+        try seal()
+        waiting.append(("cut", Data([1])))
+    }
+
     /// Raw data is a record of its own, so that recovery can pass over it.
     private func seal() throws {
         last = ProcessInfo.processInfo.systemUptime
@@ -306,6 +313,7 @@ public final class RunJournal {
             switch r.kind {
             case "raw": break
             case "data": tail.append(r.id)
+            case "cut": tail = []
             case "run":
                 // its turns were also written one by one, they are only needed if this record is damaged
                 if let e = try read(Entry.self, r.id) { entries.append(e); tail = [] } else { try partial() }

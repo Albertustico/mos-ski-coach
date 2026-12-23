@@ -284,6 +284,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             guard let engine, !engine.isPaused else { return }
             handle(engine.pause())
             runOpen = false
+            persist { try $0.cut() }
             flushJournal()
             lastLive = 0
             publish()

@@ -115,6 +115,38 @@ final class BootPoseTests: XCTestCase {
         XCTAssertTrue(run.track.allSatisfy { $0.pose(.left) == nil && $0.pose(.right) == nil })
     }
 
+    /// The orientation from before a pause by hand is neither shown during it nor counted into the next run, and the links are judged again.
+    func testAPauseByHandSeparatesTheOrientation() throws {
+        let e = SessionEngine()
+        e.enforceQuality = true
+        let feed: (inout SensorSample, Side) -> Void = { s, side in e.health.add([s], side: side, arrival: s.t + 0.02) }
+        var first: FinishedRun?
+        var resumed = 0.0
+        let runs = ride(e, seconds: 80) { s, side in
+            feed(&s, side)
+            if side == .left, s.t >= 35, first == nil {
+                XCTAssertNotNil(e.live.boots)
+                for case .runFinished(let r) in e.pause() { first = r }
+                XCTAssertNil(e.live.boots)
+            }
+            if side == .left, s.t >= 38, resumed == 0 {
+                XCTAssertNil(e.live.boots)
+                e.resume()
+                resumed = s.t
+            }
+        }
+        let a = try XCTUnwrap(first), b = try XCTUnwrap(runs.last)
+        XCTAssertEqual(runs.count, 1)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(a.track.last?.t), 35)
+        XCTAssertGreaterThan(try XCTUnwrap(b.track.first?.t), resumed)
+        XCTAssertNotNil(a.track.headingChange(.left, from: 30, to: 32))
+        XCTAssertNil((a.track + b.track).headingChange(.left, from: 33, to: resumed + 5))
+        XCTAssertNotNil(b.track.headingChange(.left, from: 60, to: 62))
+        XCTAssertNotEqual(b.summary.hasGap, true)
+        XCTAssertNotNil(b.summary.quality)
+        XCTAssertTrue(b.track.filter { $0.t > resumed + 12 }.allSatisfy { $0.pose(.left) != nil && $0.pose(.right) != nil })
+    }
+
     /// QA 3D-02: in a stem turn the inside boot is still on the old edge when the outside boot has already changed.
     func testEachBootHasItsOwnSide() throws {
         let e = SessionEngine()
