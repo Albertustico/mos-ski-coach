@@ -176,7 +176,7 @@ R19 ist keine eigene Forschungsrunde. Der Master-Report ordnet ihr nur die vier 
 | Marke | Ältere Dateien nennen Mo's Ski Coach, MAL ARC und weitere Namen | ALTO-Entscheidung gilt. Bundle-ID `com.mos.skicoach` und interne Namen bleiben |
 | Farbwelt | `HANDOVER_TO_CLAUDE.md` beschreibt dunkle Detailansichten, der Auftrag verlangt ein helles Interface | Auftrag gilt, Umsetzung in P30 |
 | Bildreferenz | `HANDOVER_OPUS_5_6.md` lässt nur Videos als Soll zu, der Auftrag nennt R15 mit Screenshots und Transkripten | Auftrag gilt |
-| Name der Wertung | Eine frühere Vorgabe verlangte „Mo's Ski-Index“, die App zeigte „Ski:IQ“ | „Alto:IQ“, festgelegt an einer Stelle in `ScoreName.swift`. Vorläufige Wahl der Koordination, Moritz kann sie ändern. Schlüssel wie `msi` bleiben |
+| Name der Wertung | Eine frühere Vorgabe verlangte „Mo's Ski-Index“, die App zeigte „Ski:IQ“ | „Alto:IQ“, festgelegt an einer Stelle in `ScoreName.swift`. Entscheidung von Moritz am 23.12.2026. Schlüssel wie `msi` bleiben |
 | Gravur | R126 verlangt, die Gravur M A L zu behalten, die ALTO-Entscheidung erlaubt ALTO | ALTO-Entscheidung gilt, nur kosmetisch, Freigabe vor Bestellung |
 | Abtastrate | Unterlagen nennen 400 Hz. R126 und der Master-Report belegen das nicht als reale Rohdatenrate | Rate aus den Paketen messen, nicht annehmen |
 | Push | R122 untersagt Pushes ohne neue Freigabe | Die Projektanweisung erlaubt Pushes auf den Entwicklungsbranch |
