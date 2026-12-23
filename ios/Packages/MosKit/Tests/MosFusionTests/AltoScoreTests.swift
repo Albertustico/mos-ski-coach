@@ -86,6 +86,31 @@ final class AltoScoreTests: XCTestCase {
         XCTAssertNil(AltoScore.best(unknown)?.uneven)
     }
 
+    private func styled(_ styles: [TurnStyle]) -> [TurnMetrics] {
+        row(same(styles.count, 70)) { i, m in
+            switch styles[i] {
+            case .short: m.prediction = self.prediction(.short)
+            case .long: m.prediction = self.prediction(.medium)
+            case .skidded: m.prediction = self.prediction(.drift)
+            case .medium: m.prediction = self.prediction(.short, sure: 50); m.prediction?.cleanConfidence = 90
+            }
+        }
+    }
+
+    func testMediumTurnsAreAStyleAndARoofForTheirNeighbours() {
+        let s = TurnStyle.short, m = TurnStyle.medium, l = TurnStyle.long, d = TurnStyle.skidded
+        func style(_ a: [TurnStyle]) -> TurnStyle? { AltoScore.best(styled(a))?.style }
+        XCTAssertEqual(style([m, m, m, m, m, m, m, m]), .medium)
+        XCTAssertEqual(style([s, m, s, m, m, s, m, s]), .medium)
+        XCTAssertEqual(style([l, m, m, l, m, l, m, l]), .medium)
+        XCTAssertEqual(style([s, s, m, s, s, m, s, s]), .short)         // two turns at the border do not change the style
+        XCTAssertEqual(style([l, l, l, l, m, l, l, l]), .long)
+        XCTAssertNil(style([s, s, s, s, l, l, l, l]))
+        XCTAssertNil(style([s, s, s, m, m, l, l, l]))
+        XCTAssertNil(style([m, m, m, m, d, m, m, m]))
+        XCTAssertEqual(style([d, d, d, d, d, d, d, d]), .skidded)
+    }
+
     func testOldRunsKeepTheirScore() throws {
         var old = RunSummary(turns: row(same(6, 70)))
         old.score = nil; old.scoreVersion = nil; old.moIQ = 97
@@ -199,4 +224,58 @@ final class AltoScoreTests: XCTestCase {
         XCTAssertTrue(hit.allSatisfy { $0.reliable == false })
         XCTAssertTrue(turns.contains { $0.start > 25 && $0.reliable == true })
     }
+
+    /// 36 ordinary synthetic descents around the borders: 5.5 to 9 m/s, turns of 1.0 to 1.7 s on average that differ by
+    /// up to 15 %. `strict` is the rule of version 1, which needs 8 clearly short or clearly long turns.
+    func testOrdinaryRunsAroundTheBordersGetAScore() throws {
+        var random = Seeded(s: 88_172_645_463_325_252)
+        var before = 0, after = 0, runs = 0, styles: [TurnStyle: Int] = [:]
+        for speed in [5.5, 6.5, 8, 9] {
+            for length in [1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.35] {
+                var config = FusionConfig()
+                config.minTurn = 0.4
+                let e = SessionEngine(config: config)
+                e.enforceQuality = true
+                var run: FinishedRun?, begin = 0.0, duration = length, sign = 1.0, lean = 34.0
+                func take(_ events: [SessionEngine.Event]) { for case .runFinished(let r) in events { run = r } }
+                for i in 0..<4500 {
+                    let t = Double(i) / 100
+                    if t >= begin + duration {
+                        begin += duration
+                        sign = -sign
+                        duration = length * Double.random(in: 0.85...1.15, using: &random)
+                        lean = Double.random(in: 28...40, using: &random)
+                    }
+                    let b = BodySample(roll: sign * lean * sin(.pi * (t - begin) / duration))
+                    for side in Side.allCases {
+                        e.health.add([SensorSample(t: t, q: Quat(), acc: Vec3(0, 0, 9.81), gyro: Vec3())], side: side, arrival: t + 0.02)
+                    }
+                    take(e.process(t: t, b, b))
+                    if i % 100 == 0 {
+                        take(e.barometer(altitude: 2000 - 2 * t, t: t))
+                        take(e.location(LocationFix(t: t, lat: 47 - t * speed * 9e-6, lon: 12, speed: speed, course: 180, accuracy: 4)))
+                    }
+                }
+                take(e.finish())
+                let r = try XCTUnwrap(run)
+                XCTAssertNotEqual(r.summary.hasGap, true)
+                runs += 1
+                let clear = r.turns.map { t in t.reliable == true ? t.prediction?.style.flatMap { $0 == .medium ? nil : $0 } : nil }
+                if clear.count >= 8, (0...(clear.count - 8)).contains(where: { i in
+                    clear[i] != nil && clear[i..<(i + 8)].allSatisfy { $0 == clear[i] }
+                }) { before += 1 }
+                if let s = r.summary.score { after += 1; styles[s.style, default: 0] += 1 }
+            }
+        }
+        print("synthetic ordinary runs with an Alto:IQ: \(before) -> \(after) of \(runs),",
+              styles.map { "\($0.key.rawValue) \($0.value)" }.sorted().joined(separator: ", "))
+        XCTAssertLessThan(before, runs)
+        XCTAssertEqual(after, runs)
+    }
+}
+
+/// Repeatable numbers for the simulated runs.
+private struct Seeded: RandomNumberGenerator {
+    var s: UInt64
+    mutating func next() -> UInt64 { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s }
 }
