@@ -9,7 +9,7 @@ extension Show {
 }
 
 extension MotionReplay {
-    init(_ run: Run) {
+    @MainActor init(_ run: Run) {
         let a = RunAnalysis.of(run), s = run.summary
         self.init(track: a.track, turns: a.rows, phone: s.phone != nil, measured: s.measured, hasGap: s.hasGap == true)
     }

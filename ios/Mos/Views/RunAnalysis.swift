@@ -1,5 +1,6 @@
 import MosCoachCore
 import MosFusion
+import MosMap
 import MosStore
 import SwiftData
 import SwiftUI
