@@ -92,6 +92,13 @@ final class CoachTests: XCTestCase {
         XCTAssertTrue(mixed.summary.measured)
         XCTAssertEqual(mixed.summary.maxEdge, 40)
 
+        // both numbers of the summary count the same turns
+        var fresh = Coach()
+        let steep = run((0..<12).map { i in turn(i) { $0.maxEdge = 50; if i == 3 { $0.reliable = false } } })
+        let numbers = fresh.runFinished(steep).first { $0.id.hasPrefix("run_summary") }?.numbers
+        XCTAssertEqual(numbers?[1], 11)
+        XCTAssertEqual(numbers?[2], 11)
+
         // a few good turns, or a run with a gap, do not decide focus, targets or findings
         let wedge: (inout TurnMetrics) -> Void = { $0.parallelism = 40; $0.maxEdge = 12 }
         let few = run((0..<12).map { i in turn(i) { wedge(&$0); $0.reliable = i < 3 } })
