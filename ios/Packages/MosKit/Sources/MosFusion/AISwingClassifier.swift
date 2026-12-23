@@ -5,9 +5,27 @@ import Accelerate
 
 public enum SwingKind: String, Codable, CaseIterable, Sendable {
     case short = "Kurzschwung", medium = "Mittelradius", gs = "GS-Carve", drift = "Gedriftet"
+    /// Shown in the app. The raw value stays as it is, because saved runs contain it.
+    public var title: String {
+        switch self {
+        case .short: return "Short turn"
+        case .medium: return "Medium turn"
+        case .gs: return "GS carve"
+        case .drift: return "Skidded"
+        }
+    }
 }
 public enum Surface: String, Codable, CaseIterable, Sendable {
     case ice = "Eis", hard = "Hartschnee", grip = "Griffig", soft = "Sulz / Tiefschnee"
+    /// Shown in the app. The raw value stays as it is, because saved runs contain it.
+    public var title: String {
+        switch self {
+        case .ice: return "Ice"
+        case .hard: return "Hard snow"
+        case .grip: return "Grippy"
+        case .soft: return "Slush / powder"
+        }
+    }
 }
 public struct SwingPrediction: Codable, Equatable, Sendable {
     public var kind: SwingKind
@@ -19,11 +37,11 @@ public struct SwingPrediction: Codable, Equatable, Sendable {
     public var chopped: Bool?
     public var terrainLabel: String? {
         guard let surface else { return nil }
-        if chopped == true { return "Zerfahren / Buckel" }
+        if chopped == true { return "Chopped / bumps" }
         switch surface {
-        case .ice: return "Eis"
-        case .hard,.grip: return "Präparierte Piste"
-        case .soft: return "Pulver / weich"
+        case .ice: return "Ice"
+        case .hard,.grip: return "Groomed"
+        case .soft: return "Powder / soft"
         }
     }
 }

@@ -2,6 +2,14 @@ import Foundation
 
 public enum SkiState: String, Codable, Sendable {
     case pause = "Pause", run = "Abfahrt", lift = "Lift"
+    /// Shown in the app. The raw value stays as it is, because saved runs contain it.
+    public var title: String {
+        switch self {
+        case .pause: return "Pause"
+        case .run: return "Run"
+        case .lift: return "Lift"
+        }
+    }
 }
 
 /// State machine, one step per second.

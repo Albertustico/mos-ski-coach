@@ -209,4 +209,12 @@ final class SensorRegressionTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ride(e, turns: 6) { _ in 0 }.count, 5)
         XCTAssertEqual(e.live.t, 6, accuracy: 0.3)
     }
+
+    func testSavedNamesStayWhileTitlesAreEnglish() {
+        XCTAssertEqual(SwingKind.allCases.map(\.rawValue), ["Kurzschwung", "Mittelradius", "GS-Carve", "Gedriftet"])
+        XCTAssertEqual(Surface.allCases.map(\.rawValue), ["Eis", "Hartschnee", "Griffig", "Sulz / Tiefschnee"])
+        XCTAssertEqual(SkiState(rawValue: "Abfahrt")?.title, "Run")
+        XCTAssertEqual(SwingKind.allCases.map(\.title), ["Short turn", "Medium turn", "GS carve", "Skidded"])
+        XCTAssertEqual(Surface.allCases.map(\.title), ["Ice", "Hard snow", "Grippy", "Slush / powder"])
+    }
 }

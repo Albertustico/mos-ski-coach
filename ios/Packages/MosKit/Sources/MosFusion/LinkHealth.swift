@@ -36,6 +36,14 @@ public enum SideCheck: String, Sendable {
     case unknown = "Nicht eindeutig. Seitenprüfung wiederholen."
     case correct = "Linker Sensor bestätigt."
     case swapped = "Seiten vertauscht. Sensoren tauschen und erneut prüfen. Coaching pausiert."
+    /// Shown in the app.
+    public var title: String {
+        switch self {
+        case .unknown: return "Not clear. Repeat the side check."
+        case .correct: return "Left sensor confirmed."
+        case .swapped: return "Sides are swapped. Swap the sensors and check again. Coaching is paused."
+        }
+    }
     public static func resolve(left: Double, right: Double) -> Self {
         guard max(left,right) > 0.45, max(left,right) > 2.5*min(left,right) else { return .unknown }
         return left > right ? .correct : .swapped
