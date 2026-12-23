@@ -28,7 +28,10 @@ public struct LiveState: Sendable {
     public var msi: Int?
     public var calibration: [Side: CalibrationStatus] = [:]
     /// No pair of boot samples yet, or none for more than a second: the angles and g above are old and must not be shown as live.
-    public var stale = false
+    public var stale = false { didSet { if stale { boots = nil } } }
+    /// Orientation of both boots, 10 times a second, nil without current data and with the phone alone. `bootsTime` is when it was measured.
+    public internal(set) var boots: BootPoses?
+    public internal(set) var bootsTime = 0.0
     /// One boot is tilted against the other in turns to both sides. That is a crooked sensor rather than technique,
     /// so turns are not rated until it is calibrated again.
     public var mountDoubt = false
@@ -54,11 +57,13 @@ public struct TrackPoint: Codable, Equatable, Sendable {
     public var fixTime: Double?
     /// Horizontal accuracy of the position in m, nil if unknown.
     public var accuracy: Double?
+    /// nil where the boots sent nothing, with the phone alone and in tracks recorded before it was stored.
+    public var boots: BootPoses?
     public init(t: Double, lat: Double, lon: Double, speed: Double, alt: Double,
-                edgeLeft: Double, edgeRight: Double, g: Double, fixTime: Double? = nil, accuracy: Double? = nil) {
+                edgeLeft: Double, edgeRight: Double, g: Double, fixTime: Double? = nil, accuracy: Double? = nil, boots: BootPoses? = nil) {
         self.t = t; self.lat = lat; self.lon = lon; self.speed = speed; self.alt = alt
         self.edgeLeft = edgeLeft; self.edgeRight = edgeRight; self.g = g
-        self.fixTime = fixTime; self.accuracy = accuracy
+        self.fixTime = fixTime; self.accuracy = accuracy; self.boots = boots
     }
 }
 
@@ -139,6 +144,7 @@ public final class SessionEngine {
     private var stops: [(from: Double, to: Double)] = []                // earlier ones in the current run
     private var lastTick: Double?
     private var lastTrack = -1.0
+    private var linkCheck = (t: -Double.infinity, good: false)
 
     private var pauseGate = PauseGate()
     private var excludedUntil = -Double.infinity
@@ -388,14 +394,26 @@ public final class SessionEngine {
             lastTrack = t
             rolls.append(RollRow(t: t, phi: s.meanRoll))
             rolls.removeAll { t - $0.t > 10 }
+            if !usesPhone { live.boots = poses(s); live.bootsTime = t }
             if let f = fix {
                 let p = TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.knownSpeed ?? -1, alt: altitude ?? 0,
-                                   edgeLeft: edges.0, edgeRight: edges.1, g: s.g, fixTime: f.t, accuracy: f.accuracy)
+                                   edgeLeft: edges.0, edgeRight: edges.1, g: s.g, fixTime: f.t, accuracy: f.accuracy, boots: live.boots)
                 if live.state == .run { track.append(p) }
                 if usesPhone, allTrack.count < 36000 { allTrack.append(p) }     // one hour
             }
         }
         return events
+    }
+
+    /// Only for the record and the display: no turn and no score depends on it.
+    private func poses(_ s: PairedSample) -> BootPoses {
+        // The same reasons for which a turn is not rated. The check looks at 10 s of both links, so once a second is enough.
+        if enforceQuality, abs(s.t - linkCheck.t) >= 1 { linkCheck = (s.t, health.permits(s.t)) }
+        let doubt = live.mountDoubt || (enforceQuality && (wrongSide || !linkCheck.good))
+        func pose(_ b: BodySample) -> BootPose {
+            BootPose(roll: b.roll, pitch: b.pitch, heading: b.heading, quality: doubt ? .doubtful : b.quality)
+        }
+        return BootPoses(left: pose(s.left), right: pose(s.right), crossSlope: s.beta)
     }
 
     private func closeTurn(_ span: TurnSpan) -> [Event] {
@@ -462,6 +480,7 @@ public final class SessionEngine {
             }
             m.reliable = mounted && (!enforceQuality || (!wrongSide && health.permits(live.t))) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
             m.quality = m.reliable == true ? quality : nil
+            if m.reliable != true { m.edgingSmoothness = nil }
             if live.state == .run { live.quality = m.quality }
         }
         if usesPhone { allTurns.append(m) }

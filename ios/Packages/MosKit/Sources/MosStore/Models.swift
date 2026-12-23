@@ -27,7 +27,7 @@ public final class Run {
     public var descent: Double      // m
     public var rough: Bool
     public var summaryData: Data
-    /// TrackCodec data, LZFSE compressed, 10 Hz.
+    /// TrackCodec data, LZFSE compressed, 10 Hz. Also holds the orientation of the boots, so the schema stays the same.
     @Attribute(.externalStorage) public var trackData: Data
     @Relationship(deleteRule: .cascade, inverse: \TurnRecord.run) public var turns: [TurnRecord] = []
     public var session: Session?

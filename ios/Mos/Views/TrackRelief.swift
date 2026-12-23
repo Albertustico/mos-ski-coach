@@ -161,7 +161,7 @@ struct TrackRelief: View {
 
     private func caption(_ shape: TrackProjection) -> String {
         if let tapped, points.indices.contains(tapped) { return values(tapped) }
-        return shape.hasHeight ? "Drag sideways to rotate, two fingers to tilt" : "No altitude recorded, flat track"
+        return shape.hasHeight ? "Heights to scale · Drag sideways to rotate" : "No altitude recorded, flat track"
     }
 
     private func spoken(_ shape: TrackProjection) -> String {

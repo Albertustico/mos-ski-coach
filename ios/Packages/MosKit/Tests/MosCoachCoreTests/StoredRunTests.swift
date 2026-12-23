@@ -95,6 +95,58 @@ final class StoredRunTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(TrackPoint.self, from: Data(json.utf8)).accuracy)
     }
 
+    func testTrackKeepsTheBoots() throws {
+        var track = [point(edge: 30), point(edge: 31), point(edge: 32), point(edge: 33)]
+        for i in track.indices { track[i].t = 100 + Double(i) }
+        track[0].boots = BootPoses(left: BootPose(roll: -30.25, pitch: 4.5, heading: 179.99), right: BootPose(roll: -28, pitch: -3, heading: -180, quality: .filled), crossSlope: -2.5)
+        track[1].boots = BootPoses(left: nil, right: BootPose(roll: 12, pitch: 88, quality: .doubtful))
+        track[2].boots = BootPoses(left: BootPose(roll: .nan, pitch: 0), right: nil)      // broken: unknown, not 0
+        let data = TrackCodec.encode(track), back = try XCTUnwrap(StoredRun.track(StoredRun.data(track)))
+        XCTAssertEqual(back[0].boots, track[0].boots)
+        XCTAssertEqual(back[1].boots, track[1].boots)
+        XCTAssertNil(back[2].boots)
+        XCTAssertNil(back[3].boots)
+        XCTAssertEqual(back.map(\.edgeLeft), track.map(\.edgeLeft))
+        XCTAssertEqual(back.map(\.fixTime), track.map(\.fixTime))
+        XCTAssertEqual(data.count, 25 + 4 * 55)
+        for n in 1..<data.count where (n - 25) % 55 != 0 && n != 1 { XCTAssertNil(TrackCodec.decode(data.prefix(n)), "\(n)") }
+        XCTAssertNil(TrackCodec.decode(Data([4]) + data.dropFirst()))
+
+        // in the export the angles of a run without a reliable turn are unknown, like the edge angles
+        var s = RunSummary()
+        s.start = 100
+        for measured in [true, false] {
+            s.turnCount = measured ? 1 : 0; s.medianEdge = measured ? 30 : 0; s.maxEdge = s.medianEdge;
+            guard s.measured == measured else { XCTFail("summary"); continue }
+            let json = try RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: track.filter { $0.t != 102 }, turns: []).data("json")
+            let d = JSONDecoder()
+            d.dateDecodingStrategy = .iso8601
+            XCTAssertEqual(try d.decode(RunExport.self, from: json).track.first?.boots, measured ? track[0].boots : nil)
+        }
+    }
+
+    /// The database, the journal and the time they take. The limits are far above the measured values.
+    func testBootsStaySmall() throws {
+        let plain = (0..<3000).map { i -> TrackPoint in       // 5 minutes
+            let t = Double(i) / 10
+            return TrackPoint(t: t, lat: 47 - t * 9e-5, lon: 12 + t * 1e-6, speed: 10 + sin(t), alt: 2000 - 3 * t, edgeLeft: abs(40 * sin(t)), edgeRight: abs(38 * sin(t)),
+                              g: 1.2 + 0.3 * sin(t), fixTime: t.rounded(.down), accuracy: 4.7)
+        }
+        var full = plain
+        for i in full.indices {
+            let t = full[i].t
+            full[i].boots = BootPoses(left: BootPose(roll: 40 * sin(t), pitch: 5 * cos(t), heading: 25 * cos(t)), right: BootPose(roll: 38 * sin(t), pitch: 4 * cos(t), heading: 24 * cos(t)))
+        }
+        XCTAssertEqual(TrackCodec.encode(full).count - TrackCodec.encode(plain).count, 3000 * 15)
+        let e = PropertyListEncoder()
+        e.outputFormat = .binary
+        func size(_ track: [TrackPoint]) throws -> Int { try e.encode(FinishedRun(summary: RunSummary(), turns: [], jumps: [], track: track)).count }
+        let begin = Date()
+        let a = try size(plain), b = try size(full)
+        print("BOOTS journal bytes per point", a / 3000, b / 3000, "seconds", -begin.timeIntervalSinceNow)
+        XCTAssertLessThan(b - a, 3000 * 250)
+    }
+
     func testTrackKeepsTimeAndAccuracyOfThePosition() throws {
         var a = point(edge: 30), b = point(edge: 31), c = point(edge: 32)
         a.t = 5000; b.t = 5000.5; c.t = 5001

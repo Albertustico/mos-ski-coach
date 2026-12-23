@@ -13,7 +13,8 @@ public extension TrackPoint {
     init(t: Double, fix: LocationFix, speed: Double, alt: Double, live: LiveState) {
         self.init(t: t, lat: fix.lat, lon: fix.lon, speed: speed, alt: alt,
                   edgeLeft: live.stale ? 0 : live.edgeLeft, edgeRight: live.stale ? 0 : live.edgeRight,
-                  g: live.stale ? 0 : live.g, fixTime: fix.t, accuracy: fix.accuracy)
+                  g: live.stale ? 0 : live.g, fixTime: fix.t, accuracy: fix.accuracy,
+                  boots: abs(t - live.bootsTime) <= 0.15 ? live.boots : nil)       // a boot moves too fast for an older one
     }
 
     /// Edge angles, nil if they were not measured. Pass `RunSummary.measured`: without a reliable turn no angle of the

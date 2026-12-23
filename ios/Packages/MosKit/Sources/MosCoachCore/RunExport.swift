@@ -112,7 +112,7 @@ extension TurnMetrics {
             for k in ["maxEdge", "maxEdgeInside", "edgeDifference", "timeTo80", "earlyEdging", "edgeSimilarity", "parallelism",
                       "rollRate", "aFrame", "lean", "backseat", "forwardMove"] { o[k] = .null }
         }
-        if reliable == false { o["gPeak"] = .null; o["gIntegral"] = .null }
+        if reliable == false { o["gPeak"] = .null; o["gIntegral"] = .null; o["edgingSmoothness"] = .null }
         if speed <= 0 { o["speed"] = .null }        // nobody turns while standing still
         return o
     }
@@ -126,6 +126,7 @@ extension RunExport {
             if edges.left == nil { o["edgeLeft"] = .null }
             if edges.right == nil { o["edgeRight"] = .null }
             if p.knownG == nil { o["g"] = .null }
+            if p.boots != nil, !summary.measured { o["boots"] = .null }      // as for the edge angles
             if p.knownSpeed == nil { o["speed"] = .null }
             if p.knownAltitude == nil { o["alt"] = .null }
             return o

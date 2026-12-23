@@ -188,7 +188,7 @@ public struct MotionDash: Sendable {
     /// Four corners relative to the skier in scene axes, in the order left/right at the start, left/right at the end.
     public let corners: [Vec3]
     public let edge: Double?
-    /// 1 at the skier, 0 at the far end.
+    /// 1 at the skier, 0 at the far end, lower for a turn that is not reliable.
     public let strength: Double
     public let t: Double
 
@@ -204,7 +204,7 @@ public struct MotionDash: Sendable {
                     return Vec3(-(p.x - head.x) + across * cos(h), 0.004, p.z - head.z + across * sin(h))
                 }
                 out.append(MotionDash(corners: [edge(a, width / 2), edge(a, -width / 2), edge(b, width / 2), edge(b, -width / 2)],
-                                      edge: side > 0 ? a.left : a.right, strength: clamp(1 - (head.t - a.t) / seconds), t: a.t))
+                                      edge: side > 0 ? a.left : a.right, strength: clamp(1 - (head.t - a.t) / seconds) * (a.doubtful ? 0.35 : 1), t: a.t))
             }
         }
         return out
