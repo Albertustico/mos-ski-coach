@@ -1,0 +1,113 @@
+import XCTest
+import MosFusion
+@testable import MosMapCore
+
+final class TrackReplayTests: XCTestCase {
+    /// 10 rows per second, one GPS fix per second, straight north at `speed`.
+    private func track(_ seconds: Int, speed: Double = 10, without gap: ClosedRange<Double>? = nil, edge: Double = 30) -> [TrackPoint] {
+        (0...seconds * 10).compactMap { i in
+            let t = Double(i) / 10
+            if let gap, gap.contains(t) { return nil }
+            return TrackPoint(t: 100 + t, lat: 47 + (t + 1e-9).rounded(.down) * speed / 111_195, lon: 12, speed: speed, alt: 1000 - t,
+                              edgeLeft: edge, edgeRight: edge / 2, g: 1.2)
+        }
+    }
+
+    func testPositionBetweenFixes() throws {
+        let r = TrackReplay(track(10))
+        XCTAssertEqual(r.fixes.count, 11)
+        let fix = try XCTUnwrap(r.position(at: 103))
+        XCTAssertTrue(fix.isFix)
+        XCTAssertEqual(fix.spread, 0)
+        let mid = try XCTUnwrap(r.position(at: 103.5))
+        XCTAssertFalse(mid.isFix)
+        XCTAssertEqual(metres(47, 12, mid.lat, mid.lon), 35, accuracy: 0.01)
+        XCTAssertEqual(mid.spread, 0, accuracy: 0.2)        // full speed on a straight line leaves no room
+        XCTAssertNil(r.position(at: 99))
+        XCTAssertNil(r.position(at: 200))
+        XCTAssertNil(r.position(at: .nan))
+    }
+
+    /// The reported spread has to contain every path that fits the recorded speed.
+    func testSpreadContainsEveryPossiblePath() throws {
+        var rows = track(1, speed: 10)
+        for i in rows.indices { rows[i].speed = 18 }
+        let r = TrackReplay(rows)
+        for step in 1...9 {
+            let f = Double(step) / 10, p = try XCTUnwrap(r.position(at: 100 + f))
+            var worst = 0.0
+            for a in stride(from: 0.0, to: 2 * .pi, by: 0.01) {
+                for q in stride(from: 0.0, through: 18 * f, by: 0.1) {
+                    let x = q * cos(a), y = q * sin(a)
+                    if hypot(x - 10, y) <= 18 * (1 - f) { worst = max(worst, hypot(x - 10 * f, y)) }
+                }
+            }
+            XCTAssertGreaterThanOrEqual(p.spread, worst - 0.02)
+            XCTAssertLessThan(p.spread, worst + 0.5)
+        }
+    }
+
+    func testNothingIsInventedInGaps() {
+        let r = TrackReplay(track(30, without: 10.05...18.95))
+        XCTAssertNotNil(r.position(at: 109))
+        XCTAssertNil(r.position(at: 114))
+        XCTAssertNil(r.row(at: 114))
+        XCTAssertNotNil(r.row(at: 119.0))
+        XCTAssertFalse(r.steps().contains { $0.from.t < 111 && $0.to.t > 118 })
+        // GPS jump of 1 km
+        var jump = track(5)
+        for i in jump.indices where jump[i].t >= 103 { jump[i].lat += 0.009 }
+        XCTAssertNil(TrackReplay(jump).position(at: 102.5))
+        XCTAssertNotNil(TrackReplay(jump).position(at: 103.5))
+        // GPS lost while the sensors go on: the old position is not repeated for ever
+        var lost = track(20)
+        for i in lost.indices where lost[i].t > 105 { lost[i].lat = lost[50].lat }
+        XCTAssertNotNil(TrackReplay(lost).position(at: 107))
+        XCTAssertNil(TrackReplay(lost).position(at: 112))
+        XCTAssertNil(TrackReplay([]).range)
+    }
+
+    func testUnknownAnglesAreNotZero() {
+        var p = track(1)[0]
+        XCTAssertEqual(p.edges().left, 30)
+        p.edgeLeft = 0
+        XCTAssertEqual(p.edges().left, 0)               // flat ski in a complete run
+        XCTAssertNil(p.edges(measured: false).right)    // no reliable turn in the whole run
+        p.edgeRight = 0
+        XCTAssertNil(p.edges().left)                    // phone only
+        XCTAssertNil(p.strongestEdge())
+        p.edgeLeft = .nan; p.edgeRight = 12
+        XCTAssertEqual(p.strongestEdge(), 12)
+    }
+
+    func testSection() throws {
+        let r = TrackReplay(track(20))
+        let s = TrackSection(r, 105...115)
+        XCTAssertEqual(s.duration, 10)
+        XCTAssertEqual(try XCTUnwrap(s.distance), 100, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(s.descent), 10, accuracy: 0.01)
+        XCTAssertEqual(s.topSpeed, 10)
+        XCTAssertEqual(s.medianEdge, 30)
+        XCTAssertEqual(s.coverage, 1, accuracy: 0.001)
+        let gap = TrackSection(TrackReplay(track(30, without: 10.05...18.95)), 105...125)
+        XCTAssertEqual(try XCTUnwrap(gap.distance), 110, accuracy: 1)
+        XCTAssertLessThan(gap.coverage, 0.6)
+        let phone = TrackSection(TrackReplay(track(5, edge: 0)), 100...105)
+        XCTAssertNil(phone.medianEdge)
+        XCTAssertNil(TrackSection(TrackReplay(track(5), measured: false), 100...105).medianEdge)
+        let empty = TrackSection(r, 500...501)
+        XCTAssertNil(empty.distance); XCTAssertNil(empty.descent); XCTAssertNil(empty.topSpeed)
+    }
+
+    func testTapPicksThePassNextToTheCursor() throws {
+        // down and back up on the same line
+        var rows = track(20)
+        for i in rows.indices where i > 100 { rows[i].lat = rows[200 - i].lat }
+        let r = TrackReplay(rows)
+        let place = rows[50]
+        XCTAssertEqual(try XCTUnwrap(r.time(nearLat: place.lat, lon: 12, within: 20, current: 104)), 105, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(r.time(nearLat: place.lat, lon: 12, within: 20, current: 118)), 115, accuracy: 1.1)
+        XCTAssertNil(r.time(nearLat: 47.1, lon: 12, within: 20, current: 104))
+        for p in TrackReplay.ring(lat: 47, lon: 12, radius: 25) { XCTAssertEqual(metres(47, 12, p.lat, p.lon), 25, accuracy: 0.05) }
+    }
+}

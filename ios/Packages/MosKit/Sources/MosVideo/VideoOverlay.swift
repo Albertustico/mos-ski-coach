@@ -1,21 +1,24 @@
 #if os(iOS)
 import AVFoundation
 import MosFusion
+import MosMapCore
 import Photos
 import UIKit
 
-/// Data of one run for the video HUD. `start` is the wall-clock time of track time `t0`.
+/// Data of one run for the video HUD.
 public struct HUDData: Sendable {
     public var track: [TrackPoint]
     public var turnEnds: [Double]       // same clock as the track
-    public var t0: Double
-    public var start: Date
+    /// Score of the turn at each row of the track.
     public var scores: [Int?] = []
+    /// Score of the whole run. Shown under its own name and only if there are no scores of single turns.
     public var msi: Int?
+    /// `RunSummary.measured`. If false, the edge angles are unknown and left out.
+    public var measured = true
     public var focus: String
     public var focusProgress: Double    // 0...1
-    public init(track: [TrackPoint], turnEnds: [Double], t0: Double, start: Date, msi: Int?, focus: String, focusProgress: Double) {
-        self.track = track; self.turnEnds = turnEnds; self.t0 = t0; self.start = start
+    public init(track: [TrackPoint], turnEnds: [Double], msi: Int?, focus: String, focusProgress: Double) {
+        self.track = track; self.turnEnds = turnEnds
         self.msi = msi; self.focus = focus; self.focusProgress = focusProgress
     }
 }
@@ -25,10 +28,10 @@ public enum VideoOverlay {
         case noVideo, noOverlap, export(String), photos
         public var errorDescription: String? {
             switch self {
-            case .noVideo: return "Die Datei enthält kein Video."
-            case .noOverlap: return "Das Video passt zeitlich nicht zu diesem Lauf. Prüfe Lauf und Aufnahmezeit."
-            case .export(let t): return "Export fehlgeschlagen: \(t)"
-            case .photos: return "Speichern in Fotos ist nicht erlaubt."
+            case .noVideo: return "This file contains no video."
+            case .noOverlap: return "The video was not recorded during this run. Check the run and the matched turns."
+            case .export(let t): return "Export failed: \(t)"
+            case .photos: return "Alto may not save to Photos. You can allow it in the iPhone settings."
             }
         }
     }
@@ -39,30 +42,57 @@ public enum VideoOverlay {
         return try? await item.load(.dateValue)
     }
 
-    /// Renders the HUD into the video and returns the new file. `offset` moves the data in seconds.
+    /// Reads when the pictures of a video are really shown. Decodes nothing, so it is quick for long videos too.
+    public static func frames(of url: URL) async throws -> FrameClock {
+        let asset = AVURLAsset(url: url)
+        guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noVideo }
+        let duration = try await asset.load(.duration).seconds
+        let times = await Task.detached(priority: .userInitiated) { () -> [Double] in
+            guard let reader = try? AVAssetReader(asset: asset) else { return [] }
+            let output = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { return [] }
+            reader.add(output)
+            guard reader.startReading() else { return [] }
+            var times: [Double] = []
+            while let sample = output.copyNextSampleBuffer() {
+                guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+                let t = CMSampleBufferGetOutputPresentationTimeStamp(sample)
+                if t.isNumeric { times.append(t.seconds) }
+            }
+            // half a list would freeze the values in the rest of the video
+            return reader.status == .completed ? times : []
+        }.value
+        guard let clock = FrameClock(times: times, duration: duration) ?? FrameClock(gridFor: duration) else { throw Failure.noVideo }
+        return clock
+    }
+
+    /// Renders the HUD into the video and returns the new file.
     @MainActor
-    public static func render(video url: URL, recorded: Date, offset: Double, data: HUDData,
+    public static func render(video url: URL, sync: VideoSync, data: HUDData,
                               progress: @escaping @MainActor (Double) -> Void) async throws -> URL {
         let asset = AVURLAsset(url: url)
-        guard try await !asset.loadTracks(withMediaType: .video).isEmpty else { throw Failure.noVideo }
-        let seconds = try await asset.load(.duration).seconds
-        let first = recorded.timeIntervalSince(data.start) + data.t0 + offset   // track time of video second 0
-        guard let a = data.track.first, let b = data.track.last, first < b.t, first + seconds > a.t else { throw Failure.noOverlap }
+        guard let source = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noVideo }
+        let clock = try await frames(of: url)
+        let telemetry = VideoTelemetry(frames: clock.times, sync: sync, track: data.track, turnEnds: data.turnEnds)
+        guard !telemetry.isEmpty else { throw Failure.noOverlap }
 
         let composition = AVMutableVideoComposition(propertiesOf: asset)
+        // keeps the variable frame rate of the recording instead of an even one
+        composition.sourceTrackIDForFrameTiming = source.trackID
         let size = composition.renderSize
         let parent = CALayer(), videoLayer = CALayer()
         parent.frame = CGRect(origin: .zero, size: size)
         videoLayer.frame = parent.frame
         parent.addSublayer(videoLayer)
-        parent.addSublayer(HUDLayer.make(size: size, seconds: seconds, first: first, data: data))
+        parent.addSublayer(HUDLayer.make(size: size, clock: clock, rows: telemetry.rows, data: data))
         composition.animationTool = AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: videoLayer, in: parent)
 
         // H.264 1080p works on every device, HEVC is smaller
         let presets = [AVAssetExportPresetHEVC1920x1080, AVAssetExportPreset1920x1080]
         var session: AVAssetExportSession?
         for p in presets where session == nil { session = AVAssetExportSession(asset: asset, presetName: p) }
-        guard let session else { throw Failure.export("Format wird nicht unterstützt") }
+        guard let session else { throw Failure.export("this format is not supported") }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("mos_\(UUID().uuidString).mp4")
         session.outputURL = out
         session.outputFileType = .mp4
@@ -75,7 +105,7 @@ public enum VideoOverlay {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             session.exportAsynchronously { c.resume() }
         }
-        guard session.status == .completed else { throw Failure.export(session.error?.localizedDescription ?? "unbekannt") }
+        guard session.status == .completed else { throw Failure.export(session.error?.localizedDescription ?? "unknown reason") }
         progress(1)
         return out
     }
@@ -89,7 +119,8 @@ public enum VideoOverlay {
     }
 }
 
-/// Text cannot be animated in an export, so every distinct text becomes one image and the images are switched at 10 Hz.
+/// Text cannot be animated in an export, so every distinct text becomes one image. The images are
+/// switched at the times of the video's own pictures.
 @MainActor
 private enum HUDLayer {
     static let iceBlue = UIColor(red: 0x38 / 255, green: 0xBD / 255, blue: 0xF8 / 255, alpha: 1)
@@ -99,38 +130,17 @@ private enum HUDLayer {
     static var height: CGFloat = 0
     static func up(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: height - r.maxY, width: r.width, height: r.height) }
 
-    static func make(size: CGSize, seconds: Double, first: Double, data: HUDData) -> CALayer {
+    static func make(size: CGSize, clock: FrameClock, rows: [VideoTelemetry.Row], data: HUDData) -> CALayer {
         let u = min(size.width, size.height) / 1080      // layout unit
         height = size.height
         let root = CALayer()
         root.frame = CGRect(origin: .zero, size: size)
-        let count = max(Int(seconds * 10), 1)
-        var row = 0
-        var rows: [TrackPoint?] = []
-        var scoreFrames: [String] = []
-        var distance: [Double] = []
-        var sum = 0.0
-        var last: TrackPoint?
-        for i in 0..<count {
-            let t = first + Double(i) / 10
-            while row + 1 < data.track.count, abs(data.track[row + 1].t - t) <= abs(data.track[row].t - t) { row += 1 }
-            let p = data.track[row]
-            if abs(p.t - t) < 1 {
-                if let l = last { sum += min(p.speed, 45) * min(max(p.t - l.t, 0), 1) }
-                last = p
-                rows.append(p)
-            } else {
-                rows.append(nil)
-            }
-            let iq = data.scores.indices.contains(row) ? data.scores[row] : data.msi
-            scoreFrames.append(abs(p.t-t) < 1 ? iq.map(String.init) ?? "–" : "–")
-            distance.append(sum)
-        }
+        let none = "–"
 
         // speech bubble with the focus and the progress ring
         let bubble = CGRect(x: 48 * u, y: 48 * u, width: 470 * u, height: 150 * u)
         root.addSublayer(box(bubble, radius: 40 * u))
-        root.addSublayer(still("ECHTZEIT", 26 * u, iceBlue, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 26 * u, width: 300 * u, height: 36 * u)))
+        root.addSublayer(still("FOCUS", 26 * u, iceBlue, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 26 * u, width: 300 * u, height: 36 * u)))
         root.addSublayer(still(data.focus.uppercased(), 46 * u, .white, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 66 * u, width: 310 * u, height: 60 * u)))
         for (end, color) in [(1.0, UIColor.white.withAlphaComponent(0.15)), (min(max(data.focusProgress, 0), 1), iceBlue)] {
             let ring = CAShapeLayer()
@@ -144,26 +154,33 @@ private enum HUDLayer {
             root.addSublayer(ring)
         }
 
-        // two rows of four values at the bottom
-        var values: [(String, (Int) -> String)] = [
-            ("KANTE LINKS", { i in rows[i].map { "\(Int(abs($0.edgeLeft).rounded()))°" } ?? "–" }),
-            ("KANTE RECHTS", { i in rows[i].map { "\(Int(abs($0.edgeRight).rounded()))°" } ?? "–" }),
-            ("KM/H", { i in rows[i].map { "\(Int(($0.speed * 3.6).rounded()))" } ?? "–" }),
-            ("G", { i in rows[i].map { String(format: "%.1f", $0.g) } ?? "–" }),
-            ("Ski:IQ", { i in scoreFrames[i] }),
-            ("TURNS", { i in "\(data.turnEnds.filter { $0 <= first + Double(i) / 10 }.count)" }),
-            ("DISTANZ M", { i in "\(Int(distance[i] / 10) * 10)" }),
-        ]
-        // recorded with the phone only: there are no edge angles, and 0° would be an invented value
-        if data.track.allSatisfy({ $0.edgeLeft == 0 && $0.edgeRight == 0 }) { values.removeFirst(2) }
+        // two rows of four values at the bottom. What was not measured is a dash and never 0.
+        func angle(_ v: Double?) -> String { v.map { "\(Int($0.rounded()))°" } ?? none }
+        func measured(_ v: Double?, _ text: (Double) -> String) -> String { v.flatMap { $0.isFinite ? text($0) : nil } ?? none }
+        var values: [(title: String, color: UIColor, text: (VideoTelemetry.Row) -> String)] = []
+        // phone only or no reliable turn: there are no edge angles at all
+        if data.track.contains(where: { $0.strongestEdge(measured: data.measured) != nil }) {
+            values += [("EDGE LEFT", iceBlue, { angle($0.point?.edges(measured: data.measured).left) }),
+                       ("EDGE RIGHT", iceBlue, { angle($0.point?.edges(measured: data.measured).right) })]
+        }
+        values += [("KM/H", .white, { measured($0.point?.speed) { "\(Int(($0 * 3.6).rounded()))" } }),
+                   ("G", .white, { measured($0.point?.g) { String(format: "%.1f", $0) } })]
+        if data.scores.isEmpty {
+            if let run = data.msi { values.append(("Run \(ScoreName.title)", .white, { _ in "\(run)" })) }
+        } else {
+            values.append((ScoreName.title, .white, { row in
+                row.index.flatMap { data.scores.indices.contains($0) ? data.scores[$0] : nil }.map(String.init) ?? none
+            }))
+        }
+        values += [("TURNS", .white, { "\($0.turns)" }), ("DISTANCE M", .white, { "\(Int($0.distance / 10) * 10)" })]
         let columns = 4, w = (size.width - 96 * u) / CGFloat(columns), h = 150 * u
         let area = CGRect(x: 48 * u, y: size.height - 48 * u - 2 * h, width: size.width - 96 * u, height: 2 * h)
         root.addSublayer(box(area, radius: 40 * u))
         for (n, v) in values.enumerated() {
             let cell = CGRect(x: area.minX + CGFloat(n % columns) * w, y: area.minY + CGFloat(n / columns) * h, width: w, height: h)
-            root.addSublayer(still(v.0, 22 * u, UIColor.white.withAlphaComponent(0.7), CGRect(x: cell.minX + 24 * u, y: cell.minY + 18 * u, width: w - 30 * u, height: 30 * u)))
-            root.addSublayer(animated((0..<count).map(v.1), 64 * u, n < 2 ? iceBlue : .white,
-                                      CGRect(x: cell.minX + 24 * u, y: cell.minY + 50 * u, width: w - 30 * u, height: 80 * u), seconds))
+            root.addSublayer(still(v.title, 22 * u, UIColor.white.withAlphaComponent(0.7), CGRect(x: cell.minX + 24 * u, y: cell.minY + 18 * u, width: w - 30 * u, height: 30 * u)))
+            root.addSublayer(animated(rows.map(v.text), 64 * u, v.color,
+                                      CGRect(x: cell.minX + 24 * u, y: cell.minY + 50 * u, width: w - 30 * u, height: 80 * u), clock))
         }
         return root
     }
@@ -194,23 +211,24 @@ private enum HUDLayer {
         return l
     }
 
-    private static func animated(_ texts: [String], _ size: CGFloat, _ color: UIColor, _ r: CGRect, _ seconds: Double) -> CALayer {
+    private static func animated(_ texts: [String], _ size: CGFloat, _ color: UIColor, _ r: CGRect, _ clock: FrameClock) -> CALayer {
         var cache: [String: CGImage] = [:]
         let l = CALayer()
         l.frame = up(r)
+        let changes = clock.runs(texts)
         var images: [CGImage] = []
-        for t in texts {
+        for t in changes.values {
             if cache[t] == nil { cache[t] = image(t, size, color, r.size) }
             if let i = cache[t] { images.append(i) }
         }
-        guard images.count == texts.count, let firstImage = images.first else { return l }
+        guard images.count == changes.values.count, let firstImage = images.first else { return l }
         l.contents = firstImage
         let a = CAKeyframeAnimation(keyPath: "contents")
         a.values = images
         // discrete mode needs one more key time than values
-        a.keyTimes = (0...images.count).map { NSNumber(value: Double($0) / Double(images.count)) }
+        a.keyTimes = changes.keyTimes.map { NSNumber(value: $0) }
         a.calculationMode = .discrete
-        a.duration = max(seconds, 0.1)
+        a.duration = clock.duration
         a.beginTime = AVCoreAnimationBeginTimeAtZero
         a.isRemovedOnCompletion = false
         a.fillMode = .forwards

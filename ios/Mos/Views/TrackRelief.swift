@@ -1,4 +1,5 @@
 import MosFusion
+import MosMapCore
 import SwiftUI
 
 /// Orthographic 3-D projection of the recorded path, independent of terrain tiles.
@@ -6,6 +7,8 @@ struct TrackRelief: View {
     let points: [TrackPoint]
     let shown: Int
     let speed: Bool
+    /// Highlighted part of the track, in track time.
+    var section: ClosedRange<Double>?
     @State private var azimuth = 0.55
     @State private var elevation = 0.55
     @GestureState private var drag = CGSize.zero
@@ -48,20 +51,23 @@ struct TrackRelief: View {
                     var line = Path()
                     line.move(to: end)
                     line.addLine(to: screen(project(p,true)))
-                    context.stroke(line,with: .color(.white.opacity(0.13)),lineWidth: 1)
+                    context.stroke(line,with: .color(MosColor.text.opacity(0.13)),lineWidth: 1)
                 }
                 guard b < shown else { continue }
                 var section = Path()
                 section.move(to: screen(path[i-1]))
                 section.addLine(to: end)
-                let value = speed ? p.speed*3.6 : max(abs(p.edgeLeft),abs(p.edgeRight))
-                let ratio = clamp(value/70)
-                let color = Color(red:0.055+0.82*ratio*ratio,green:0.47+0.49*ratio,blue:0.81+0.19*ratio)
+                if let range = self.section, range.contains(points[a].t), range.contains(p.t) {
+                    context.stroke(section,with: .color(Color(hex:0xFFB020)),style: StrokeStyle(lineWidth: 11,lineCap: .round))
+                }
+                // grey where the value was not measured
+                let color = Color(hex:TrackScale.colour(speed ? p.speed*3.6 : p.strongestEdge(),daylight:true))
                 context.stroke(section,with: .color(color),style: StrokeStyle(lineWidth: 4,lineCap: .round))
             }
-            context.stroke(trace,with: .color(.white.opacity(0.22)),lineWidth: 2)
+            context.stroke(trace,with: .color(MosColor.text.opacity(0.25)),lineWidth: 2)
             let mark = screen(project(points[max(0,min(shown-1,points.count-1))]))
-            context.fill(Path(ellipseIn: CGRect(x: mark.x-6,y: mark.y-6,width: 12,height: 12)),with: .color(.white))
+            context.fill(Path(ellipseIn: CGRect(x: mark.x-8,y: mark.y-8,width: 16,height: 16)),with: .color(MosColor.card))
+            context.fill(Path(ellipseIn: CGRect(x: mark.x-6,y: mark.y-6,width: 12,height: 12)),with: .color(MosColor.text))
         }
         .background(MosColor.card)
         .contentShape(Rectangle())
@@ -71,7 +77,7 @@ struct TrackRelief: View {
                 elevation = clamp(elevation+Double(v.translation.height)/170,0.08,1.52)
             })
         .overlay(alignment: .bottom) {
-            Text("3D-Spur · Zum Drehen ziehen").font(MosFont.of(14,.medium)).padding(6).allowsHitTesting(false)
+            Text("3D track · Drag to rotate").font(MosFont.of(14,.medium)).padding(6).allowsHitTesting(false)
         }
     }
 }
