@@ -8,7 +8,7 @@ import MosMap
 
 /// Brings sensors, GPS and barometer into the engine and asks the coach. Runs on `queue`, reports on the main queue.
 final class SkiSession: NSObject, @unchecked Sendable {
-    struct RunResult: Sendable { var run: FinishedRun; var number: Int; var memory: CoachMemory }
+    struct RunResult: Sendable { var run: FinishedRun; var id: UUID; var number: Int; var memory: CoachMemory }
 
     private var journal: RunJournal?
     private var writeFailed = false
@@ -386,12 +386,13 @@ final class SkiSession: NSObject, @unchecked Sendable {
                     if let cue = coach.runStarted(t: t) { say([cue]) }
                 }
             case .runFinished(let run):
-                persist { try $0.flush(run:run,epoch:MosClock.date(0)) }
+                let id = UUID()         // the same in the journal and in the database
+                persist { try $0.flush(run:run,epoch:MosClock.date(0),id:id) }
                 runOpen = false
                 var battery: [Side: Int] = [:]
                 for (side, i) in info { battery[side] = i.battery }
                 let cues = coach.runFinished(run, battery: battery)
-                let result = RunResult(run: run, number: coach.runNumber, memory: coach.memory)
+                let result = RunResult(run: run, id: id, number: coach.runNumber, memory: coach.memory)
                 let focus = coach.focus
                 main {
                     $0.onRun?(result)

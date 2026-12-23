@@ -38,6 +38,23 @@ final class SkiDayBookTests: XCTestCase {
         XCTAssertTrue(SkiDayBook(file).note(on: day, zone).isEmpty)
     }
 
+    /// A20: each day keeps its own skis and boots, a later change does not reach back.
+    func testOlderDaysKeepTheirEquipment() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let zone = TimeZone(identifier: "Europe/Vienna")!
+        let first = Date(timeIntervalSince1970: 1_800_000_000), second = first.addingTimeInterval(86_400)
+        var book = SkiDayBook(file)
+        var note = SkiDayNote()
+        note.skis = "Test slalom 165"; note.boots = "Test boot A"
+        try book.set(note, on: first, zone)
+        note.skis = "Test giant 180"; note.boots = "Test boot B"
+        try book.set(note, on: second, zone)
+        XCTAssertEqual(SkiDayBook(file).note(on: first, zone).skis, "Test slalom 165")
+        XCTAssertEqual(SkiDayBook(file).note(on: first, zone).boots, "Test boot A")
+        XCTAssertEqual(SkiDayBook(file).note(on: second, zone).skis, "Test giant 180")
+    }
+
     func testDayFollowsTheCalendarOfThePlace() {
         let late = Date(timeIntervalSince1970: 1_802_471_400)         // 23:30 in Vienna, 22:30 UTC
         XCTAssertEqual(SkiDayBook.key(late, zone), SkiDayBook.key(day, zone))

@@ -86,9 +86,7 @@ struct RevisionView: View {
         (original?.turns ?? []).filter { $0.start >= range.lowerBound && $0.end <= range.upperBound }
     }
     private func exportSection() {
-        guard var part = original else { return }
-        part.track = part.track.filter { section.contains($0.t) }
-        part.turns = turns(in:section)
+        guard let part = original?.section(section) else { return }
         error = ""
         do { sectionURLs = try files(part,"Run-\(run.number)-section") } catch { self.error = error.localizedDescription }
     }

@@ -197,10 +197,14 @@ struct RunDetailView: View {
     /// The crew entry and the ski day in Health must not keep values of a deleted run. Season and trophies follow in SeasonShell.
     private func delete() {
         let session = run.session, counted = run.summary.countsInTotals
+        // first the journal, so that a crash cannot bring the run back from an open recording
+        let journal: RunJournal, note: Int64
+        do { journal = try RunJournal(); note = try journal.forget(run.mark) } catch { deleteFailed = true; return }
         session?.runs.removeAll { $0.persistentModelID == run.persistentModelID }
         context.delete(run)
         do { try context.save() } catch {
             context.rollback()
+            try? journal.withdraw(note)
             deleteFailed = true
             return
         }
