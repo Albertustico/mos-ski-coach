@@ -186,8 +186,7 @@ struct DayView: View {
             .background(MosColor.card)
         }
         .ignoresSafeArea(edges: .top)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .navigationBarTitleDisplayMode(.inline)
+        .mapPage()
         .foregroundStyle(MosColor.text)
         .navigationDestination(item: $open) { RouteScreen(route: $0) }
     }
@@ -387,8 +386,7 @@ struct SegmentView: View {
         }
         .background(MosColor.tile)
         .ignoresSafeArea(edges: .top)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .navigationBarTitleDisplayMode(.inline)
+        .mapPage()
         .foregroundStyle(MosColor.text)
         .sheet(item: $turn) { pick in
             if a.rows.indices.contains(pick.id) {
@@ -609,7 +607,7 @@ struct MetricsView: View {
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.tile).foregroundStyle(MosColor.text)
-        .navigationTitle(segment == nil ? "Run Details" : "Segment Details").navigationBarTitleDisplayMode(.inline)
+        .pageTitle(segment == nil ? "Run Details" : "Segment Details", line: true, color: MosColor.tile)
     }
 
     private func line(_ route: Route, title: String, value: String?, share: Double? = nil) -> some View {
@@ -667,7 +665,7 @@ struct MetricView: View {
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.tile).foregroundStyle(MosColor.text)
-        .navigationTitle("Metric Details").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Metric Details", line: true, color: MosColor.tile)
         .onChange(of: metric) { _, _ in pick = nil }
         #if DEBUG
         .onAppear { if pick == nil, UserDefaults.standard.string(forKey: "review") != nil { pick = a.rows.indices.last.map { $0 / 2 } } }

@@ -67,6 +67,7 @@ struct SkiPanel: View {
                 let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline)
                 NavigationStack {
                     SkillLesson(route: SkillRoute(skill: skill, discipline: model.discipline), average: report.averages[skill]) { lesson = false }
+                        .environment(\.pageRoot, true)
                         .toolbar { Button("Done") { lesson = false } }
                 }.buttonStyle(.plain)
             }

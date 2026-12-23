@@ -77,7 +77,7 @@ struct RiderWall: View {
             }
             .font(MosFont.of(15)).foregroundStyle(MosColor.text)
             .scrollContentBackground(.hidden).background(MosColor.background)
-            .navigationTitle("Rider").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("Rider", root: true)
             .toolbar { Button("Save") { complete = true; dismiss() } }
             .navigationDestination(for:Route.self) { RouteScreen(route:$0) }
             .task {

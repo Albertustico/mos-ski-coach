@@ -33,7 +33,7 @@ struct HomeView: View {
                 }.padding(14).frame(maxWidth: 620).frame(maxWidth: .infinity)
             }
             .background(MosColor.background).foregroundStyle(MosColor.text).buttonStyle(.plain)
-            .navigationTitle("Score history").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("Score history", root: true)
             .toolbar { Button("Done") { dismiss() } }
             .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }

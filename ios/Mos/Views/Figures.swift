@@ -208,7 +208,7 @@ struct FigureView: View {
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.tile).foregroundStyle(MosColor.text)
-        .navigationTitle(segment == nil ? "Run Details" : "Segment Details").navigationBarTitleDisplayMode(.inline)
+        .pageTitle(segment == nil ? "Run Details" : "Segment Details", line: true, color: MosColor.tile)
         #if DEBUG
         .onAppear { if pick == nil, UserDefaults.standard.string(forKey: "review") != nil { pick = a.range(segment).first.map { $0 + part.count / 2 } } }
         #endif
@@ -300,7 +300,7 @@ struct TraceView: View {
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.tile).foregroundStyle(MosColor.text)
-        .navigationTitle(segment == nil ? "Run Details" : "Segment Details").navigationBarTitleDisplayMode(.inline)
+        .pageTitle(segment == nil ? "Run Details" : "Segment Details", line: true, color: MosColor.tile)
         #if DEBUG
         .onAppear { if UserDefaults.standard.string(forKey: "review") != nil { cursor = track.count / 2 } }
         #endif
@@ -424,7 +424,7 @@ struct SeasonView: View {
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background).foregroundStyle(MosColor.text)
-        .navigationTitle(SeasonIndex.name(year)).navigationBarTitleDisplayMode(.inline)
+        .pageTitle(SeasonIndex.name(year))
     }
 
     private func row(_ day: Day, _ top: Double) -> some View {
@@ -476,7 +476,7 @@ struct RouteSheetView: View {
     let route: Route
     var body: some View {
         NavigationStack {
-            RouteScreen(route: route)
+            RouteScreen(route: route).environment(\.pageRoot, true)
                 .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }.foregroundStyle(MosColor.text).buttonStyle(.plain).presentationDragIndicator(.visible)
@@ -544,7 +544,7 @@ struct StyleView: View {
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background).foregroundStyle(MosColor.text)
-        .navigationTitle(discipline.rawValue).navigationBarTitleDisplayMode(.inline)
+        .pageTitle(discipline.rawValue)
         .task(id: runs.count) {
             let all = await SeasonIndex.load(runs.reversed())
             if !Task.isCancelled { entries = all.filter { $0.segment.discipline == discipline } }

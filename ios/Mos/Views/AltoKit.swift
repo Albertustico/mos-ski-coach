@@ -130,19 +130,20 @@ struct LevelBadge: View {
     var level: Int?
     /// The next level is shown as an empty grey shield.
     var reached = true
-    var width: CGFloat = 48
+    var width: CGFloat = 52
     private var filled: Bool { reached && level != nil }
     var body: some View {
         VStack(spacing: -1) {
-            Text("Level").font(MosFont.of(width * 0.20, .medium))
+            Text("Level").font(MosFont.of(width * 0.18, .medium))
             Text(level.map(String.init) ?? "?").font(MosFont.of(width * 0.35, .medium)).monospacedDigit()
         }
         .foregroundStyle(filled ? Color.white : MosColor.secondary)
         .padding(.bottom, width * 0.08)
-        .frame(width: width, height: width * 0.86)
+        .frame(width: width, height: width * 0.81)
         .background {
             if filled {
-                LevelShield().fill(LinearGradient(colors: [Color(hex: 0x12BFA5), Color(hex: 0x0A9C93)], startPoint: .top, endPoint: .bottom))
+                // the reference shows levels 13 to 20 darker and 22 to 30 brighter
+                LevelShield().fill((level ?? 0) > 20 ? Color(hex: 0x10D7C3) : Color(hex: 0x04B5A5))
             } else {
                 LevelShield().fill(Color(hex: 0xD3DEE7))
                 LevelShield().stroke(MosColor.grey, lineWidth: 1)
@@ -153,12 +154,11 @@ struct LevelBadge: View {
     }
 }
 
-/// Thirty small tiles, ten per stage, dark teal to mint.
+/// Thirty small tiles in three colours, ten per stage. The name of a stage starts where its tiles start.
 struct LevelTiles: View {
     var level: Int?
     private static func tint(_ i: Int) -> Color {
-        let f = Double(i - 1) / 29
-        return Color(red: 0.05 + 0.18 * f, green: 0.42 + 0.46 * f, blue: 0.45 + 0.34 * f)
+        i <= 10 ? Color(hex: 0x107374) : i <= 20 ? Color(hex: 0x1BC7BB) : Color(hex: 0x29F1D0)
     }
     var body: some View {
         let reached = level ?? 0
@@ -166,14 +166,16 @@ struct LevelTiles: View {
             HStack(spacing: 1.5) {
                 ForEach(1...30, id: \.self) { i in
                     Rectangle().fill(i <= reached ? Self.tint(i) : MosColor.line)
+                        .overlay(alignment: .trailing) {
+                            // mark at the end of a stage that is still ahead
+                            if (i == 10 || i == 20) && i > reached { Rectangle().fill(MosColor.grey).frame(width: 1) }
+                        }
                 }
             }
             .frame(height: 7).clipShape(RoundedRectangle(cornerRadius: 2))
-            HStack {
+            HStack(spacing: 0) {
                 stage("Intermediate", reached >= 10)
-                Spacer()
                 stage("Advanced", reached >= 20)
-                Spacer()
                 stage("Expert", reached >= 30)
             }
         }
@@ -185,7 +187,8 @@ struct LevelTiles: View {
             Text(name)
             if done { Image(systemName: "checkmark").font(.system(size: 9, weight: .semibold)) }
         }
-        .font(MosFont.of(12)).foregroundStyle(done ? MosColor.text : MosColor.secondary)
+        .font(MosFont.of(11.5)).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(done ? MosColor.text : MosColor.secondary)
     }
 }
 
@@ -215,7 +218,7 @@ struct MainPillStyle: ButtonStyle {
         configuration.label
             .font(MosFont.of(14, .semibold)).tracking(1.6)
             .foregroundStyle(outlined ? MosColor.iceBlue : Color.white)
-            .frame(maxWidth: .infinity, minHeight: 51)
+            .frame(maxWidth: .infinity, minHeight: 52)
             .background(outlined ? Color.clear : MosColor.iceBlue, in: Capsule())
             .overlay(Capsule().strokeBorder(MosColor.iceBlue, lineWidth: outlined ? 1.5 : 0))
             .contentShape(Capsule())

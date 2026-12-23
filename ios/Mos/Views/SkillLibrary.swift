@@ -33,7 +33,7 @@ struct CoachingTab: View {
                 }.padding(.vertical, 8).padding(.bottom, 12).frame(maxWidth: 648).frame(maxWidth: .infinity)
             }
             .background(MosColor.background)
-            .navigationTitle("Coaching").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("Coaching", root: true)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -153,7 +153,7 @@ struct CoachingTab: View {
                     }.padding(22).instrumentCard()
                 }.padding(14)
             }.background(MosColor.background).foregroundStyle(MosColor.text)
-                .navigationTitle("Recent performance").navigationBarTitleDisplayMode(.inline)
+                .pageTitle("Recent performance", root: true)
                 .toolbar { Button("Done") { leaders = false } }
                 .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }.buttonStyle(.plain)
@@ -214,7 +214,7 @@ struct SkillLesson: View {
             }.padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background).foregroundStyle(MosColor.text)
-        .navigationTitle(route.discipline.rawValue).navigationBarTitleDisplayMode(.inline)
+        .pageTitle(route.discipline.rawValue)
         .sheet(item: Binding(get: { drill.map(DrillPick.init) }, set: { drill = $0?.exercise })) { DrillDetail(exercise: $0.exercise, skill: skill) }
     }
 
@@ -344,7 +344,7 @@ struct TipJournal: View {
         NavigationStack {
             ScrollView { VStack(spacing: 10) { TipList() }.padding(14) }
                 .background(MosColor.tile).foregroundStyle(MosColor.text)
-                .navigationTitle("Today's tips").navigationBarTitleDisplayMode(.inline)
+                .pageTitle("Today's tips", color: MosColor.tile, root: true)
                 .toolbar { Button("Done") { dismiss() } }
         }
     }

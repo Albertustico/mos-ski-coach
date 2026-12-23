@@ -147,39 +147,50 @@ struct RootView: View {
         model.rebuildAwards(runs)
     }
 
+    /// Together with the 34 pt of the home indicator this gives the 77 pt of the reference.
+    private static let dockHeight: CGFloat = 43
+
     private var dock: some View {
         HStack(spacing: 0) {
             ForEach(MainTab.allCases, id: \.self) { item in
                 let on = tab == item
                 Button { choose(item) } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 2) {
                         icon(item, on).frame(height: 24)
                         Text(item.title).font(MosFont.of(10, on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .padding(.top, 4).frame(maxWidth: .infinity).frame(height: Self.dockHeight, alignment: .top)
+                    // the touch area goes on below the bar, so that it is higher than 44 pt
+                    .padding(.bottom, 14)
                     .foregroundStyle(on ? MosColor.iceBlue : MosColor.secondary)
                     .contentShape(Rectangle())
                 }
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 6).padding(.top, 7)
+        .padding(.horizontal, 6).padding(.bottom, -14)
         .frame(maxWidth: 620).frame(maxWidth: .infinity)
-        .background(MosColor.card.ignoresSafeArea(edges: .bottom))
+        .background(alignment: .top) {
+            MosColor.card.ignoresSafeArea(edges: .bottom)
+            Rectangle().fill(MosColor.line).frame(height: 1)
+        }
         .sensoryFeedback(.selection, trigger: tab)
     }
 
     @ViewBuilder private func icon(_ item: MainTab, _ on: Bool) -> some View {
         switch item {
-        case .home: Image(systemName: "house").font(.system(size: 18, weight: on ? .semibold : .regular))
+        case .home: HouseSymbol().stroke(style: Self.pen(on)).frame(width: 21, height: 21)
         case .coaching: Image(systemName: "scope").font(.system(size: 19, weight: on ? .semibold : .regular))
         case .ski:
             Circle().fill(model.active ? MosColor.recording : Color(hex: 0xB9CAD8)).padding(2.5)
-                .overlay(Circle().stroke(model.active ? MosColor.recording : MosColor.grey, lineWidth: 1.3)).frame(width: 24, height: 24)
-        case .community: Image(systemName: "mountain.2").font(.system(size: 17, weight: on ? .semibold : .regular))
+                .overlay(Circle().stroke(model.active ? MosColor.text : MosColor.grey, lineWidth: 1.3)).frame(width: 27, height: 27)
+                .background { if model.active { Circle().fill(MosColor.recording.opacity(0.13)).frame(width: 50, height: 50) } }
+        case .community: FirSymbol().stroke(style: Self.pen(on)).frame(width: 25, height: 21)
         case .more: Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
         }
     }
+
+    private static func pen(_ on: Bool) -> StrokeStyle { StrokeStyle(lineWidth: on ? 1.9 : 1.3, lineCap: .round, lineJoin: .round) }
 
     /// A second tap on the open tab goes back to its first screen.
     private func choose(_ item: MainTab) {

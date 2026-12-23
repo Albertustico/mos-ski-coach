@@ -48,7 +48,7 @@ struct ActivityView: View {
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background).foregroundStyle(MosColor.text)
-        .navigationTitle("All runs").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("All runs")
         .fullScreenCover(isPresented: $camera) { TelemetryCamera() }
     }
 
@@ -149,7 +149,7 @@ struct RunDetailView: View {
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.tile).foregroundStyle(MosColor.text)
-        .navigationTitle(summary.phone?.manual == true ? "Recording" : "Run \(run.number)").navigationBarTitleDisplayMode(.inline)
+        .pageTitle(summary.phone?.manual == true ? "Recording" : "Run \(run.number)", line: true, color: MosColor.tile)
         .task {
             altitude = TracePoint.make(a.track) { $0.shownAltitude }
             shown = a.track.count
@@ -454,9 +454,9 @@ struct RunDetailView: View {
             RowGroup(title: "Video and export") {
                 Button { video = true } label: { RowLabel(title: "Video with overlay", symbol: "video") }.disabled(a.track.isEmpty)
                 NavigationLink {
-                    AnalysisStudio(markers: a.rows.map { $0.start - summary.start }, telemetry: a.technique ? a.track : [], origin: summary.start)
+                    AnalysisStudio(markers: a.rows.map { $0.start - summary.start }, telemetry: a.technique ? a.track : [], origin: summary.start).pageTitle("")
                 } label: { RowLabel(title: "Video with turn markers", symbol: "film") }
-                NavigationLink { RevisionView(run: run) } label: { RowLabel(title: "Timeline and export", symbol: "square.and.arrow.up") }
+                NavigationLink { RevisionView(run: run).pageTitle("") } label: { RowLabel(title: "Timeline and export", symbol: "square.and.arrow.up") }
             }
             Button("Delete run", role: .destructive) { confirmDelete = true }.font(MosFont.of(15, .medium)).foregroundStyle(MosColor.warning).frame(minHeight: 48)
         }

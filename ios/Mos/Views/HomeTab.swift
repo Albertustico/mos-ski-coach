@@ -247,7 +247,7 @@ struct ProfileView: View {
             .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background).foregroundStyle(MosColor.text)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("")
         .task(id: runs.map { "\($0.persistentModelID.hashValue) \($0.summary.countsInTotals)" }) {
             let all = await SeasonIndex.load(runs.reversed())
             if !Task.isCancelled { index.entries = all }

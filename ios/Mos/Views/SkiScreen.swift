@@ -61,8 +61,8 @@ struct SkiScreen: View {
             case .metric: MetricPicker()
             case .cockpit: SkiView()
             case .programs: ProgramView().padding(.top, 16).background(MosColor.background).presentationDragIndicator(.visible)
-            case .layers: NavigationStack { MapPage().toolbar { Button("Done") { sheet = nil } } }.presentationDetents([.medium, .large])
-            case .studio: NavigationStack { AnalysisStudio().toolbar { Button("Done") { sheet = nil } } }
+            case .layers: NavigationStack { MapPage().environment(\.pageRoot, true).toolbar { Button("Done") { sheet = nil } } }.presentationDetents([.medium, .large])
+            case .studio: NavigationStack { AnalysisStudio().pageTitle("", root: true).toolbar { Button("Done") { sheet = nil } } }
             }
         }
         .fullScreenCover(isPresented: $camera) { TelemetryCamera() }

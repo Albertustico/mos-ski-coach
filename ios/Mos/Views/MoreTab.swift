@@ -19,10 +19,10 @@ struct MorePageView: View {
         case .hardware: HardwarePage(done: openSki)
         case .map: MapPage()
         case .history: ActivityView()
-        case .video: AnalysisStudio().navigationTitle("Video studio").navigationBarTitleDisplayMode(.inline)
-        case .programs: ProgramView().navigationBarTitleDisplayMode(.inline)
-        case .chat: CoachView().navigationBarTitleDisplayMode(.inline)
-        case .diagnostics: SettingsView().navigationBarTitleDisplayMode(.inline)
+        case .video: AnalysisStudio().pageTitle("")
+        case .programs: ProgramView().pageTitle("")
+        case .chat: CoachView().pageTitle("")
+        case .diagnostics: SettingsView().pageTitle("")
         case .lesson: LessonPage()
         case .sources:
             Screen(title: "Map sources") {
@@ -30,7 +30,7 @@ struct MorePageView: View {
                     Text(MosMapView.fullAttribution)
                     Text("Fonts: Outfit and Noto Sans (OFL). Map engine: MapLibre Native (BSD).")
                 }.font(MosFont.of(14))
-            }.navigationBarTitleDisplayMode(.inline)
+            }.pageTitle("")
         }
     }
 }
@@ -99,7 +99,7 @@ struct MoreTab: View {
                 .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
             }
             .background(MosColor.background)
-            .navigationTitle("More").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("More", root: true)
             .navigationDestination(for: MorePage.self) { MorePageView(page: $0, openSki: openSki) }
             .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }
@@ -137,7 +137,7 @@ struct SettingsHub: View {
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background)
-        .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Settings")
         .fileImporter(isPresented: $mapPicker, allowedContentTypes: [.data]) { result in
             if case .success(let url) = result { model.installMap(url) }
         }
@@ -178,7 +178,7 @@ struct HardwarePage: View {
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background)
-        .navigationTitle("Equipment").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Equipment")
         .onAppear { phone = model.prefersPhone }
     }
     private func option(_ value: Bool, _ title: String, _ text: String) -> some View {
@@ -218,7 +218,7 @@ struct AudioPage: View {
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background)
-        .navigationTitle("Audio").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Audio")
     }
     private var spoken: Bool { !model.muted }
     private func flow(_ only: Bool) { model.mode = .flow; model.muted = false; model.liveAudio = false; model.scoreOnly = only }
@@ -264,7 +264,7 @@ struct VoicesPage: View {
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background)
-        .navigationTitle("Coach voices").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Coach voices")
     }
 }
 
@@ -285,7 +285,7 @@ struct MapPage: View {
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background)
-        .navigationTitle("Map").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Map")
     }
 }
 
@@ -313,7 +313,7 @@ struct LessonPage: View {
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background)
-        .navigationTitle("How \(ScoreName.title) works").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("How \(ScoreName.title) works")
     }
 }
 
@@ -360,7 +360,7 @@ struct CommunityTab: View {
                 }.padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: 620).frame(maxWidth: .infinity)
             }
             .background(MosColor.background)
-            .navigationTitle("Community").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("Community", root: true)
         }
         .onAppear { model.updateCrew() }
         .sheet(isPresented: $crew) { CrewView() }
