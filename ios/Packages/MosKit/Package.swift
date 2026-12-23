@@ -12,7 +12,7 @@ var products: [Product] = [
 var dependencies: [Package.Dependency] = []
 var targets: [Target] = [
     .target(name: "MosFusion"),
-    .target(name: "MosCoachCore", dependencies: ["MosFusion"]),
+    .target(name: "MosCoachCore", dependencies: ["MosFusion", "MosMapCore"]),
     .target(name: "MosBLE", dependencies: ["MosFusion"]),
     .target(name: "MosMapCore", dependencies: ["MosFusion"]),
     .testTarget(name: "MosFusionTests", dependencies: ["MosFusion", "MosBLE"]),

@@ -32,7 +32,7 @@ public final class Run {
     @Relationship(deleteRule: .cascade, inverse: \TurnRecord.run) public var turns: [TurnRecord] = []
     public var session: Session?
 
-    public init(number: Int, start: Date, end: Date, finished f: FinishedRun) {
+    public init(number: Int, start: Date, end: Date, finished f: FinishedRun, id: UUID = UUID()) {
         let s = f.summary
         self.number = number
         self.start = start
@@ -45,7 +45,7 @@ public final class Run {
         distance = s.distance
         descent = s.descent
         rough = s.rough
-        summaryData = StoredRun.data(s)
+        summaryData = StoredRun.data(s, id: id)
         trackData = StoredRun.data(f.track)
     }
 
@@ -60,6 +60,7 @@ public final class Run {
         return s
     }
     public var track: [TrackPoint] { StoredRun.track(trackData) ?? [] }
+    public var mark: RunMark { RunMark(id: StoredRun.runID(summaryData), start: start, end: end) }
 }
 
 @Model
@@ -151,8 +152,32 @@ public final class MosStore {
         return s
     }
 
-    @discardableResult public func add(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session) -> Bool {
-        let r = Run(number: number, start: start, end: end, finished: f)
+    @discardableResult public func add(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session, id: UUID = UUID()) -> Bool {
+        let r = insert(f, number: number, start: start, end: end, to: session, id: id)
+        do { try context.save(); return !isTemporary } catch {
+            // Left in memory, the run would look saved and the recovery from the journal would pass over it.
+            context.delete(r)
+            return false
+        }
+    }
+
+    /// A finished run together with a session of its own, in one step: either both are on disk or neither is.
+    /// false: nothing was saved, the caller keeps its copy and can try again.
+    public func keep(_ f: FinishedRun, id: UUID = UUID(), start: Date, end: Date, sessionStart: Date) -> Bool {
+        guard !isTemporary else { return false }
+        try? context.save()         // what was pending before must not be lost by the rollback
+        let s = Session(start: sessionStart)
+        s.end = end
+        context.insert(s)
+        _ = insert(f, number: 1, start: start, end: end, to: s, id: id)
+        do { try context.save(); return true } catch {
+            context.rollback()
+            return false
+        }
+    }
+
+    private func insert(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session, id: UUID) -> Run {
+        let r = Run(number: number, start: start, end: end, finished: f, id: id)
         context.insert(r)
         r.session = session
         for t in f.turns {
@@ -160,11 +185,7 @@ public final class MosStore {
             context.insert(rec)
             rec.run = r
         }
-        do { try context.save(); return !isTemporary } catch {
-            // Left in memory, the run would look saved and the recovery from the journal would pass over it.
-            context.delete(r)
-            return false
-        }
+        return r
     }
 
     /// Keeps the rider's answer whether this was a ski run: true counts, false does not, nil is undecided again.

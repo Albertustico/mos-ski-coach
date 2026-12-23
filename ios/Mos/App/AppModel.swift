@@ -60,6 +60,8 @@ final class AppModel {
         var runs: Int, turns: Int, descent: Double, topSpeed: Double
         var check: PhoneCheck
         var whole: FinishedRun?
+        /// Set when "Save anyway" did not reach the disk. The report and its recording stay.
+        var failure: String?
     }
     var report: Report?
     @ObservationIgnored private var ended: (PhoneCheck, FinishedRun?)?
@@ -165,7 +167,7 @@ final class AppModel {
         tips.insert(Tip(id:UUID(),text:text,time:Date(),discipline:active ? latestTurn.flatMap(Discipline.init) : nil),at:0)
         UserDefaults.standard.set(try? PropertyListEncoder().encode(tips),forKey:"spokenTips")
     }
-    func repeatTip(_ text:String) { if live.state != .run { announce(text) } }
+    func repeatTip(_ text:String) { if live.state != .run { restVoice(); announce(text) } }
     var discipline = Discipline.carving
     var skill: SkiSkill?
     private var earned = UserDefaults.standard.dictionary(forKey:"skillLevels.v1") as? [String:Int] ?? [:]
@@ -295,16 +297,14 @@ final class AppModel {
             let journal = try RunJournal()
             let entries = try journal.recover()
             guard !entries.isEmpty, !store.isTemporary else { return }
-            var known = try store.context.fetch(FetchDescriptor<Run>()).map { ($0.start,$0.end) }
+            var known = try store.context.fetch(FetchDescriptor<Run>()).map(\.mark)
             for entry in entries {
-                let start = entry.epoch.addingTimeInterval(entry.run.summary.start)
-                let end = entry.epoch.addingTimeInterval(entry.run.summary.end)
-                let cut = entry.run.summary.interrupted == true
-                if known.contains(where:{ abs($0.0.timeIntervalSince(start)) < 0.001 || (cut && $0.0 <= start.addingTimeInterval(1) && end <= $0.1.addingTimeInterval(1)) }) { continue }
-                let session = store.beginSession(at:start)
-                guard store.add(entry.run,number:1,start:start,end:end,to:session) else { throw CocoaError(.fileWriteUnknown) }
-                store.finish(session,at:end)
-                known.append((start,end))
+                let mark = entry.mark
+                if known.contains(where:{ $0.covers(mark,cutOff:entry.cutOff) }) { continue }
+                guard store.keep(entry.run,id:entry.id ?? UUID(),start:mark.start,end:mark.end,sessionStart:mark.start) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                known.append(mark)
             }
             try journal.flush(end:true)
             lastCue = "Recording restored from the journal."
@@ -315,6 +315,7 @@ final class AppModel {
         guard ok, indexed, !store.isTemporary else { problem = "Not everything was saved. Check the journal."; return }
         do {
             try RunJournal().flush(end:true)
+            lastCue = "Ski day saved. Find your runs under Activity."
             voice.play(.sessionSaved, otherwise: "Ski day saved. Find your runs under Activity.")
         } catch { problem = "The journal could not be closed." }
     }
@@ -345,6 +346,7 @@ final class AppModel {
     func listen() {
         guard live.state != .run, mode != .track else { return }
         voice.stop()
+        restVoice()
         assistant.begin { [weak self] phrase in self?.handlePhrase(phrase) }
     }
     private func handlePhrase(_ phrase:String) {
@@ -778,7 +780,8 @@ final class AppModel {
 
     private func start() {
         voice.newSession()
-        voice.enter(.stopped)
+        voice.enter(.uncertain)         // START is no proof of a standstill, the first measurement decides
+        stoppedPhase = .uncertain
         rideCoach = RideCoach(); afterRun = []
         if mode != .track {
             let hour = Calendar.current.component(.hour,from: Date())
@@ -888,11 +891,16 @@ final class AppModel {
     }
     #endif
 
+    /// What was last measured when STOP was tapped, see `VoicePhase.afterStop`.
+    @ObservationIgnored private var stoppedPhase = VoicePhase.uncertain
+    @ObservationIgnored private var liveAt: Date?
+
     private func stop() {
+        stoppedPhase = .afterStop(liveAt == nil ? nil : live, age: -(liveAt ?? Date()).timeIntervalSinceNow)
         music = 0
         assistant.finish(cancel: true)
         voice.stop()
-        voice.enter(.stopped)
+        voice.enter(stoppedPhase)
         active = false
         started = nil
         paused = false; pausedAt = nil; pausedSeconds = 0
@@ -930,9 +938,11 @@ final class AppModel {
     /// Keeps the session of the report although no descent was recognised.
     func saveWhole() {
         guard let r = report, r.runs == 0, let f = r.whole else { return }
-        let s = store.beginSession(at: r.start)
-        store.add(f, number: 1, start: MosClock.date(f.summary.start), end: MosClock.date(f.summary.end), to: s)
-        store.finish(s, at: Date())
+        guard store.keep(f, start: MosClock.date(f.summary.start), end: MosClock.date(f.summary.end), sessionStart: r.start) else {
+            problem = "The recording could not be saved. Free some storage and try again."
+            report?.failure = problem
+            return
+        }
         report = nil
     }
 
@@ -949,8 +959,11 @@ final class AppModel {
     func blink(_ side: Side) { ski.sensors.send(.blink, to: side) }
     func sleep(_ side: Side) { ski.sensors.send(.sleep, to: side) }
     /// While recording, the test also plays at an unknown speed, for example indoors, but not in a run, on a lift or in motion.
+    /// A tap on the screen while nothing is recorded. After a STOP without a measured standstill the voice is still silent.
+    private func restVoice() { if !active { voice.enter(.stopped) } }
     var canTestVoice: Bool { mode != .track && (!active || RideMoment(live, turn: nil).allowsVoiceTest) }
     func testVoice() {
+        restVoice()
         guard canTestVoice else {
             lastCue = mode == .track ? "The voice is off in this mode." : "The voice test does not play during a run, on the lift or while you move."
             return
@@ -984,6 +997,7 @@ final class AppModel {
         let boarding = active && l.state == .lift && live.state != .lift
         live = l
         guard active else { return }
+        liveAt = Date()
         voice.follow(RideMoment(l, turn: latestTurn))      // a debrief ends here when the descent begins
         if boarding && pendingBrief == nil && mode != .track && !assistant.listening {
             if !voice.play(.liftStarted), liveAudio, let turn = latestTurn, Date().timeIntervalSince(lastSpeech) >= 90, let tip = contextualTip(turn) {
@@ -1031,7 +1045,7 @@ final class AppModel {
             run.summary.moIQ = reference.iq
             run.summary.baselineIQ = d.object(forKey:"base."+key) as? Int ?? reference.iq
         }
-        guard store.add(run,number:r.number,start:MosClock.date(run.summary.start),end:MosClock.date(run.summary.end),to:s) else {
+        guard store.add(run,number:r.number,start:MosClock.date(run.summary.start),end:MosClock.date(run.summary.end),to:s,id:r.id) else {
             indexed = false; problem = "The run could not be saved."; return
         }
         if let reference {
@@ -1078,7 +1092,7 @@ final class AppModel {
                 pendingBrief = brief
                 if live.state != .run { feedback(live) }
             }
-            else if let speed = live.knownSpeed, speed < 1, Date().timeIntervalSince(lastBrief) >= 90 { announce(brief); lastBrief = Date() }
+            else if stoppedPhase.resting, Date().timeIntervalSince(lastBrief) >= 90 { announce(brief); lastBrief = Date() }
         }
         else if active, mode != .track, afterRun.isEmpty { afterRun = [.runSaved] }
         updateCrew()
