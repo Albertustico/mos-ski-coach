@@ -6,7 +6,7 @@ public enum Metric: String, CaseIterable, Sendable {
     case angle = "Edge Angle", early = "Early Edging", similarity = "Edge Similarity"
     case parallel = "Parallel", shape = "Turn Shape", separation = "Upper/Lower Body Separation"
     case duration = "Turn Duration", transition = "Transition Speed", rhythm = "Tempo Consistency"
-    case sync = "Synchronität", rotation = "Schuhrotation"
+    case sync = "Edge Sync", rotation = "Boot Rotation"
     public static let pillars = ["Balance", "Edging", "Rotary", "Rhythm"]
     public static let groups: [[Metric]] = [[.centered,.stability,.pressure],[.angle,.early,.similarity],
         [.parallel,.shape,.separation],[.duration,.transition,.rhythm]]
@@ -46,11 +46,11 @@ public enum Metric: String, CaseIterable, Sendable {
         guard let value = reading(t), value.isFinite else { return nil }
         if self == .sync {
             guard let ms = t.syncMS else { return nil }
-            return "\(Int(value.rounded())) Grad, \(ms) Millisekunden"
+            return "\(Int(value.rounded())) degrees, \(ms) milliseconds"
         }
-        let suffix = ["°":"Grad","ms":"Millisekunden","s":"Sekunden","%":"Prozent","°/s":"Grad pro Sekunde"]
+        let suffix = ["°":"degrees","ms":"milliseconds","s":"seconds","%":"percent","°/s":"degrees per second"]
         let format = self == .duration ? "%.2f" : (self == .stability || self == .centered ? "%.1f" : "%.0f")
-        return String(format:format,value).replacingOccurrences(of:".",with:",")+" "+(suffix[unit] ?? unit)
+        return String(format:format,value)+" "+(suffix[unit] ?? unit)
     }
 }
 
@@ -59,12 +59,12 @@ public enum Exercise: String, CaseIterable, Sendable {
     case javelin = "Javelin Turns", tracks = "Railroad Tracks"
     public var instruction: String {
         switch self {
-        case .javelin: return "Stabilisiere den Außenski. Gewertet wird die ruhige Längsneigung, kein Überkreuzen."
-        case .tracks: return "Ziehe zwei parallele Spuren. Baue beide Kanten früh und gleichmäßig auf."
-        case .outside: return "Führe die Schuhe parallel. Bewertet wird die Winkelabweichung, kein Druck."
-        case .leapers: return "Wechsle die Kanten gemeinsam. Gemessen wird der Zeitversatz, kein Sprung."
-        case .pivot: return "Drehe beide Schuhe gleichmäßig. Ziel ist paralleles Drehen bei geringer Neigung."
-        case .steps: return "Halte kleine Schritte im Takt. Bewertet wird nur der Kurvenrhythmus."
+        case .javelin: return "Stay steady over the outside ski. This scores how quiet your boot stays fore and aft, not the ski crossing."
+        case .tracks: return "Draw two parallel tracks. Roll both skis onto edge early and evenly."
+        case .outside: return "Keep both boots tipping together. This scores the angle between them, not pressure."
+        case .leapers: return "Change both edges at the same moment. This measures the timing gap, not a jump."
+        case .pivot: return "Turn both boots smoothly. The goal is to pivot them together while the skis stay fairly flat."
+        case .steps: return "Keep your steps small and in rhythm. This only scores your turn rhythm."
         }
     }
     public func check(_ t: TurnMetrics, level: Int) -> Bool? {
@@ -177,23 +177,23 @@ public struct RunReference: Codable, Sendable {
         let l = good.filter { !$0.isRight }.map(\.duration), r = good.filter(\.isRight).map(\.duration)
         let difference = 2*(middle(r)-middle(l))/(middle(l)+middle(r))
         if restart {
-            tip = middle(good.map(\.parallelism)) < 75 ? "Führe die Ski auf vertrauter Piste ruhig parallel." : "Behalte auf vertrauter Piste eine ruhige, mittige Haltung bei."
+            tip = middle(good.map(\.parallelism)) < 75 ? "On a run you know well, keep both skis working quietly together." : "On a run you know well, stick with that calm, centered stance."
         } else if l.count >= 5 && r.count >= 5 && abs(difference) > 0.15 {
-            tip = "Deine \(difference > 0 ? "Linkskurven" : "Rechtskurven") waren im Schnitt kürzer. Beobachte beim nächsten Lauf beide Richtungen."
+            tip = "Your \(difference > 0 ? "left" : "right") turns were shorter on average. Notice both directions on the next run."
         } else if variation > 0.2 {
-            tip = "Dein Kurvenrhythmus war wechselhaft. Versuche auf der nächsten freien Piste gleichmäßige Bögen."
+            tip = "Your rhythm was uneven. Try for even turns on the next open run."
         } else if middle(good.map(\.parallelism)) < 75 {
-            tip = "Die Schuhbewegungen weichen voneinander ab. Führe die Ski ruhiger parallel."
-        } else { tip = "Behalte den gleichmäßigen Takt der letzten Abfahrt bei." }
+            tip = "Your boots moved differently from each other. Let both skis work together more quietly."
+        } else { tip = "Keep the steady rhythm from that last run." }
     }
     public func brief(previous: Self?) -> String {
         var result = "\(ScoreName.title) \(iq). "
         if let previous, previous.context == context {
-            result += "Zuletzt \(previous.iq). "
+            result += "Last time \(previous.iq). "
             if previous.variation - variation >= 0.05 {
-                result += "Dein Rhythmus war gleichmäßiger als beim vergleichbaren Lauf zuvor. "
+                result += "Your rhythm was steadier than on the last comparable run. "
             }
-        } else { result += "Baseline gespeichert. " }
+        } else { result += "Baseline saved. " }
         return result + tip
     }
 }
@@ -204,9 +204,9 @@ public extension TurnQuality {
         return scores.indices.min { scores[$0] < scores[$1] } ?? 0
     }
     var focusAdvice: String {
-        ["Bleib über der Bindung zentriert und halte den Schienbeinkontakt.",
-         "Baue den Kantenwinkel früher und gleichmäßig auf.",
-         "Führe beide Ski beim Richtungswechsel parallel.",
-         "Halte die nächsten Bögen gleich lang."][focusIndex]
+        ["Stay centered over your bindings and keep light contact at the shin.",
+         "Build your edge angle earlier and more evenly.",
+         "Keep both skis parallel as you change direction.",
+         "Make your next few turns the same length."][focusIndex]
     }
 }

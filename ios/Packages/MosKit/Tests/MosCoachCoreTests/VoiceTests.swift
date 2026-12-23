@@ -344,6 +344,16 @@ final class CoachQuestionTests: XCTestCase {
         for (phrase, expected) in cases { XCTAssertEqual(CoachQuestion.parse(phrase), expected, phrase) }
     }
 
+    func testStoredKeysStayGermanAndTitlesAreEnglish() {
+        XCTAssertEqual(CoachingFocus.allCases.map(\.rawValue),
+                       ["Auto-Fokus", "Kantenwinkel", "Symmetrie", "Parallelität", "Kantenwechsel", "Rhythmus"])
+        XCTAssertEqual(Drill.allCases.map(\.rawValue),
+                       ["Früh aufkanten", "Mittig bleiben", "Beide Seiten angleichen", "Parallel führen", "Gleichmäßiger Takt"])
+        let shown = CoachingFocus.allCases.map(\.title) + Drill.allCases.flatMap { [$0.title, $0.prompt] }
+            + Exercise.allCases.map(\.instruction) + Focus.allCases.map(\.title) + Metric.allCases.map(\.rawValue)
+        for text in shown { XCTAssertTrue(text.allSatisfy(\.isASCII), text) }
+    }
+
     func testTrophyKeysStay() {
         let wall = Trophy.wall(iq: 100, angle: 0, chain: 0, vertical: 0, early: false, conditions: 0)
         XCTAssertEqual(wall[0].name, "Ski:IQ 100 Club")

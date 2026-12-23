@@ -161,10 +161,14 @@ final class CoachTests: XCTestCase {
     }
 
     func testChatAndMemory() throws {
-        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [], memory: CoachMemory()).contains("noch keinen Lauf"))
+        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [], memory: CoachMemory()).contains("No runs yet"))
         let s = RunSummary(turns: (0..<12).map { turn($0) })
-        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: CoachMemory()).contains("12 Schwünge"))
-        XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()).contains("40 Grad"))
+        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: CoachMemory()).contains("12 turns"))
+        XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()).contains("40 degrees"))
+        let answers = CoachChat.suggestions.map { CoachChat.answer($0, runs: [s], memory: CoachMemory()) }
+        XCTAssertEqual(Set(answers).count, CoachChat.suggestions.count, "every suggested question has its own answer")
+        XCTAssertEqual(CoachChat.answer("How good are my edges?", runs: [s], memory: CoachMemory()),
+                       CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()))
         var m = CoachMemory()
         m.profile.add(turn())
         XCTAssertEqual(try JSONDecoder().decode(CoachMemory.self, from: JSONEncoder().encode(m)), m)

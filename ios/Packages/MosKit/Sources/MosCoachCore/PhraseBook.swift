@@ -67,7 +67,15 @@ public struct PhraseBook: Decodable, Sendable {
         let side = cue.side == .left ? "Links" : "Rechts"
         t = t.replacingOccurrences(of: "{side} Sensor", with: cue.side == .left ? "Linker Sensor" : "Rechter Sensor")
         t = t.replacingOccurrences(of: "{side}", with: side)
-        return t.replacingOccurrences(of: "{focus}", with: cue.focus?.title ?? "")
+        return t.replacingOccurrences(of: "{focus}", with: cue.focus.map(Self.german) ?? "")
+    }
+    private static func german(_ focus: Focus) -> String {
+        switch focus {
+        case .edges: return "Kanten"
+        case .balance: return "Balance"
+        case .parallel: return "Parallelität"
+        case .rhythm: return "Rhythmus"
+        }
     }
 }
 

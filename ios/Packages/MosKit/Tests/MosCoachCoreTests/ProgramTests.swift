@@ -52,19 +52,19 @@ final class ProgramTests: XCTestCase {
         let turns = (0..<10).map(turn)
         let first = try XCTUnwrap(RunReference(turns))
         XCTAssertTrue(first.brief(previous:nil).contains("Baseline"))
-        XCTAssertTrue(first.brief(previous:first).contains("Zuletzt"))
+        XCTAssertTrue(first.brief(previous:first).contains("Last time"))
         let short = Array(turns.prefix(6))
         XCTAssertNil(RunReference(short))
         let restart = try XCTUnwrap(RunReference(short,restart:true))
-        XCTAssertFalse(restart.brief(previous:first).contains("Zuletzt"))
+        XCTAssertFalse(restart.brief(previous:first).contains("Last time"))
         var unknown = turns
         unknown[0].reliable = false
         XCTAssertNil(RunReference(unknown))
     }
     func testSingleMonitorAndUnknown() {
         var m = turn(0)
-        XCTAssertEqual(Metric.sync.message(m),"5 Grad, 35 Millisekunden")
-        XCTAssertEqual(Metric.angle.message(m),"23 Grad")
+        XCTAssertEqual(Metric.sync.message(m),"5 degrees, 35 milliseconds")
+        XCTAssertEqual(Metric.angle.message(m),"23 degrees")
         for metric in Metric.allCases { XCTAssertNotNil(metric.message(m)) }
         for item in Exercise.allCases { XCTAssertEqual(item.check(m,level:1),true) }
         m.reliable = false
@@ -105,7 +105,7 @@ final class ProgramTests: XCTestCase {
         let grip = try XCTUnwrap(RunReference(turns))
         for i in turns.indices { turns[i].prediction?.surface = .ice }
         let ice = try XCTUnwrap(RunReference(turns))
-        XCTAssertFalse(ice.brief(previous:grip).contains("Zuletzt"))
+        XCTAssertFalse(ice.brief(previous:grip).contains("Last time"))
         for i in turns.indices { turns[i].prediction?.surfaceConfidence = 10 }
         XCTAssertNil(RunReference(turns))
     }

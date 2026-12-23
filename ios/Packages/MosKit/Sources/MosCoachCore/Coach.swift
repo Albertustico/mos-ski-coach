@@ -32,6 +32,17 @@ public enum CoachingFocus: String, CaseIterable, Codable, Sendable {
     case parallel = "Parallelität"
     case transition = "Kantenwechsel"
     case rhythm = "Rhythmus"
+    /// The raw values are stored in the settings and stay German. Show this.
+    public var title: String {
+        switch self {
+        case .automatic: return "Auto Focus"
+        case .angle: return "Edge Angle"
+        case .symmetry: return "Symmetry"
+        case .parallel: return "Parallel Skis"
+        case .transition: return "Edge Change"
+        case .rhythm: return "Rhythm"
+        }
+    }
 }
 
 public struct Coach: Sendable {
@@ -136,7 +147,7 @@ public struct Coach: Sendable {
             guard !left.isEmpty, !right.isEmpty else { return nil }
             let a = mean(left), b = mean(right)
             let score = Int((100 * min(a,b)/max(1,max(a,b))).rounded())
-            return say(.speech("Symmetrie \(score) Prozent."), t)
+            return say(.speech("Symmetry, \(score) percent."), t)
         case .angle:
             return say(Cue("angle_result", [Int(m.maxEdge.rounded())], side: m.isRight ? .left : .right), t)
         case .parallel:
@@ -297,66 +308,68 @@ public struct Coach: Sendable {
 
 /// Rule-based answers for the coach chat. No online model involved.
 public enum CoachChat {
-    public static let suggestions = ["Wie war ich heute?", "Was ist mein Fokus?", "Wie gut sind meine Kanten?",
-                                     "Fahre ich in Rücklage?", "Wie schnell war ich?"]
+    public static let suggestions = ["How did I ski today?", "What's my focus?", "How good are my edges?",
+                                     "Am I in the backseat?", "How fast was I?"]
 
     public static func answer(_ question: String, runs: [RunSummary], memory: CoachMemory) -> String {
         let q = question.lowercased()
         func has(_ w: String...) -> Bool { w.contains { q.contains($0) } }
-        guard let last = runs.last else { return "Heute gibt es noch keinen Lauf. Fahr los, danach analysiere ich ihn." }
+        guard let last = runs.last else { return "No runs yet today. Go ski one and I'll take a look." }
         if let p = last.phone, let a = phoneAnswer(q, last, p) { return a }
         let t = memory.targets
         let focus = memory.plan.focus
-        if has("fokus", "üben", "ueben", "tipp", "verbesser") {
-            return "Dein Fokus: \(focus.title). \(advice(focus))"
+        if has("fokus", "üben", "ueben", "tipp", "verbesser", "focus", "practice", "work on", "tip", "improve") {
+            return "Your focus: \(focus.title). \(advice(focus))"
         }
-        if has("kante", "kantenwinkel", "aufkant") {
-            return "Kantenwinkel im letzten Lauf: Median \(i(last.medianEdge)) Grad, maximal \(i(last.maxEdge)) Grad. "
-                + "Dein Ziel sind \(i(t.edge.value)) Grad. Frühes Aufkanten: \(i(last.earlyEdging)) von 100."
+        if has("kante", "kantenwinkel", "aufkant", "edge", "edging") {
+            return "Edge angle on your last run: median \(i(last.medianEdge)) degrees, peak \(i(last.maxEdge)) degrees. "
+                + "Your target is \(i(t.edge.value)) degrees. Early edging: \(i(last.earlyEdging)) out of 100."
         }
-        if has("rücklage", "ruecklage", "balance", "vorlage") {
-            return "Rücklage in \(i(last.backseatShare * 100)) % der Schwünge, Vorwärtsbewegung beim Belastungswechsel in "
-                + "\(i(last.forwardShare * 100)) %. \(advice(.balance))"
+        if has("rücklage", "ruecklage", "balance", "vorlage", "backseat", "leaning back", "sitting back") {
+            return "Possible backseat in \(i(last.backseatShare * 100))% of your turns, moving forward at the turn change in "
+                + "\(i(last.forwardShare * 100))%. \(advice(.balance))"
         }
-        if has("parallel", "pflug", "innenski") {
-            return "Parallelität \(i(last.parallelism)) %, Gleichheit der Kantenwinkel \(i(last.edgeSimilarity)) von 100. \(advice(.parallel))"
+        if has("parallel", "pflug", "innenski", "wedge", "inside ski") {
+            return "Parallel skis: \(i(last.parallelism))%. Edge similarity: \(i(last.edgeSimilarity)) out of 100. \(advice(.parallel))"
         }
-        if has("schnell", "geschwindigkeit", "tempo", "km") {
-            return "Höchstgeschwindigkeit heute: \(i((runs.map(\.topSpeed).max() ?? 0) * 3.6)) km/h."
+        if has("schnell", "geschwindigkeit", "tempo", "km", "fast", "speed") {
+            return "Top speed today: \(i((runs.map(\.topSpeed).max() ?? 0) * 3.6)) km/h."
         }
         let scores = runs.compactMap(\.msi)
         let turns = runs.map(\.turnCount).reduce(0, +)
         let height = runs.map(\.descent).reduce(0, +)
-        var text = "Heute: \(runs.count) Läufe, \(turns) Schwünge, \(i(height)) Höhenmeter."
+        var text = "Today: \(count(runs.count, "run")), \(count(turns, "turn")), \(i(height)) vertical meters."
         if let best = scores.max(), let now = scores.last {
-            text += " Bester Index \(best), zuletzt \(now)."
+            text += " Best index \(best), most recent \(now)."
         } else {
-            text += " Für den Index brauche ich mindestens 8 Schwünge am Stück."
+            text += " I need at least 8 turns in a row for an index."
         }
-        return text + " Als Nächstes: \(focus.title). \(advice(focus))"
+        return text + " Next up: \(focus.title). \(advice(focus))"
     }
 
     /// Questions about technique after a run with the phone only. nil: the general answers fit.
     private static func phoneAnswer(_ q: String, _ s: RunSummary, _ p: PhoneSummary) -> String? {
         func has(_ w: String...) -> Bool { w.contains { q.contains($0) } }
-        if has("schnell", "geschwindigkeit", "tempo", "km") { return nil }
-        if has("kante", "kantenwinkel", "aufkant", "rücklage", "ruecklage", "balance", "vorlage", "parallel", "pflug", "innenski") {
-            return "Das kann ich mit dem iPhone in der Tasche nicht messen. Dafür brauche ich die Sensoren an beiden Schuhen."
+        if has("schnell", "geschwindigkeit", "tempo", "km", "fast", "speed") { return nil }
+        if has("kante", "kantenwinkel", "aufkant", "rücklage", "ruecklage", "balance", "vorlage", "parallel", "pflug", "innenski",
+               "edge", "edging", "backseat", "leaning back", "sitting back", "wedge", "inside ski") {
+            return "I can't measure that with the iPhone in your pocket. I need the sensors on both boots for that."
         }
-        var text = "Letzte Abfahrt: \(s.turnCount) Schwünge, \(i(s.descent)) Höhenmeter, Spitze \(i(s.topSpeed * 3.6)) km/h."
-        if s.turnCount > 0 { text += " Schräglage geschätzt bis \(i(p.maxInclination)) Grad." }
-        if let r = p.rhythm { text += " Rhythmus \(i(r)) von 100. \(advice(.rhythm))" } else { text += " Für den Rhythmus brauche ich mindestens 8 Schwünge am Stück." }
+        var text = "Last run: \(count(s.turnCount, "turn")), \(i(s.descent)) vertical meters, top speed \(i(s.topSpeed * 3.6)) km/h."
+        if s.turnCount > 0 { text += " Estimated lean up to \(i(p.maxInclination)) degrees." }
+        if let r = p.rhythm { text += " Rhythm \(i(r)) out of 100. \(advice(.rhythm))" } else { text += " I need at least 8 turns in a row to judge your rhythm." }
         return text
     }
 
     static func advice(_ f: Focus) -> String {
         switch f {
-        case .edges: return "Kippe schon in der Einleitung: erst Kante, dann Druck."
-        case .balance: return "Schienbein an die Zunge, Hände nach vorn, Körperschwerpunkt über die Skimitte."
-        case .parallel: return "Kipp das Innenknie aktiv mit in die Kurve, beide Ski auf gleiche Kante."
-        case .rhythm: return "Zähle gleichmäßig mit und halte jeden Schwung gleich lang."
+        case .edges: return "Tip the skis right at the start of the turn, then let the arc build."
+        case .balance: return "Light shin contact, hands forward, and stay over the middle of your skis."
+        case .parallel: return "Tip your inside knee into the turn too, so both skis edge the same."
+        case .rhythm: return "Count along evenly and make every turn the same length."
         }
     }
 
     private static func i(_ v: Double) -> Int { Int(v.rounded()) }
+    private static func count(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
 }
