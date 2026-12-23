@@ -84,12 +84,12 @@ struct TelemetryCamera: View {
             CameraFeed(session:camera.session).ignoresSafeArea()
             VStack {
                 HStack {
-                    IQDial(score:model.live.quality?.iq,size:72)
+                    IQDial(score:model.live.stale ? nil : model.live.quality?.iq,size:72)
                     if !model.usesPhone {
                         Value(title:"L / R",value:degrees(now.edges().left)+" "+degrees(now.edges().right),size:18)
                     }
                     Value(title:"km/h",value:Show.int(model.live.speed*3.6),size:18)
-                    Value(title:"G",value:Show.decimal(model.live.g),size:18)
+                    Value(title:"G",value:model.live.stale ? "–" : Show.decimal(model.live.g),size:18)
                 }.padding().instrumentCard()
                 Spacer()
                 Text(message.isEmpty ? "Live HUD · Video without sound" : message)
@@ -122,15 +122,15 @@ struct TelemetryCamera: View {
         }
         .onDisappear { camera.finished=nil; camera.began=nil; camera.stop(close:true) }
     }
-    /// The camera needs no place, so the position stays empty.
+    /// The camera needs no place, so the position stays empty. Old boot values are left out, the speed comes from GPS.
     private var now: TrackPoint {
         let l = model.live
         return TrackPoint(t:Date().timeIntervalSince(started),lat:0,lon:0,speed:l.speed,alt:0,
-                          edgeLeft:l.edgeLeft,edgeRight:l.edgeRight,g:l.g)
+                          edgeLeft:l.stale ? .nan : l.edgeLeft,edgeRight:l.stale ? .nan : l.edgeRight,g:l.stale ? .nan : l.g)
     }
     private func sample() {
         points.append(now)
-        scores.append(model.live.quality?.iq)
+        scores.append(model.live.stale ? nil : model.live.quality?.iq)
     }
     private func finish() {
         sample(); processing=true; recording=false; message="Saving video"; camera.stop()

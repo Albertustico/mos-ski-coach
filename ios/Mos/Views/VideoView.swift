@@ -101,8 +101,8 @@ struct VideoView: View {
 
     private func preview(_ clock: FrameClock) -> some View {
         let t = clock.times[picture]
-        let row = match.flatMap { TrackReplay(track, hasGap: run.summary.hasGap == true).row(at: $0.trackTime(t)) }
-        let edges = row?.edges(gap: run.summary.hasGap == true)
+        let row = match.flatMap { TrackReplay(track, measured: run.summary.measured).row(at: $0.trackTime(t)) }
+        let edges = row?.edges(measured: run.summary.measured)
         return Card {
             Picture(player: player).frame(height: 260).background(.black).clipShape(RoundedRectangle(cornerRadius: 16))
             HStack {
@@ -218,9 +218,9 @@ struct VideoView: View {
         progress = 0
         let summary = run.summary
         let focus = summary.phone == nil ? model.focus : .rhythm
-        var data = HUDData(track: track, turnEnds: turns.map(\.end), msi: summary.quality?.iq, focus: focus.title,
+        var data = HUDData(track: track, turnEnds: turns.map(\.end), msi: summary.measured ? summary.quality?.iq : nil, focus: focus.title,
                            focusProgress: share(focus, summary.sub))
-        data.hasGap = summary.hasGap == true
+        data.measured = summary.measured
         if turns.contains(where: { $0.quality != nil }) {
             var i = 0
             data.scores = track.map { p -> Int? in

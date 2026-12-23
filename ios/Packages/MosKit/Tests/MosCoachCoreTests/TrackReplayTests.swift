@@ -72,8 +72,7 @@ final class TrackReplayTests: XCTestCase {
         XCTAssertEqual(p.edges().left, 30)
         p.edgeLeft = 0
         XCTAssertEqual(p.edges().left, 0)               // flat ski in a complete run
-        XCTAssertNil(p.edges(gap: true).left)
-        XCTAssertEqual(p.edges(gap: true).right, 15)
+        XCTAssertNil(p.edges(measured: false).right)    // no reliable turn in the whole run
         p.edgeRight = 0
         XCTAssertNil(p.edges().left)                    // phone only
         XCTAssertNil(p.strongestEdge())
@@ -95,6 +94,7 @@ final class TrackReplayTests: XCTestCase {
         XCTAssertLessThan(gap.coverage, 0.6)
         let phone = TrackSection(TrackReplay(track(5, edge: 0)), 100...105)
         XCTAssertNil(phone.medianEdge)
+        XCTAssertNil(TrackSection(TrackReplay(track(5), measured: false), 100...105).medianEdge)
         let empty = TrackSection(r, 500...501)
         XCTAssertNil(empty.distance); XCTAssertNil(empty.descent); XCTAssertNil(empty.topSpeed)
     }

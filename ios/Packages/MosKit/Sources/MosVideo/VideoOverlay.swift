@@ -13,8 +13,8 @@ public struct HUDData: Sendable {
     public var scores: [Int?] = []
     /// Score of the whole run. Shown under its own name and only if there are no scores of single turns.
     public var msi: Int?
-    /// `RunSummary.hasGap`: angles of 0 are then unknown.
-    public var hasGap = false
+    /// `RunSummary.measured`. If false, the edge angles are unknown and left out.
+    public var measured = true
     public var focus: String
     public var focusProgress: Double    // 0...1
     public init(track: [TrackPoint], turnEnds: [Double], msi: Int?, focus: String, focusProgress: Double) {
@@ -158,10 +158,10 @@ private enum HUDLayer {
         func angle(_ v: Double?) -> String { v.map { "\(Int($0.rounded()))°" } ?? none }
         func measured(_ v: Double?, _ text: (Double) -> String) -> String { v.flatMap { $0.isFinite ? text($0) : nil } ?? none }
         var values: [(title: String, color: UIColor, text: (VideoTelemetry.Row) -> String)] = []
-        // recorded with the phone only: there are no edge angles at all
-        if data.track.contains(where: { $0.strongestEdge(gap: data.hasGap) != nil }) {
-            values += [("EDGE LEFT", iceBlue, { angle($0.point?.edges(gap: data.hasGap).left) }),
-                       ("EDGE RIGHT", iceBlue, { angle($0.point?.edges(gap: data.hasGap).right) })]
+        // phone only or no reliable turn: there are no edge angles at all
+        if data.track.contains(where: { $0.strongestEdge(measured: data.measured) != nil }) {
+            values += [("EDGE LEFT", iceBlue, { angle($0.point?.edges(measured: data.measured).left) }),
+                       ("EDGE RIGHT", iceBlue, { angle($0.point?.edges(measured: data.measured).right) })]
         }
         values += [("KM/H", .white, { measured($0.point?.speed) { "\(Int(($0 * 3.6).rounded()))" } }),
                    ("G", .white, { measured($0.point?.g) { String(format: "%.1f", $0) } })]

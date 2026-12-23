@@ -2,16 +2,16 @@ import Foundation
 import MosFusion
 
 public extension TrackPoint {
-    /// Edge angles, nil if they were not measured. The engine writes exactly 0 when it knows nothing: always for both
-    /// boots with the phone alone, and for single boots in a run with a data gap (`RunSummary.hasGap`).
-    func edges(gap: Bool = false) -> (left: Double?, right: Double?) {
-        if edgeLeft == 0 && edgeRight == 0 { return (nil, nil) }
-        func known(_ v: Double) -> Double? { v.isFinite && !(gap && v == 0) ? abs(v) : nil }
+    /// Edge angles, nil if they were not measured. Pass `RunSummary.measured`: without a reliable turn no angle of the
+    /// run may be shown. Exactly 0 for both boots means that nothing was known, for example with the phone alone.
+    func edges(measured: Bool = true) -> (left: Double?, right: Double?) {
+        guard measured, edgeLeft != 0 || edgeRight != 0 else { return (nil, nil) }
+        func known(_ v: Double) -> Double? { v.isFinite ? abs(v) : nil }
         return (known(edgeLeft), known(edgeRight))
     }
 
-    func strongestEdge(gap: Bool = false) -> Double? {
-        let e = edges(gap: gap)
+    func strongestEdge(measured: Bool = true) -> Double? {
+        let e = edges(measured: measured)
         return [e.left, e.right].compactMap { $0 }.max()
     }
 
@@ -42,11 +42,12 @@ public struct TrackReplay: Sendable {
     static let valueAge = 0.3               // seconds, rows come every 0.1 s
 
     public let points: [TrackPoint]
-    public let hasGap: Bool
+    /// `RunSummary.measured`
+    public let measured: Bool
     /// Indices of the rows with a new position.
     public let fixes: [Int]
 
-    public init(_ track: [TrackPoint], hasGap: Bool = false) {
+    public init(_ track: [TrackPoint], measured: Bool = true) {
         var rows: [TrackPoint] = [], fixes: [Int] = []
         for p in track where p.t.isFinite && p.t > (rows.last?.t ?? -.infinity) {
             rows.append(p)
@@ -60,7 +61,7 @@ public struct TrackReplay: Sendable {
         }
         points = rows
         self.fixes = fixes
-        self.hasGap = hasGap
+        self.measured = measured
     }
 
     public var range: ClosedRange<Double>? {
@@ -175,7 +176,7 @@ public struct TrackSection: Equatable, Sendable {
         // height 0 for the whole track means that there was no barometer and no GPS height
         let heights = rows.map(\.alt).filter(\.isFinite)
         if let first = heights.first, let last = heights.last, heights.contains(where: { $0 != 0 }) { descent = first - last } else { descent = nil }
-        let edges = rows.compactMap { $0.strongestEdge(gap: replay.hasGap) }
+        let edges = rows.compactMap { $0.strongestEdge(measured: replay.measured) }
         medianEdge = edges.isEmpty ? nil : median(edges)
     }
 }

@@ -57,7 +57,7 @@ struct RevisionView: View {
         guard original == nil else { return }
         let e = export(run)
         original = e
-        let r = TrackReplay(e.track,hasGap:e.summary.hasGap == true)
+        let r = TrackReplay(e.track,measured:e.summary.measured)
         if let range = r.range { replay = r; section = range; cursor = range.lowerBound }
         apply(UserDefaults.standard.integer(forKey:key))
     }
@@ -114,7 +114,7 @@ struct RevisionView: View {
                 ForEach(parts.indices,id:\.self) { i in
                     Text(merged ? "Joined run · \(parts[i].turns.count) turns" : "Part \(i+1) · \(parts[i].turns.count) turns")
                     if !parts[i].track.isEmpty {
-                        CreditedMap(track:parts[i].track,fit:true,colour:phone ? .speed : .edge).frame(height:210)
+                        CreditedMap(track:parts[i].track,fit:true,colour:run.summary.measured ? .edge : .speed).frame(height:210)
                             .id("\(i)-\(parts[i].track.count)")
                     }
                 }
