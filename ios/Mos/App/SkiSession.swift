@@ -282,7 +282,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         engine.health.add(s,side:side,arrival:MosClock.now)
         handle(engine.sensor(s, side: side))
         let live = engine.live
-        if live.state == .run, let cue = coach.roll(live.roll, t: live.t) { say([cue]) }
+        if live.state == .run, !live.stale, let cue = coach.roll(live.roll, t: live.t) { say([cue]) }
         publish()
     }
 
@@ -315,7 +315,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
         lastLive = now
         let l = engine.live
         if let fix, now-fix.t > 3 { main { $0.onGPS?(false) } }
-        let point = fix.map {
+        // without current boot data the edge angles are unknown, and a point cannot say so
+        let point = l.stale ? nil : fix.map {
             TrackPoint(t: now, lat: $0.lat, lon: $0.lon, speed: l.speed, alt: (altitudeBase ?? 0) + (relativeAltitude ?? 0),
                        edgeLeft: l.edgeLeft, edgeRight: l.edgeRight, g: l.g)
         }
@@ -449,7 +450,7 @@ extension SkiSession: CLLocationManagerDelegate {
                 if !CMAltimeter.isRelativeAltitudeAvailable(), l.verticalAccuracy >= 0, l.verticalAccuracy <= 20 {
                     handle(engine.barometer(altitude:l.altitude,t:t))
                 }
-                if lve.state == .run {
+                if lve.state == .run, !lve.stale {
                     let point = TrackPoint(t:t,lat:f.lat,lon:f.lon,speed:f.speed,alt:l.altitude,edgeLeft:lve.edgeLeft,edgeRight:lve.edgeRight,g:lve.g)
                     persist { try $0.append(.init(point:point)) }
                 }
