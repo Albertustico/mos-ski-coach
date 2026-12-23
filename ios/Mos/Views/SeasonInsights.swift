@@ -211,7 +211,7 @@ struct Highlight: Identifiable {
         for run in runs {
             for (i, s) in RunAnalysis.of(run).segments.enumerated() where s.iq > (best?.iq ?? Int.min) { best = (.segment(run.persistentModelID, i), s.iq) }
         }
-        if let best { out.append(Highlight(symbol: "star", title: "Best segment", value: "\(ScoreName.title) \(best.iq)", route: best.route)) }
+        if let best { out.append(Highlight(symbol: "star", title: "Best segment", value: "Score \(best.iq)", route: best.route)) }
         if let run = counted.max(by: { $0.descent < $1.descent }), run.descent > 0 {
             out.append(Highlight(symbol: "arrow.down.right", title: "Longest descent", value: "Run \(run.number), \(Show.height(run.descent))", route: .trace(run.persistentModelID, nil, .altitude)))
         }
@@ -227,7 +227,7 @@ struct Highlight: Identifiable {
         let days = Dictionary(grouping: counted) { Calendar.current.startOfDay(for: $0.start) }
         var out = [Highlight]()
         if let best = entries.max(by: { $0.segment.iq < $1.segment.iq }) {
-            out.append(Highlight(symbol: "star", title: "Best segment", value: "\(ScoreName.title) \(best.segment.iq), \(Show.shortDay(best.day))", route: best.route))
+            out.append(Highlight(symbol: "star", title: "Best segment", value: "Score \(best.segment.iq), \(Show.shortDay(best.day))", route: best.route))
         }
         let height = days.mapValues { $0.reduce(0.0) { $0 + $1.descent } }
         if let top = height.max(by: { $0.value < $1.value }), top.value > 0 {
@@ -558,7 +558,7 @@ struct RecapView: View {
         let days = Set(counted.map { Calendar.current.startOfDay(for: $0.start) }).count
         return VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 14) {
-                ScoreTile(score: loaded.entries.map(\.segment.iq).max())
+                ScoreTile(score: loaded.entries.map(\.segment.iq).max(), label: "Segment")
                 VStack(alignment: .leading, spacing: 5) {
                     Caps(SeasonIndex.name(year), size: 14, color: .white)
                     Caps("Season best", size: 10, color: .white)
@@ -612,7 +612,7 @@ struct RecapView: View {
                             Text(best[i].segment.discipline.rawValue).font(MosFont.of(14))
                             Spacer()
                             Text(Show.shortDay(best[i].day)).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
-                            ScoreText(score: best[i].segment.iq, size: 17)
+                            ScoreText(score: best[i].segment.iq, size: 17, label: "Segment")
                             Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
                         }.frame(minHeight: 48).contentShape(Rectangle())
                     }.accessibilityElement(children: .combine).accessibilityHint("Opens the segment")

@@ -20,15 +20,17 @@ struct ScoreText: View {
     var score: Int?
     var size: CGFloat = 20
     var color = MosColor.text
+    /// A value of a single segment starts at three turns and is not the Alto:IQ: pass "Segment".
+    var label: String = ScoreName.title
     var body: some View {
         VStack(spacing: 1) {
             Text(score.map(String.init) ?? "--").font(MosFont.of(size, .medium)).monospacedDigit()
                 .contentTransition(.numericText())
-            Text(ScoreName.title).font(MosFont.of(max(9, size * 0.42))).lineLimit(1).fixedSize().opacity(0.7)
+            Text(label).font(MosFont.of(max(9, size * 0.42))).lineLimit(1).fixedSize().opacity(0.7)
         }
         .foregroundStyle(color)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(score.map { "\(ScoreName.title) \($0)" } ?? "\(ScoreName.title) not available")
+        .accessibilityLabel(score.map { "\(label) \($0)" } ?? "\(label) not available")
     }
 }
 
@@ -36,8 +38,9 @@ struct ScoreText: View {
 struct ScoreTile: View {
     var score: Int?
     var color = Color.white
+    var label: String = ScoreName.title
     var body: some View {
-        ScoreText(score: score, size: 26, color: color)
+        ScoreText(score: score, size: 26, color: color, label: label)
             .frame(width: 79, height: 80)
             .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
     }

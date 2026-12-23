@@ -60,7 +60,7 @@ struct CoachingTab: View {
                 }
             }
             .navigationDestination(item: $lesson) { route in
-                SkillLesson(route: route, average: SkillReport(newestFirst: segments, discipline: route.card.discipline).average(route.card), openSki: openSki)
+                SkillLesson(route: route, report: SkillReport(newestFirst: segments, discipline: route.card.discipline), openSki: openSki)
             }
         }
         .sheet(isPresented: $tips) { TipJournal() }
@@ -122,7 +122,7 @@ struct CoachingTab: View {
         let best = report.best[discipline]
         return Button { leaders = true } label: {
             HStack {
-                ScoreTile(score: best)
+                ScoreTile(score: best, label: "Segment")
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
                     Caps("Season best", size: 14, color: Self.seasonText(best))
@@ -136,7 +136,7 @@ struct CoachingTab: View {
     }
 
     private func card(_ i: Int, _ item: PathSkill, _ report: SkillReport) -> some View {
-        let level = model.level(item, average: report.average(item))
+        let level = model.levels.earned(item) ?? model.levels.estimate(item, report)
         let recommended = report.recommendedCard == item
         return VStack(alignment: .leading, spacing: 17) {
             HStack(alignment: .top) {
@@ -148,7 +148,10 @@ struct CoachingTab: View {
                 if item.measured { LevelBadge(level: level) }
             }
             // a card without a measurement has no level and says why
-            if item.measured { LevelTiles(level: level) } else {
+            if item.measured {
+                LevelTiles(level: level)
+                Text(model.levelNote(item, report)).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading)
+            } else {
                 Text(item.basis).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading)
             }
         }
@@ -184,7 +187,7 @@ struct CoachingTab: View {
                         Caps("Average per skill", size: 12, color: MosColor.text)
                         ForEach(discipline.cards.filter(\.measured)) { item in
                             NavigationLink {
-                                SkillLesson(route: SkillRoute(card: item), average: report.average(item)) { leaders = false; openSki() }
+                                SkillLesson(route: SkillRoute(card: item), report: report) { leaders = false; openSki() }
                             } label: {
                                 HStack {
                                     Text(item.title).multilineTextAlignment(.leading)
@@ -204,6 +207,19 @@ struct CoachingTab: View {
     }
 }
 
+extension AppModel {
+    /// Says which level was earned in training and which one is only estimated from segments.
+    func levelNote(_ card: PathSkill, _ report: SkillReport) -> String {
+        let estimate = levels.estimate(card, report)
+        if let earned = levels.earned(card) {
+            return "Earned in training: level \(earned)" + (estimate.map { " \u{00B7} Estimate: level \($0)" } ?? "")
+        }
+        if let estimate { return "Estimated from your segments: level \(estimate). Not earned yet." }
+        let turns = report.support(card)
+        return turns > 0 ? "An estimate needs \(SkillReport.neededSupport) turns with this value, \(turns) so far." : "No level yet"
+    }
+}
+
 extension SkiSkill {
     func text(_ value: Double) -> String { self == .force ? Show.decimal(value) + " g" : Show.int(value) + unit }
 }
@@ -211,13 +227,14 @@ extension SkiSkill {
 struct SkillLesson: View {
     @Environment(AppModel.self) private var model
     let route: SkillRoute
-    let average: Double?
+    let report: SkillReport
     let openSki: () -> Void
     @State private var targets = false
     @State private var drill: Exercise?
     @State private var lesson: TeachingCard?
 
     private var card: PathSkill { route.card }
+    private var average: Double? { report.average(card) }
     /// The drill of this skill first, then the others that fit the style.
     private var drills: [Exercise] {
         var list = [card.exercise]
@@ -226,8 +243,8 @@ struct SkillLesson: View {
     }
 
     var body: some View {
-        let current = model.level(card, average: average)
-        let next = min(30, (current ?? 0) + 1)
+        let current = model.levels.earned(card) ?? model.levels.estimate(card, report)
+        let next = model.levels.next(card, report) ?? 1
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -241,11 +258,15 @@ struct SkillLesson: View {
                     if card.measured {
                         HStack(spacing: 14) {
                             LevelBadge(level: current, width: 62)
-                            if current != 30 {
+                            if !model.levels.completed(card) {
                                 Image(systemName: "arrow.right").font(.system(size: 18))
                                 LevelBadge(level: next, reached: false, width: 62)
                             }
                         }
+                    }
+                    if card.measured {
+                        Text(model.levels.completed(card) ? "All 30 levels earned. Free practice from here." : model.levelNote(card, report))
+                            .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
                     }
                     if model.card == card && !model.training.hits.isEmpty {
                         Caps("Your last \(model.training.hits.count) turns", size: 10)
@@ -472,6 +493,11 @@ struct TipList: View {
                         Text(Show.clock(tip.time)).font(MosFont.of(10.5)).foregroundStyle(MosColor.secondary)
                     }
                     Text(tip.text).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).lineSpacing(3).multilineTextAlignment(.leading)
+                    // older tips carry no playback state and claim nothing
+                    if tip.playback != nil {
+                        Label(tip.heard ? "Heard" : "Not heard to the end", systemImage: tip.heard ? "checkmark" : "exclamationmark.circle")
+                            .font(MosFont.of(10.5)).foregroundStyle(MosColor.secondary)
+                    }
                 }.frame(maxWidth: .infinity, minHeight: 111, alignment: .leading).padding(.horizontal, 24)
                     .background(MosColor.card, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
             }.accessibilityHint("Plays the tip again while you are not skiing")

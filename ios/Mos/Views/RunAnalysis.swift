@@ -261,7 +261,7 @@ struct DayView: View {
         let pins: [MapPin] = list.enumerated().compactMap { n, entry in
             let a = RunAnalysis.of(entry.key.run), part = a.turns(entry.key.segment)
             guard !part.isEmpty, let place = part[part.count / 2].position(on: a.track) else { return nil }
-            return MapPin(id: String(n), title: "Best \(entry.style.rawValue), \(ScoreName.title) \(entry.score)",
+            return MapPin(id: String(n), title: "Best \(entry.style.rawValue), segment score \(entry.score)",
                           lat: place.0, lon: place.1, color: 0x3BE6CD, symbol: "star.fill")
         }
         return MosMapView(track: dayTrack, fitTrack: true, styleVersion: model.maps.version)
@@ -384,7 +384,7 @@ struct DayView: View {
             } label: {
                 HStack {
                     if on { Capsule().fill(MosColor.teal).frame(width: 3, height: 26) }
-                    ScoreText(score: segment.iq, size: 19)
+                    ScoreText(score: segment.iq, size: 19, label: "Segment")
                     Spacer()
                     DisciplineChip(discipline: segment.discipline)
                 }.frame(minHeight: 70).contentShape(Rectangle())
@@ -647,7 +647,7 @@ struct SegmentPill: View {
     var segment: SkillSegment
     var body: some View {
         HStack {
-            ScoreText(score: segment.iq, size: 20)
+            ScoreText(score: segment.iq, size: 20, label: "Segment")
             Spacer()
             DisciplineChip(discipline: segment.discipline)
         }

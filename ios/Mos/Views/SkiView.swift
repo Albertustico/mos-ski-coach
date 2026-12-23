@@ -356,14 +356,14 @@ extension AppModel {
         case .track: return "Recording without audio"
         case .active:
             guard let target = flowCoach.target else { return "Baseline \(flowCoach.count) of 10 turns" }
-            return (flowCoach.axis?.rawValue ?? "").capitalized + " at least \(Int(target)), streak \(flowCoach.streak)"
+            return (flowCoach.axis?.rawValue ?? "").capitalized + " at least \(Int(target)), streak \(streak.count)"
         case .flow: return "The first valid run sets your baseline. Then one tip on the lift."
         case .restart: return "Choose a familiar slope. Balance and parallel skis."
         case .monitor:
             if monitorIQ { return "\(ScoreName.title) of each turn" }
             if targetStyle == .monitor { return metric.label }
             let value = targetStyle == .fixed ? fixedGoal : focusTarget.target
-            return metric.label + ", " + (value.map { "target " + metric.text($0) } ?? "calibrating") + ", streak \(focusTarget.streak)"
+            return metric.label + ", " + (value.map { "target " + metric.text($0) } ?? "calibrating") + ", streak \(streak.count)"
         case .pro:
             if card != nil { return "Skill level \(training.level) of 30: \(training.hitCount) hits in \(training.hits.count) turns, 16 of 20 needed" }
             return "\(exercise.rawValue), drill level \(window.level) of 20: \(window.hits) hits in \(window.window.count) turns"

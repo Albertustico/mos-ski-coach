@@ -576,7 +576,7 @@ struct SegmentBars: View {
                     }.frame(maxWidth: 46, minHeight: 44, alignment: .bottom).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(ScoreName.title) \(entry.segment.iq), \(Show.shortDay(entry.day))").accessibilityHint("Opens the segment")
+                .accessibilityLabel("Segment score \(entry.segment.iq), \(Show.shortDay(entry.day))").accessibilityHint("Opens the segment")
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -594,7 +594,7 @@ struct StyleView: View {
             LazyVStack(spacing: 14) {
                 if let entries {
                     HStack {
-                        ScoreTile(score: entries.map(\.segment.iq).max())
+                        ScoreTile(score: entries.map(\.segment.iq).max(), label: "Segment")
                         Spacer()
                         VStack(spacing: 10) {
                             Caps("Best ever", size: 12, color: .white)
@@ -629,7 +629,7 @@ struct StyleView: View {
     private func row(_ entry: SeasonIndex.Entry) -> some View {
         NavigationLink(value: entry.route) {
             HStack(spacing: 16) {
-                ScoreText(score: entry.segment.iq, size: 19)
+                ScoreText(score: entry.segment.iq, size: 19, label: "Segment")
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Run \(entry.number)").font(MosFont.of(15, .medium))
                     Text("\(Show.shortDay(entry.day)) · \(Show.turnText(entry.segment.turnRange.count))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
