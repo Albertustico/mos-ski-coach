@@ -26,6 +26,10 @@ public struct LiveState: Sendable {
     public var turns = 0        // current run
     public var turnsTotal = 0
     public var msi: Int?
+    /// Alto:IQ of the current run so far, nil until 8 turns in a row count.
+    public internal(set) var score: AltoScore?
+    /// Turns of the row that is open now, 0...8. For "3 of 8", never a reason to stop or to go on.
+    public internal(set) var scoreTurns = 0
     public var calibration: [Side: CalibrationStatus] = [:]
     /// No pair of boot samples yet, or none for more than a second: the angles and g above are old and must not be shown as live.
     public var stale = false { didSet { if stale { boots = nil } } }
@@ -107,7 +111,7 @@ public final class SessionEngine {
     private var calRight: Calibrator
     public var iceSensitivity = 1.0
     public var edgeOffset = 0.0
-    private var classifier = AISwingClassifier()
+    private(set) var classifier = AISwingClassifier()
     private var apex = ApexDetector()
     public var health = LinkHealth()
     public var enforceQuality = false
@@ -437,7 +441,10 @@ public final class SessionEngine {
                         live.turnsTotal = max(0,live.turnsTotal-(before-turns.count))
                         live.turns = turns.count
                         live.quality = turns.last?.quality
-                        live.msi = RunSummary(turns:turns,config:cfg).msi
+                        let s = RunSummary(turns:turns,config:cfg)
+                        live.msi = s.msi
+                        live.score = s.score
+                        live.scoreTurns = AltoScore.warmUp(turns)
                     }
 
             }
@@ -499,11 +506,9 @@ public final class SessionEngine {
             let rows = inTurn.filter { $0.t >= span.start && $0.t <= span.end }
             let rms = rows.compactMap(\.rms), zcr = rows.compactMap(\.zcr)
             // the radius cannot be told from the duration alone
-            if m.knownSpeed == nil { live.prediction = nil } else if live.state == .run {
-                m.prediction = classifier.classify(m, rows: rows,
-                    rms: rms.isEmpty ? nil : median(rms), zcr: zcr.isEmpty ? nil : median(zcr))
-                live.prediction = m.prediction
-            }
+            let features = m.knownSpeed == nil || live.state != .run ? nil : AISwingClassifier.features(m, rows: rows,
+                rms: rms.isEmpty ? nil : median(rms), zcr: zcr.isEmpty ? nil : median(zcr))
+            m.prediction = features.map(classifier.classify)
             let previous = turns.suffix(5).filter { $0.reliable == true }.map(\.duration)
             if !previous.isEmpty {
                 let ref = median(previous)
@@ -523,17 +528,21 @@ public final class SessionEngine {
                 m.separationChange = abs(boots-chest)
             }
             quality.time(m, previous: turns)
-            if let p = m.prediction, (p.surfaceConfidence ?? 0) >= 60,
-               let surface = p.surface, let grade = p.grade {
+            if let p = m.prediction, let surface = p.snow, let grade = p.grade {
                 let terrain = p.chopped == true || surface == .ice || surface == .soft ? 0.08 : 0
                 let relief = terrain + min(0.04,max(0,grade-15)/400)
                 quality.edging += (100-quality.edging)*relief
                 quality.rotary += (100-quality.rotary)*relief
             }
             m.reliable = mounted && (!enforceQuality || (!wrongSide && health.permits(live.t))) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
+                && !rows.contains { $0.left.quality == .doubtful || $0.right.quality == .doubtful }
             m.quality = m.reliable == true ? quality : nil
-            if m.reliable != true { m.edgingSmoothness = nil }
-            if live.state == .run { live.quality = m.quality }
+            if m.reliable != true { m.edgingSmoothness = nil; m.prediction = nil }
+            // only now, so that a rejected turn neither changes the model nor is shown
+            if m.reliable == true, let features, rows.allSatisfy({ $0.left.quality == .measured && $0.right.quality == .measured }) {
+                classifier.learn(features)
+            }
+            if live.state == .run { live.quality = m.quality; live.prediction = m.prediction }
         }
         if usesPhone { allTurns.append(m) }
         var events: [Event] = [.turn(m)]
@@ -544,7 +553,12 @@ public final class SessionEngine {
             turns.append(m)
             live.turns = turns.count
             live.turnsTotal += 1
-            if !usesPhone { live.msi = RunSummary(turns: turns, config: cfg).msi ?? live.msi }
+            if !usesPhone {
+                let s = RunSummary(turns: turns, config: cfg)
+                live.msi = s.msi ?? live.msi
+                live.score = s.score
+                live.scoreTurns = AltoScore.warmUp(turns)
+            }
         }
         return events
     }
@@ -672,6 +686,7 @@ public final class SessionEngine {
             turns = []; jumps = []; track = []
             run = RunSummary()
             live.turns = 0
+            live.score = nil; live.scoreTurns = 0
         }
         var end = t
         if !usesPhone, live.state == .lift, run.start > 0, lowest.t > run.start {
@@ -711,7 +726,7 @@ public final class SessionEngine {
             live.topSpeed = topBefore
         }
         if enforceQuality && !usesPhone && (wrongSide || missingData || turns.count < 6 || turns.filter({ $0.reliable == true }).count*100 < turns.count*95) {
-            s.quality = nil; s.msi = nil; s.hasGap = true
+            s.quality = nil; s.msi = nil; s.score = nil; s.hasGap = true
         }
         s.start = run.start
         s.end = end

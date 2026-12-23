@@ -1,0 +1,202 @@
+import XCTest
+@testable import MosBLE
+@testable import MosFusion
+
+/// Which 8 turns make the Alto:IQ (audit A32) and what the turn model may decide and learn (A05 to A07).
+final class AltoScoreTests: XCTestCase {
+    private func prediction(_ kind: SwingKind = .medium, sure: Int = 85, uneven: Bool? = false) -> SwingPrediction {
+        SwingPrediction(kind: kind, confidence: sure, highBand: 0.1, chopped: uneven)
+    }
+    /// Turns of 1 s that follow each other, `level` for all four parts.
+    private func row(_ levels: [Double], from start: Double = 100, right: Bool = true,
+                     _ change: (Int, inout TurnMetrics) -> Void = { _, _ in }) -> [TurnMetrics] {
+        levels.indices.map { i in
+            var m = TurnMetrics()
+            m.start = start + Double(i); m.duration = 1; m.isRight = (i % 2 == 0) == right
+            m.maxEdge = 40; m.speed = 10; m.reliable = true
+            m.quality = TurnQuality(balance: levels[i], edging: levels[i], rotary: levels[i], rhythm: levels[i])
+            m.prediction = prediction()
+            change(i, &m)
+            return m
+        }
+    }
+    private func same(_ n: Int, _ level: Double) -> [Double] { Array(repeating: level, count: n) }
+
+    // MARK: selection
+
+    func testSevenTurnsGiveNoScore() throws {
+        let seven = RunSummary(turns: row(same(7, 70)))
+        XCTAssertNil(seven.altoIQ)
+        XCTAssertNil(seven.scoredQuality)
+        XCTAssertNotNil(seven.quality)                              // still there as an average, not as the score
+        XCTAssertEqual(AltoScore.warmUp(row(same(7, 70))), 7)
+        let eight = RunSummary(turns: row(same(8, 70)))
+        XCTAssertEqual(eight.altoIQ, 112)
+        XCTAssertEqual(eight.score?.turnRange, 0..<8)
+        XCTAssertEqual(eight.scoreVersion, AltoScore.currentVersion)
+    }
+
+    func testTheBestEightCountAndNotTheLongestRow() throws {
+        var turns = row(same(9, 40))
+        turns += row(same(8, 80), from: 120)
+        let s = try XCTUnwrap(AltoScore.best(turns))
+        XCTAssertEqual(s.value, 128)
+        XCTAssertEqual(s.turnRange, 9..<17)
+        XCTAssertEqual(s.start, 120)
+        XCTAssertEqual(s.end, 128)
+        // inside one long row too, by comparison with every window
+        let levels = (0..<40).map { 50 + 30 * sin(Double($0) * 0.7) + Double($0 % 5) }
+        let all = (0...32).map { TurnQuality.average(row(levels)[$0..<($0 + 8)].compactMap(\.quality))!.iq }
+        XCTAssertEqual(AltoScore.best(row(levels))?.value, all.max())
+        XCTAssertEqual(AltoScore.best(row(levels))?.firstTurn, all.firstIndex(of: all.max()!))
+    }
+
+    func testEqualWindowsKeepTheFirst() {
+        XCTAssertEqual(AltoScore.best(row(same(30, 60)))?.firstTurn, 0)
+    }
+
+    func testNothingIsBridged() {
+        let changes: [(String, (inout TurnMetrics) -> Void)] = [
+            ("rejected", { $0.reliable = false }),
+            ("not checked", { $0.reliable = nil }),
+            ("no quality", { $0.quality = nil }),
+            ("broken quality", { $0.quality?.balance = .nan }),
+            ("no style", { $0.prediction = nil }),
+            ("unsure style", { $0.prediction?.confidence = 60 }),
+            ("other style", { $0.prediction = SwingPrediction(kind: .short, confidence: 90, highBand: 0.1) }),
+            ("same side", { $0.isRight.toggle() }),
+            ("repeated", { $0.start -= 1 }),
+            ("clock set back", { $0.start -= 50 })]
+        for (name, change) in changes {
+            let turns = row(same(15, 70)) { i, m in if i == 7 { change(&m) } }
+            XCTAssertNil(AltoScore.best(turns), name)
+        }
+        // a pause in which one turn was not recognised
+        XCTAssertNil(AltoScore.best(row(same(7, 70)) + row(same(7, 70), from: 108.2, right: false)))
+        // the old index does not bridge a rejected turn either
+        XCTAssertNil(RunSummary(turns: row(same(15, 70)) { i, m in if i == 7 { m.reliable = false } }).msi)
+    }
+
+    func testMediumAndLongTurnsAreOneStyleButUnevenSnowIsAnother() {
+        let mixed = row(same(8, 70)) { i, m in m.prediction = self.prediction(i % 3 == 0 ? .gs : .medium) }
+        XCTAssertEqual(AltoScore.best(mixed)?.style, .long)
+        XCTAssertNil(AltoScore.best(row(same(8, 70)) { i, m in m.prediction = self.prediction(uneven: i > 3) }))
+        let unknown = row(same(8, 70)) { i, m in m.prediction = self.prediction(uneven: i > 3 ? nil : true) }
+        XCTAssertNotNil(AltoScore.best(unknown))
+        XCTAssertNil(AltoScore.best(unknown)?.uneven)
+    }
+
+    func testOldRunsKeepTheirScore() throws {
+        var old = RunSummary(turns: row(same(6, 70)))
+        old.score = nil; old.scoreVersion = nil; old.moIQ = 97
+        let stored = try JSONDecoder().decode(RunSummary.self, from: JSONEncoder().encode(old))
+        XCTAssertEqual(stored.altoIQ, 97)
+        XCTAssertEqual(stored.scoredQuality, old.quality)
+        old.moIQ = nil
+        XCTAssertEqual(old.altoIQ, 112)
+        // a new run without 8 turns does not fall back to another number
+        var new = RunSummary(turns: row(same(7, 70)))
+        new.moIQ = 97
+        XCTAssertNil(new.altoIQ)
+        let full = RunSummary(turns: row(same(9, 70)))
+        XCTAssertEqual(try JSONDecoder().decode(RunSummary.self, from: JSONEncoder().encode(full)), full)
+        var gap = full
+        gap.hasGap = true
+        XCTAssertNil(gap.altoIQ)
+    }
+
+    func testBrakingOfTheBootsIsNoBalance() {
+        let with = RunSummary(turns: row(same(10, 70)) { _, m in m.forwardMove = true })
+        let without = RunSummary(turns: row(same(10, 70)))
+        XCTAssertEqual(with.sub.balance, 100)
+        XCTAssertEqual(with.sub, without.sub)
+        XCTAssertEqual(with.msi, without.msi)
+        XCTAssertEqual(with.score, without.score)
+    }
+
+    // MARK: model
+
+    private func features(_ x: [Double]) -> AISwingClassifier.Features { .init(swing: x, snow: [2.8, 2.8, 1.1], band: 0.6) }
+
+    func testATurnBetweenTheStylesIsUndecided() {
+        let model = AISwingClassifier()
+        // the example of the audit: 4 s, 3 m/s, 60 degrees, jerk 18, parallelism 65, band 0.6
+        let odd = model.classify(features([5, 0.6, 60.0 / 23, 1 + 0.7 + 0.39]))
+        XCTAssertLessThan(odd.confidence, SwingPrediction.decisive)
+        XCTAssertNil(odd.style)
+        // between medium and long the kind is open, but both are long turns
+        let between = model.classify(features([3.4, 2.7, 2.05, 0.15]))
+        XCTAssertLessThan(between.confidence, SwingPrediction.decisive)
+        XCTAssertEqual(between.style, .long)
+    }
+
+    func testSnowIsOnlyNamedAsFarAsItIsKnown() {
+        var p = prediction()
+        p.surface = .soft; p.surfaceConfidence = 60
+        XCTAssertNil(p.terrainLabel)
+        p.surfaceConfidence = 80
+        XCTAssertEqual(p.terrainLabel, "Soft snow")
+        p.chopped = true
+        XCTAssertEqual(p.terrainLabel, "Uneven snow")
+        p.surface = nil
+        XCTAssertNil(p.snow)
+    }
+
+    /// A descent with 1 s turns. `wrong`: the sides are swapped, so every turn is rejected.
+    private func ride(wrong: Bool = false, uncertain: Range<Double>? = nil) -> (engine: SessionEngine, turns: [TurnMetrics], run: FinishedRun?) {
+        var config = FusionConfig()
+        config.minTurn = 0.4
+        let e = SessionEngine(config: config)
+        e.enforceQuality = true
+        e.wrongSide = wrong
+        var turns: [TurnMetrics] = [], run: FinishedRun?
+        func take(_ events: [SessionEngine.Event]) {
+            for case .turn(let m) in events { turns.append(m) }
+            for case .runFinished(let r) in events { run = r }
+        }
+        for i in 0..<4000 {
+            let t = Double(i) / 100
+            var b = BodySample(roll: 34 * sin(.pi * t / 0.8))
+            if uncertain?.contains(t) == true { b.quality = .doubtful }
+            for side in Side.allCases {
+                e.health.add([SensorSample(t: t, q: Quat(), acc: Vec3(0, 0, 9.81), gyro: Vec3())], side: side, arrival: t + 0.02)
+            }
+            take(e.process(t: t, b, b))
+            if i % 100 == 0 {
+                take(e.barometer(altitude: 2000 - 3 * t, t: t))
+                take(e.location(LocationFix(t: t, lat: 47 - t * 6 * 9e-6, lon: 12, speed: 6, course: 180, accuracy: 4)))
+            }
+        }
+        take(e.finish())
+        return (e, turns, run)
+    }
+
+    func testRejectedTurnsNeitherTeachNorShow() {
+        let bad = ride(wrong: true)
+        XCTAssertGreaterThan(bad.turns.count, 20)
+        XCTAssertTrue(bad.turns.allSatisfy { $0.reliable == false && $0.prediction == nil })
+        XCTAssertNil(bad.engine.live.prediction)
+        XCTAssertEqual(bad.engine.classifier.swing.centers, AISwingClassifier().swing.centers)
+        XCTAssertEqual(bad.engine.classifier.snow.centers, AISwingClassifier().snow.centers)
+        XCTAssertNil(bad.run?.summary.altoIQ)
+        let good = ride()
+        XCTAssertTrue(good.turns.contains { $0.prediction?.style == .short })
+        XCTAssertNotEqual(good.engine.classifier.swing.centers, AISwingClassifier().swing.centers)
+    }
+
+    func testARunThroughTheEngineIsScored() throws {
+        let s = try XCTUnwrap(ride().run)
+        let score = try XCTUnwrap(s.summary.score)
+        XCTAssertEqual(s.summary.altoIQ, score.value)
+        XCTAssertEqual(TurnQuality.average(s.turns[score.turnRange].compactMap(\.quality))?.iq, score.value)
+        XCTAssertEqual(score.start, s.turns[score.firstTurn].start)
+    }
+
+    func testATurnWithAnUncertainClockIsRejected() {
+        let turns = ride(uncertain: 20.0..<20.3).turns
+        let hit = turns.filter { $0.start < 20.3 && $0.end > 20 }
+        XCTAssertFalse(hit.isEmpty)
+        XCTAssertTrue(hit.allSatisfy { $0.reliable == false })
+        XCTAssertTrue(turns.contains { $0.start > 25 && $0.reliable == true })
+    }
+}
