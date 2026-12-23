@@ -68,7 +68,10 @@ struct RootView: View {
         .font(MosFont.of(15)).foregroundStyle(MosColor.text).tint(MosColor.iceBlue)
         .buttonStyle(.plain)
         .task(id: runs.map { RunKey(id: $0.persistentModelID, counts: $0.summary.countsInTotals) }) { await rebuild() }
-        .task { HealthExport.resume(runs.compactMap(\.session)) }
+        .task {
+            // from the sessions, not the runs: a day whose last run was deleted may still have to leave Health
+            HealthExport.resume((try? model.store.context.fetch(FetchDescriptor<Session>())) ?? [])
+        }
         .onChange(of: phase) { _, state in if state == .background { model.assistant.finish(cancel: true) } }
         .onChange(of: model.active) { _, active in if active { tab = .ski } }
         .onAppear {

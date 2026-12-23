@@ -94,6 +94,7 @@ struct ActivityView: View {
 struct RunDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
+    @Environment(AppModel.self) private var model
     let run: Run
     @State private var selection: Pick?
     private struct Pick: Identifiable { let id: Int }
@@ -104,6 +105,7 @@ struct RunDetailView: View {
     @State private var speedColour = false
     @State private var video = false
     @State private var confirmDelete = false
+    @State private var deleteFailed = false
 
     var body: some View {
         let a = RunAnalysis.of(run)
@@ -160,12 +162,24 @@ struct RunDetailView: View {
         }
         .sheet(isPresented: $video) { VideoView(run: run, track: a.track) }
         .confirmationDialog("Remove this run from the history? The raw data journal stays.", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                dismiss()
-                context.delete(run)
-                try? context.save()
-            }
+            Button("Delete", role: .destructive) { delete() }
         }
+        .alert("The run could not be deleted. Nothing was changed.", isPresented: $deleteFailed) { Button("OK") {} }
+    }
+
+    /// The crew entry and the ski day in Health must not keep values of a deleted run. Season and trophies follow in SeasonShell.
+    private func delete() {
+        let session = run.session, counted = run.summary.countsInTotals
+        session?.runs.removeAll { $0.persistentModelID == run.persistentModelID }
+        context.delete(run)
+        do { try context.save() } catch {
+            context.rollback()
+            deleteFailed = true
+            return
+        }
+        dismiss()
+        model.updateCrew()
+        if counted, let session { HealthExport.decided(session, counts: false) }
     }
 
     private func notice(_ text: String) -> some View {
