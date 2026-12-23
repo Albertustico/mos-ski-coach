@@ -150,7 +150,9 @@ final class ProgramTests: XCTestCase {
     }
     func testExportAndSplit() throws {
         let points = (0..<4).map { TrackPoint(t:Double($0),lat:47,lon:12,speed:5,alt:800,edgeLeft:1,edgeRight:2,g:1) }
-        let item = RunExport(start:Date(),summary:RunSummary(),track:points,turns:(0..<4).map(turn))
+        var summary = RunSummary()
+        summary.maxEdge = 40        // measured, otherwise the angles are not exported
+        let item = RunExport(start:Date(),summary:summary,track:points,turns:(0..<4).map(turn))
         let parts = item.split(at:2)
         XCTAssertEqual(parts[0].merged(with:parts[1]).turns,item.turns)
         XCTAssertTrue(String(decoding:try item.data("csv"),as:UTF8.self).contains(",turn,"))

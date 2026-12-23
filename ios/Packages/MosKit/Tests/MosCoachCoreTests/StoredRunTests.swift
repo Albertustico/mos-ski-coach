@@ -143,7 +143,7 @@ final class StoredRunTests: XCTestCase {
 
     func testUnknownPointsAreEmptyInCSVAndGPX() throws {
         var s = RunSummary()
-        s.hasGap = true
+        s.hasGap = true; s.maxEdge = 45
         let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: [point(edge: 0, speed: -1, alt: 0), point(edge: 31)], turns: [])
         let rows = try csv(e)
         XCTAssertEqual(rows[1].count, rows[0].count)
@@ -152,6 +152,47 @@ final class StoredRunTests: XCTestCase {
         let gpx = String(decoding: try e.data("gpx"), as: UTF8.self)
         XCTAssertFalse(gpx.contains("<ele>0"))
         XCTAssertTrue(gpx.contains("<ele>1500.0</ele>"))
+    }
+
+    /// No turn was reliable, so the angles in between are no measurements either, although the points have some.
+    func testRunThatWasNotMeasuredExportsNoAngles() throws {
+        var m = TurnMetrics()
+        m.duration = 2; m.maxEdge = 41; m.rollRate = 80; m.reliable = false
+        var s = RunSummary(turns: [m])
+        s.topSpeed = 9; s.distance = 100
+        XCTAssertFalse(s.measured)
+        let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: [point(edge: 41)], turns: [m])
+        let row = try csv(e)[1]
+        XCTAssertEqual(Array(row[4...8]), ["1500.0", "9.0", "", "", "1.1"])
+        let o = try e.known()
+        guard case .array(let track)? = o["track"], case .array(let turns)? = o["turns"] else { return XCTFail("no lists") }
+        XCTAssertEqual(track[0]["edgeLeft"], .null)
+        XCTAssertEqual(track[0]["edgeRight"], .null)
+        XCTAssertEqual(turns[0]["maxEdge"], .null)
+        XCTAssertEqual(turns[0]["rollRate"], .null)
+        XCTAssertEqual(turns[0]["duration"], .int(2))
+    }
+
+    /// Unknown speed is stored as a negative number or NaN, unknown height as 0 or NaN. Standing still is a measurement.
+    func testUnknownSpeedAndHeightAreNeverZero() throws {
+        var s = RunSummary()
+        s.maxEdge = 45; s.turnCount = 1; s.distance = 300; s.topSpeed = -1; s.descent = 0
+        var m = TurnMetrics()
+        m.duration = 2; m.maxEdge = 40; m.reliable = true       // turning at speed 0 means that no speed was known
+        let track = [point(edge: 30, speed: -1, alt: 0), point(edge: 30, speed: .nan, alt: .nan), point(edge: 30, speed: 0, alt: -3)]
+        let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: track, turns: [m])
+        XCTAssertEqual(try csv(e)[1...3].map { Array($0[4...5]) }, [["", ""], ["", ""], ["-3.0", "0.0"]])
+        let gpx = String(decoding: try e.data("gpx"), as: UTF8.self)
+        XCTAssertEqual(gpx.components(separatedBy: "<ele>").count - 1, 1)
+        let o = try JSONDecoder().decode(JSONValue.self, from: e.data("json"))
+        guard case .array(let points)? = o["track"], case .array(let turns)? = o["turns"] else { return XCTFail("no lists") }
+        XCTAssertEqual(points.map { $0["speed"] }, [.null, .null, .int(0)])
+        XCTAssertEqual(points.map { $0["alt"] }, [.null, .null, .int(-3)])
+        XCTAssertEqual(o["summary"]?["topSpeed"], .null)
+        XCTAssertEqual(o["summary"]?["distance"], .int(300))
+        XCTAssertEqual(o["summary"]?["descent"], .null)
+        XCTAssertEqual(turns[0]["speed"], .null)
+        XCTAssertEqual(turns[0]["maxEdge"], .int(40))
     }
 
     func testPhoneRunExportsNoEdges() throws {
