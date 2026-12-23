@@ -35,7 +35,7 @@ struct RunDecision: View {
                 .font(MosFont.of(15, .medium))
             Text(answer == nil
                  ? "No turns were detected, so this may have been a gondola or a bus. It stays out of totals, records and trophies until you decide."
-                 : "You can change this at any time. The recording is kept either way.")
+                 : "You can change this at any time, or tap your answer again to take it back. The recording is kept either way.")
                 .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             HStack(spacing: 10) {
                 choice("Count as ski run", true, answer)
@@ -53,9 +53,9 @@ struct RunDecision: View {
     private func choice(_ text: String, _ value: Bool, _ answer: Bool?) -> some View {
         let on = answer == value
         return Button {
-            guard !on else { return }
-            if model.setConfirmed(value, for: run) {
-                if let session = run.session { HealthExport.decided(session, counts: value) }
+            // a second tap takes the answer back
+            if model.setConfirmed(on ? nil : value, for: run) {
+                if let session = run.session { HealthExport.decided(session, counts: run.summary.countsInTotals) }
             } else { failed = true }
         } label: {
             Text(text).font(MosFont.of(14, .medium)).lineLimit(1).minimumScaleFactor(0.8)
