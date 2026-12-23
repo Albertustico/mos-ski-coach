@@ -34,13 +34,23 @@ public extension TrackPoint {
     var knownG: Double? { g.isFinite && g > 0 ? g : nil }
 }
 
+/// The one check for coordinates, used by the map, the replay and every export. 0, 0 is how an unknown position is stored.
+public func isPosition(lat: Double, lon: Double) -> Bool {
+    lat.isFinite && lon.isFinite && abs(lat) <= 90 && abs(lon) <= 180 && !(lat == 0 && lon == 0)
+}
+
+public extension TrackPoint {
+    /// False if the position is unknown or impossible. Such a point must not be drawn, exported or bridged.
+    var hasPosition: Bool { isPosition(lat: lat, lon: lon) }
+}
+
 /// An unknown speed is stored as a negative number, like in Core Location. The files stay readable for older versions.
 public extension TrackPoint {
     /// m/s, nil if it was not measured or too old at this point.
-    var knownSpeed: Double? { speed >= 0 ? speed : nil }
+    var knownSpeed: Double? { speed.isFinite && speed >= 0 ? speed : nil }
 }
 
 public extension TurnMetrics {
     /// m/s, nil if unknown. Turns saved by older versions have 0 without GPS, and nobody turns at 0.
-    var knownSpeed: Double? { speed > 0 ? speed : nil }
+    var knownSpeed: Double? { speed.isFinite && speed > 0 ? speed : nil }
 }

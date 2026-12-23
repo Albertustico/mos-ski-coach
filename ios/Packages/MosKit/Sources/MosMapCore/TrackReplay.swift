@@ -2,10 +2,6 @@ import Foundation
 import MosFusion
 
 public extension TrackPoint {
-    var hasPosition: Bool {
-        lat.isFinite && lon.isFinite && abs(lat) <= 90 && abs(lon) <= 180 && !(lat == 0 && lon == 0)
-    }
-
     /// Height in m. The track stores 0 where neither the barometer nor GPS gave one.
     var height: Double? { alt.isFinite && alt != 0 ? alt : nil }
 }
