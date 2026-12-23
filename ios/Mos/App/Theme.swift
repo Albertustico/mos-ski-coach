@@ -13,7 +13,7 @@ enum MosColor {
     static let text = Color(hex: 0x16202E)
     static let secondary = Color(hex: 0x5A6B7C)
     static let line = Color(hex: 0xDCE5ED)
-    static let navy = Color(hex: 0x232B47)
+    static let navy = Color(hex: 0x282D44)
     static let chip = Color(hex: 0x3B495E)
     static let teal = Color(hex: 0x22C7BB)
     static let deepTeal = Color(hex: 0x0B6E70)
@@ -42,7 +42,7 @@ enum MosFont {
 
 extension View {
     /// White card of the light layout.
-    func instrumentCard(_ radius: CGFloat = 32) -> some View {
+    func instrumentCard(_ radius: CGFloat = 38) -> some View {
         background(MosColor.card, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 

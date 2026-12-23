@@ -118,7 +118,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         location.activityType = .otherNavigation
         location.pausesLocationUpdatesAutomatically = false
         sensors.onPacket = { [weak self] side,data in
-            guard let self, self.engine?.usesPhone == false else { return }
+            guard let self, let e = self.engine, !e.usesPhone, !e.isPaused else { return }
             self.persist { try $0.append(.init(side:side,packet:data,arrival:self.sensors.packetArrival)) }
         }
         sensors.onSamples = { [weak self] samples, side in self?.samples(samples, side) }
@@ -232,7 +232,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         }
         motion.deviceMotionUpdateInterval = 0.01
         motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: motionQueue) { [weak self] d, _ in
-            guard let self, let d, let engine = self.engine else { return }
+            guard let self, let d, let engine = self.engine, !engine.isPaused else { return }
             // the sensor clock stops while the phone sleeps, the session clock does not
             let t = MosClock.now - max(ProcessInfo.processInfo.systemUptime - d.timestamp, 0)
             let g = d.gravity, a = d.userAcceleration, w = d.rotationRate
@@ -274,6 +274,28 @@ final class SkiSession: NSObject, @unchecked Sendable {
             engine = nil
             let live = LiveState()
             main { $0.onLive?(live, nil) }
+        }
+    }
+
+    /// Pause by hand. The open run is closed and saved like at the end of a descent. GPS and sensors stay connected,
+    /// but nothing of what they send is recorded.
+    func pause() {
+        queue.async { [self] in
+            guard let engine, !engine.isPaused else { return }
+            handle(engine.pause())
+            runOpen = false
+            flushJournal()
+            lastLive = 0
+            publish()
+        }
+    }
+
+    func resume() {
+        queue.async { [self] in
+            guard let engine, engine.isPaused else { return }
+            // the position from before the pause must not become the first one after it
+            fix = nil
+            engine.resume()
         }
     }
 

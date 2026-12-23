@@ -13,6 +13,8 @@ struct CrewView: View {
     @State private var importing = false
     @State private var file: URL?
     @State private var message: String?
+    @State private var open: UUID?
+    @State private var leaving: CrewEntry?
 
     private func score(_ e: CrewEntry) -> Int {
         switch board {
@@ -52,6 +54,10 @@ struct CrewView: View {
         }
         .padding(.top, 16).background(MosColor.background).presentationDragIndicator(.visible)
         .onAppear { refresh() }
+        .confirmationDialog("Remove \(leaving?.name ?? "this friend")? You can import the file again.",
+                            isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { if let leaving { model.removeFromCrew(leaving) }; leaving = nil }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             do {
                 try model.importCrew(result.get())
@@ -66,24 +72,39 @@ struct CrewView: View {
         let sorted = model.crew.sorted { score($0) > score($1) }
         return Card {
             ForEach(sorted) { e in
-                row(e, place: (sorted.firstIndex(of: e) ?? 0) + 1)
+                // without a value there is no place
+                row(e, place: score(e) > 0 ? (sorted.firstIndex(of: e) ?? 0) + 1 : nil)
+                if open == e.id { details(e) }
             }
         }
     }
 
-    private func row(_ e: CrewEntry, place: Int) -> some View {
+    private func row(_ e: CrewEntry, place: Int?) -> some View {
         HStack {
-            Text("\(place)").font(MosFont.number(20)).foregroundStyle(MosColor.secondary).frame(width: 34)
+            Button { withAnimation(.spring(duration: 0.3)) { open = open == e.id ? nil : e.id } } label: { HStack {
+            Text(place.map(String.init) ?? "--").font(MosFont.number(20)).foregroundStyle(MosColor.secondary).frame(width: 34)
             Text(e.name).font(MosFont.of(18, model.isMe(e) ? .bold : .regular))
             Spacer()
             Text(scoreText(e)).font(MosFont.number(26)).foregroundStyle(MosColor.text)
+            }.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Shows all values")
             if !model.isMe(e) {
-                Button { model.removeFromCrew(e) } label: { Image(systemName: "xmark").frame(width: 64, height: 64) }
+                Button { leaving = e } label: { Image(systemName: "xmark").frame(width: 64, height: 64) }
                     .foregroundStyle(MosColor.secondary)
                     .accessibilityLabel("Remove \(e.name)")
             }
         }
         .frame(minHeight: 64)
+    }
+
+    private func details(_ e: CrewEntry) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Stat(title: "\(ScoreName.title), best run", value: e.msi > 0 ? String(e.msi) : "--")
+                Stat(title: "Edge median", value: e.edge > 0 ? "\(e.edge)°" : "--")
+                Stat(title: "Rough snow", value: e.moguls > 0 ? String(e.moguls) : "--")
+            }
+            Text("From \(Show.shortDay(e.updated)). Unknown values show --.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+        }.padding(.bottom, 10)
     }
 
     private func refresh() {

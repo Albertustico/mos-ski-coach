@@ -7,7 +7,16 @@ import SwiftUI
 
 /// Style segments of all runs with their day, newest first.
 struct SeasonIndex {
-    struct Entry { let day: Date; let segment: SkillSegment }
+    struct Entry {
+        let day: Date
+        let run: PersistentIdentifier
+        /// Number of the run on its day.
+        let number: Int
+        /// Position of the segment in its run.
+        let part: Int
+        let segment: SkillSegment
+        var route: Route { .segment(run, part) }
+    }
     var entries: [Entry] = []
 
     static func start(of year: Int) -> Date {
@@ -20,11 +29,31 @@ struct SeasonIndex {
     }
     static func name(_ year: Int) -> String { String(format: "Season %02d | %02d", year % 100, (year + 1) % 100) }
 
-    func segments(_ year: Int) -> [SkillSegment] { entries.filter { Self.year(of: $0.day) == year }.map(\.segment) }
-    func best(on day: Date) -> Int? {
-        entries.filter { Calendar.current.isDate($0.day, inSameDayAs: day) }.map(\.segment.iq).max()
+    /// Segments of the given runs in their order, the last segment of a run first.
+    @MainActor static func load(_ runs: [Run]) async -> [Entry] {
+        var result = [Entry]()
+        for run in runs where run.summary.rated {
+            if Task.isCancelled { return result }
+            let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
+            let parts = SkillSegment.split(turns.sorted { $0.start < $1.start })
+            for i in parts.indices.reversed() {
+                result.append(Entry(day: run.start, run: run.persistentModelID, number: run.number, part: i, segment: parts[i]))
+            }
+            await Task.yield()
+        }
+        return result
     }
-    var best: SkillSegment? { entries.map(\.segment).max { $0.iq < $1.iq } }
+
+    func entries(_ year: Int) -> [Entry] { entries.filter { Self.year(of: $0.day) == year } }
+    func segments(_ year: Int) -> [SkillSegment] { entries(year).map(\.segment) }
+    func best(on day: Date) -> Int? {
+        top(on: day)?.segment.iq
+    }
+    func top(on day: Date) -> Entry? {
+        entries.filter { Calendar.current.isDate($0.day, inSameDayAs: day) }.max { $0.segment.iq < $1.segment.iq }
+    }
+    var top: Entry? { entries.max { $0.segment.iq < $1.segment.iq } }
+    var best: SkillSegment? { top?.segment }
 }
 
 enum MainTab: Int, CaseIterable {
@@ -46,6 +75,10 @@ struct RootView: View {
     @State private var skiStart = SkiScreen.Start.none
     #if DEBUG
     @State private var seeded = false
+    @State private var reviewSheet: ReviewSheet?
+    @State private var reviewTimeline: Run?
+    @State private var reviewStudio: Run?
+    @State private var reviewMotion: Run?
     #endif
 
     var body: some View {
@@ -53,7 +86,7 @@ struct RootView: View {
             switch tab {
             case .home: HomeTab(runs: runs, index: index, path: $path)
             case .coaching:
-                CoachingTab(segments: index.segments(SeasonIndex.year(of: Date())), lesson: $lesson) { tab = .ski }
+                CoachingTab(entries: index.entries(SeasonIndex.year(of: Date())), lesson: $lesson) { tab = .ski }
             case .ski:
                 SkiScreen(index: index, start: skiStart) { page in
                     skiStart = .none
@@ -67,6 +100,7 @@ struct RootView: View {
         .background(MosColor.background.ignoresSafeArea())
         .font(MosFont.of(15)).foregroundStyle(MosColor.text).tint(MosColor.iceBlue)
         .buttonStyle(.plain)
+        .environment(\.openSki) { path = []; more = []; tab = .ski }
         .task(id: runs.map { RunKey(id: $0.persistentModelID, counts: $0.summary.countsInTotals) }) { await rebuild() }
         .task {
             // from the sessions, not the runs: a day whose last run was deleted may still have to leave Health
@@ -86,6 +120,15 @@ struct RootView: View {
         // The ski screen shows the report itself.
         .sheet(item: Binding<AppModel.Report?>(get: { showRider ? nil : model.report }, set: { model.report = $0 })) { ReportView(report: $0) }
         #if DEBUG
+        // `-end YES` shows long screens from their end. The leading edge keeps horizontal lists at their start.
+        .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "end") ? .bottomLeading : nil)
+        .sheet(item: $reviewSheet) { reviewContent($0) }
+        .sheet(item: $reviewTimeline) { run in NavigationStack { RevisionView(run: run) } }
+        .fullScreenCover(item: $reviewMotion) { run in NavigationStack { MotionView(run: run, turn: RunAnalysis.of(run).rows.count / 2) } }
+        .sheet(item: $reviewStudio) { run in
+            let a = RunAnalysis.of(run)
+            NavigationStack { AnalysisStudio(markers: a.rows.map { $0.start - run.summary.start }, telemetry: a.track, origin: run.summary.start) }
+        }
         .overlay {
             if UserDefaults.standard.bool(forKey: "checkMotion") {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -100,52 +143,56 @@ struct RootView: View {
     private struct RunKey: Equatable { let id: PersistentIdentifier; let counts: Bool }
 
     private func rebuild() async {
-        var result = [SeasonIndex.Entry]()
-        for run in runs where run.summary.rated {
-            if Task.isCancelled { return }
-            let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
-            for segment in SkillSegment.split(turns.sorted { $0.start < $1.start }).reversed() {
-                result.append(.init(day: run.start, segment: segment))
-            }
-            await Task.yield()
-        }
+        let result = await SeasonIndex.load(runs)
+        if Task.isCancelled { return }
         index.entries = result
         model.rebuildAwards(runs)
     }
+
+    /// Together with the 34 pt of the home indicator this gives the 77 pt of the reference.
+    private static let dockHeight: CGFloat = 43
 
     private var dock: some View {
         HStack(spacing: 0) {
             ForEach(MainTab.allCases, id: \.self) { item in
                 let on = tab == item
                 Button { choose(item) } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 2) {
                         icon(item, on).frame(height: 24)
                         Text(item.title).font(MosFont.of(10, on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .padding(.top, 4).frame(maxWidth: .infinity).frame(height: Self.dockHeight, alignment: .top)
+                    // the touch area goes on below the bar, so that it is higher than 44 pt
+                    .padding(.bottom, 14)
                     .foregroundStyle(on ? MosColor.iceBlue : MosColor.secondary)
                     .contentShape(Rectangle())
                 }
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 6).padding(.top, 7)
+        .padding(.horizontal, 6).padding(.bottom, -14)
         .frame(maxWidth: 620).frame(maxWidth: .infinity)
-        .background(MosColor.card.ignoresSafeArea(edges: .bottom))
+        .background(alignment: .top) {
+            MosColor.card.ignoresSafeArea(edges: .bottom)
+            Rectangle().fill(MosColor.line).frame(height: 1)
+        }
         .sensoryFeedback(.selection, trigger: tab)
     }
 
     @ViewBuilder private func icon(_ item: MainTab, _ on: Bool) -> some View {
         switch item {
-        case .home: Image(systemName: "house").font(.system(size: 18, weight: on ? .semibold : .regular))
+        case .home: HouseSymbol().stroke(style: Self.pen(on)).frame(width: 21, height: 21)
         case .coaching: Image(systemName: "scope").font(.system(size: 19, weight: on ? .semibold : .regular))
         case .ski:
             Circle().fill(model.active ? MosColor.recording : Color(hex: 0xB9CAD8)).padding(2.5)
-                .overlay(Circle().stroke(model.active ? MosColor.recording : MosColor.grey, lineWidth: 1.3)).frame(width: 24, height: 24)
-        case .community: Image(systemName: "mountain.2").font(.system(size: 17, weight: on ? .semibold : .regular))
+                .overlay(Circle().stroke(model.active ? MosColor.text : MosColor.grey, lineWidth: 1.3)).frame(width: 27, height: 27)
+                .background { if model.active { Circle().fill(MosColor.recording.opacity(0.13)).frame(width: 50, height: 50) } }
+        case .community: FirSymbol().stroke(style: Self.pen(on)).frame(width: 25, height: 21)
         case .more: Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
         }
     }
+
+    private static func pen(_ on: Bool) -> StrokeStyle { StrokeStyle(lineWidth: on ? 1.9 : 1.3, lineCap: .round, lineJoin: .round) }
 
     /// A second tap on the open tab goes back to its first screen.
     private func choose(_ item: MainTab) {
@@ -158,7 +205,40 @@ struct RootView: View {
     private static let activityProbe = CMMotionActivityManager()
     private static let stepsProbe = CMPedometer()
 
+    private enum ReviewSheet: Int, Identifiable {
+        case history, friends, score, turn, gapScore
+        var id: Int { rawValue }
+    }
+
+    @ViewBuilder private func reviewContent(_ sheet: ReviewSheet) -> some View {
+        let run = sheet == .gapScore ? reviewRun(.gap) : reviewRun(nil)
+        switch sheet {
+        case .history: HomeView()
+        case .friends: CrewView()
+        case .score, .turn, .gapScore:
+            if let run {
+                let a = RunAnalysis.of(run)
+                if sheet == .turn, let turn = a.rows.first {
+                    IQDetail(title: "Turn 1", quality: turn.quality, rows: [turn], single: true, run: run, turn: 0)
+                } else {
+                    IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: a.technique ? run.summary.quality : nil, rows: a.technique ? a.rows : [], run: run,
+                             reason: run.summary.unratedReason)
+                }
+            }
+        }
+    }
+
+    /// The newest scored run with several segments, or one of the runs with missing data.
+    private func reviewRun(_ kind: ReviewSeed.Case?) -> Run? {
+        let all = (try? model.store.context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start, order: .reverse)]))) ?? []
+        guard let kind else { return all.first { RunAnalysis.of($0).segments.count > 1 } ?? all.first }
+        let day = Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(-ReviewSeed.incompleteDay) * 86_400)
+        return all.first { $0.number == kind.rawValue && $0.start >= day && $0.start < day.addingTimeInterval(86_400) }
+    }
+
     /// Screens for the simulator views in .github/workflows/ios.yml. Number 9 and up use made-up runs that exist only in debug builds.
+    /// 0 to 21 main screens, 22 to 48 more screens and incomplete data, 49 to 54 without any run again,
+    /// 55 and 56 the 3D motion with and without usable data, 57 to 63 a staged recording with boot sensors.
     private func review() {
         let d = UserDefaults.standard
         if d.bool(forKey: "checkMotion") {
@@ -167,11 +247,17 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...21).contains(id) else { return }
-        if id >= 9 { ReviewSeed.fill(model.store) }
-        let all = (try? model.store.context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start, order: .reverse)]))) ?? []
-        let run = all.first { RunAnalysis.of($0).segments.count > 1 } ?? all.first
-        func open(_ make: (Run) -> [Route]) { if let run { path = make(run) } }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...63).contains(id) else { return }
+        if (49...54).contains(id) { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
+        if id >= 22 { model.mode = .flow }
+        func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
+        func stage(_ state: AppModel.StagedRecording, _ start: SkiScreen.Start = .none) {
+            tab = .ski
+            model.prefersPhone = false
+            skiStart = start
+            model.stage(state, from: reviewRun(nil))
+        }
+        func detail(_ kind: ReviewSeed.Case) { open(kind) { [.run($0.persistentModelID)] } }
         switch id {
         case 1: tab = .more; more = [.lesson]
         case 2: tab = .more
@@ -193,6 +279,48 @@ struct RootView: View {
         case 19: open { [.run($0.persistentModelID)] }
         case 20: tab = .ski; skiStart = .sensors
         case 21: tab = .ski; model.prefersPhone = true; if !model.active { model.toggleSession() }
+        case 22: reviewSheet = .history
+        case 23: reviewTimeline = reviewRun(nil)
+        case 24: reviewStudio = reviewRun(nil)
+        case 25: ReviewSeed.addFriends(model); reviewSheet = .friends
+        case 26: showRider = true
+        case 27: model.report = ReviewSeed.report(saved: true)
+        case 28: model.report = ReviewSeed.report(saved: false)
+        case 29: detail(.gap)
+        case 30: detail(.phoneOnly)
+        case 31: detail(.unconfirmed)
+        case 32: detail(.noPosition)
+        case 33: detail(.noAltitude)
+        case 34: detail(.oneSide)
+        case 35: open(.long) { [.metric($0.persistentModelID, nil, .angle)] }
+        case 36: open(.gap) { [.day($0.start)] }
+        case 37: path = [.style(.carving)]
+        case 38: open { [.trace($0.persistentModelID, nil, .altitude)] }
+        case 39: reviewSheet = .score
+        case 40: reviewSheet = .turn
+        case 41: open { [.figure($0.persistentModelID, 0, .pitch)] }
+        case 42: tab = .coaching // CoachingTab opens the recent performance
+        case 43: ReviewSeed.addFriends(model); tab = .community
+        case 44: break // HomeTab shows the season before
+        case 45: reviewSheet = .gapScore
+        case 46: open(.phoneOnly) { [.figure($0.persistentModelID, nil, .lean)] }
+        case 47: open { [.run($0.persistentModelID)] } // RunDetailView shows the 3D track
+        case 48: tab = .ski; model.prefersPhone = true; if !model.active { model.toggleSession() }; skiStart = .cockpit
+        case 49: path = [.profile]
+        case 50: reviewSheet = .history
+        case 51: tab = .more; more = [.video]
+        case 52: tab = .more; more = [.history]
+        case 53: showRider = true
+        case 54: reviewSheet = .friends
+        case 55: reviewMotion = reviewRun(nil)
+        case 56: reviewMotion = reviewRun(.gap)
+        case 57: model.train(.grip, discipline: .carving, level: 5); stage(.measured)
+        case 58: stage(.measured, .cockpit)
+        case 59: stage(.stale, .cockpit)
+        case 60: stage(.crooked)
+        case 61: stage(.sensorLost, .cockpit)
+        case 62: stage(.noSpeed, .cockpit)
+        case 63: stage(.lift)
         default: break
         }
     }

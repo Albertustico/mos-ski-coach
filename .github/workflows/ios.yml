@@ -21,7 +21,7 @@ concurrency:
 jobs:
   ios:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 150
+    timeout-minutes: 210
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     defaults:
@@ -171,26 +171,67 @@ jobs:
           xcrun simctl bootstatus "$ID" -b
           (sleep 23; xcrun simctl io "$ID" screenshot build/permission.png) &
           xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO \
-            -derivedDataPath build/dd -resultBundlePath build/motion.xcresult test-without-building 2>&1 | tee build/motion.log || true
+            -only-testing:MotionTests/MotionTests -derivedDataPath build/dd -resultBundlePath build/motion.xcresult test-without-building 2>&1 | tee build/motion.log || true
           grep 'Motion authorization verified' build/motion.log
           grep 'TEST EXECUTE SUCCEEDED' build/motion.log
-      - name: Capture 22 views
+      - name: Capture 64 views on the iPhone
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: |
           failed=""
-          for i in {0..21}; do
-            xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -review "$i" || failed="$failed $i"
+          cat > build/capture.sh <<'SH'
+          # capture.sh <simulator> <file prefix>: one picture of every review screen
+          failed=""
+          mkdir -p build/crashes
+          # ascending order, because 49 to 54 delete the review data and 55 creates it again
+          for i in {0..63}; do
+            xcrun simctl launch --terminate-running-process "$1" com.mos.skicoach -review "$i" || failed="$failed $i"
             case "$i" in
-              6|9|13|19) sleep 13 ;;
+              6|9|13|17|19|23|24|29|3[0-6]|47|48|55|57|58|60|63) sleep 13 ;;   # maps, 3D and calculated recordings
               *) sleep 5 ;;
             esac
-            xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach || failed="$failed $i"
-            xcrun simctl io "$ID" screenshot "build/view$i.png" || failed="$failed $i"
+            xcrun simctl spawn "$1" launchctl list | grep com.mos.skicoach || failed="$failed $i"
+            xcrun simctl io "$1" screenshot "build/$2$i.png" || failed="$failed $i"
           done
-          mkdir -p build/crashes
           cp ~/Library/Logs/DiagnosticReports/Mos*.ips build/crashes/ 2>/dev/null || true
-          test -z "$failed" || { echo "These views crashed or have no picture:$failed"; exit 1; }
+          test -z "$failed" || { echo "::error::Views $2 crashed or without a picture:$failed"; exit 1; }
+          SH
+          bash build/capture.sh "$ID" view || failed=yes
+          # the lower end of long screens, before the review data is needed again
+          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -review 9 && sleep 5
+          for i in 3 9 14 16 19 26 29 37; do
+            xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -review "$i" -end YES && sleep 7
+            xcrun simctl io "$ID" screenshot "build/view$i-end.png" || failed=yes
+          done
+          test -z "$failed"
+      - name: Tap through the app on the iPhone
+        if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO \
+            -only-testing:MotionTests/FlowTests -derivedDataPath build/dd -resultBundlePath build/flow.xcresult \
+            test-without-building 2>&1 | tee build/flow.log | grep -E "Test Case|error:|TEST EXECUTE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Capture 64 views on an iPad
+        if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
+        timeout-minutes: 35
+        run: |
+          xcrun simctl shutdown "$ID" || true
+          read -r PAD NAME <<< "$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = [d for r, l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in l if d['name'].startswith('iPad')]
+          d.sort(key=lambda d: ('11-inch' not in d['name'], d['name']))
+          print(d[0]['udid'], d[0]['name'])")"
+          echo "iPad pass: $NAME" | tee -a build/device.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          xcrun simctl boot "$PAD"
+          xcrun simctl bootstatus "$PAD" -b
+          xcrun simctl status_bar "$PAD" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 \
+            --batteryState charged --batteryLevel 100
+          xcrun simctl install "$PAD" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
+          xcrun simctl privacy "$PAD" grant location-always com.mos.skicoach
+          xcrun simctl privacy "$PAD" grant motion com.mos.skicoach || applesimutils --byId "$PAD" --bundle com.mos.skicoach --setPermissions motion=YES || true
+          xcrun simctl location "$PAD" set 47.4905,12.1905
+          bash build/capture.sh "$PAD" ipad
 
       - uses: actions/upload-artifact@v4
         if: always()

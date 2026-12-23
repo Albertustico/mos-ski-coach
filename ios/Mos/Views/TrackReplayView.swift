@@ -68,7 +68,7 @@ struct TrackReplayView: View {
     @ViewBuilder private var track: some View {
         if relief {
             TrackRelief(points: replay.points, shown: (replay.points.firstIndex { $0.t > cursor } ?? replay.points.count),
-                        speed: showsSpeed, section: section)
+                        speed: showsSpeed, section: section, onPick: { playing = false; cursor = $0 })
         } else {
             MosMapView(track: replay.points, fitTrack: true, styleVersion: model.maps.version)
                 .dayStyle(light).colour(showsSpeed ? .speed : .edge)
@@ -92,12 +92,12 @@ struct TrackReplayView: View {
         return Card {
             HStack {
                 Value(title: "Time", value: Show.time(cursor - bounds.lowerBound), size: 22)
-                Value(title: "km/h", value: row?.knownSpeed.map { Show.int($0 * 3.6) } ?? "–", size: 22)
+                Value(title: "km/h", value: row?.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 22)
                 if !phone {
-                    Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "–", size: 22)
-                    Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "–", size: 22)
+                    Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "--", size: 22)
+                    Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "--", size: 22)
                 }
-                Value(title: "G", value: row?.knownG.map { Show.decimal($0) } ?? "–", size: 22)
+                Value(title: "G", value: row?.knownG.map { Show.decimal($0) } ?? "--", size: 22)
             }
         }
     }

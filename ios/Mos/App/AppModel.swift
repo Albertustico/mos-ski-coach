@@ -16,6 +16,38 @@ final class AppModel {
     private(set) var sensors: [Side: SensorInfo] = [:]
     private(set) var active = false
     private(set) var started: Date?
+    /// The rider has paused the recording by hand. Nothing is recorded and the coach is silent until `togglePause()`.
+    private(set) var paused = false
+    @ObservationIgnored private var pausedAt: Date?
+    @ObservationIgnored private var pausedSeconds = 0.0
+    /// Time of the running session without the pauses made by hand.
+    func recordingTime(at now: Date) -> TimeInterval {
+        guard let started else { return 0 }
+        return max(0, (pausedAt ?? now).timeIntervalSince(started) - pausedSeconds)
+    }
+    func togglePause() {
+        guard active, closing == nil else { return }
+        #if DEBUG
+        if staged { return }
+        #endif
+        feedbackMotor.tap()
+        let now = Date()
+        if paused {
+            if let pausedAt { pausedSeconds += now.timeIntervalSince(pausedAt) }
+            pausedAt = nil
+            // the summary of the run before the pause is on the screen, nobody wants to hear it after lunch
+            pendingBrief = nil; pendingReviewID = nil; afterRun = []
+            latestTurn = nil
+            paused = false
+            ski.resume()
+        } else {
+            pausedAt = now
+            paused = true
+            assistant.finish(cancel: true)
+            voice.stop()
+            ski.pause()
+        }
+    }
     private(set) var problem: String?
     /// Bluetooth switched off or not allowed. Does not matter for the phone mode.
     private(set) var sensorProblem: String?
@@ -121,6 +153,8 @@ final class AppModel {
         let id: UUID
         let text: String
         let time: Date
+        /// Measured style of the turn the tip followed. nil: unknown, or saved by an older version.
+        var discipline: Discipline?
     }
     private(set) var tips = UserDefaults.standard.data(forKey:"spokenTips").flatMap {
         try? PropertyListDecoder().decode([Tip].self,from:$0)
@@ -128,7 +162,7 @@ final class AppModel {
     private func remember(_ text: String) {
         guard mode != .monitor, text.count > 12, tips.first?.text != text else { return }
         tips.removeAll { !Calendar.current.isDateInToday($0.time) }
-        tips.insert(Tip(id:UUID(),text:text,time:Date()),at:0)
+        tips.insert(Tip(id:UUID(),text:text,time:Date(),discipline:active ? latestTurn.flatMap(Discipline.init) : nil),at:0)
         UserDefaults.standard.set(try? PropertyListEncoder().encode(tips),forKey:"spokenTips")
     }
     func repeatTip(_ text:String) { if live.state != .run { announce(text) } }
@@ -138,6 +172,56 @@ final class AppModel {
     func earnedLevel(_ skill:SkiSkill,discipline:Discipline,average:Double?) -> Int? {
         let saved = earned[discipline.rawValue + "." + skill.rawValue]
         return [saved,average.map(skill.level)].compactMap { $0 }.max()
+    }
+    /// Notes of the rider for each ski day: text, skis, boots and snow.
+    private(set) var dayBook = SkiDayBook()
+    func dayNote(on date: Date) -> SkiDayNote { dayBook.note(on: date) }
+    /// false: not saved, nothing has changed.
+    @discardableResult func saveDayNote(_ note: SkiDayNote, on date: Date) -> Bool {
+        do { try dayBook.set(note, on: date); return true } catch { return false }
+    }
+
+    // MARK: remembered choices
+
+    private static let settingsKey = "coachSettings.v1"
+    @ObservationIgnored private var restoring = false
+    @ObservationIgnored private var savedSettings = CoachSettings()
+    private var settings: CoachSettings {
+        var s = CoachSettings()
+        s.mode = mode; s.discipline = discipline; s.skill = skill; s.skillLevel = skillLevel; s.exercise = exercise; s.axis = axis
+        s.metric = metric; s.targetStyle = targetStyle; s.fixedGoal = fixedGoal; s.monitorIQ = monitorIQ
+        s.liveAudio = liveAudio; s.streakSpeech = streakSpeech; s.rewardSounds = rewardSounds
+        s.scoreOnly = scoreOnly; s.liftOnly = liftOnly; s.reportIQ = reportIQ; s.reportFocus = reportFocus; s.reportTerrain = reportTerrain
+        s.reportAchievements = reportAchievements; s.reportAngles = reportAngles; s.reportSpeed = reportSpeed
+        return s
+    }
+    /// Without sound and vibration, nobody has pressed anything.
+    private func restoreSettings() {
+        #if DEBUG
+        // the numbered review screens choose their mode themselves
+        if UserDefaults.standard.string(forKey: "review") != nil { return }
+        #endif
+        let s = CoachSettings(stored: UserDefaults.standard.dictionary(forKey: Self.settingsKey))
+        restoring = true
+        // the mode comes first, because a new mode resets the skill and the audio
+        mode = s.mode == .challenge && prefersPhone ? .flow : s.mode
+        discipline = s.discipline; exercise = s.exercise; skill = s.skill; skillLevel = s.skillLevel; axis = s.axis
+        metric = s.metric; targetStyle = s.targetStyle; fixedGoal = s.fixedGoal; monitorIQ = s.monitorIQ
+        liveAudio = s.liveAudio; streakSpeech = s.streakSpeech; rewardSounds = s.rewardSounds
+        scoreOnly = s.scoreOnly; liftOnly = s.liftOnly; reportIQ = s.reportIQ; reportFocus = s.reportFocus; reportTerrain = s.reportTerrain
+        reportAchievements = s.reportAchievements; reportAngles = s.reportAngles; reportSpeed = s.reportSpeed
+        restoring = false
+        savedSettings = settings
+        keepSettings()
+    }
+    /// Saves after every change of one of the values above.
+    private func keepSettings() {
+        let now = withObservationTracking { settings } onChange: { [weak self] in
+            Task { @MainActor in self?.keepSettings() }
+        }
+        guard now != savedSettings else { return }
+        savedSettings = now
+        UserDefaults.standard.set(now.stored, forKey: Self.settingsKey)
     }
     var skillLevel = 1
     var skillHits = [Bool]()
@@ -169,7 +253,7 @@ final class AppModel {
     var review = UserDefaults.standard.data(forKey:"liftReview").flatMap { try? PropertyListDecoder().decode(LiftReview.self,from:$0) }
     var mode = SkiMode.flow {
         didSet {
-            if oldValue != mode {
+            if oldValue != mode, !restoring {
                 assistant.finish(cancel:true)
                 feedbackMotor.tap()
                 progress = nil; voice.stop(); lastCue = ""; skill = nil; skillHits = []
@@ -394,6 +478,8 @@ final class AppModel {
                     let key = discipline.rawValue + "." + skill.rawValue
                     earned[key] = max(earned[key] ?? 0,skillLevel)
                     UserDefaults.standard.set(earned,forKey:"skillLevels.v1")
+                    // announced at the next stop or on the lift, never during the descent
+                    if skillLevel < 30 { afterRun = [.levelUp] }
                     skillLevel = min(30,skillLevel + 1)
                     skillHits = []
                     lastCue = "Level \(skillLevel) · \(skill.rawValue)"
@@ -627,7 +713,12 @@ final class AppModel {
         ski.onFocus = { [weak self] f in self?.focus = f }
         ski.onProblem = { [weak self] p in self?.problem = p }
         ski.onEnd = { [weak self] c, r in self?.ended = (c, r) }
-        ski.onSensorProblem = { [weak self] p in self?.sensorProblem = p }
+        ski.onSensorProblem = { [weak self] p in
+            #if DEBUG
+            if self?.staged == true { return }      // the simulator has no Bluetooth
+            #endif
+            self?.sensorProblem = p
+        }
         ski.onInfo = { [weak self] side, info in self?.update(side, info) }
         // Snapshot all three values before any observable setter can write defaults.
         let savedSensitivity = d.object(forKey: "iceSensitivity") as? Double ?? 1
@@ -637,6 +728,7 @@ final class AppModel {
         sensitivity = clamp(savedSensitivity, 0.6, 1.4)
         edgeOffset = clamp(savedOffset, -4, 4)
         ping = d.bool(forKey: "carvePing")
+        restoreSettings()
         loadWindow()
         recover()
         ski.onSideCheck = { [weak self] value in
@@ -711,6 +803,7 @@ final class AppModel {
         ended = nil
         let now = Date()
         started = now
+        paused = false; pausedAt = nil; pausedSeconds = 0
         track = []
         rolls = []
         session = store.beginSession(at: now)
@@ -725,6 +818,63 @@ final class AppModel {
     }
 
     #if DEBUG
+    /// States of a recording with boot sensors, only for the numbered review screens.
+    enum StagedRecording {
+        case measured, stale, crooked, sensorLost, noSpeed, lift
+    }
+    @ObservationIgnored private var staged = false
+
+    /// Shows a recording that stands still. Nothing is recorded, saved or spoken. The values come from a stored review run,
+    /// without one everything stays unknown. Call it on the main actor instead of `toggleSession()`.
+    func stage(_ state: StagedRecording, from run: Run?) {
+        guard !active else { return }
+        staged = true
+        problem = nil; sensorProblem = nil; report = nil
+        for side in Side.allCases {
+            var info = SensorInfo()
+            info.connected = state != .sensorLost || side == .left
+            info.battery = side == .left ? 82 : 76
+            sensors[side] = info
+        }
+        let turns = (run?.turns ?? []).sorted { $0.start < $1.start }.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
+        let last = turns.last { $0.reliable == true }
+        let points = run?.track ?? []
+        var l = LiveState()
+        l.t = max(1, points.last?.t ?? 1)
+        l.state = state == .lift ? .lift : .run
+        l.stale = state == .stale || state == .sensorLost || last == nil
+        l.mountDoubt = state == .crooked
+        l.knownSpeed = state == .noSpeed ? nil : state == .lift ? 4 : last?.knownSpeed
+        l.speed = l.knownSpeed ?? 0
+        if let last {
+            let sign = last.isRight ? 1.0 : -1.0
+            l.edgeLeft = last.isRight ? last.maxEdge : last.maxEdgeInside
+            l.edgeRight = last.isRight ? last.maxEdgeInside : last.maxEdge
+            l.signedLeft = sign * l.edgeLeft
+            l.signedRight = sign * l.edgeRight
+            l.roll = (l.signedLeft + l.signedRight) / 2
+            l.g = last.gPeak
+            // crooked sensors are not rated until they are calibrated again
+            l.quality = state == .crooked ? nil : last.quality
+            l.prediction = last.prediction
+        }
+        if let s = run?.summary {
+            l.turns = turns.count; l.turnsTotal = turns.count
+            l.msi = state == .crooked ? nil : s.msi
+            l.topSpeed = s.topSpeed; l.distance = s.distance; l.descent = s.descent
+        }
+        rolls = turns.suffix(6).flatMap { turn in
+            (0..<20).map { (turn.isRight ? 1 : -1) * turn.maxEdge * sin(Double.pi * Double($0) / 20) }
+        }
+        track = points.filter { $0.lat.isFinite && $0.lon.isFinite }
+        latestTurn = state == .lift ? nil : last
+        gpsOK = state != .noSpeed
+        recordsWithPhone = false
+        started = Date().addingTimeInterval(-l.t.truncatingRemainder(dividingBy: 3600))
+        live = l
+        active = true
+    }
+
     /// Screenshots of the simulator workflow: a calculated run that ends by itself.
     private func playDemo(still: Bool, seconds: Double) {
         ski.playDemo(still: still)
@@ -745,6 +895,7 @@ final class AppModel {
         voice.enter(.stopped)
         active = false
         started = nil
+        paused = false; pausedAt = nil; pausedSeconds = 0
         UIApplication.shared.isIdleTimerDisabled = false
         feedbackMotor.tap()
         if useRemote { voice.disableRemoteCommands() }
