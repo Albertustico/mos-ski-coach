@@ -15,6 +15,8 @@ struct PacketClock {
     static let jitter = 0.005
     static let settleSeconds = 1.0
     static let maxRoundTrip = 0.060
+    /// The sensor may be ahead of the phone by a few ms of drift between two syncs, less than the delay that is trusted.
+    static let ahead = 0.015
 
     private var last: (seq: UInt16, raw: Double, lowRate: Bool)?
     private var lastArrival = 0.0
@@ -43,7 +45,7 @@ struct PacketClock {
         lastArrival = arrival
 
         let raw = arrival - end.t
-        needsSync = raw < -0.005 || raw > 1
+        needsSync = raw < -Self.ahead || raw > 1
         var known = false
         if let old, old.lowRate != first.lowRate {
             // The rate changes at an unknown moment, but the clock goes on. Only a sync at the same time would hide.
