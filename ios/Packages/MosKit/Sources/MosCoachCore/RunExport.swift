@@ -71,7 +71,6 @@ public struct RunExport: Codable {
 /// The app stores plain numbers, in which "not measured" is 0, a negative speed or no turn at all. A file that leaves the app
 /// must not show these as measurements: they become empty cells in CSV and null in JSON.
 extension TrackPoint {
-    var knownSpeed: Double? { speed >= 0 ? speed : nil }
     var knownAltitude: Double? { alt.isFinite && alt != 0 ? alt : nil }
     func knownEdges(_ s: RunSummary) -> (left: Double?, right: Double?) {
         // Without a reliable turn no angle of the run counts. A boot is never at exactly 0 degrees, except where nothing was measured.

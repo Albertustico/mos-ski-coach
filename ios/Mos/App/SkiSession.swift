@@ -333,7 +333,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         let l = engine.live
         if let fix, now-fix.t > 3 { main { $0.onGPS?(false) } }
         let point = fix.map {
-            TrackPoint(t: now, fix: $0, speed: l.speed, alt: trackHeight(base: altitudeBase, relative: relativeAltitude, gps: gpsHeight?.altitude, gpsAccuracy: gpsHeight?.accuracy ?? -1), live: l)
+            TrackPoint(t: now, fix: $0, speed: l.knownSpeed ?? -1, alt: trackHeight(base: altitudeBase, relative: relativeAltitude, gps: gpsHeight?.altitude, gpsAccuracy: gpsHeight?.accuracy ?? -1), live: l)
         }
         let skew = engine.health.skew
         main { $0.onSkew?(skew); $0.onLive?(l, point) }
