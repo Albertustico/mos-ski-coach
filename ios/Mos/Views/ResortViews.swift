@@ -1,5 +1,6 @@
 import MosCoachCore
 import MosFusion
+import MosMap
 import MosMapCore
 import MosStore
 import SwiftData
@@ -185,11 +186,7 @@ struct ResortsView: View {
         ForEach(hits) { entry in
             let ridden = entry.area.map { data.progress[$0]?.ridden.contains(entry.id) == true } ?? false
             let row = PisteRow(entry: entry, area: entry.area.map { data.directory.areas[$0].name } ?? "", ridden: ridden)
-            if let area = entry.area {
-                NavigationLink { AreaView(data: data, area: area) } label: { row.instrumentCard(26) }
-            } else {
-                row.instrumentCard(26)
-            }
+            NavigationLink { PisteMapView(directory: data.directory, entry: entry) } label: { row.instrumentCard(26) }
         }
         if hits.count == 80 { Text("More matches. Type more to narrow them down.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
     }
@@ -238,7 +235,9 @@ struct AreaView: View {
                         .font(MosFont.of(13)).foregroundStyle(MosColor.secondary).padding(.top, 8)
                 }
                 ForEach(entries) { entry in
-                    PisteRow(entry: entry, ridden: progress?.ridden.contains(entry.id) == true).instrumentCard(26)
+                    NavigationLink { PisteMapView(directory: data.directory, entry: entry) } label: {
+                        PisteRow(entry: entry, ridden: progress?.ridden.contains(entry.id) == true).instrumentCard(26)
+                    }.foregroundStyle(MosColor.text)
                 }
                 MapDataCredit()
             }
@@ -247,5 +246,25 @@ struct AreaView: View {
         .background(MosColor.background)
         .foregroundStyle(MosColor.text)
         .pageTitle("")
+    }
+}
+
+/// One piste or lift, centred and highlighted on the offline map.
+struct PisteMapView: View {
+    var directory: PisteDirectory
+    var entry: PisteDirectory.Entry
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        MosMapView(styleVersion: model.maps.version).dayStyle(true).highlight(directory.shape(of: entry.id))
+            .ignoresSafeArea(edges: .bottom)
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 6) {
+                    PisteRow(entry: entry, area: entry.area.map { directory.areas[$0].name } ?? "").instrumentCard(26)
+                    MapCredit()
+                }.padding(.horizontal, 14).padding(.bottom, 8).frame(maxWidth: 620)
+            }
+            .foregroundStyle(MosColor.text)
+            .mapPage()
     }
 }

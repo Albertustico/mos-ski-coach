@@ -65,6 +65,16 @@ final class PisteDirectoryTests: XCTestCase {
         XCTAssertEqual(p[0]?.ridden.count, 1)
     }
 
+    func testShapeAndBounds() throws {
+        let d = try directory()
+        let lines = d.shape(of: 0)
+        XCTAssertEqual(lines, [[.init(lat: 47.5, lon: 12.2), .init(lat: 47.51, lon: 12.2)]])
+        let box = try XCTUnwrap(PisteDirectory.bounds(lines))
+        XCTAssertEqual(box.ne.lat - box.sw.lat, 0.01, accuracy: 1e-9)
+        XCTAssertEqual(box.ne.lon - box.sw.lon, 0.003, accuracy: 1e-9)     // a north-south line gets some width
+        XCTAssertNil(PisteDirectory.bounds([]))
+    }
+
     /// The bundled file loads and knows the SkiWelt.
     func testBundledIndex() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

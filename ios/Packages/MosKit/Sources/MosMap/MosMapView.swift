@@ -78,6 +78,7 @@ public struct MosMapView: UIViewRepresentable {
         var copy = self; copy.selection = action; return copy
     }
     var center: CLLocationCoordinate2D?
+    var highlight: [[PisteDirectory.Place]] = []
     var cursor: ReplayPosition?
     var section: ClosedRange<Double>?
     var tap: ((Double, Double, Double) -> Void)?
@@ -95,6 +96,9 @@ public struct MosMapView: UIViewRepresentable {
     }
     public func colour(_ c: TrackColour) -> MosMapView { var v = self; v.colour = c; return v }
     public func center(lat: Double, lon: Double) -> MosMapView { var v = self; v.center = CLLocationCoordinate2D(latitude: lat, longitude: lon); return v }
+
+    /// Draws these lines on top and moves the map so that all of them are visible.
+    public func highlight(_ lines: [[PisteDirectory.Place]]) -> MosMapView { var v = self; v.highlight = lines; return v }
 
     /// Position of the replay. The disc around it shows how far the skier can have been away from it.
     public func cursor(_ p: ReplayPosition?) -> MosMapView { var v = self; v.cursor = p; return v }
@@ -150,6 +154,7 @@ public struct MosMapView: UIViewRepresentable {
         c.show(pins, on: v)
         c.track = track
         c.draw(on: v)
+        c.show(highlight: highlight, on: v)
         c.show(cursor: cursor, section: section, on: v)
     }
 
@@ -177,6 +182,50 @@ public struct MosMapView: UIViewRepresentable {
         private var shown: [MapPin] = []
 
         func redraw() { drawn = nil }
+
+        private var highlight: [[PisteDirectory.Place]] = []
+        private var highlighted = false
+        private var centred = false
+
+        func show(highlight lines: [[PisteDirectory.Place]], on v: MLNMapView) {
+            if lines != highlight {
+                highlight = lines
+                highlighted = false
+                centred = false
+            }
+            // the style loads later than the view appears, see didFinishLoading; by then the view also has its size
+            guard !highlighted, let style = v.style else { return }
+            highlighted = true
+            // only once per line, a reloaded style keeps where the rider has moved the map
+            if !centred, let box = PisteDirectory.bounds(lines) {
+                centred = true
+                v.setVisibleCoordinateBounds(
+                    MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: box.sw.lat, longitude: box.sw.lon),
+                                        ne: CLLocationCoordinate2D(latitude: box.ne.lat, longitude: box.ne.lon)),
+                    edgePadding: UIEdgeInsets(top: 90, left: 40, bottom: 150, right: 40), animated: false, completionHandler: nil)
+            }
+            let shape = MLNShapeCollectionFeature(shapes: lines.map { line in
+                var c = line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                return MLNPolylineFeature(coordinates: &c, count: UInt(c.count))
+            })
+            if let source = style.source(withIdentifier: "highlight") as? MLNShapeSource {
+                source.shape = shape
+            } else if !lines.isEmpty {
+                let source = MLNShapeSource(identifier: "highlight", shape: shape, options: nil)
+                style.addSource(source)
+                // a wide soft band under a solid line, so that the difficulty colour is not needed to find it
+                for (id, width, colour, opacity) in [("highlight_glow", 16.0, UIColor.systemYellow, 0.55),
+                                                     ("highlight_line", 5.0, UIColor.systemOrange, 1.0)] {
+                    let layer = MLNLineStyleLayer(identifier: id, source: source)
+                    layer.lineWidth = NSExpression(forConstantValue: width)
+                    layer.lineColor = NSExpression(forConstantValue: colour)
+                    layer.lineOpacity = NSExpression(forConstantValue: opacity)
+                    layer.lineCap = NSExpression(forConstantValue: "round")
+                    layer.lineJoin = NSExpression(forConstantValue: "round")
+                    style.addLayer(layer)
+                }
+            }
+        }
 
         @objc func tapped(_ g: UITapGestureRecognizer) {
             guard g.state == .ended, let v = g.view as? MLNMapView else { return }
@@ -250,6 +299,8 @@ public struct MosMapView: UIViewRepresentable {
             drawn = nil
             overlaid = false
             draw(on: mapView)
+            highlighted = false
+            show(highlight: highlight, on: mapView)
             show(cursor: cursor, section: section, on: mapView)
         }
 

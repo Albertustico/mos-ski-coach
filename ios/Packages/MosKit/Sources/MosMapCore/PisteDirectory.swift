@@ -166,6 +166,31 @@ public struct PisteDirectory: Sendable {
         distances(lat: lat, lon: lon).min { $0.value < $1.value }.map { ($0.key, $0.value) }
     }
 
+    // MARK: Shapes
+
+    public struct Place: Equatable, Sendable {
+        public var lat, lon: Double
+    }
+
+    /// The lines of one piste or lift, to draw on the map.
+    public func shape(of entry: Int) -> [[Place]] {
+        var lines: [[Place]] = []
+        for s in segments where s.entry == Int32(entry) {
+            let a = Place(lat: s.aLat, lon: s.aLon), b = Place(lat: s.bLat, lon: s.bLon)
+            if lines.last?.last == a { lines[lines.count - 1].append(b) } else { lines.append([a, b]) }
+        }
+        return lines
+    }
+
+    /// South west and north east corner, at least about 200 m apart. nil without a point.
+    public static func bounds(_ lines: [[Place]]) -> (sw: Place, ne: Place)? {
+        let all = lines.flatMap { $0 }
+        guard let s = all.map(\.lat).min(), let n = all.map(\.lat).max(),
+              let w = all.map(\.lon).min(), let e = all.map(\.lon).max() else { return nil }
+        let lat = max(0, 0.002 - (n - s)) / 2, lon = max(0, 0.003 - (e - w)) / 2
+        return (Place(lat: s - lat, lon: w - lon), Place(lat: n + lat, lon: e + lon))
+    }
+
     // MARK: Tracks
 
     public struct Visit: Equatable, Sendable {
