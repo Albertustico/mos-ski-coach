@@ -364,7 +364,7 @@ public final class SessionEngine {
         buffer = []; edgeTimes = []; rolls = []; torso = []; speeds = []; stops = []; gaps = []
         gl = nil; gr = nil; fix = nil; stopped = nil; pausedAt = nil
         altitude = nil; runAltitude = nil; highest = nil; levelSince = nil; quietSince = nil
-        lastPair = nil; lastTick = nil
+        lastPair = nil; lastTick = nil; linkCheck = (-.infinity, false)
         now = -.infinity; altitudeTime = -.infinity; lastEdge = -.infinity; lastMove = -.infinity
         sink = (.infinity, -.infinity)
         lowest = (0, 0)

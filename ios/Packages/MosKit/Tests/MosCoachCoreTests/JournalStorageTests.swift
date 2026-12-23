@@ -101,6 +101,47 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertNil(s.phone)
     }
 
+    /// Paused by hand after a few metres, resumed 20 s later, then the app crashed.
+    func testPointsBeforeAPauseDoNotJoinTheNextRun() throws {
+        let j = try RunJournal(url)
+        try j.begin(epoch: day, phone: false)
+        for i in 0..<5 { try j.append(.init(point: point(i))) }
+        try j.append(.init(turn: turn(1)))
+        try j.cut()
+        try j.flush()
+        XCTAssertTrue(try RunJournal(url).recover().isEmpty)        // crash during the pause
+        for i in 25..<45 { try j.append(.init(point: point(i))) }
+        for i in 13..<20 { try j.append(.init(turn: turn(i))) }
+        try j.flush()
+
+        let again = try RunJournal(url), entries = try again.recover()
+        XCTAssertEqual(again.unreadable, 0)
+        XCTAssertEqual(entries.count, 1)
+        let run = try XCTUnwrap(entries.first?.run)
+        XCTAssertEqual(entries.first?.epoch, day)
+        XCTAssertEqual(run.track.map(\.t), (25..<45).map(Double.init))
+        XCTAssertEqual(run.turns.count, 7)
+        XCTAssertEqual(run.summary.start, 25)
+        XCTAssertEqual(run.summary.distance, 19 * 11.1, accuracy: 2)
+    }
+
+    /// A complete run before the pause stays.
+    func testPauseKeepsTheFinishedRun() throws {
+        let j = try RunJournal(url)
+        try j.begin(epoch: day, phone: false)
+        for i in 0..<8 { try j.append(.init(turn: turn(i))) }
+        try j.flush(run: finished((0..<8).map(turn)), epoch: day)
+        try j.cut()
+        try j.flush()
+        try j.append(.init(point: point(60)))
+        try j.append(.init(point: point(61)))
+        try j.flush()
+        let runs = try RunJournal(url).recover().map(\.run)
+        XCTAssertEqual(runs.map(\.turns.count), [8, 0])
+        XCTAssertNil(runs.first?.summary.interrupted)
+        XCTAssertEqual(runs.last?.track.map(\.t), [60, 61])
+    }
+
     /// The boots fell silent, then the app crashed: the way stays, its angles are unknown.
     func testInterruptedRunKeepsTheTrackWithoutBootData() throws {
         let j = try RunJournal(url)
