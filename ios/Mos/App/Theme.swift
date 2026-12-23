@@ -133,7 +133,11 @@ enum Show {
     static func grouped(_ v: Double) -> String { v.isFinite ? Int(v.rounded()).formatted(.number.locale(locale)) : "--" }
     static func decimal(_ v: Double) -> String { String(format: "%.1f", locale: locale, v) }
     static func km(_ m: Double) -> String { String(format: "%.1f km", locale: locale, m / 1000) }
-    static func speed(_ v: Double) -> String { int(v * 3.6) + " km/h" }
+    static func speed(_ v: Double) -> String { v.isFinite && v >= 0 ? int(v * 3.6) + " km/h" : "--" }
+    // Totals start at 0 and stay there if nothing was measured, so 0 is not a result.
+    static func topSpeed(_ v: Double) -> String { v > 0 ? speed(v) : "--" }
+    static func height(_ v: Double) -> String { v.isFinite && v > 0 ? grouped(v) + " m" : "--" }
+    static func distance(_ v: Double) -> String { v.isFinite && v > 0 ? km(v) : "--" }
     static func day(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).day().month().locale(Locale(identifier: "en_GB"))) }
     static func shortDay(_ d: Date) -> String { d.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "en_GB"))) }
     static func clock(_ d: Date) -> String { d.formatted(.dateTime.hour().minute().locale(locale)) }

@@ -115,7 +115,7 @@ struct VideoView: View {
             }
             HStack {
                 Value(title: "Video", value: String(format: "%.2f s", t), size: 18)
-                Value(title: "km/h", value: row.map { Show.int($0.speed * 3.6) } ?? "–", size: 18)
+                Value(title: "km/h", value: row?.shownSpeed.map { Show.int($0 * 3.6) } ?? "–", size: 18)
                 if run.summary.phone == nil {
                     Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "–", size: 18)
                     Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "–", size: 18)

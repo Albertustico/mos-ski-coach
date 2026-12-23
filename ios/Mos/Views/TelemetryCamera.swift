@@ -88,7 +88,7 @@ struct TelemetryCamera: View {
                     if !model.usesPhone {
                         Value(title:"L / R",value:degrees(now.edges().left)+" "+degrees(now.edges().right),size:18)
                     }
-                    Value(title:"km/h",value:Show.int(model.live.speed*3.6),size:18)
+                    Value(title:"km/h",value:model.live.knownSpeed.map { Show.int($0*3.6) } ?? "–",size:18)
                     Value(title:"G",value:model.live.stale ? "–" : Show.decimal(model.live.g),size:18)
                 }.padding().instrumentCard()
                 Spacer()
@@ -125,7 +125,7 @@ struct TelemetryCamera: View {
     /// The camera needs no place, so the position stays empty. Old boot values are left out, the speed comes from GPS.
     private var now: TrackPoint {
         let l = model.live
-        return TrackPoint(t:Date().timeIntervalSince(started),lat:0,lon:0,speed:l.speed,alt:0,
+        return TrackPoint(t:Date().timeIntervalSince(started),lat:0,lon:0,speed:l.knownSpeed ?? .nan,alt:0,
                           edgeLeft:l.stale ? .nan : l.edgeLeft,edgeRight:l.stale ? .nan : l.edgeRight,g:l.stale ? .nan : l.g)
     }
     private func sample() {

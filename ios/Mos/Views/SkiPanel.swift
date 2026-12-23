@@ -227,7 +227,7 @@ struct ModePicker: View {
         start("Carving Training", "Build grip early in the turn.", "figure.skiing.downhill") { model.train(.grip, discipline: .carving, level: 1) }
         start("Skiing to the Beat", "Match the rhythm of your last five turns.", "metronome") { model.mode = .beat; model.rhythmIntro() }
         start("Season Restart", "Balance and parallel skis on an easy slope.", "snowflake") { model.mode = .restart }
-        Caps("Challenges, 30 seconds each").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
+        Caps("Challenges, 30 seconds each, on an easy open slope").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
         ForEach(["Edge Angle", "Fast Turns", "Rhythm"], id: \.self) { goal in
             start(goal, best(goal), "timer") {
                 model.mode = .challenge
@@ -239,9 +239,9 @@ struct ModePicker: View {
     }
     private func best(_ goal: String) -> String {
         switch goal {
-        case "Edge Angle": return model.peakBest > 0 ? "Your best: \(Show.int(model.peakBest))°" : "No result yet"
-        case "Fast Turns": return model.fastBest > 0 ? "Your best: \(model.fastBest) turns" : "No result yet"
-        default: return model.bestConsistency > 0 ? "Your best: \(model.bestConsistency) % even" : "No result yet"
+        case "Edge Angle": return "Clean, even edges at your own pace." + (model.peakBest > 0 ? " Best: \(Show.int(model.peakBest))°" : "")
+        case "Fast Turns": return "Tidy short turns at an easy speed." + (model.fastBest > 0 ? " Best: \(model.fastBest) turns" : "")
+        default: return "Keep every turn the same length." + (model.bestConsistency > 0 ? " Best: \(model.bestConsistency) % even" : "")
         }
     }
     private func start(_ title: String, _ text: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {

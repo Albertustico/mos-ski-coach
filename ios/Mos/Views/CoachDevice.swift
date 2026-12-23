@@ -37,8 +37,8 @@ struct StartSki: AppIntent {
     static var openAppWhenRun = true
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let model = CoachDevice.model
-        if !model.active { model.toggleSession() }
-        let answer = model.active ? "Die Aufzeichnung läuft." : "Der vorherige Skitag wird noch gespeichert."
+        if !model.active && !RawDataCleaner.shared.working { model.toggleSession() }
+        let answer = model.active ? "Die Aufzeichnung läuft." : RawDataCleaner.shared.working ? "Die Rohdaten werden gerade gelöscht. Versuche es gleich noch einmal." : "Der vorherige Skitag wird noch gespeichert."
         return .result(dialog:"\(answer)")
     }
 }

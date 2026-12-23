@@ -77,7 +77,7 @@ struct IQDetail: View {
             var maxima = Array(repeating:0.0,count:4)
             var top: Int?
             var winning: [TurnMetrics] = []
-            for run in runs where run.summary.measured {
+            for run in runs where run.summary.rated {
                 if single {
                     for r in run.turns {
                         guard let t = try? decoder.decode(TurnMetrics.self,from:r.metricsData),

@@ -14,7 +14,7 @@ struct HomeView: View {
 
     private struct Point: Identifiable { var id: Int; var score: Int; var run: Run }
     private var points: [Point] {
-        let scored = runs.filter { $0.summary.measured && $0.summary.quality != nil }.prefix(20).reversed()
+        let scored = runs.filter { $0.summary.rated && $0.summary.quality != nil }.prefix(20).reversed()
         return scored.enumerated().compactMap { i, run in run.summary.quality.map { Point(id: i, score: $0.iq, run: run) } }
     }
     private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == SeasonIndex.year(of: Date()) } }
@@ -76,14 +76,14 @@ struct HomeView: View {
             }
             HStack {
                 Stat(title: "Segments", value: String(season.reduce(0) { $0 + RunAnalysis.of($1).segments.count }))
-                Stat(title: "Vertical", value: Show.grouped(season.reduce(0.0) { $0 + $1.descent }) + " m")
-                Stat(title: "Distance", value: Show.km(season.reduce(0.0) { $0 + $1.distance }))
+                Stat(title: "Vertical", value: Show.height(season.reduce(0.0) { $0 + $1.descent }))
+                Stat(title: "Distance", value: Show.distance(season.reduce(0.0) { $0 + $1.distance }))
             }
         }.padding(22).instrumentCard()
     }
 
     @ViewBuilder private var leaders: some View {
-        let scored = season.filter { $0.summary.measured && value($0) != nil }
+        let scored = season.filter { $0.summary.rated && value($0) != nil }
         if !scored.isEmpty {
             RowGroup(title: "Best by estimated surface") {
                 ForEach([false, true], id: \.self) { rough in

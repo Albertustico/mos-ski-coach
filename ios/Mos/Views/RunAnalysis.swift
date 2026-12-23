@@ -23,7 +23,7 @@ struct RunAnalysis {
         var a = RunAnalysis()
         a.rows = run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
         a.track = run.track
-        a.technique = summary.measured
+        a.technique = summary.rated
         if a.technique { a.segments = SkillSegment.split(a.rows) }
         cache[id] = a
         order.append(id)
@@ -46,17 +46,28 @@ struct RunAnalysis {
     var leftover: Int { rows.count - segments.reduce(0) { $0 + $1.turnRange.count } }
 
     static func drop(_ part: [TrackPoint]) -> Double? {
-        let heights = part.map(\.alt).filter(\.isFinite)
+        let heights = part.compactMap(\.shownAltitude)
         guard heights.count > 1, let a = heights.first, let b = heights.last else { return nil }
         return max(0, a - b)
     }
-    static func top(_ part: [TrackPoint]) -> Double? { part.map(\.speed).filter(\.isFinite).max() }
+    static func top(_ part: [TrackPoint]) -> Double? { part.compactMap(\.shownSpeed).max() }
     /// Turns per minute.
     static func tempo(_ part: [TurnMetrics]) -> Double? {
         let seconds = part.map(\.duration).filter { $0.isFinite && $0 > 0 }
         guard !seconds.isEmpty else { return nil }
         return 60 * Double(seconds.count) / seconds.reduce(0, +)
     }
+}
+
+extension RunSummary {
+    /// Technique and score may be shown and compared: measured with both boots and without a data gap.
+    var rated: Bool { measured && hasGap != true }
+}
+
+extension TrackPoint {
+    /// 0 stands for an altitude that was not recorded.
+    var shownAltitude: Double? { alt.isFinite && alt != 0 ? alt : nil }
+    var shownSpeed: Double? { speed.isFinite && speed >= 0 ? speed : nil }
 }
 
 enum Route: Hashable {
@@ -155,8 +166,8 @@ struct DayView: View {
 
     /// Height gained between two runs. The app does not know the name of the lift.
     private func climb(from a: Run, to b: Run) -> Double? {
-        guard let low = RunAnalysis.of(a).track.last?.alt, let high = RunAnalysis.of(b).track.first?.alt,
-              low.isFinite, high.isFinite, high - low >= 30 else { return nil }
+        guard let low = RunAnalysis.of(a).track.last?.shownAltitude, let high = RunAnalysis.of(b).track.first?.shownAltitude,
+              high - low >= 30 else { return nil }
         return high - low
     }
 
@@ -184,14 +195,14 @@ struct DayView: View {
                         Spacer()
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
                     }
-                    Text("\(run.turnCount) turns · \(Show.grouped(run.descent)) m · \(Show.speed(run.topSpeed))")
+                    Text("\(run.turnCount) turns · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))")
                         .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                 }
                 .padding(.horizontal, 8).contentShape(Rectangle())
             }
             ForEach(a.segments.indices, id: \.self) { i in pill(id, a, i) }
             if !a.technique {
-                note(run.summary.phone != nil ? "Recorded with the iPhone only" : "No reliable boot measurement")
+                note(run.summary.phone != nil ? "Recorded with the iPhone only" : run.summary.hasGap == true ? "Not scored, sensor data has a gap" : "No reliable boot measurement")
             } else if a.segments.isEmpty || a.leftover > 0 {
                 note("3 turns in one style required")
             }
@@ -479,6 +490,17 @@ struct MetricsView: View {
                         Rectangle().fill(MosColor.line).frame(height: 1)
                         let value = field.meanValue(rows)
                         line(field, title: field.label, value: value.map { field.text($0) }, share: field.unit == "%" ? value : nil)
+                    }
+                    if a.technique, let release = releaseEstimate(turns: rows, samples: a.track(segment)) {
+                        Rectangle().fill(MosColor.line).frame(height: 1)
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Caps("Weight release, estimate", size: 11)
+                                Spacer(minLength: 8)
+                                Text(Show.int(release) + "%").font(MosFont.of(15, .medium)).monospacedDigit()
+                            }
+                            Text("How much the boot acceleration drops before the next turn. Not a pressure reading.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                        }.padding(.vertical, 16).accessibilityElement(children: .combine)
                     }
                 }.padding(.horizontal, 22).instrumentCard()
                 Text("All values are estimated from the motion of your boots. Turns without reliable data are left out.")
