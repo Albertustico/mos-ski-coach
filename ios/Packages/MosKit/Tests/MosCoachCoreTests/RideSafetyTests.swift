@@ -96,6 +96,14 @@ final class RideSafetyTests: XCTestCase {
         XCTAssertTrue(chat("How was my day?", [a]).contains("10 turns, vertical meters unknown."))
         XCTAssertTrue(chat("How was my day?", [a, b]).contains("22 turns, at least 300 vertical meters."))
         XCTAssertTrue(chat("How was my day?", [b]).contains("12 turns, 300 vertical meters."))
+        var missed = b
+        missed.turnCount = 0
+        XCTAssertTrue(chat("How was my day?", [missed]).contains("1 run, no turns recognized, 300 vertical meters."))
+        XCTAssertTrue(chat("How was my day?", [missed, b]).contains("2 runs, at least 12 turns, 600 vertical meters."))
+        XCTAssertTrue(CoachCommand.report(missed).hasPrefix("Last run: no turns recognized, top speed 36"))
+        XCTAssertTrue(CoachCommand.report(b).hasPrefix("Last run: 12 turns,"))
+        missed.phone = PhoneSummary()
+        XCTAssertTrue(chat("How was my run?", [missed]).hasPrefix("Last run: no turns recognized, 300 vertical meters"))
         XCTAssertTrue(CoachCommand.report(a).contains("top speed unknown"))
         XCTAssertTrue(CoachCommand.report(b).contains("top speed 36 kilometers per hour"))
         var phone = a

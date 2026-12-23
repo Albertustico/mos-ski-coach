@@ -359,9 +359,8 @@ public enum CoachChat {
             return "Top speed today: \(i(top * 3.6)) km/h."
         }
         let scores = runs.compactMap { $0.moIQ ?? $0.quality?.iq }     // the score the app shows
-        let turns = runs.map(\.turnCount).reduce(0, +)
         let heights = runs.compactMap(\.measuredDescent)
-        var text = "Today: \(count(runs.count, "run")), \(count(turns, "turn")), \(vertical(heights, of: runs.count))."
+        var text = "Today: \(count(runs.count, "run")), \(turns(runs)), \(vertical(heights, of: runs.count))."
         if let best = scores.max(), let now = scores.last {
             text += " Best \(ScoreName.title) \(best), most recent \(now)."
         } else {
@@ -378,7 +377,7 @@ public enum CoachChat {
                "edge", "edging", "backseat", "leaning back", "sitting back", "wedge", "inside ski") {
             return "I can't measure that with the iPhone in your pocket. I need the sensors on both boots for that."
         }
-        var text = "Last run: \(count(s.turnCount, "turn")), \(vertical(s.measuredDescent.map { [$0] } ?? [], of: 1)), "
+        var text = "Last run: \(turns([s])), \(vertical(s.measuredDescent.map { [$0] } ?? [], of: 1)), "
             + (s.measuredTopSpeed.map { "top speed \(i($0 * 3.6)) km/h." } ?? "top speed unknown.")
         if s.turnCount > 0 { text += " Estimated lean up to \(i(p.maxInclination)) degrees." }
         if let r = p.rhythm { text += " Rhythm \(i(r)) out of 100. \(advice(.rhythm))" } else { text += " I need at least 8 turns in a row to judge your rhythm." }
@@ -395,6 +394,12 @@ public enum CoachChat {
     }
 
     private static func i(_ v: Double) -> Int { Int(v.rounded()) }
+    /// 0 turns means that none were recognized, not that the skier made none.
+    private static func turns(_ runs: [RunSummary]) -> String {
+        let sum = runs.map(\.turnCount).reduce(0, +)
+        guard sum > 0 else { return "no turns recognized" }
+        return (runs.contains { $0.turnCount == 0 } ? "at least " : "") + count(sum, "turn")
+    }
     /// A sum is a lower limit as soon as the height of one run is missing.
     private static func vertical(_ known: [Double], of runs: Int) -> String {
         guard !known.isEmpty else { return "vertical meters unknown" }
