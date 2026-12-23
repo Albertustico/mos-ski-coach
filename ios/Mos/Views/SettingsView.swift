@@ -19,59 +19,59 @@ struct SettingsView: View {
     @State private var confirmDelete = false
 
     var body: some View {
-        Screen(title: "Einstellungen") {
+        Screen(title: "Sensors and options") {
             HealthSettings()
             bootCoaching
             Card {
-                Toggle("Sperrbildschirm & AirPods",isOn:Binding(get:{model.useRemote},set:{model.useRemote=$0}))
-                Text("Play/Pause schaltet die Stimme um. Weiter setzt eine Markierung, Zurück wechselt das Programm. Nur verfügbar, wenn iOS dieser App die Mediensteuerung zuweist.").font(.footnote)
+                Toggle("Lock screen and AirPods controls",isOn:Binding(get:{model.useRemote},set:{model.useRemote=$0}))
+                Text("Play/pause toggles the voice. Next sets a marker, previous changes the mode. Works only while iOS gives this app the media controls.").font(.footnote)
             }
             Card {
-                Toggle("iPhone fest am Oberkörper",isOn:$chest).disabled(model.active)
-                Text("Für Upper/Lower Body Separation vor START aktivieren. Misst die Änderung der Drehung zwischen Oberkörper und Schuhen. Bei losem Handy ausschalten.").font(.footnote)
+                Toggle("iPhone fixed to the upper body",isOn:$chest).disabled(model.active)
+                Text("Turn on before START to measure the rotation between upper body and boots. Turn off when the phone is loose.").font(.footnote)
             }
             ForEach(Side.allCases, id: \.self) { side in sensor(side) }
-            Button("Seiten prüfen · links bewegen") { model.verifyLeft() }.buttonStyle(BigButtonStyle())
+            Button("Check sides: move the left boot") { model.verifyLeft() }.buttonStyle(BigButtonStyle())
                 .disabled(!model.active || model.recordsWithPhone || model.live.state != .pause)
-            Text(model.sideResult.isEmpty ? "Nach START im Stand beide Sensoren verbinden. Beim Test nur den linken Schuh bewegen." : model.sideResult)
-            Button("Neu kalibrieren") { model.recalibrate() }.buttonStyle(BigButtonStyle())
+            Text(model.sideResult.isEmpty ? "Press START, stand still with both sensors connected, then move only the left boot." : model.sideResult)
+            Button("Calibrate again") { model.recalibrate() }.buttonStyle(BigButtonStyle()).disabled(!model.active || model.recordsWithPhone)
             maps
             voice
             Card {
-                Text("iPhone in der Tasche").font(MosFont.of(18, .semibold))
-                Text("1. Auf „Ski“ tippen, „iPhone in der Tasche“ wählen, START drücken.\n2. Bildschirm mit der Seitentaste sperren und das iPhone in eine enge, geschlossene Tasche am Oberschenkel stecken. Seite und Lage sind egal, es darf nur nicht herumrutschen.\n3. Fahren. Eine Kalibrierung ist nicht nötig. Abfahrt und Lift erkennt die App selbst.").font(MosFont.of(15))
-                Text("Die Schräglage ist geschätzt. Stürze oder Gefahren erkennt die App nicht.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                Text("iPhone in the pocket").font(MosFont.of(18, .semibold))
+                Text("1. Choose iPhone under Equipment and press START.\n2. Lock the screen and put the iPhone into a tight, closed thigh pocket. Side and position do not matter, but it must not slide.\n3. Ski. No calibration needed. Alto detects runs and lifts.").font(MosFont.of(15))
+                Text("Lean is an estimate. Alto does not detect falls or hazards.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             Card {
-                Text("Video-Overlay").font(MosFont.of(18, .semibold))
-                Text("Analyse → Lauf wählen → „Video mit Overlay“.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
+                Text("Video overlay").font(MosFont.of(18, .semibold))
+                Text("Open a run and choose Video with overlay.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
             }
             data
             Card {
-                Text("Rohdatenjournal · enthält Standort und Sensordaten, auch aus der Historie entfernte Läufe.")
-                Button("Offline-Kopie erstellen") {
+                Text("Raw data journal. It contains location and sensor data, including runs you removed from the history.")
+                Button("Create offline copy") {
                     Task {
                         do {
                             snapshot = try await Task.detached { try RunJournal().snapshot() }.value
                         } catch { snapshotError = error.localizedDescription }
                     }
                 }.buttonStyle(BigButtonStyle()).disabled(model.active)
-                if let snapshot { ShareLink(item:snapshot) { Text("Journal exportieren") }.buttonStyle(BigButtonStyle()) }
+                if let snapshot { ShareLink(item:snapshot) { Text("Export journal") }.buttonStyle(BigButtonStyle()) }
                 if !snapshotError.isEmpty { Text(snapshotError) }
             }
-            Button("Trainerfragen") { chat = true }.buttonStyle(BigButtonStyle())
-            Button("Crew") { crew = true }.buttonStyle(BigButtonStyle())
+            Button("Ask the coach") { chat = true }.buttonStyle(BigButtonStyle())
+            Button("Friends") { crew = true }.buttonStyle(BigButtonStyle())
             Card {
                 Text("Info").font(MosFont.of(18, .semibold))
-                Text("Mo's Ski Coach, privates Projekt. Die Werte sind Trainingshilfen und keine Sicherheitsangaben.").font(MosFont.of(14))
+                Text("Alto, a private project. All values are training aids, not safety information.").font(MosFont.of(14))
                 Text(MosMapView.attribution).font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
-                Text("Höhendaten: Terrain Tiles (Mapzen, AWS Open Data). Schriften: Outfit und Noto Sans (OFL). Karte: MapLibre Native (BSD).")
+                Text("Elevation: Terrain Tiles (Mapzen, AWS Open Data). Fonts: Outfit and Noto Sans (OFL). Map engine: MapLibre Native (BSD).")
                     .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
-            Button("Fertig") { dismiss() }.buttonStyle(BigButtonStyle(filled: true))
+            Button("Done") { dismiss() }.buttonStyle(BigButtonStyle(filled: true))
         }
-        .sheet(isPresented: $crew) { CrewView().padding(.top,16).background(MosColor.background) }
-        .sheet(isPresented: $chat) { CoachView().padding(.top,16).background(MosColor.background) }
+        .sheet(isPresented: $crew) { CrewView() }
+        .sheet(isPresented: $chat) { CoachView().padding(.top,20).background(MosColor.background) }
         .padding(.top, 16)
         .background(MosColor.background)
     }
@@ -80,24 +80,24 @@ struct SettingsView: View {
         let info = model.sensors[side] ?? SensorInfo()
         return Card {
             HStack {
-                Text(side == .left ? "Linker Sensor" : "Rechter Sensor").font(MosFont.of(18, .semibold))
+                Text(side == .left ? "Left sensor" : "Right sensor").font(MosFont.of(18, .semibold))
                 Spacer()
-                Text(info.connected ? "Verbunden" : "Wird gesucht")
+                Text(info.connected ? "Connected" : "Searching")
                     .font(MosFont.of(15)).foregroundStyle(info.connected ? MosColor.text : MosColor.warning)
             }
             if info.connected {
                 HStack {
-                    Value(title: "Akku", value: info.battery.map { "\($0) %" } ?? "–",
+                    Value(title: "Battery", value: info.battery.map { "\($0) %" } ?? "--",
                           color: (info.battery ?? 100) < 15 ? MosColor.warning : MosColor.text)
-                    Value(title: info.firmware == "2.2" ? "ESP32" : "IMU", value: info.temperature.map { "\($0) °C" } ?? "–")
-                    Value(title: "Firmware", value: info.firmware ?? "–")
+                    Value(title: info.firmware == "2.2" ? "ESP32" : "IMU", value: info.temperature.map { "\($0) °C" } ?? "--")
+                    Value(title: "Firmware", value: info.firmware ?? "--")
                 }
                 if info.imuError {
-                    Text("Der Bewegungssensor meldet einen Fehler.").font(MosFont.of(15)).foregroundStyle(MosColor.warning)
+                    Text("The motion sensor reports an error.").font(MosFont.of(15)).foregroundStyle(MosColor.warning)
                 }
                 HStack {
-                    Button("LED blinken") { model.blink(side) }.buttonStyle(BigButtonStyle())
-                    Button("Schlafen") { model.sleep(side) }.buttonStyle(BigButtonStyle())
+                    Button("Blink LED") { model.blink(side) }.buttonStyle(BigButtonStyle())
+                    Button("Sleep") { model.sleep(side) }.buttonStyle(BigButtonStyle())
                 }
             }
         }
@@ -106,21 +106,21 @@ struct SettingsView: View {
     private var bootCoaching: some View {
         @Bindable var settings = model
         return Card {
-            Text("Lernprofil · \(model.profileRuns) Abfahrten")
-            Button("Lernprofil zurücksetzen", role: .destructive) { resetProfile = true }
-                .confirmationDialog("Gelerntes Profil löschen? Deine Runs bleiben erhalten.",isPresented: $resetProfile) {
-                    Button("Profil löschen",role: .destructive) { model.resetLearning() }
+            Text("Learning profile from \(model.profileRuns) runs")
+            Button("Reset learning profile", role: .destructive) { resetProfile = true }
+                .confirmationDialog("Delete the learned profile? Your runs stay.",isPresented: $resetProfile) {
+                    Button("Delete profile",role: .destructive) { model.resetLearning() }
                 }
-            Text("Skischuh-Sensoren").font(MosFont.of(18, .semibold))
-            Picker("Coaching-Fokus", selection: $settings.coaching) {
-                ForEach(CoachingFocus.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Text("Boot sensors").font(MosFont.of(18, .semibold))
+            Picker("Coaching focus", selection: $settings.coaching) {
+                ForEach(CoachingFocus.allCases, id: \.self) { Text($0.label).tag($0) }
             }
-            Toggle("Carve-Ping am Scheitelpunkt", isOn: $settings.ping)
-            Text("Eis-Empfindlichkeit · \(Show.int(model.sensitivity * 100)) %")
+            Toggle("Carve ping at the apex", isOn: $settings.ping)
+            Text("Ice sensitivity: \(Show.int(model.sensitivity * 100)) %")
             Slider(value: $settings.sensitivity, in: 0.6...1.4, step: 0.05)
-            Text("Kanten-Offset · \(Show.decimal(model.edgeOffset))°")
+            Text("Edge offset: \(Show.decimal(model.edgeOffset))°")
             Slider(value: $settings.edgeOffset, in: -4...4, step: 0.1)
-            Button("Feinabstimmung zurücksetzen") {
+            Button("Reset fine tuning") {
                 model.sensitivity = 1
                 model.edgeOffset = 0
             }
@@ -129,28 +129,28 @@ struct SettingsView: View {
 
     private var voice: some View {
         Card {
-            Toggle("Stimme des Coaches", isOn: Binding(get: { !model.muted }, set: { model.muted = !$0 }))
+            Toggle("Coach voice", isOn: Binding(get: { !model.muted }, set: { model.muted = !$0 }))
                 .font(MosFont.of(18, .semibold)).frame(minHeight: 64)
-            Picker("Stimme", selection:$voiceID) {
-                Text("JARVIS").tag("")
+            Picker("Voice", selection:$voiceID) {
+                Text("Studio recordings").tag("")
                 ForEach(AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-US" },id:\.identifier) { voice in
                     Text("\(voice.name) · \(voice.language)").tag(voice.identifier)
                 }
             }.frame(minHeight:48)
-            Button("Stimme und Musikabsenkung testen") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
+            Button("Test voice and music ducking") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
         }
     }
 
     private var data: some View {
         Card {
-            Text("Datenexport").font(MosFont.of(18, .semibold))
+            Text("Data export").font(MosFont.of(18, .semibold))
             if let export {
-                ShareLink(item: export) { Text("Exportdatei teilen") }.buttonStyle(BigButtonStyle(filled: true))
+                ShareLink(item: export) { Text("Share export file") }.buttonStyle(BigButtonStyle(filled: true))
             } else {
-                Button("Export erstellen (JSON)") { export = try? model.store.export() }.buttonStyle(BigButtonStyle())
+                Button("Create export (JSON)") { export = try? model.store.export() }.buttonStyle(BigButtonStyle())
             }
             if model.store.isTemporary {
-                Text("Die Datenbank ließ sich nicht öffnen. Neue Läufe gehen beim Schließen verloren.")
+                Text("The database could not be opened. New runs will be lost when you close the app.")
                     .font(MosFont.of(15)).foregroundStyle(MosColor.warning)
             }
         }
@@ -158,16 +158,16 @@ struct SettingsView: View {
 
     private var maps: some View {
         Card {
-            Text("Offline-Karte").font(MosFont.of(18, .semibold))
-            Text("SkiWelt Wilder Kaiser – Brixental ist in der App enthalten. Bereits gespeicherte Österreich-Karten bleiben lokal verfügbar.")
+            Text("Offline map").font(MosFont.of(18, .semibold))
+            Text("SkiWelt Wilder Kaiser – Brixental is included. Austria maps you already saved stay available.")
                 .font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
             if case .done = model.maps.state {
-                Text("Österreich · \(Show.int(model.maps.sizeOnDisk)) MB")
-                Button("Zusatzkarte löschen", role: .destructive) { confirmDelete = true }.buttonStyle(BigButtonStyle())
+                Text("Austria: \(Show.int(model.maps.sizeOnDisk)) MB")
+                Button("Delete extra map", role: .destructive) { confirmDelete = true }.buttonStyle(BigButtonStyle())
             }
         }
-        .confirmationDialog("Österreich-Karte löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Löschen", role: .destructive) { model.maps.delete() }
+        .confirmationDialog("Delete the Austria map?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { model.maps.delete() }
         }
     }
 }

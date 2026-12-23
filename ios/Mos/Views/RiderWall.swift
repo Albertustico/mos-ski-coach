@@ -13,37 +13,37 @@ struct RiderWall: View {
     @AppStorage("bootFlex") private var flex = 100
     @State private var edges = [Double]()
     private var ranking: [Int] {
-        runs.compactMap { $0.summary.moIQ ?? $0.summary.quality?.iq }.sorted(by:>)
+        runs.map(\.summary).filter { $0.measured }.compactMap { $0.moIQ ?? $0.quality?.iq }.sorted(by:>)
     }
     var body: some View {
         NavigationStack {
             Form {
-                Section("Fahrerprofil") {
-                    Picker("Können",selection:$level) {
-                        Text("Einstieg").tag(-2)
-                        Text("Fortgeschritten").tag(0)
-                        Text("Experte").tag(2)
+                Section("Rider data") {
+                    Picker("Ability",selection:$level) {
+                        Text("Beginner").tag(-2)
+                        Text("Intermediate").tag(0)
+                        Text("Expert").tag(2)
                     }
                     Picker("Ski",selection:$ski) {
                         Text("All Mountain").tag(0)
                         Text("Carving").tag(1)
                         Text("Freeride").tag(-1)
                     }
-                    Stepper("Boot-Flex \(flex)",value:$flex,in:40...170,step:5)
+                    Stepper("Boot flex \(flex)",value:$flex,in:40...170,step:5)
                 }
-                Section("Personal Bests") {
+                Section("Personal bests") {
                     let today = runs.filter { Calendar.current.isDateInToday($0.start) }.reduce(0.0) { $0 + $1.descent }
-                    LabeledContent("Ski:IQ",value:ranking.first.map(String.init) ?? "–")
-                    LabeledContent("Max Edge L / R",value:edges.isEmpty ? "–" : edges.map { "\(Int($0.rounded()))°" }.joined(separator:" / "))
-                    LabeledContent("Active Coach",value:"\(model.longest)")
-                    LabeledContent("Heute",value:"\(Int(today)) m")
+                    LabeledContent(ScoreName.title,value:ranking.first.map(String.init) ?? "--")
+                    LabeledContent("Max edge L / R",value:edges.isEmpty ? "--" : edges.map { "\(Int($0.rounded()))°" }.joined(separator:" / "))
+                    LabeledContent("Active Coach streak",value:"\(model.longest)")
+                    LabeledContent("Vertical today",value:Show.grouped(today)+" m")
                 }
                 Section {
                     ForEach(model.awards) { award in
                         VStack(alignment:.leading,spacing:6) {
                             Label(award.name,systemImage:award.unlocked ? "medal.fill" : "lock")
-                                .foregroundStyle(award.unlocked ? Color.mint : Color.secondary)
-                            ProgressView(value:award.progress).tint(.mint)
+                                .foregroundStyle(award.unlocked ? MosColor.deepTeal : MosColor.secondary)
+                            ProgressView(value:award.progress).tint(MosColor.teal)
                             Text("\(award.value) / \(award.goal)").font(.caption.monospacedDigit())
                         }.padding(.vertical,4)
                     }
@@ -55,19 +55,21 @@ struct RiderWall: View {
                     let startYear = Calendar.current.component(.month,from:now) >= 7 ? year : year-1
                     let start = Calendar.current.date(from:DateComponents(year:startYear,month:7,day:1)) ?? now
                     let season = runs.filter { $0.start >= start }
-                    badge("10 000 Höhenmeter",season.reduce(0.0) { $0 + $1.descent } >= 10000)
-                    badge("Ski:IQ Club · 120",season.contains { ($0.summary.moIQ ?? $0.summary.quality?.iq ?? 0) >= 120 })
-                    badge("98 % Symmetrie",model.symBest >= 98)
-                    badge("10 High-Angle Turns",model.angleBest >= 10)
-                    badge("30s Rhythm & Carve",model.bestConsistency > 0)
+                    badge("10,000 vertical metres",season.reduce(0.0) { $0 + $1.descent } >= 10000)
+                    badge("\(ScoreName.title) Club, 120",season.contains { $0.summary.measured && ($0.summary.moIQ ?? $0.summary.quality?.iq ?? 0) >= 120 })
+                    badge("98 % symmetry",model.symBest >= 98)
+                    badge("10 high-angle turns",model.angleBest >= 10)
+                    badge("30 s Rhythm & Carve",model.bestConsistency > 0)
                 }
-                Section("Ski:IQ · lokale Bestenliste") {
+                Section("Your ten best runs, \(ScoreName.title)") {
                     let top = Array(ranking.prefix(10))
                     ForEach(top.indices,id:\.self) { i in LabeledContent("#\(i+1)",value:String(top[i])) }
                 }
             }
-            .navigationTitle("Rider")
-            .toolbar { Button("Speichern") { complete = true; dismiss() } }
+            .font(MosFont.of(15)).foregroundStyle(MosColor.text)
+            .scrollContentBackground(.hidden).background(MosColor.background)
+            .navigationTitle("Rider").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Save") { complete = true; dismiss() } }
             .task {
                 var left = 0.0, right = 0.0
                 for run in runs {
