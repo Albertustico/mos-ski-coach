@@ -141,6 +141,7 @@ struct RunDetailView: View {
                 map(a, summary)
                 if a.track.count > 1 { replay(a, summary) }
                 if a.technique && !a.rows.isEmpty { turns(a) }
+                if summary.turnCount > 0 { MotionCard(run: run) }
                 if a.technique { edges(a) }
                 if let phone = summary.phone { phoneValues(summary, phone) } else { values(a, summary) }
                 if a.technique { subScores(summary) }
@@ -251,8 +252,14 @@ struct RunDetailView: View {
         } : []
         return VStack(spacing: 12) {
             Group {
-                if relief { TrackRelief(points: a.track, shown: shown, speed: !edge) }
-                else {
+                if relief {
+                    TrackRelief(points: a.track, shown: shown, speed: !edge, turns: a.technique ? a.rows : [],
+                                onPick: { t in
+                                    playing = false
+                                    shown = max(1, a.track.firstIndex { $0.t > t } ?? a.track.count)
+                                },
+                                onTurn: { selection = Pick(id: $0) })
+                } else {
                     CreditedMap(track: Array(a.track.prefix(shown)), fit: true, colour: edge ? .edge : .speed, turnPins: pins,
                                 onTurn: { id in if let i = Int(id) { selection = Pick(id: i) } })
                 }

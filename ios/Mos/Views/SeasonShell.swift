@@ -78,6 +78,7 @@ struct RootView: View {
     @State private var reviewSheet: ReviewSheet?
     @State private var reviewTimeline: Run?
     @State private var reviewStudio: Run?
+    @State private var reviewMotion: Run?
     #endif
 
     var body: some View {
@@ -123,6 +124,7 @@ struct RootView: View {
         .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "end") ? .bottomLeading : nil)
         .sheet(item: $reviewSheet) { reviewContent($0) }
         .sheet(item: $reviewTimeline) { run in NavigationStack { RevisionView(run: run) } }
+        .fullScreenCover(item: $reviewMotion) { run in NavigationStack { MotionView(run: run, turn: RunAnalysis.of(run).rows.count / 2) } }
         .sheet(item: $reviewStudio) { run in
             let a = RunAnalysis.of(run)
             NavigationStack { AnalysisStudio(markers: a.rows.map { $0.start - run.summary.start }, telemetry: a.track, origin: run.summary.start) }
@@ -235,7 +237,8 @@ struct RootView: View {
     }
 
     /// Screens for the simulator views in .github/workflows/ios.yml. Number 9 and up use made-up runs that exist only in debug builds.
-    /// 0 to 21 main screens, 22 to 48 more screens and incomplete data, 49 to 54 without any run again.
+    /// 0 to 21 main screens, 22 to 48 more screens and incomplete data, 49 to 54 without any run again,
+    /// 55 and 56 the 3D motion with and without usable data.
     private func review() {
         let d = UserDefaults.standard
         if d.bool(forKey: "checkMotion") {
@@ -244,8 +247,8 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...54).contains(id) else { return }
-        if id >= 49 { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...56).contains(id) else { return }
+        if (49...54).contains(id) { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
         if id >= 22 { model.mode = .flow }
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
         func detail(_ kind: ReviewSeed.Case) { open(kind) { [.run($0.persistentModelID)] } }
@@ -303,6 +306,8 @@ struct RootView: View {
         case 52: tab = .more; more = [.history]
         case 53: showRider = true
         case 54: reviewSheet = .friends
+        case 55: reviewMotion = reviewRun(nil)
+        case 56: reviewMotion = reviewRun(.gap)
         default: break
         }
     }

@@ -48,21 +48,19 @@ struct SkiView: View {
                                 .font(MosFont.of(16)).foregroundStyle(MosColor.secondary)
                         }.frame(maxWidth: .infinity,alignment: .leading).padding(14)
                     } else {
-                        VStack(spacing: 0) {
-                            ZStack {
-                                CurveTrail(rolls: model.rolls)
-                                if model.usesPhone || !model.live.stale {
-                                    SkierFigure(left: measured(.left, model.live.signedLeft), right: measured(.right, model.live.signedRight))
-                                        .frame(width: 290,height: 160)
-                                } else {
-                                    Text("No current sensor data").font(MosFont.of(15,.medium)).foregroundStyle(MosColor.secondary).frame(height: 160)
+                        if model.usesPhone {
+                            VStack(spacing: 0) {
+                                ZStack {
+                                    CurveTrail(rolls: model.rolls)
+                                    SkierFigure(left: nil, right: nil).frame(width: 290,height: 160)
                                 }
-                            }
-                            Text(model.usesPhone ? "The line is your estimated lean. Skis and body are not measured with the iPhone."
-                                 : "The skis show the measured edge angles. Your body is not measured and stays still.")
-                                .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
-                                .padding(.horizontal, 18).padding(.vertical, 12)
-                        }.frame(maxWidth: .infinity).instrumentCard()
+                                Text("The line is your estimated lean. Skis and body are not measured with the iPhone.")
+                                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                                    .padding(.horizontal, 18).padding(.vertical, 12)
+                            }.frame(maxWidth: .infinity).instrumentCard()
+                        } else {
+                            MotionLiveCard(live: model.live, phone: false)
+                        }
                     }
                 }
             }

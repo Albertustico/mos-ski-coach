@@ -661,6 +661,7 @@ struct MetricView: View {
                     Caps("Average turn path", color: MosColor.text)
                     AverageTurnPath(rows: scored.filter { $0.reliable == true }, points: a.track)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
+                MotionCard(run: run, turn: pick)
             }
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }

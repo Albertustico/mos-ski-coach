@@ -18,7 +18,7 @@ import SwiftData
     private static let bumps = Style(kind: .short, turns: 12, duration: 1.2, edge: 27, speed: 6, surface: .soft, grade: 23, chopped: true, score: 61)
 
     static func fill(_ store: MosStore) {
-        guard ((try? store.context.fetchCount(FetchDescriptor<Run>())) ?? 0) == 0 else { return }
+        guard seeded.isEmpty else { return }
         let today = Calendar.current.startOfDay(for: Date())
         let days: [(ago: Int, runs: [[Style]])] = [
             (24, [[medium], [short]]),
