@@ -35,7 +35,7 @@ struct RiderWall: View {
                     let today = runs.filter { Calendar.current.isDateInToday($0.start) }.reduce(0.0) { $0 + $1.descent }
                     LabeledContent(ScoreName.title,value:ranking.first.map(String.init) ?? "--")
                     LabeledContent("Max edge L / R",value:edges.isEmpty ? "--" : edges.map { "\(Int($0.rounded()))°" }.joined(separator:" / "))
-                    LabeledContent("Active Coach streak",value:model.longest > 0 ? "\(model.longest)" : "--")
+                    LabeledContent("Active Coach streak",value:model.longest > 0 || runs.contains { $0.summary.rated } ? "\(model.longest)" : "--")
                     LabeledContent("Vertical today",value:Show.height(today))
                 }
                 Section {
