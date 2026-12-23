@@ -93,7 +93,7 @@ final class VoiceCommandEngine {
         if armed { finish(cancel:true) }
         retry = Date().addingTimeInterval(30)
         guard let recognizer, recognizer.supportsOnDeviceRecognition else {
-            message = "Deutsche Offline-Spracherkennung fehlt. Nutze die Tasten."
+            message = "German on-device speech recognition isn't installed. Use the buttons."
             return
         }
         generation += 1
@@ -103,14 +103,14 @@ final class VoiceCommandEngine {
         running = true
         armed = wake
         listening = !wake
-        message = "Mikrofon wird vorbereitet …"
+        message = "Getting the microphone ready…"
         Task {
             let auth = await withCheckedContinuation { continuation in
                 SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
             }
             guard token == generation else { return }
             guard auth == .authorized, await AVAudioApplication.requestRecordPermission() else {
-                if token == generation { finish(error: "Mikrofon und Spracherkennung in iOS erlauben.") }
+                if token == generation { finish(error: "Allow Microphone and Speech Recognition in iOS Settings.") }
                 return
             }
             guard token == generation else { return }
@@ -121,7 +121,7 @@ final class VoiceCommandEngine {
                 let input = audio.inputNode
                 let format = input.outputFormat(forBus: 0)
                 guard format.sampleRate > 0, format.channelCount > 0 else {
-                    finish(error: "Kein Mikrofon verfügbar."); return
+                    finish(error: "No microphone available."); return
                 }
                 let req = SFSpeechAudioBufferRecognitionRequest()
                 req.requiresOnDeviceRecognition = true
@@ -153,7 +153,7 @@ final class VoiceCommandEngine {
                             }
                             self.armed = false
                             self.listening = true
-                            self.message = "Ich höre zu …"
+                            self.message = "Listening…"
                             self.confirm()
                             self.timeout(6,token)
                         }
@@ -171,9 +171,9 @@ final class VoiceCommandEngine {
                 }
                 audio.prepare()
                 try audio.start()
-                message = wake ? "Hey Coach · aktiv" : "Ich höre zu …"
+                message = wake ? "Hey Coach · on" : "Listening…"
                 timeout(wake ? 48 : 6,token)
-            } catch { finish(error: "Offline-Erkennung nicht verfügbar.") }
+            } catch { finish(error: "On-device recognition isn't available.") }
         }
     }
 
@@ -199,7 +199,7 @@ final class VoiceCommandEngine {
         if session.category == .playAndRecord { try? session.setActive(false,options: .notifyOthersOnDeactivation) }
         let callback = answer
         answer = nil
-        message = cancel ? "" : error ?? (transcript.isEmpty ? "Keine Frage erkannt. Bitte erneut tippen." : "")
+        message = cancel ? "" : error ?? (transcript.isEmpty ? "Didn't catch a question. Tap to try again." : "")
         if !cancel && error == nil && !transcript.isEmpty { callback?(transcript) }
         transcript = ""
     }
