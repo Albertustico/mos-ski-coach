@@ -214,7 +214,7 @@ final class SensorRegressionTests: XCTestCase {
         XCTAssertEqual(SwingKind.allCases.map(\.rawValue), ["Kurzschwung", "Mittelradius", "GS-Carve", "Gedriftet"])
         XCTAssertEqual(Surface.allCases.map(\.rawValue), ["Eis", "Hartschnee", "Griffig", "Sulz / Tiefschnee"])
         XCTAssertEqual(SkiState(rawValue: "Abfahrt")?.title, "Run")
-        XCTAssertEqual(SwingKind.allCases.map(\.title), ["Short turn", "Medium turn", "GS carve", "Skidded"])
+        XCTAssertEqual(SwingKind.allCases.map(\.title), ["Short turn", "Medium radius", "Long radius", "Skidded"])
         XCTAssertEqual(Surface.allCases.map(\.title), ["Ice", "Hard snow", "Grippy", "Slush / powder"])
     }
 }
