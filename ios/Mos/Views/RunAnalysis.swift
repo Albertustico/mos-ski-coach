@@ -1,6 +1,7 @@
 import MosCoachCore
 import MosFusion
 import MosMap
+import MosMapCore
 import MosStore
 import SwiftData
 import SwiftUI
@@ -167,7 +168,10 @@ struct DayView: View {
     private struct Spot: Equatable { var run: PersistentIdentifier; var segment: Int? }
     @State private var spot: Spot?
     @State private var open: Route?
+    /// Tracks of all counted runs of the day. Shown until a row or the map is tapped.
+    @State private var dayTrack: [TrackPoint] = []
 
+    private var whole: [Run] { runs.counted.filter { !RunAnalysis.of($0).track.isEmpty } }
     private var current: Run? { runs.first { $0.persistentModelID == spot?.run } ?? runs.first }
     /// Without a choice the first row of the day is the one on the map.
     private var chosen: Spot? {
@@ -187,11 +191,18 @@ struct DayView: View {
                         Text(runs.countText).font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                     }
                     .padding(.horizontal, 6)
+                    if spot != nil && whole.count > 1 {
+                        Button { withAnimation(.spring(duration: 0.3)) { spot = nil } } label: {
+                            Label("Show the whole day on the map", systemImage: "map").font(MosFont.of(13, .medium))
+                                .frame(maxWidth: .infinity, minHeight: 44).background(MosColor.tile, in: Capsule())
+                        }
+                    }
                     if runs.isEmpty { Text("No runs on this day.").foregroundStyle(MosColor.secondary) }
                     ForEach(Array(runs.enumerated()), id: \.element.persistentModelID) { i, run in
                         if i > 0, let climb = climb(from: runs[i - 1], to: run) { ascent(climb) }
                         card(run)
                     }
+                    bestByStyle
                     DaySummary(date: date, runs: runs)
                     if !runs.isEmpty { DayNoteCard(date: date) }
                 }
@@ -204,10 +215,83 @@ struct DayView: View {
         .mapPage()
         .foregroundStyle(MosColor.text)
         .navigationDestination(item: $open) { RouteScreen(route: $0) }
+        .task(id: whole.map(\.persistentModelID)) {
+            dayTrack = DayTrack.join(whole.map { .init(start: $0.start.timeIntervalSinceReferenceDate, points: RunAnalysis.of($0).track) })
+        }
+    }
+
+    private typealias Best = (style: Discipline, score: Int, key: (run: Run, segment: Int))
+
+    private var best: [Best] {
+        DayBest.perStyle(runs.counted.flatMap { run in
+            RunAnalysis.of(run).segments.enumerated().map { i, s in (style: s.discipline, score: s.iq, key: (run: run, segment: i)) }
+        })
+    }
+
+    @ViewBuilder private var bestByStyle: some View {
+        let list = best
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Caps("Best segment by style", size: 12, color: MosColor.text).padding(.horizontal, 8)
+                ForEach(list, id: \.style) { entry in
+                    NavigationLink(value: Route.segment(entry.key.run.persistentModelID, entry.key.segment)) {
+                        HStack {
+                            ScoreText(score: entry.score, size: 19)
+                            Text("Run \(entry.key.run.number)").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                            Spacer()
+                            DisciplineChip(discipline: entry.style)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                        }
+                        .padding(.horizontal, 20).frame(minHeight: 70).background(MosColor.card, in: Capsule())
+                    }
+                }
+            }
+            .padding(.horizontal, 13).padding(.vertical, 18)
+            .background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
+        }
+    }
+
+    /// All runs of the day with a pin on the best segment of each style. A pin opens its segment.
+    private var dayMap: some View {
+        let list = best
+        let edge = !speed && whole.contains { RunAnalysis.of($0).technique }
+        let pins: [MapPin] = list.enumerated().compactMap { n, entry in
+            let a = RunAnalysis.of(entry.key.run), part = a.turns(entry.key.segment)
+            guard !part.isEmpty, let place = part[part.count / 2].position(on: a.track) else { return nil }
+            return MapPin(id: String(n), title: "Best \(entry.style.rawValue), \(ScoreName.title) \(entry.score)",
+                          lat: place.0, lon: place.1, color: 0x3BE6CD, symbol: "star.fill")
+        }
+        return MosMapView(track: dayTrack, fitTrack: true, styleVersion: model.maps.version)
+            .dayStyle(light).colour(edge ? .edge : .speed)
+            .pins(pins)
+            .onSelection { pin in
+                guard let n = Int(pin), list.indices.contains(n) else { return }
+                open = .segment(list[n].key.run.persistentModelID, list[n].key.segment)
+            }
+            .onTap { lat, lon, reach in
+                for run in whole {
+                    let a = RunAnalysis.of(run)
+                    guard let turn = a.turn(lat, lon, within: reach),
+                          let i = a.segments.firstIndex(where: { $0.turnRange.contains(turn) }) else { continue }
+                    spot = Spot(run: run.persistentModelID, segment: i)
+                    return
+                }
+            }
+            // the map frames its track only once, so it starts again when the joined track arrives
+            .id(dayTrack.count)
+            .overlay(alignment: .bottom) {
+                HStack(alignment: .bottom) {
+                    MapCredit()
+                    Spacer(minLength: 0)
+                    MapLegend(speed: !edge)
+                }
+            }
     }
 
     @ViewBuilder private var map: some View {
-        if let run = current {
+        if spot == nil && whole.count > 1 && !dayTrack.isEmpty {
+            dayMap
+        } else if let run = current {
             let a = RunAnalysis.of(run)
             let id = run.persistentModelID, edge = a.technique && !speed
             MosMapView(track: a.track, fitTrack: true, styleVersion: model.maps.version)
