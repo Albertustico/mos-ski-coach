@@ -31,6 +31,8 @@ public extension VoicePhase {
         }
     }
 
+    init(_ live: LiveState, turn: TurnMetrics?) { self.init(state: live.state, speed: live.knownSpeed, turn: turn) }
+
     /// Only here is there time for debriefs, questions and results.
     var resting: Bool { self == .lift || self == .stopped }
 }

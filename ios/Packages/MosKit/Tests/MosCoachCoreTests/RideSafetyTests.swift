@@ -19,6 +19,21 @@ final class RideSafetyTests: XCTestCase {
         }
     }
 
+    func testTheLiveStateDecides() {
+        var live = LiveState()
+        for state in [SkiState.run, .pause] {
+            live.state = state
+            live.speed = 0
+            live.knownSpeed = nil
+            XCTAssertEqual(VoicePhase(live, turn: nil), .uncertain, "0 without a measurement is not a speed")
+        }
+        live.knownSpeed = 0
+        XCTAssertEqual(VoicePhase(live, turn: nil), .stopped)
+        live.state = .run
+        live.knownSpeed = 12
+        XCTAssertEqual(VoicePhase(live, turn: nil), .ride)
+    }
+
     func testDifficultSnowIsSilence() throws {
         for m in [try turn(.ice), try turn(chopped: true)] { XCTAssertEqual(VoicePhase(state: .run, speed: 8, turn: m), .uncertain) }
         for m in [try turn(.soft), try turn(.ice, confidence: 54), try turn()] { XCTAssertEqual(VoicePhase(state: .run, speed: 8, turn: m), .ride) }
