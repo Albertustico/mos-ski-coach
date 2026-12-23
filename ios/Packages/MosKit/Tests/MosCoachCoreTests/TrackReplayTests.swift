@@ -67,6 +67,39 @@ final class TrackReplayTests: XCTestCase {
         XCTAssertNil(TrackReplay([]).range)
     }
 
+    /// A fix reaches the track up to a second after it was measured, so its own time counts and not that of the row.
+    func testStoredFixTimeAndAccuracy() throws {
+        var rows = track(10)
+        for i in rows.indices {
+            rows[i].fixTime = rows[i].t.rounded(.down) - 0.4 + (rows[i].t.truncatingRemainder(dividingBy: 1) > 0.9999 ? 1 : 0)
+            rows[i].accuracy = rows[i].t < 105 ? 4 : 9
+        }
+        let r = TrackReplay(rows)
+        XCTAssertEqual(r.fixes.count, 11)
+        let fix = try XCTUnwrap(r.position(at: r.fixes[3].t))
+        XCTAssertEqual(r.fixes[3].t, 102.6, accuracy: 1e-6)
+        XCTAssertTrue(fix.isFix)
+        XCTAssertEqual(fix.radius, 4)
+        let later = try XCTUnwrap(r.position(at: 103))
+        XCTAssertEqual(metres(47, 12, later.lat, later.lon), 34, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(r.position(at: 104.8)).accuracy, 9)     // the worse of both fixes
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(r.time(nearLat: 47, lon: 12, within: 5, current: 100)), 100)
+
+        // standing still: the position repeats but is measured again
+        for i in rows.indices { rows[i].lat = 47; rows[i].speed = 0 }
+        XCTAssertEqual(TrackReplay(rows).fixes.count, 11)
+        // GPS lost for good: the last fix is not taken for a new one, also not after an interruption
+        for i in rows.indices where rows[i].t > 102 { rows[i].fixTime = rows[20].fixTime }
+        rows.removeAll { $0.t > 102.05 && $0.t < 108.95 }
+        let lost = TrackReplay(rows)
+        XCTAssertEqual(lost.fixes.count, 3)
+        XCTAssertNil(lost.position(at: 109.5))
+        // older tracks and unusable values have no accuracy
+        rows[0].accuracy = -1; rows[0].fixTime = nil
+        XCTAssertNil(TrackReplay(rows).position(at: 100)?.accuracy)
+        XCTAssertNil(try XCTUnwrap(TrackReplay(track(3)).position(at: 101)).accuracy)
+    }
+
     func testUnknownAnglesAreNotZero() {
         var p = track(1)[0]
         XCTAssertEqual(p.edges().left, 30)

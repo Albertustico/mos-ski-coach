@@ -197,7 +197,7 @@ public struct MosMapView: UIViewRepresentable {
                 let f = MLNPointFeature()
                 f.coordinate = CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)
                 dot.shape = f
-                var ring = TrackReplay.ring(lat: p.lat, lon: p.lon, radius: max(p.spread, 0.1))
+                var ring = TrackReplay.ring(lat: p.lat, lon: p.lon, radius: max(p.radius, 0.1))
                     .map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
                 area.shape = MLNPolygonFeature(coordinates: &ring, count: UInt(ring.count))
             } else {

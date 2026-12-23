@@ -104,9 +104,12 @@ struct TrackReplayView: View {
 
     private var place: String {
         guard let p = replay.position(at: cursor) else { return "No GPS position at this moment." }
-        let gps = "The error of the GPS itself was not recorded."
-        if p.isFix { return "Measured GPS position. " + gps }
-        return "Estimated between GPS positions, up to \(Show.int(max(p.spread, 1))) m off. " + gps
+        let between = "Estimated between GPS positions, up to \(Show.int(max(p.spread, 1))) m off"
+        guard let accuracy = p.accuracy else {
+            return (p.isFix ? "Measured GPS position." : between + ".") + " The error of the GPS itself was not recorded."
+        }
+        let gps = "\(Show.int(max(accuracy, 1))) m"
+        return p.isFix ? "Measured GPS position, accurate to about \(gps)." : between + ", plus a GPS error of about \(gps)."
     }
 
     private func toggle() {
