@@ -72,7 +72,8 @@ final class MotionReplayTests: XCTestCase {
             XCTAssertEqual(r.pose(at: time), MotionPose())
             XCTAssertTrue(r.trail(until: time, seconds: 3).isEmpty)
         }
-        XCTAssertNotNil(r.pose(at: 13.6).left.tilt)
+        XCTAssertNotNil(r.pose(at: 13.6).left.angle)
+        XCTAssertNil(r.pose(at: 13.6).left.tilt)        // the peak of the turn is in the gap, so the side is open
         let trail = r.trail(until: 13.8, seconds: 3)
         XCTAssertFalse(trail.isEmpty)
         XCTAssertGreaterThan(trail[0].t, 13.4)          // nothing from before the gap
@@ -97,9 +98,78 @@ final class MotionReplayTests: XCTestCase {
         let apex = r.reading(at: 11)
         XCTAssertEqual(apex.left.tilt ?? 0, 20, accuracy: 1e-6)
         XCTAssertEqual(apex.right.tilt ?? 0, -18, accuracy: 1e-6)
-        let early = r.reading(at: 10.1)                 // 3 degrees fit either side
+        let early = r.reading(at: 10.2)                 // 5.6 degrees fit either side
         XCTAssertNotNil(early.right.angle)
         XCTAssertNil(early.right.tilt)
+    }
+
+    /// Stem turn: the inside boot starts on its old edge, comes flat after 0.5 s and then follows. Only the sizes are stored.
+    func testInsideBootOnItsOldEdgeIsNeverDrawnOnTheWrongSide() {
+        for old in [5.0, 10, 15, 21, 25] {
+            for tail in [0.0, 8] {
+                let t = turns(1, outside: 35, inside: 20)
+                let truth: [Double] = (0...20).map { i in
+                    let u = Double(i) / 10
+                    return u < 0.5 ? -old * (1 - u / 0.5) : u < 1.7 ? 20 * sin(.pi * (u - 0.5) / 1.2) : -tail * (u - 1.7) / 0.3
+                }
+                var track = rows(t)
+                for i in track.indices { track[i].edgeRight = abs(truth[i]) }
+                let r = MotionReplay(track: track, turns: t, phone: false, measured: true, hasGap: false)
+                for i in truth.indices {
+                    let p = r.reading(at: track[i].t).right
+                    if let tilt = p.tilt { XCTAssertEqual(tilt, truth[i], accuracy: 4.01, "old edge \(old), row \(i)") }
+                    XCTAssertNotNil(p.angle)
+                }
+                if old < 15 { XCTAssertEqual(r.reading(at: 11.1).right.tilt ?? 0, 20, accuracy: 0.01) }
+            }
+        }
+    }
+
+    /// The edge changes between two rows, so no row shows a flat boot.
+    func testUnseenEdgeChange() {
+        XCTAssertEqual(MotionReplay.sides([6, 6, 15, 25, 30, 25, 12, 5], limit: 30), [nil, nil, 1, 1, 1, 1, 1, nil])
+        XCTAssertEqual(MotionReplay.sides([1, 8, 20, 30, 8, 1], limit: 30), [1, 1, 1, 1, 1, 1])
+        XCTAssertEqual(MotionReplay.sides([20, 1, 20], limit: 20), [nil, 1, nil])       // two equal hills
+        XCTAssertEqual(MotionReplay.sides([nil, nil], limit: 20), [nil, nil])
+        XCTAssertEqual(MotionReplay.sides([], limit: 20), [])
+    }
+
+    /// With the stored orientation nothing has to be guessed.
+    func testStoredOrientation() throws {
+        let t = turns(2, outside: 20, inside: 5)
+        var track = rows(t, insidePeak: 18)
+        for i in track.indices {
+            let u = track[i].t - 10
+            let quality = u > 1.45 && u < 1.55 ? BootPose.Quality.doubtful : u > 0.45 && u < 0.55 ? .filled : .measured
+            track[i].boots = BootPoses(left: BootPose(roll: -4, pitch: 12, heading: remainder(170 + 30 * u, 360)),
+                                       right: BootPose(roll: 9, pitch: -3, heading: 30 * u, quality: quality), crossSlope: 3)
+        }
+        let r = MotionReplay(track: track, turns: t, phone: false, measured: true, hasGap: false)
+        XCTAssertTrue(r.oriented)
+        let p = r.pose(at: 11, turning: 0)
+        XCTAssertEqual(p.left.tilt ?? 0, -7, accuracy: 1e-9)
+        XCTAssertEqual(p.right.tilt ?? 0, 6, accuracy: 1e-9)
+        XCTAssertEqual(p.left.pitch ?? 0, 12, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(r.rotation(ofTurn: 0, .left)), 60, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(p.left.turned), 0, accuracy: 1e-6)         // halfway
+        XCTAssertEqual(try XCTUnwrap(r.pose(at: 11.95, turning: 0).left.turned), 28.5, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(r.pose(at: 10, turning: 0).left.turned), -30, accuracy: 1e-6)
+        XCTAssertNil(r.pose(at: 11).left.turned)                                // no turn chosen
+        XCTAssertNil(r.pose(at: 13, turning: 0).left.turned)
+        XCTAssertNil(r.reading(at: 11.5).right.tilt)                            // doubtful
+        XCTAssertNil(r.reading(at: 11.5).right.pitch)
+        XCTAssertTrue(r.reading(at: 10.5).filled)
+        XCTAssertFalse(replay().oriented)
+        XCTAssertNil(replay().rotation(ofTurn: 0, .left))
+        // no pose without a rated run
+        XCTAssertNil(MotionReplay(track: track, turns: t, phone: false, measured: true, hasGap: true).pose(at: 11, turning: 0).left.pitch)
+    }
+
+    func testUnreliableTurnHasAPaleTrack() {
+        func strongest(_ r: MotionReplay) -> Double {
+            MotionDash.make(r.trail(until: 13, seconds: 2), seconds: 2, width: 0.1).map(\.strength).max() ?? 0
+        }
+        XCTAssertEqual(strongest(replay(reliable: false)), strongest(replay()) * 0.35, accuracy: 1e-9)
     }
 
     func testBetweenTurnsTheSideIsUnknown() {
@@ -187,8 +257,8 @@ final class MotionReplayTests: XCTestCase {
         var live = LiveState()
         live.t = 5; live.signedLeft = -12; live.signedRight = 8; live.g = 1.1
         let p = MotionPose(live: live, phone: false)
-        XCTAssertEqual(p.left, BootPose(angle: 12, tilt: -12))
-        XCTAssertEqual(p.right, BootPose(angle: 8, tilt: 8))
+        XCTAssertEqual(p.left, MotionBoot(angle: 12, tilt: -12))
+        XCTAssertEqual(p.right, MotionBoot(angle: 8, tilt: 8))
         XCTAssertNil(MotionPose(live: live, phone: true).left.angle)
         live.stale = true
         XCTAssertNil(MotionPose(live: live, phone: false).right.angle)

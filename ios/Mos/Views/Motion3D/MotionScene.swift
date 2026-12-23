@@ -252,13 +252,19 @@ enum MotionAngle: String, CaseIterable {
             letter.position = mode == .skier ? SCNVector3(0, 0.05, 1.05) : SCNVector3(0, 0.02, 0.34)
         }
 
-        func apply(_ pose: BootPose, doubtful: Bool) {
+        func apply(_ pose: MotionBoot, doubtful: Bool) {
             let tilt = pose.tilt ?? 0
             // the ski tips over the edge that is in the snow
             let hinge = tilt == 0 ? 0 : (tilt > 0 ? -1.0 : 1.0) * MotionModel.halfWaist
             edge.position.x = Float(hinge)
             body.position.x = Float(-hinge)
             edge.eulerAngles.z = Float(tilt * .pi / 180)
+            // In the Boots view the boot also leans fore/aft and turns, if the run stored it. On skis it would leave the snow.
+            let free = ski.isHidden && pose.tilt != nil
+            let lean = free ? (pose.pitch ?? 0) * .pi / 180 : 0
+            body.eulerAngles.x = Float(lean)
+            body.position.y = Float(abs(sin(lean)) * 0.17)
+            place.eulerAngles.y = free ? Float(-(pose.turned ?? 0) * .pi / 180) : 0
             // a value that is unknown or not trusted looks different from a measured one
             edge.opacity = pose.tilt == nil ? 0.3 : doubtful ? 0.5 : 1
             guard !scale.isHidden else { return }

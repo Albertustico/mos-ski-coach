@@ -37,6 +37,8 @@ struct MotionCard: View {
     let run: Run
     /// Position in the turns of the run, for example the turn that was picked in a chart.
     var turn: Int?
+    /// Moment that was shown when the replay was closed, so that map and charts can stand at the same place.
+    var onTime: (Double) -> Void = { _ in }
     @State private var replay: MotionReplay?
     @State private var player = MotionPlayer()
     @State private var open = false
@@ -59,7 +61,7 @@ struct MotionCard: View {
                 }
                 .buttonStyle(.plain).disabled(replay == nil)
                 .accessibilityLabel("Open the 3D replay")
-                Text("Boots and skis follow the sensors. The grey body is not measured.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                Text("Edge angles come from the boot sensors. Direction and track are estimated, the grey body is not measured.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(22).instrumentCard()
@@ -69,7 +71,7 @@ struct MotionCard: View {
             let best = turn ?? r.turns.indices.filter { r.turns[$0].reliable == true }.max { r.turns[$0].maxEdge < r.turns[$1].maxEdge }
             if let range = r.range { player.select(range, at: best.flatMap { r.apex($0) }) }
         }
-        .fullScreenCover(isPresented: $open) { NavigationStack { MotionView(run: run, turn: turn) } }
+        .fullScreenCover(isPresented: $open) { NavigationStack { MotionView(run: run, turn: turn, onTime: onTime) } }
     }
 
     private struct Still: Hashable { let run: PersistentIdentifier; let turn: Int? }
@@ -83,7 +85,7 @@ struct MotionView: View {
     @State var run: Run
     /// Turn to start with.
     @State var turn: Int?
-    /// Tells the screen behind which moment is shown, so that map and charts can follow.
+    /// Gets the last moment when the view closes, unless another run was chosen meanwhile.
     var onTime: (Double) -> Void = { _ in }
 
     @State private var replay: MotionReplay?
@@ -92,7 +94,13 @@ struct MotionView: View {
     @State private var angle = MotionAngle.front
     @State private var resets = 0
     @State private var sources = false
-    @State private var details = false
+    /// Turn whose statistics are open. Fixed at the tap, so that it cannot change behind the sheet.
+    @State private var details: Detail?
+    @State private var opened: PersistentIdentifier?
+    private struct Detail: Identifiable {
+        let id: Int
+        let turn: TurnMetrics
+    }
 
     var body: some View {
         ScrollView {
@@ -114,23 +122,20 @@ struct MotionView: View {
             ToolbarItem(placement: .primaryAction) { runMenu }
         }
         .task(id: run.persistentModelID) {
+            if opened == nil { opened = run.persistentModelID }
             let r = MotionReplay(run)
             replay = r
             if let turn, r.turns.indices.contains(turn) { choose(turn, r) } else { choose(nil, r) }
         }
-        .onChange(of: player.time) { _, t in onTime(t) }
-        .onDisappear { player.pause() }
-        .sheet(isPresented: $sources) { MotionSources().presentationDetents([.large]).presentationCornerRadius(30) }
-        .sheet(isPresented: $details) {
-            if let i = shownTurn, let m = replay?.turns[i] {
-                IQDetail(title: "Turn \(i + 1)", quality: m.quality, rows: [m], single: true)
-            }
+        .onDisappear {
+            player.pause()
+            if replay?.state == .ready, opened == run.persistentModelID { onTime(player.time) }
         }
+        .sheet(isPresented: $sources) { MotionSources().presentationDetents([.large]).presentationCornerRadius(30) }
+        .sheet(item: $details) { IQDetail(title: "Turn \($0.id + 1)", quality: $0.turn.quality, rows: [$0.turn], single: true, run: run, turn: $0.id) }
     }
 
     // MARK: Selection
-
-    private var shownTurn: Int? { replay?.turn(at: player.time) }
 
     private func choose(_ i: Int?, _ r: MotionReplay) {
         turn = i
@@ -177,7 +182,10 @@ struct MotionView: View {
         stage(r, now)
         values(r, now)
         VStack(alignment: .leading, spacing: 14) {
-            Button { details = true } label: {
+            Button {
+                player.pause()
+                details = now.turn.map { Detail(id: $0, turn: r.turns[$0]) }
+            } label: {
                 HStack {
                     Text(title(r, now)).font(MosFont.of(16, .medium))
                     Spacer()
@@ -197,7 +205,7 @@ struct MotionView: View {
     }
 
     private func stage(_ r: MotionReplay, _ now: MotionPose) -> some View {
-        MotionStage(replay: r, player: player, mode: mode, angle: angle, resets: resets) { t in
+        MotionStage(replay: r, player: player, mode: mode, angle: angle, resets: resets, turning: turn) { t in
             if let i = r.turn(at: t) { choose(i, r); player.seek(t) }
         }
         .frame(height: 340)
@@ -229,6 +237,7 @@ struct MotionView: View {
         if p.doubtful { return "Turn not reliable" }
         if p.left.angle == nil || p.right.angle == nil { return "One boot without data" }
         if p.left.tilt == nil || p.right.tilt == nil { return "Side of the edge unknown" }
+        if p.filled { return "Short gap filled in" }
         return nil
     }
 
@@ -236,6 +245,11 @@ struct MotionView: View {
         let lean = now.turn.flatMap { i -> Double? in
             let m = r.turns[i]
             return m.reliable == true && m.lean.isFinite ? m.lean : nil
+        }
+        // mean of both boots, never their difference: that would look like the angle between the skis
+        let turned = now.turn.flatMap { i -> Double? in
+            guard r.turns[i].reliable == true, let a = r.rotation(ofTurn: i, .left), let b = r.rotation(ofTurn: i, .right) else { return nil }
+            return (a + b) / 2
         }
         return Button { sources = true } label: {
             VStack(spacing: 14) {
@@ -247,7 +261,7 @@ struct MotionView: View {
                 HStack {
                     Stat(title: "Speed", value: now.speed.map { Show.speed($0) } ?? "--")
                     Stat(title: "Fore/aft, turn", value: lean.map { "\(Show.int(abs($0)))° \($0 >= 0 ? "fwd" : "back")" } ?? "--")
-                    Stat(title: "Body", value: "--")
+                    Stat(title: "Rotation, turn", value: turned.map { Show.int(abs($0)) + "°" } ?? "--")
                 }
             }.padding(20).instrumentCard()
         }.buttonStyle(.plain).accessibilityHint("Shows where each value comes from")
@@ -322,7 +336,7 @@ struct MotionView: View {
                 }
                 Text("Colour of the track: edge angle. Grey: not measured. The dashed shape is estimated and not to scale.")
             } else {
-                Text("The arc shows how far each boot is on edge. A pale boot has no reliable angle.")
+                Text("The arc shows how far each boot is on edge. A pale boot has no reliable angle. Choose a turn to see the boots rotate, if the run stored it.")
             }
             Button("Where the values come from") { sources = true }.font(MosFont.of(14, .medium)).foregroundStyle(MosColor.iceBlue).frame(minHeight: 44)
         }
@@ -360,6 +374,10 @@ private struct MotionScrubber: View {
                             }
                             context.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: 2, lineJoin: .round, dash: dash))
                         }
+                    }
+                    // curves of turns that are not reliable turn pale
+                    for turn in replay.turns where turn.reliable != true && turn.end > range.lowerBound && turn.start < range.upperBound {
+                        context.fill(Path(CGRect(x: x(turn.start), y: 0, width: x(turn.end) - x(turn.start), height: size.height)), with: .color(MosColor.tile.opacity(0.65)))
                     }
                 }
                 Capsule().fill(MosColor.text).frame(width: 3, height: geo.size.height)
