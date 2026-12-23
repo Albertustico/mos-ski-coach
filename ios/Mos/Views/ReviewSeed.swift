@@ -1,5 +1,7 @@
 #if DEBUG
+import AVFoundation
 import Foundation
+import MosCoachCore
 import MosFusion
 import MosStore
 import SwiftData
@@ -16,7 +18,7 @@ import SwiftData
     private static let bumps = Style(kind: .short, turns: 12, duration: 1.2, edge: 27, speed: 6, surface: .soft, grade: 23, chopped: true, score: 61)
 
     static func fill(_ store: MosStore) {
-        guard ((try? store.context.fetchCount(FetchDescriptor<Run>())) ?? 0) == 0 else { return }
+        guard seeded.isEmpty else { return }
         let today = Calendar.current.startOfDay(for: Date())
         let days: [(ago: Int, runs: [[Style]])] = [
             (24, [[medium], [short]]),
@@ -35,23 +37,173 @@ import SwiftData
                 clock = run.summary.end + 780
             }
             if n == 1 {
-                var broken = make([medium], start: clock, line: 2, form: 0, random: &random)
-                let height = (broken.summary.descent, broken.summary.distance, broken.summary.topSpeed)
-                let span = (broken.summary.start, broken.summary.end)
-                broken.summary = RunSummary()
-                (broken.summary.descent, broken.summary.distance, broken.summary.topSpeed) = height
-                (broken.summary.start, broken.summary.end) = span
-                broken.summary.hasGap = true
-                broken.turns = []
-                add(broken, 3, morning, session, store)
-                clock = span.1 + 780
+                add(gap(make([medium], start: clock, line: 2, form: 0, random: &random)), 3, morning, session, store)
+                clock += 900
             }
             if n == 2 {
                 add(pocket(make([medium], start: clock, line: 1, form: 0, random: &random)), 4, morning, session, store)
                 clock += 1000
             }
             store.finish(session, at: morning.addingTimeInterval(clock))
+            seeded.append(morning)
         }
+        incomplete(store, today, &random)
+        // one day of the season before
+        let old = today.addingTimeInterval(-300 * 86_400 + 10 * 3600)
+        let session = store.beginSession(at: old)
+        let run = make([medium, short], start: 0, line: 1, form: -4, random: &random)
+        add(run, 1, old, session, store)
+        store.finish(session, at: old.addingTimeInterval(run.summary.end))
+        seeded.append(old)
+    }
+
+    /// Runs of the day `incompleteDay` by number.
+    enum Case: Int { case long = 1, gap, unconfirmed, noPosition, noAltitude, oneSide, refused, phoneOnly, interrupted }
+    static let incompleteDay = 5
+
+    /// One day with a run for every kind of missing data.
+    private static func incomplete(_ store: MosStore, _ today: Date, _ random: inout SplitMix) {
+        let morning = today.addingTimeInterval(Double(-incompleteDay) * 86_400 + 9.4 * 3600)
+        let session = store.beginSession(at: morning)
+        var clock = 0.0
+        func save(_ run: FinishedRun, _ kind: Case) {
+            add(run, kind.rawValue, morning, session, store)
+            clock = run.summary.end + 600
+        }
+        func plain(_ line: Int) -> FinishedRun { make([medium], start: clock, line: line, form: 0, random: &random) }
+        save(make([short, medium, carve, short, medium], start: clock, line: 0, form: 0, random: &random), .long)
+        save(gap(plain(1)), .gap)
+        save(straight(plain(2)), .unconfirmed)
+        var run = plain(0)
+        // without a position the engine keeps no track, the height comes from the barometer
+        run.track = []; run.summary.distance = 0; run.summary.topSpeed = 0
+        run.turns = run.turns.map { var t = $0; t.speed = 0; return t }
+        save(run, .noPosition)
+        run = plain(1)
+        run.track = run.track.map { var p = $0; p.alt = 0; return p }
+        run.summary.descent = 0
+        save(run, .noAltitude)
+        run = plain(2)
+        let sides = run.turns.map { var t = $0; if t.isRight { t.reliable = false }; return t }
+        var half = RunSummary(turns: sides)
+        half.start = run.summary.start; half.end = run.summary.end
+        half.topSpeed = run.summary.topSpeed; half.distance = run.summary.distance; half.descent = run.summary.descent
+        run.turns = sides; run.summary = half
+        save(run, .oneSide)
+        run = straight(plain(0))
+        run.summary.confirmed = false
+        save(run, .refused)
+        save(pocket(plain(1)), .phoneOnly)
+        run = plain(2)
+        run.summary.interrupted = true
+        save(run, .interrupted)
+        store.finish(session, at: morning.addingTimeInterval(clock))
+        seeded.append(morning)
+    }
+
+    /// Start of every made-up day, so that nothing else can be removed again.
+    private static var seeded: [Date] {
+        get { UserDefaults.standard.array(forKey: "reviewSeeded") as? [Date] ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "reviewSeeded") }
+    }
+
+    /// Takes the made-up days and friends away again for the pictures of empty screens. Recorded days stay.
+    static func clear(_ model: AppModel) {
+        let days = Set(seeded.map { Int($0.timeIntervalSince1970) })
+        for session in (try? model.store.context.fetch(FetchDescriptor<Session>())) ?? [] where days.contains(Int(session.start.timeIntervalSince1970)) {
+            model.store.context.delete(session)
+        }
+        try? model.store.context.save()
+        seeded = []
+        for friend in model.crew where friends.contains(where: { $0.id == friend.id }) { model.removeFromCrew(friend) }
+        model.updateCrew()
+    }
+
+    private static let friends: [CrewEntry] = [("Test A", 128, 61, 96), ("Test B", 97, 48, 0), ("Test C", 0, 0, 0)].enumerated().compactMap { i, f in
+        UUID(uuidString: "00000000-0000-4000-8000-00000000000\(i + 1)").map {
+            CrewEntry(id: $0, name: f.0, msi: f.1, edge: f.2, moguls: f.3, updated: Date(timeIntervalSince1970: 1_750_000_000))
+        }
+    }
+    /// Same way as a file from another iPhone.
+    static func addFriends(_ model: AppModel) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("review_crew.json")
+        guard let data = try? CrewEntry.encode(friends), (try? data.write(to: url, options: .atomic)) != nil else { return }
+        try? model.importCrew(url)
+    }
+
+    /// Report after STOP, with a saved descent or with a recording that contains none.
+    static func report(saved: Bool) -> AppModel.Report {
+        var check = PhoneCheck()
+        check.barometer = true; check.accuracy = 6
+        check.seconds = saved ? 412 : 95; check.samples = saved ? 20_600 : 4_750; check.swings = saved ? 31 : 4
+        var random = SplitMix(state: 3)
+        let whole = pocket(make([medium], start: 0, line: 0, form: 0, random: &random))
+        let s = whole.summary
+        return AppModel.Report(start: Date().addingTimeInterval(-check.seconds), runs: saved ? 1 : 0, turns: saved ? s.turnCount : 0, descent: saved ? s.descent : 0,
+                               topSpeed: saved ? s.topSpeed : 0, check: check, whole: saved ? nil : whole)
+    }
+
+    /// Short test film with a moving mark for the video studio. nil outside of its picture.
+    static func clip() async -> URL? {
+        guard UserDefaults.standard.string(forKey: "review") == "24" else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("review_clip.mp4")
+        try? FileManager.default.removeItem(at: url)
+        let width = 360, height = 640
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height])
+        guard writer.canAdd(input) else { return nil }
+        writer.add(input)
+        guard writer.startWriting() else { return nil }
+        writer.startSession(atSourceTime: .zero)
+        for i in 0..<240 {
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing else { return nil }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            var buffer: CVPixelBuffer?
+            guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let made = buffer else { return nil }
+            CVPixelBufferLockBaseAddress(made, [])
+            if let context = CGContext(data: CVPixelBufferGetBaseAddress(made), width: width, height: height, bitsPerComponent: 8,
+                                       bytesPerRow: CVPixelBufferGetBytesPerRow(made), space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue) {
+                context.setFillColor(red: 0.86, green: 0.91, blue: 0.95, alpha: 1)
+                context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                context.setFillColor(red: 0.1, green: 0.16, blue: 0.29, alpha: 1)
+                context.fillEllipse(in: CGRect(x: 160 + 90 * sin(Double(i) / 9), y: 300, width: 40, height: 40))
+            }
+            CVPixelBufferUnlockBaseAddress(made, [])
+            guard adaptor.append(made, withPresentationTime: CMTime(value: Int64(i), timescale: 15)) else { return nil }
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        return writer.status == .completed ? url : nil
+    }
+
+    /// Data gap in the middle of the run. The turns around it are kept.
+    private static func gap(_ f: FinishedRun) -> FinishedRun {
+        var out = f
+        let a = f.summary.start + (f.summary.end - f.summary.start) * 0.45, b = a + 4
+        out.turns = f.turns.filter { $0.end < a || $0.start > b }
+        var s = RunSummary(turns: out.turns)
+        s.start = f.summary.start; s.end = f.summary.end
+        s.topSpeed = f.summary.topSpeed; s.distance = f.summary.distance; s.descent = f.summary.descent
+        s.hasGap = true
+        out.summary = s
+        return out
+    }
+
+    /// A way down without a detected turn, for example a gondola.
+    private static func straight(_ f: FinishedRun) -> FinishedRun {
+        var out = f
+        var s = RunSummary()
+        s.start = f.summary.start; s.end = f.summary.end
+        s.topSpeed = f.summary.topSpeed; s.distance = f.summary.distance; s.descent = f.summary.descent
+        out.summary = s
+        out.turns = []
+        out.track = f.track.map { var p = $0; p.edgeLeft = 0; p.edgeRight = 0; return p }
+        return out
     }
 
     private static func add(_ f: FinishedRun, _ number: Int, _ day: Date, _ session: Session, _ store: MosStore) {

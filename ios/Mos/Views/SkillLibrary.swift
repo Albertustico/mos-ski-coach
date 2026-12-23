@@ -9,7 +9,8 @@ struct SkillRoute: Hashable {
 
 struct CoachingTab: View {
     @Environment(AppModel.self) private var model
-    let segments: [SkillSegment]
+    let entries: [SeasonIndex.Entry]
+    private var segments: [SkillSegment] { entries.map(\.segment) }
     @Binding var lesson: SkillRoute?
     let openSki: () -> Void
     @State private var discipline = Discipline.carving
@@ -19,20 +20,23 @@ struct CoachingTab: View {
     var body: some View {
         let report = SkillReport(newestFirst: segments, discipline: discipline)
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 15) {
-                    styles
-                    seasonBest(report)
-                    ForEach(Array(discipline.skills.enumerated()), id: \.element) { i, skill in
-                        Button { lesson = SkillRoute(skill: skill, discipline: discipline) } label: { card(i, skill, report) }
-                    }
-                    Text(report.included == 0 ? "Ski three turns in a row in this style to get your first levels."
-                         : "Based on your best \(report.included) of the last 50 segments. Estimated from boot motion.")
-                        .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center).padding(.horizontal, 20)
-                }.padding(.vertical, 8).padding(.bottom, 12).frame(maxWidth: 648).frame(maxWidth: .infinity)
+            // The styles stay in place, the cards run through below them.
+            VStack(spacing: 0) {
+                styles.padding(.bottom, 9)
+                ScrollView {
+                    VStack(spacing: 16) {
+                        seasonBest(report)
+                        ForEach(Array(discipline.skills.enumerated()), id: \.element) { i, skill in
+                            Button { lesson = SkillRoute(skill: skill, discipline: discipline) } label: { card(i, skill, report) }
+                        }
+                        Text(report.included == 0 ? "Ski three turns in a row in this style to get your first levels."
+                             : "Based on your best \(report.included) of the last 50 segments. Estimated from boot motion.")
+                            .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center).padding(.horizontal, 20)
+                    }.padding(.top, 4).padding(.bottom, 20).frame(maxWidth: 650).frame(maxWidth: .infinity)
+                }
             }
             .background(MosColor.background)
-            .navigationTitle("Coaching").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("Coaching", root: true)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -47,13 +51,18 @@ struct CoachingTab: View {
         }
         .sheet(isPresented: $tips) { TipJournal() }
         .sheet(isPresented: $leaders) { performance(report) }
-        .onAppear { discipline = lesson?.discipline ?? model.discipline }
+        .onAppear {
+            discipline = lesson?.discipline ?? model.discipline
+            #if DEBUG
+            if UserDefaults.standard.string(forKey: "review") == "42" { leaders = true }
+            #endif
+        }
     }
 
     private var styles: some View {
         ScrollViewReader { reader in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
+                HStack(spacing: 4) {
                     ForEach(Discipline.allCases, id: \.self) { item in
                         let on = item == discipline
                         Button {
@@ -63,29 +72,50 @@ struct CoachingTab: View {
                                 DisciplineIcon(discipline: item)
                                 Caps(item.rawValue, size: 11, color: on ? .white : MosColor.secondary)
                             }
-                            .padding(.leading, 9).padding(.trailing, 15).frame(height: 43)
-                            .background(on ? MosColor.chip : MosColor.card, in: Capsule())
+                            .padding(.leading, 9).padding(.trailing, 15).frame(height: 45)
+                            .background(on ? MosColor.chip : MosColor.card, in: Capsule()).contentShape(Rectangle())
                         }.id(item).accessibilityAddTraits(on ? .isSelected : [])
                     }
-                }.padding(.horizontal, 14)
+                }.padding(.horizontal, 15)
             }
             .onAppear { reader.scrollTo(discipline, anchor: .center) }
             .sensoryFeedback(.selection, trigger: discipline)
         }
     }
 
+    /// The colour follows the score. The reference proves only 91, 155, 158 and 161, the limits 120 and 160 are Alto's own.
+    private static func seasonFill(_ best: Int?) -> AnyShapeStyle {
+        func fade(_ a: UInt32, _ b: UInt32) -> AnyShapeStyle {
+            AnyShapeStyle(LinearGradient(colors: [Color(hex: a), Color(hex: b)], startPoint: .leading, endPoint: .trailing))
+        }
+        guard let best else { return AnyShapeStyle(Color(hex: 0xB4C5D3)) }
+        if best >= 160 { return AnyShapeStyle(MosColor.coaching) }
+        return best >= 120 ? fade(0x25262F, 0x484955) : fade(0xD6915B, 0xF1AA7C)
+    }
+
+    /// Points between the best score of the first day in this style and the best of the season. nil without a second day or a gain.
+    private var gain: Int? {
+        let own = entries.filter { $0.segment.discipline == discipline }
+        guard let first = own.map(\.day).min(), let best = own.map(\.segment.iq).max(),
+              let start = own.filter({ Calendar.current.isDate($0.day, inSameDayAs: first) }).map(\.segment.iq).max(), best > start else { return nil }
+        return best - start
+    }
+
     private func seasonBest(_ report: SkillReport) -> some View {
         let best = report.best[discipline]
         return Button { leaders = true } label: {
             HStack {
-                ScoreTile(score: best, color: best == nil ? MosColor.secondary : .white)
+                ScoreTile(score: best)
                 Spacer()
-                Caps("Season best", size: 14, color: best == nil ? MosColor.secondary : .white).padding(.trailing, 18)
+                VStack(alignment: .trailing, spacing: 6) {
+                    Caps("Season best", size: 14, color: .white)
+                    if let gain { Text("+\(gain) since season start").font(MosFont.of(12, .medium)).foregroundStyle(.white) }
+                }.padding(.trailing, 12)
             }
-            .padding(13).frame(height: 107)
-            .background(best == nil ? MosColor.tile : Color(hex: 0x1D1D22), in: RoundedRectangle(cornerRadius: 38, style: .continuous))
+            .padding(13).frame(height: 105)
+            .background(Self.seasonFill(best), in: RoundedRectangle(cornerRadius: 38, style: .continuous))
             .contentTransition(.opacity)
-        }.padding(.horizontal, 14).accessibilityHint("Shows your recent scores")
+        }.padding(.horizontal, 15).accessibilityHint("Shows your recent scores")
     }
 
     private func card(_ i: Int, _ skill: SkiSkill, _ report: SkillReport) -> some View {
@@ -95,22 +125,27 @@ struct CoachingTab: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 8) {
                     Caps("Skill \(i + 1)" + (recommended ? " (recommended)" : ""), size: 11)
-                    Text(skill.rawValue).font(MosFont.of(16, .medium)).multilineTextAlignment(.leading)
+                    Text(skill.rawValue).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
                 }
                 Spacer()
                 LevelBadge(level: level)
             }
             LevelTiles(level: level)
         }
-        .padding(.horizontal, 24).padding(.vertical, 20).frame(minHeight: 143)
+        .padding(.horizontal, 26).padding(.vertical, 20).frame(minHeight: 143)
         .background {
             let shape = RoundedRectangle(cornerRadius: 38, style: .continuous)
             shape.fill(MosColor.card)
             if recommended {
-                shape.fill(LinearGradient(colors: [MosColor.mint.opacity(0.6), MosColor.mint.opacity(0.1), MosColor.mint.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                shape.fill(LinearGradient(colors: [Color(hex: 0xD0F3F2), .white, MosColor.card], startPoint: .leading, endPoint: .trailing))
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 15)
+    }
+
+    /// The segments behind `SkillReport.leaders`.
+    private var top: [SeasonIndex.Entry] {
+        Array(entries.prefix(50).filter { $0.segment.discipline == discipline }.sorted { $0.segment.iq > $1.segment.iq }.prefix(5))
     }
 
     private func performance(_ report: SkillReport) -> some View {
@@ -121,32 +156,31 @@ struct CoachingTab: View {
                         Caps("Best segments, \(discipline.rawValue)", size: 12, color: MosColor.text)
                         if report.leaders.isEmpty {
                             Text("Record a segment with three turns in a row in this style.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                            Button("OPEN SKI") { leaders = false; openSki() }.buttonStyle(MainPillStyle(outlined: true))
                         }
-                        HStack(alignment: .bottom, spacing: 12) {
-                            ForEach(report.leaders.indices, id: \.self) { i in
-                                VStack(spacing: 7) {
-                                    Text(String(report.leaders[i])).font(MosFont.of(14, .medium)).monospacedDigit()
-                                    RoundedRectangle(cornerRadius: 5).fill(i == 0 ? MosColor.teal : MosColor.grey)
-                                        .frame(height: max(4, CGFloat(report.leaders[i]) * 0.9))
-                                }.frame(maxWidth: 46)
-                            }
-                        }
+                        SegmentBars(entries: top)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(22).instrumentCard()
-                    VStack(alignment: .leading, spacing: 15) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Caps("Average per skill", size: 12, color: MosColor.text)
                         ForEach(discipline.skills, id: \.self) { skill in
-                            HStack {
-                                Text(skill.rawValue)
-                                Spacer()
-                                Text(report.averages[skill].map { skill.text($0) } ?? "--").monospacedDigit()
-                            }.font(MosFont.of(14)).frame(minHeight: 30)
+                            NavigationLink {
+                                SkillLesson(route: SkillRoute(skill: skill, discipline: discipline), average: report.averages[skill]) { leaders = false; openSki() }
+                            } label: {
+                                HStack {
+                                    Text(skill.rawValue).multilineTextAlignment(.leading)
+                                    Spacer()
+                                    Text(report.averages[skill].map { skill.text($0) } ?? "--").monospacedDigit()
+                                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                                }.font(MosFont.of(14)).frame(minHeight: 44).contentShape(Rectangle())
+                            }.accessibilityHint("Opens the lesson")
                         }
                     }.padding(22).instrumentCard()
                 }.padding(14)
             }.background(MosColor.background).foregroundStyle(MosColor.text)
-                .navigationTitle("Recent performance").navigationBarTitleDisplayMode(.inline)
+                .pageTitle("Recent performance", root: true)
                 .toolbar { Button("Done") { leaders = false } }
-        }
+                .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
+        }.buttonStyle(.plain)
     }
 }
 
@@ -177,10 +211,10 @@ struct SkillLesson: View {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
                     Caps("Skill \((route.discipline.skills.firstIndex(of: skill) ?? 0) + 1)", size: 11)
-                    Text(skill.rawValue).font(MosFont.of(17, .medium))
+                    Text(skill.rawValue).font(MosFont.of(15, .medium))
                     Text(skill.tip).font(MosFont.of(14)).foregroundStyle(MosColor.secondary).lineSpacing(3)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(24).instrumentCard(37)
-                VStack(spacing: 19) {
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(24).instrumentCard()
+                VStack(spacing: 16) {
                     Caps("How to level up", size: 12, color: MosColor.text).frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 14) {
                         LevelBadge(level: current, width: 62)
@@ -189,22 +223,29 @@ struct SkillLesson: View {
                             LevelBadge(level: next, reached: false, width: 62)
                         }
                     }
-                    TurnStory(skill: skill)
-                    goals(next)
-                    Button {
-                        model.train(skill, discipline: route.discipline, level: next)
-                        model.muted = false
-                        openSki()
-                    } label: { HStack(spacing: 12) { Text("TRAIN NOW"); Image(systemName: "chevron.right") } }
-                        .buttonStyle(MainPillStyle(outlined: true))
-                }.padding(22).instrumentCard(37)
+                    if model.skill == skill && model.discipline == route.discipline && !model.skillHits.isEmpty {
+                        Caps("Your last \(model.skillHits.count) turns", size: 10)
+                        HitDots(hits: model.skillHits)
+                    }
+                    LessonStory(skill: skill)
+                    VStack(spacing: 10) {
+                        goals(next)
+                        Button {
+                            model.train(skill, discipline: route.discipline, level: next)
+                            model.muted = false
+                            openSki()
+                        } label: { HStack(spacing: 12) { Text("TRAIN NOW"); Image(systemName: "chevron.right") } }
+                            .buttonStyle(MainPillStyle(outlined: true))
+                    }
+                }.padding(.horizontal, 16).padding(.vertical, 22).instrumentCard()
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) { ForEach(drills, id: \.self) { item in Button { drill = item } label: { drillCard(item) } } }
+                    HStack(spacing: 15) { ForEach(drills, id: \.self) { item in Button { drill = item } label: { drillCard(item) } } }.scrollTargetLayout()
                 }
-            }.padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: 620).frame(maxWidth: .infinity)
+                .scrollTargetBehavior(.viewAligned).safeAreaPadding(.horizontal, 26).padding(.horizontal, -15)
+            }.padding(.horizontal, 15).padding(.vertical, 10).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background).foregroundStyle(MosColor.text)
-        .navigationTitle(route.discipline.rawValue).navigationBarTitleDisplayMode(.inline)
+        .pageTitle(route.discipline.rawValue)
         .sheet(item: Binding(get: { drill.map(DrillPick.init) }, set: { drill = $0?.exercise })) { DrillDetail(exercise: $0.exercise, skill: skill) }
     }
 
@@ -215,32 +256,34 @@ struct SkillLesson: View {
                     Caps("Level \(next) targets", size: 12, color: MosColor.text)
                     Spacer()
                     Image(systemName: "chevron.down").rotationEffect(.degrees(targets ? 180 : 0))
-                }.padding(.horizontal, 22).frame(minHeight: 62).contentShape(Rectangle())
+                }.padding(.horizontal, 24).frame(minHeight: 66).contentShape(Rectangle())
             }.accessibilityValue(targets ? "Expanded" : "Collapsed")
             if targets {
-                VStack(spacing: 9) {
+                VStack(spacing: 10) {
+                    Text("16 of your last 20 turns in \(route.discipline.rawValue) with:").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                        .multilineTextAlignment(.center).padding(.top, 4).padding(.bottom, 8)
                     goal(skill.rawValue, skill.text(skill.target(next)))
-                    goal("Hits needed", "16 of 20 turns")
-                    goal("Style", route.discipline.rawValue)
                     if let average { goal("You now", skill.text(average)) }
                 }.padding([.horizontal, .bottom], 13)
             }
-        }.background(MosColor.tile, in: RoundedRectangle(cornerRadius: 31, style: .continuous)).clipped()
+        }.background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous)).clipped()
     }
     private func goal(_ title: String, _ value: String) -> some View {
-        HStack { Text(title).font(MosFont.of(13)); Spacer(); Text(value).font(MosFont.of(14, .medium)).monospacedDigit() }
-            .padding(.horizontal, 18).frame(minHeight: 48).background(MosColor.card, in: Capsule())
+        HStack { Caps(title, size: 10.5, color: MosColor.text).multilineTextAlignment(.leading); Spacer(); Text(value).font(MosFont.of(14, .bold)).monospacedDigit() }
+            .padding(.horizontal, 22).frame(minHeight: 50).background(MosColor.card, in: Capsule())
             .accessibilityElement(children: .combine)
     }
 
     private func drillCard(_ item: Exercise) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Caps("Drill", size: 11)
-            Text(item.rawValue).font(MosFont.of(15, .medium))
-            TurnStory(skill: skill).allowsHitTesting(false).overlay {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Caps("Drill", size: 11)
+                Text(item.rawValue).font(MosFont.of(15, .medium)).lineLimit(1)
+            }.padding(.horizontal, 26).padding(.top, 4).frame(height: 67)
+            TurnStory(skill: skill, height: 378, radius: 0).allowsHitTesting(false).overlay {
                 Image(systemName: "play.fill").font(.system(size: 24)).foregroundStyle(MosColor.navy)
             }
-        }.frame(width: 246, alignment: .leading).padding(20).instrumentCard(37)
+        }.frame(width: 292).background(MosColor.card).clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
     }
 }
 
@@ -256,29 +299,83 @@ struct DrillDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                TurnStory(skill: skill, height: 330).overlay(alignment: .topTrailing) {
-                    Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 17, weight: .medium)).frame(width: 48, height: 48) }
-                        .padding(8).accessibilityLabel("Close")
+                TurnStory(skill: skill, height: 500, radius: 0).overlay(alignment: .bottomLeading) {
+                    Text(exercise.rawValue).font(MosFont.of(18, .medium)).foregroundStyle(.white)
+                        .padding(.horizontal, 15).padding(.bottom, 40).frame(maxWidth: .infinity, minHeight: 130, alignment: .bottomLeading)
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+                        .overlay(alignment: .bottom) { StoryBar().padding(.horizontal, 15).padding(.bottom, 22) }
                 }
-                Text(exercise.rawValue).font(MosFont.of(22, .medium)).padding(.horizontal, 22)
                 Text("How do I do it?").font(MosFont.of(16, .semibold)).padding(.horizontal, 22)
                 ForEach(exercise.steps, id: \.self) { step in
                     HStack(alignment: .firstTextBaseline, spacing: 11) { Circle().frame(width: 5, height: 5); Text(step).font(MosFont.of(15)) }.padding(.horizontal, 26)
                 }
                 Text("The animation shows an example path, not your skiing.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary).padding(.horizontal, 22)
             }.padding(.bottom, 30)
-        }.background(MosColor.card).foregroundStyle(MosColor.text).presentationDragIndicator(.visible)
+        }.background(MosColor.card).foregroundStyle(MosColor.text).presentationDragIndicator(.hidden)
+        .overlay(alignment: .topTrailing) {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.system(size: 17, weight: .medium)).foregroundStyle(MosColor.text).frame(width: 48, height: 48)
+            }.padding(6).accessibilityLabel("Close")
+        }
+    }
+}
+
+/// Position inside the five seconds of the example.
+private struct StoryBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduce)) { clock in
+            GeometryReader { geo in
+                Capsule().fill(.white.opacity(0.4))
+                Capsule().fill(.white).frame(width: geo.size.width * CGFloat(TurnStory.phase(clock.date, reduce)))
+            }
+        }.frame(height: 4).accessibilityHidden(true)
+    }
+}
+
+/// Example of the skill with its instructions one after the other. A tap goes on to the next one.
+private struct LessonStory: View {
+    let skill: SkiSkill
+    @State private var shown = 0
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body: some View {
+        let steps = skill.exercise.steps
+        Button { withAnimation(.easeInOut(duration: 0.25)) { shown = (shown + 1) % steps.count } } label: {
+            TurnStory(skill: skill, height: 427, radius: 38)
+                .overlay(alignment: .bottom) {
+                    VStack(spacing: 24) {
+                        Text(steps[shown]).font(MosFont.of(14, .medium)).lineSpacing(3).multilineTextAlignment(.leading)
+                            .padding(.horizontal, 15).padding(.vertical, 9)
+                            .background(MosColor.card.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        HStack(spacing: 5) {
+                            ForEach(steps.indices, id: \.self) { i in
+                                Capsule().fill(MosColor.navy.opacity(i <= shown ? 0.85 : 0.2)).frame(width: 36, height: 3)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.padding(.horizontal, 20).padding(.bottom, 16)
+                }
+        }
+        .accessibilityLabel(steps[shown]).accessibilityHint("Shows the next instruction")
+        .task(id: shown) {
+            guard !reduce else { return }
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.25)) { shown = (shown + 1) % steps.count } }
+        }
     }
 }
 
 struct TurnStory: View {
     let skill:SkiSkill
     var height:CGFloat = 235
+    var radius:CGFloat = 32
+    static func phase(_ date:Date,_ still:Bool) -> Double {
+        still ? 0.75 : date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:5)/5
+    }
     @Environment(\.accessibilityReduceMotion) var reduce
     var body: some View {
         TimelineView(.animation(minimumInterval:1/30,paused:reduce)) { clock in
             Canvas { context,size in
-                let t = reduce ? 0.75 : clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:5)/5
+                let t = Self.phase(clock.date,reduce)
                 let amplitude = Double(size.width) * (skill == .linking ? 0.22 : 0.30)
                 for side in [-1.0,1.0] {
                     var path = Path()
@@ -294,9 +391,15 @@ struct TurnStory: View {
                     context.stroke(path,with:.color(MosColor.navy.opacity(0.75)),style:StrokeStyle(lineWidth:4,lineCap:.round))
                 }
             }
-        }.frame(height:height).background(MosColor.tile,in:RoundedRectangle(cornerRadius:32))
+        }.frame(height:height).background(MosColor.tile,in:RoundedRectangle(cornerRadius:radius,style:.continuous))
+         .overlay(alignment:.topLeading) { ExampleTag() }
          .accessibilityLabel("Example turn path")
     }
+}
+
+/// Marks a drawing that does not come from a recording.
+struct ExampleTag: View {
+    var body: some View { Caps("Example",size:9).padding(18).allowsHitTesting(false) }
 }
 
 struct TipList: View {
@@ -304,19 +407,25 @@ struct TipList: View {
     var body: some View {
         let tips = model.tips.filter { Calendar.current.isDateInToday($0.time) }
         if tips.isEmpty {
-            Text("Start skiing to see coaching here!").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
-                .frame(maxWidth: .infinity, minHeight: 70)
+            HStack(spacing: 14) {
+                Image(systemName: "figure.skiing.downhill").font(.system(size: 19)).foregroundStyle(MosColor.deepTeal)
+                Text("Start skiing to see coaching here!").font(MosFont.of(14)).lineLimit(1).minimumScaleFactor(0.8)
+            }.frame(maxWidth: .infinity, minHeight: 73).padding(.horizontal, 14).background(MosColor.card, in: Capsule())
         }
         ForEach(tips) { tip in
             Button { model.repeatTip(tip.text) } label: {
-                HStack(alignment: .top, spacing: 13) {
-                    Image(systemName: "speaker.wave.2").foregroundStyle(MosColor.iceBlue)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(tip.text).font(MosFont.of(14)).multilineTextAlignment(.leading)
-                        Text(Show.clock(tip.time)).font(MosFont.of(11)).foregroundStyle(MosColor.secondary)
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(spacing: 9) {
+                        if let style = tip.discipline {
+                            DisciplineIcon(discipline: style, size: 22)
+                            Caps(style.rawValue, size: 10.5, color: MosColor.text)
+                            Spacer(minLength: 0)
+                        }
+                        Text(Show.clock(tip.time)).font(MosFont.of(10.5)).foregroundStyle(MosColor.secondary)
                     }
-                    Spacer(minLength: 0)
-                }.padding(17).background(MosColor.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    Text(tip.text).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).lineSpacing(3).multilineTextAlignment(.leading)
+                }.frame(maxWidth: .infinity, minHeight: 111, alignment: .leading).padding(.horizontal, 24)
+                    .background(MosColor.card, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
             }.accessibilityHint("Plays the tip again while you are not skiing")
         }
     }
@@ -326,9 +435,9 @@ struct TipJournal: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
-            ScrollView { VStack(spacing: 10) { TipList() }.padding(14) }
+            ScrollView { VStack(spacing: 12) { TipList() }.padding(14) }
                 .background(MosColor.tile).foregroundStyle(MosColor.text)
-                .navigationTitle("Today's tips").navigationBarTitleDisplayMode(.inline)
+                .pageTitle("Today's tips", color: MosColor.tile, root: true)
                 .toolbar { Button("Done") { dismiss() } }
         }
     }

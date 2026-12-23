@@ -44,20 +44,23 @@ struct SkiView: View {
                     if !model.active {
                         VStack(alignment: .leading,spacing: 8) {
                             Label("Ask the coach", systemImage: "waveform").font(MosFont.of(18,.semibold))
-                            Text("Tap the microphone and ask in German: „Wie war mein letzter Run?“")
+                            Text("Tap the microphone and ask how your last run was. Questions are understood in German only, for example „Wie war mein letzter Run?“")
                                 .font(MosFont.of(16)).foregroundStyle(MosColor.secondary)
                         }.frame(maxWidth: .infinity,alignment: .leading).padding(14)
                     } else {
-                        ZStack {
-                            CurveTrail(rolls: model.rolls)
-                            if model.usesPhone || !model.live.stale {
-                                SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.signedLeft,
-                                            right: model.usesPhone ? model.live.roll : model.live.signedRight)
-                                    .frame(width: 290,height: 160)
-                            } else {
-                                Text("No current sensor data").font(MosFont.of(15,.medium)).foregroundStyle(MosColor.secondary).frame(height: 160)
-                            }
-                        }.instrumentCard()
+                        if model.usesPhone {
+                            VStack(spacing: 0) {
+                                ZStack {
+                                    CurveTrail(rolls: model.rolls)
+                                    SkierFigure(left: nil, right: nil).frame(width: 290,height: 160)
+                                }
+                                Text("The line is your estimated lean. Skis and body are not measured with the iPhone.")
+                                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                                    .padding(.horizontal, 18).padding(.vertical, 12)
+                            }.frame(maxWidth: .infinity).instrumentCard()
+                        } else {
+                            MotionLiveCard(live: model.live, phone: false)
+                        }
                     }
                 }
             }
@@ -179,8 +182,8 @@ struct SkiView: View {
 
     private var coachCard: some View {
         VStack(alignment: .leading,spacing: 8) {
-            if model.mode == .pro { LevelProgress(window:model.window) }
-            Button { options = true } label: {
+            Button { options = true } label: { VStack(spacing: 8) {
+                if model.mode == .pro { LevelProgress(window:model.window) }
                 HStack {
                     VStack(alignment: .leading,spacing: 3) {
                         Text(model.mode.menuTitle).font(MosFont.of(20,.semibold))
@@ -190,7 +193,7 @@ struct SkiView: View {
                     Spacer()
                     Image(systemName: "slider.horizontal.3").font(.title2)
                 }.frame(minHeight: 60).contentShape(Rectangle())
-            }
+            }.contentShape(Rectangle()) }
             if !model.usesPhone {
                 if let skew = model.skew, skew > 0.03 { Text("Sensors are more than 30 ms apart. The coach is paused.").foregroundStyle(MosColor.warning) }
                 Text(model.programDetail).font(MosFont.of(15))
@@ -205,13 +208,19 @@ struct SkiView: View {
         }.padding(.top,18).background(MosColor.background)
     }
 
+    /// The edge angle of a boot, nil unless its sensor is measuring right now.
+    private func measured(_ side: Side, _ degrees: Double) -> Double? {
+        let sensor = model.sensors[side]
+        let valid = !model.usesPhone && sensor?.connected == true && model.active && model.live.t > 0 && !model.live.stale
+            && sensor?.imuError == false && model.sensorProblem == nil && degrees.isFinite
+        return valid ? degrees : nil
+    }
+
     private func gauge(_ side: Side, _ degrees: Double) -> some View {
         let sensor = model.sensors[side]
         let online = sensor?.connected == true
-        let valid = online && model.active && model.live.t > 0 && !model.live.stale && sensor?.imuError == false
-            && model.sensorProblem == nil && degrees.isFinite
         return EdgeGauge(name: side == .left ? "Left" : "Right",
-                         angle: valid ? degrees : nil, battery: online ? sensor?.battery : nil,
+                         angle: measured(side, degrees), battery: online ? sensor?.battery : nil,
                          temperature: online ? sensor?.temperature : nil,
                          source: sensor?.firmware == "2.2" ? "ESP32" : "IMU")
     }
@@ -277,11 +286,11 @@ struct CurveTrail: View {
     }
 }
 
-/// Own simple figure made of rounded bars, seen from behind. Positive roll leans to the right.
+/// Own simple figure made of rounded bars, seen from behind. Only the skis move, because only the boots are measured.
+/// A ski without a measurement lies flat and grey.
 struct SkierFigure: View {
-    var roll: Double
-    var left: Double
-    var right: Double
+    var left: Double?
+    var right: Double?
 
     private static func limb(_ c: GraphicsContext, _ a: CGPoint, _ b: CGPoint, _ width: CGFloat, _ color: Color) {
         var p = Path()
@@ -292,31 +301,27 @@ struct SkierFigure: View {
 
     var body: some View {
         Canvas { ctx, size in
-            // drawn 150 wide in the middle, the rest is room for leaning to the side
+            // drawn 150 wide in the middle
             let w: CGFloat = 150, h = size.height
             var ctx = ctx
             ctx.translateBy(x: (size.width - w) / 2, y: 0)
-            let lean = max(min(roll, 55), -55)
-            var body = ctx
-            body.translateBy(x: w / 2, y: h * 0.92)
-            body.rotate(by: .degrees(lean))
-            body.translateBy(x: -w / 2, y: -h * 0.92)
             let hip = CGPoint(x: w * 0.5, y: h * 0.52)
             let chest = CGPoint(x: w * 0.5, y: h * 0.28)
             for isRight in [false, true] {
                 let sign: CGFloat = isRight ? 1 : -1
                 let foot = CGPoint(x: w * (0.5 + 0.1 * sign), y: h * 0.86)
                 let hand = CGPoint(x: w * (0.5 + 0.28 * sign), y: h * 0.44)
-                Self.limb(body, hip, foot, 13, MosColor.text)
-                Self.limb(body, chest, hand, 9, MosColor.text)
-                var ski = body
+                Self.limb(ctx, hip, foot, 13, MosColor.grey)
+                Self.limb(ctx, chest, hand, 9, MosColor.grey)
+                let angle = isRight ? right : left
+                var ski = ctx
                 ski.translateBy(x: foot.x, y: foot.y + 8)
-                ski.rotate(by: .degrees((isRight ? right : left) - lean))
-                Self.limb(ski, CGPoint(x: -13, y: 0), CGPoint(x: 13, y: 0), 6, MosColor.iceBlue)
+                ski.rotate(by: .degrees(max(-90, min(90, angle ?? 0))))
+                Self.limb(ski, CGPoint(x: -13, y: 0), CGPoint(x: 13, y: 0), 6, angle == nil ? MosColor.line : MosColor.iceBlue)
             }
-            Self.limb(body, hip, chest, 24, MosColor.text)
+            Self.limb(ctx, hip, chest, 24, MosColor.grey)
             let head = CGRect(x: w * 0.5 - 14, y: h * 0.06, width: 28, height: 30)
-            body.fill(Path(ellipseIn: head), with: .color(MosColor.glacier))
+            ctx.fill(Path(ellipseIn: head), with: .color(MosColor.grey))
         }
         .accessibilityHidden(true)
     }
@@ -337,13 +342,13 @@ extension AppModel {
             let value = targetStyle == .fixed ? fixedGoal : focusTarget.target
             return metric.label + ", " + (value.map { "target " + metric.text($0) } ?? "calibrating") + ", streak \(focusTarget.streak)"
         case .pro:
-            if let skill { return "Level \(skillLevel): \(skillHits.filter { $0 }.count) hits in \(skillHits.count) turns, 16 of 20 needed" }
-            return "\(exercise.rawValue), level \(window.level) of 20: \(window.hits) hits in \(window.window.count) turns"
+            if let skill { return "Skill level \(skillLevel) of 30: \(skillHits.filter { $0 }.count) hits in \(skillHits.count) turns, 16 of 20 needed" }
+            return "\(exercise.rawValue), drill level \(window.level) of 20: \(window.hits) hits in \(window.window.count) turns"
         case .beat: return beat.period.map { String(format:"Beat %.2f s",$0) } ?? "Five even turns to start"
         case .challenge:
             if countdown > 0 && challenge.start != nil { return "Starts in \(countdown)" }
-            if legacyGoal == "Fast Turns" { return "30 s, \(challenge.turnCount) turns, best \(fastBest)" }
-            if legacyGoal == "Edge Angle" { return "30 s, \(Show.int(challenge.peakAngle))°, best \(Show.int(peakBest))°" }
+            if legacyGoal == "Fast Turns" { return "30 s, \(challenge.turnCount) turns" }
+            if legacyGoal == "Edge Angle" { return "30 s, \(Show.int(challenge.peakAngle))°" }
             if let result = challenge.score { return "\(result) % even, best \(bestConsistency) %" }
             return "30 seconds, best \(bestConsistency) % even"
         }
@@ -448,7 +453,7 @@ struct LevelProgress: View {
     var body: some View {
         VStack(alignment:.leading,spacing:9) {
             HStack {
-                Text("Level \(window.level)").font(.headline)
+                Text("Drill level \(window.level) of 20").font(.headline)
                 Spacer()
                 Text("\(window.hits) of 20, target 16").monospacedDigit()
             }
