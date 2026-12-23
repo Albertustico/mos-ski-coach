@@ -27,6 +27,9 @@ public struct BodySample: Sendable {
     public var linY = 0.0
     public var linX = 0.0       // m/s^2, gravity removed
     public var g = 1.0
+    /// Of the long axis in the sensor's own world, positive to the right, see `BootPose.heading`.
+    public var heading: Double?
+    public var quality = BootPose.Quality.measured
     public init(roll: Double = 0, pitch: Double = 0, yawRate: Double = 0, linX: Double = 0, g: Double = 1) {
         self.roll = roll; self.pitch = pitch; self.yawRate = yawRate; self.linX = linX; self.g = g
     }
@@ -210,6 +213,9 @@ public struct Calibrator: Sendable {
             linX: lin.x,
             g: a.norm / cfg.g)
         body.linY = lin.y
+        let ahead = (x: r.r0.x, y: r.r1.x)
+        if abs(r.r2.x) < 0.97 { body.heading = -atan2(ahead.y, ahead.x) * deg }
+        if s.clockUncertain || slipSuspected { body.quality = .doubtful } else if s.reconstructed { body.quality = .filled }
         return body
     }
 

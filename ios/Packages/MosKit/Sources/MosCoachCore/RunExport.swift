@@ -126,6 +126,7 @@ extension RunExport {
             if edges.left == nil { o["edgeLeft"] = .null }
             if edges.right == nil { o["edgeRight"] = .null }
             if p.knownG == nil { o["g"] = .null }
+            if p.boots != nil, !summary.measured { o["boots"] = .null }      // as for the edge angles
             if p.knownSpeed == nil { o["speed"] = .null }
             if p.knownAltitude == nil { o["alt"] = .null }
             return o
