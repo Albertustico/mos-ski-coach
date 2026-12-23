@@ -35,8 +35,8 @@ struct RiderWall: View {
                     let today = runs.filter { Calendar.current.isDateInToday($0.start) }.reduce(0.0) { $0 + $1.descent }
                     LabeledContent(ScoreName.title,value:ranking.first.map(String.init) ?? "--")
                     LabeledContent("Max edge L / R",value:edges.isEmpty ? "--" : edges.map { "\(Int($0.rounded()))°" }.joined(separator:" / "))
-                    LabeledContent("Active Coach streak",value:"\(model.longest)")
-                    LabeledContent("Vertical today",value:Show.grouped(today)+" m")
+                    LabeledContent("Active Coach streak",value:model.longest > 0 ? "\(model.longest)" : "--")
+                    LabeledContent("Vertical today",value:Show.height(today))
                 }
                 Section {
                     ForEach(model.awards) { award in
@@ -72,7 +72,7 @@ struct RiderWall: View {
             .toolbar { Button("Save") { complete = true; dismiss() } }
             .task {
                 var left = 0.0, right = 0.0
-                for run in runs {
+                for run in runs where run.summary.rated {
                     for row in run.turns {
                         guard let m = try? JSONDecoder().decode(TurnMetrics.self,from:row.metricsData), m.reliable == true else { continue }
                         left = max(left,m.isRight ? m.maxEdge : m.maxEdgeInside)
