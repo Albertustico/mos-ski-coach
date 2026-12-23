@@ -15,6 +15,27 @@ public enum SwingKind: String, Codable, CaseIterable, Sendable {
         }
     }
 }
+/// How a turn was skied, as coarse as two boot sensors can tell. The size of a turn and whether it was skidded are
+/// different things; "carved" cannot be measured and is not claimed for anything that is not `skidded`.
+public enum TurnStyle: String, Codable, CaseIterable, Sendable {
+    case short, long, skidded
+    public var title: String {
+        switch self {
+        case .short: return "Short turns"
+        case .long: return "Long turns"
+        case .skidded: return "Skidded turns"
+        }
+    }
+}
+public extension SwingKind {
+    var style: TurnStyle {
+        switch self {
+        case .short: return .short
+        case .medium, .gs: return .long
+        case .drift: return .skidded
+        }
+    }
+}
 public enum Surface: String, Codable, CaseIterable, Sendable {
     case ice = "Eis", hard = "Hartschnee", grip = "Griffig", soft = "Sulz / Tiefschnee"
     /// Shown in the app. The raw value stays as it is, because saved runs contain it.
@@ -28,20 +49,34 @@ public enum Surface: String, Codable, CaseIterable, Sendable {
     }
 }
 public struct SwingPrediction: Codable, Equatable, Sendable {
+    /// The nearest class, also if nothing is near. For everything that is decided or shown use `style`, `snow`, `uneven`.
     public var kind: SwingKind
+    /// Relative model value 0...100. It says how much nearer the class is than the others, not how often it is right.
     public var confidence: Int
+    /// The same for `kind.style`: a turn between medium and long is a long one for certain. nil in older runs.
+    public var styleConfidence: Int?
     public var surface: Surface?
     public var surfaceConfidence: Int?
     public var grade: Double?
     public var highBand: Double
     public var chopped: Bool?
+
+    /// Smallest model value that decides anything. A cautious start value, not calibrated with labelled turns from snow.
+    public static let decisive = 70
+    /// nil if the turn lies between the styles.
+    public var style: TurnStyle? { (styleConfidence ?? confidence) >= Self.decisive ? kind.style : nil }
+    /// nil without vibration data or if the turn lies between the snow types. Soft is soft: slush, powder and
+    /// spring snow cannot be told apart.
+    public var snow: Surface? { (surfaceConfidence ?? 0) >= Self.decisive ? surface : nil }
+    /// Uneven load and vibration, nil if not measured. Moguls, chopped snow and ruts look the same, so this is no mogul run.
+    public var uneven: Bool? { chopped }
     public var terrainLabel: String? {
-        guard let surface else { return nil }
-        if chopped == true { return "Chopped / bumps" }
-        switch surface {
+        guard let snow else { return nil }
+        if uneven == true { return "Uneven snow" }
+        switch snow {
         case .ice: return "Ice"
-        case .hard,.grip: return "Groomed"
-        case .soft: return "Powder / soft"
+        case .hard,.grip: return "Firm snow"
+        case .soft: return "Soft snow"
         }
     }
 }
@@ -52,24 +87,36 @@ struct PrototypeBank: Sendable {
     let seeds: [[Double]]
     var centers: [[Double]]
     init(_ seeds: [[Double]]) { self.seeds = seeds; centers = seeds }
-    mutating func predict(_ x: [Double]) -> (Int,Int) {
+    /// `group`: classes that count as one for the third value. Changes nothing.
+    func predict(_ x: [Double], group: (Int) -> Int = { $0 }) -> (best: Int, confidence: Int, grouped: Int) {
         let distances = centers.map { row in zip(row,x).reduce(0.0) { $0 + pow($1.0-$1.1,2) } }
         let best = distances.indices.min { distances[$0] < distances[$1] }!
-        let mass = distances.reduce(0.0) { $0 + exp((distances[best]-$1)*0.7) }
-        let confidence = Int((100 / mass / (1 + 0.045*distances[best])).rounded())
-        if confidence >= 70 {
-            for j in x.indices {
-                let v = centers[best][j]
-                centers[best][j] = clamp(v + 0.04*(x[j]-v),seeds[best][j]-0.45,seeds[best][j]+0.45)
-            }
+        let shares = distances.map { exp((distances[best]-$0)*0.7) }
+        let same = shares.indices.filter { group($0) == group(best) }.reduce(0.0) { $0 + shares[$1] }
+        let scale = 100 / shares.reduce(0,+) / (1 + 0.045*distances[best])
+        return (best,Int(scale.rounded()),Int((scale*same).rounded()))
+    }
+    mutating func learn(_ x: [Double]) {
+        let (best,confidence,_) = predict(x)
+        guard confidence >= SwingPrediction.decisive else { return }
+        for j in x.indices {
+            let v = centers[best][j]
+            centers[best][j] = clamp(v + 0.04*(x[j]-v),seeds[best][j]-0.45,seeds[best][j]+0.45)
         }
-        return (best,confidence)
     }
 }
 
 public struct AISwingClassifier: Sendable {
-    private var swing = PrototypeBank([[1,1,1.3,0.2],[2.5,2,2,0.15],[4.3,3.4,2.1,0.15],[2.4,1.6,0.9,3.4]])
-    private var snow = PrototypeBank([[4.2,4,1.5],[2.8,2.8,1.1],[1.6,1.8,0.55],[0.65,0.65,0.25]])
+    /// What the model sees of one turn.
+    struct Features: Sendable {
+        var swing: [Double]
+        var snow: [Double]?
+        var band: Double
+        var grade: Double?
+        var chopped: Bool?
+    }
+    private(set) var swing = PrototypeBank([[1,1,1.3,0.2],[2.5,2,2,0.15],[4.3,3.4,2.1,0.15],[2.4,1.6,0.9,3.4]])
+    private(set) var snow = PrototypeBank([[4.2,4,1.5],[2.8,2.8,1.1],[1.6,1.8,0.55],[0.65,0.65,0.25]])
     public init() {}
 
     // 104 Hz lateral acceleration before gravity-load smoothing. The BLE
@@ -110,18 +157,15 @@ public struct AISwingClassifier: Sendable {
         return power[37...].reduce(0,+)/max(1e-8,power.dropFirst().reduce(0,+))
     }
 
-    mutating func classify(_ m: TurnMetrics, rows: [PairedSample], rms: Double?, zcr: Double?) -> SwingPrediction {
+    static func features(_ m: TurnMetrics, rows: [PairedSample], rms: Double?, zcr: Double?) -> Features {
         let band = Self.spectrum(rows.map { ($0.left.linY+$0.right.linY)/2 })
         let slide = clamp((m.lateralJerk ?? 0)/18 + (100-m.parallelism)/50 + band*0.65,0,4)
         let x = [clamp(m.duration/0.8,0,5),clamp(m.speed/5,0,5),m.maxEdge/23,slide]
-        let (kind,confidence) = swing.predict(x)
-        var result = SwingPrediction(kind: SwingKind.allCases[kind],confidence: confidence,highBand: band)
+        var result = Features(swing: x, band: band)
         let grades = rows.map { hypot($0.slopePitch,$0.beta) }.filter { $0 > 0 }
         if !grades.isEmpty { result.grade = median(grades) }
         if let rms, let zcr, rms >= 8 {
-            let (index,score) = snow.predict([min(5,rms/45),zcr/48,band*1.6])
-            result.surface = Surface.allCases[index]
-            result.surfaceConfidence = score
+            result.snow = [min(5,rms/45),zcr/48,band*1.6]
             // Uneven loading plus a broad acceleration spectrum. Labels remain estimates.
             let loads = rows.map(\.g).sorted()
             if loads.count >= 32, let grade = result.grade {
@@ -130,6 +174,25 @@ public struct AISwingClassifier: Sendable {
             }
         }
         return result
+    }
+
+    /// Only looks at the model. The turn may still be rejected, so it must not change anything yet.
+    func classify(_ f: Features) -> SwingPrediction {
+        let kinds = SwingKind.allCases
+        let (kind,confidence,style) = swing.predict(f.swing) { TurnStyle.allCases.firstIndex(of: kinds[$0].style)! }
+        var result = SwingPrediction(kind: kinds[kind],confidence: confidence,styleConfidence: style,grade: f.grade,
+                                     highBand: f.band,chopped: f.chopped)
+        if let x = f.snow {
+            let (index,score,_) = snow.predict(x)
+            result.surface = Surface.allCases[index]
+            result.surfaceConfidence = score
+        }
+        return result
+    }
+    /// Only for turns that were rated and measured without a hole.
+    mutating func learn(_ f: Features) {
+        swing.learn(f.swing)
+        if let x = f.snow { snow.learn(x) }
     }
 }
 

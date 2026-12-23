@@ -22,7 +22,6 @@ public enum SkiIndex {
         guard !turns.isEmpty else { return SubScores() }
         let n = Double(turns.count)
         let backseat = Double(turns.filter { $0.backseat }.count) / n
-        let forward = Double(turns.filter { $0.forwardMove }.count) / n
         let durations = turns.map(\.duration)
         let cv = standardDeviation(durations) / max(mean(durations), 1e-9)
         return SubScores(
@@ -30,7 +29,8 @@ public enum SkiIndex {
             early: median(turns.map(\.earlyEdging)),
             similarity: median(turns.map(\.edgeSimilarity)),
             parallel: median(turns.map(\.parallelism)),
-            balance: 100 * clamp(1 - backseat / 0.5) * (0.5 + 0.5 * forward),
+            // without `forwardMove`: it shows how the boots slow down, not where the body is
+            balance: 100 * clamp(1 - backseat / 0.5),
             dynamics: 100 * clamp((median(turns.map(\.gPeak)) - 1.0) / 1.2),
             rhythm: 100 * clamp(1 - cv / 0.5))
     }
@@ -48,10 +48,12 @@ public enum SkiIndex {
         return sum / total
     }
 
-    /// Longest chain of consecutive turns, nil if shorter than the minimum.
+    /// Longest chain of consecutive turns that were not rejected, nil if shorter than the minimum.
     public static func scoredSegment(_ turns: [TurnMetrics], config: FusionConfig = FusionConfig()) -> [TurnMetrics]? {
         var best: [TurnMetrics] = [], current: [TurnMetrics] = []
         for t in turns {
+            // a rejected turn ends the chain, the turns around it do not follow each other
+            guard t.reliable != false else { current = []; continue }
             if let l = current.last, t.start - l.end > config.maxTurnGap { current = [] }
             current.append(t)
             if current.count > best.count { best = current }
@@ -61,6 +63,20 @@ public enum SkiIndex {
 }
 
 public struct RunSummary: Codable, Equatable, Sendable {
+    /// Alto:IQ of the run. nil in new runs without 8 consecutive reliable turns, and in all runs of older versions.
+    public var score: AltoScore?
+    /// How the score of this run was made, also if there is none. nil: older version, its stored values stay as they are.
+    public var scoreVersion: String?
+    /// The one Alto:IQ of a run for every view, record, comparison and export. Compare only runs with the same `scoreVersion`.
+    public var altoIQ: Int? {
+        guard measured, hasGap != true else { return nil }
+        return scoreVersion == nil ? moIQ ?? quality?.iq : score?.value
+    }
+    /// The four parts that belong to `altoIQ`. `quality` is the mean of the whole run and no score.
+    public var scoredQuality: TurnQuality? {
+        guard measured, hasGap != true else { return nil }
+        return scoreVersion == nil ? quality : score?.quality
+    }
     public var baselineIQ: Int?
     public var moIQ: Int?
     public var hasGap: Bool?
@@ -93,8 +109,11 @@ public struct RunSummary: Codable, Equatable, Sendable {
     public init() {}
 
     public init(turns: [TurnMetrics], config: FusionConfig = FusionConfig()) {
+        scoreVersion = AltoScore.currentVersion
         guard !turns.isEmpty else { return }
         turnCount = turns.count
+        score = AltoScore.best(turns)
+        let scored = SkiIndex.scoredSegment(turns, config: config)
         quality = TurnQuality.average(turns.compactMap(\.quality))
         // Rejected turns are counted, but their numbers are not shown as measurements.
         let turns = turns.filter { $0.reliable != false }
@@ -113,7 +132,6 @@ public struct RunSummary: Codable, Equatable, Sendable {
         forwardShare = Double(turns.filter { $0.forwardMove }.count) / n
         let speeds = turns.compactMap(\.knownSpeed)
         rough = standardDeviation(turns.map(\.gPeak)) > config.roughGStd && !speeds.isEmpty && mean(speeds) < config.roughSpeed
-        let scored = SkiIndex.scoredSegment(turns, config: config)
         sub = SkiIndex.subScores(scored ?? turns)
         msi = scored == nil ? nil : SkiIndex.index(score: SkiIndex.score(sub, rough: rough))
     }

@@ -25,10 +25,26 @@ public extension TurnQuality {
     var axes: [Double] { [balance, edging, rotary, rhythm] }
 }
 
+public extension Metric {
+    /// Metrics that Active Coach can take as the only focus, by area. Edge angle, G-force, turn time and speed are left
+    /// out on purpose: a rising target there would push for more risk instead of better technique.
+    static let focusGroups: [(axis: SkillAxis, metrics: [Metric])] = [
+        (.balance,[.stability]), (.edging,[.early,.similarity]), (.rotary,[.parallel,.shape,.sync]), (.rhythm,[.rhythm])]
+    static var focusable: [Metric] { focusGroups.flatMap(\.metrics) }
+    var lowerIsBetter: Bool { self == .stability || self == .sync }
+}
+private extension Metric {
+    /// What one point of a score is worth in the unit of the metric, and the best target that is still asked for.
+    var step: Double { self == .stability ? 0.1 : self == .sync ? 0.25 : 1 }
+    var limit: Double { self == .stability ? 1 : self == .sync ? 3 : 97 }
+}
+
 public struct ActiveCoach: Sendable {
     public private(set) var streak = 0
     public private(set) var target: Double?
     public private(set) var axis: SkillAxis?
+    /// Set while a single metric is the focus. Then `target` is in its unit and `axis` is nil.
+    public private(set) var metric: Metric?
     public private(set) var count = 0
     private var baseline = [[Double]]()
     private var tier = 0
@@ -38,6 +54,7 @@ public struct ActiveCoach: Sendable {
         if target == nil { self = Self() }
     }
     public mutating func turn(_ scores: [Double], selected: SkillAxis? = nil, adjustment: Double = 0) -> (ping: Bool, raised: Bool) {
+        if metric != nil { self = Self() }
         guard scores.count == 4, scores.allSatisfy({ (0...100).contains($0) }) else {
             interrupt()
             return (false,false)
@@ -55,10 +72,53 @@ public struct ActiveCoach: Sendable {
             return (false,false)
         }
         guard scores[index] >= target else { streak = 0; return (false,false) }
+        return hit(next:target+1)
+    }
+    /// The same with one metric as the focus. A turn without a reliable reading breaks the streak and never counts as a
+    /// miss of 0. A metric outside `Metric.focusable` is not coached.
+    public mutating func turn(_ turn: TurnMetrics, focus: Metric, adjustment: Double = 0) -> (ping: Bool, raised: Bool) {
+        if metric != focus { self = Self() }
+        guard Metric.focusable.contains(focus), let value = focus.reading(turn), value.isFinite, value >= 0 else {
+            interrupt()
+            return (false,false)
+        }
+        metric = focus
+        count += 1
+        let sign = focus.lowerIsBetter ? -1.0 : 1.0
+        func bounded(_ x: Double) -> Double { focus.lowerIsBetter ? max(focus.limit,x) : min(focus.limit,max(1,x)) }
+        guard let target else {
+            baseline.append([value])
+            if baseline.count == 10, let median = OfflineCoach.median(baseline.map { $0[0] }) {
+                let start = focus.lowerIsBetter ? median : median.rounded()
+                self.target = bounded(start + sign*(2+adjustment)*focus.step)
+            }
+            return (false,false)
+        }
+        guard sign*value >= sign*target else { streak = 0; return (false,false) }
+        return hit(next:bounded(target + sign*focus.step))
+    }
+    private mutating func hit(next: Double) -> (ping: Bool, raised: Bool) {
         streak += 1
         let up = tier < 3 && streak == (tier+1)*10
-        if up { tier += 1; self.target = target+1 }
+        if up { tier += 1; target = next }
         return (true,up)
+    }
+    /// "Edge Similarity" or "Balance", nil during the baseline of the recommended area.
+    public var focusName: String? { metric?.rawValue ?? axis?.rawValue.capitalized }
+    /// "62", "62 %" or "4.5°", with the direction: "at least 62 %", "at most 4.5°".
+    public var targetText: String? {
+        guard let target else { return nil }
+        guard let metric else { return "at least \(Int(target))" }
+        let number = metric.lowerIsBetter ? String(format:"%.1f",target) : String(Int(target))
+        return "\(metric.lowerIsBetter ? "at most" : "at least") \(number)\(metric.unit == "%" ? " %" : metric.unit)"
+    }
+    /// Spoken once, right after the baseline.
+    public var announcement: String? {
+        guard count == 10, let target else { return nil }
+        if let axis { return "\(axis.rawValue) target, \(Int(target))." }
+        guard let metric else { return nil }
+        return metric.lowerIsBetter ? "\(metric.rawValue) target, \(String(format:"%.1f",target)) degrees or less."
+            : "\(metric.rawValue) target, \(Int(target)) percent."
     }
 }
 
