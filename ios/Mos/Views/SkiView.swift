@@ -30,9 +30,9 @@ struct SkiView: View {
                     if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
                     if let p = model.live.prediction, !model.usesPhone, !model.live.stale {
                         HStack {
-                            Value(title: "Turn, confidence",value: "\(p.kind.label) · \(p.confidence) %",size: 17)
+                            Value(title: "Turn, confidence",value: "\(p.kind.title) · \(p.confidence) %",size: 17)
                             if p.surface != nil, let confidence = p.surfaceConfidence {
-                                Value(title: "Snow",value: "\(p.surfaceName ?? "--") · \(confidence) %",size: 17)
+                                Value(title: "Snow",value: "\(p.terrainLabel ?? "--") · \(confidence) %",size: 17)
                             }
                         }
                     }
@@ -94,7 +94,7 @@ struct SkiView: View {
     private var header: some View {
         HStack(spacing: 5) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.active ? model.live.state.label : "Ready").font(MosFont.of(24, .bold))
+                Text(model.active ? model.live.state.title : "Ready").font(MosFont.of(24, .bold))
                 Text(status).font(MosFont.of(13)).foregroundStyle(ready ? MosColor.secondary : MosColor.warning)
             }
             Spacer()
@@ -394,7 +394,7 @@ struct ProgramView: View {
                         }.padding(.leading,16)
                         ForEach(model.exercise.steps,id:\.self) { Text($0) }
                         if let drill = model.progress {
-                            Text("\(drill.drill.rawValue): \(drill.hits) hits in \(drill.attempts) of 8 turns")
+                            Text("\(drill.drill.title): \(drill.hits) hits in \(drill.attempts) of 8 turns")
                         }
                         Text("16 hits in 20 valid turns unlock the next level.")
                     }

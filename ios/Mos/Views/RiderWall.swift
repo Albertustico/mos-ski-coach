@@ -41,7 +41,7 @@ struct RiderWall: View {
                 Section {
                     ForEach(model.awards) { award in
                         VStack(alignment:.leading,spacing:6) {
-                            Label(award.name,systemImage:award.unlocked ? "medal.fill" : "lock")
+                            Label(award.title,systemImage:award.unlocked ? "medal.fill" : "lock")
                                 .foregroundStyle(award.unlocked ? MosColor.deepTeal : MosColor.secondary)
                             ProgressView(value:award.progress).tint(MosColor.teal)
                             Text("\(award.value) / \(award.goal)").font(.caption.monospacedDigit())

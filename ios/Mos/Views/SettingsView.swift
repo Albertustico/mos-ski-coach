@@ -4,6 +4,7 @@ import MosCoachCore
 import MosFusion
 import MosMap
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
@@ -59,13 +60,14 @@ struct SettingsView: View {
                 if let snapshot { ShareLink(item:snapshot) { Text("Export journal") }.buttonStyle(BigButtonStyle()) }
                 if !snapshotError.isEmpty { Text(snapshotError) }
             }
+            RawDataCard { snapshot = nil }
             Button("Ask the coach") { chat = true }.buttonStyle(BigButtonStyle())
             Button("Friends") { crew = true }.buttonStyle(BigButtonStyle())
             Card {
                 Text("Info").font(MosFont.of(18, .semibold))
                 Text("Alto, a private project. All values are training aids, not safety information.").font(MosFont.of(14))
-                Text(MosMapView.attribution).font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
-                Text("Elevation: Terrain Tiles (Mapzen, AWS Open Data). Fonts: Outfit and Noto Sans (OFL). Map engine: MapLibre Native (BSD).")
+                Text(MosMapView.fullAttribution).font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                Text("Fonts: Outfit and Noto Sans (OFL). Map engine: MapLibre Native (BSD).")
                     .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             Button("Done") { dismiss() }.buttonStyle(BigButtonStyle(filled: true))
@@ -113,7 +115,7 @@ struct SettingsView: View {
                 }
             Text("Boot sensors").font(MosFont.of(18, .semibold))
             Picker("Coaching focus", selection: $settings.coaching) {
-                ForEach(CoachingFocus.allCases, id: \.self) { Text($0.label).tag($0) }
+                ForEach(CoachingFocus.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             Toggle("Carve ping at the apex", isOn: $settings.ping)
             Text("Ice sensitivity: \(Show.int(model.sensitivity * 100)) %")
@@ -138,6 +140,7 @@ struct SettingsView: View {
                 }
             }.frame(minHeight:48)
             Button("Test voice and music ducking") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
+            PrivateRecordings()
         }
     }
 
@@ -169,5 +172,96 @@ struct SettingsView: View {
         .confirmationDialog("Delete the Austria map?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { model.maps.delete() }
         }
+    }
+}
+
+/// Space used by the raw sensor data. Runs and statistics are stored separately and stay.
+private struct RawDataCard: View {
+    @Environment(AppModel.self) private var model
+    /// Older offline copies are deleted together with the raw data.
+    let deleted: () -> Void
+    @State private var size: Int?
+    @State private var working = false
+    @State private var confirm = false
+    @State private var error = ""
+
+    var body: some View {
+        Card {
+            HStack {
+                Text("Raw sensor data").font(MosFont.of(18, .semibold))
+                Spacer()
+                if working { ProgressView() } else { Text(size.map { $0.formatted(.byteCount(style: .file)) } ?? "--").monospacedDigit() }
+            }
+            Text("Only finished recordings can be deleted. Your runs, turns, scores and statistics stay. The raw data itself cannot be restored.")
+                .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+            Button("Delete raw data", role: .destructive) { confirm = true }.buttonStyle(BigButtonStyle())
+                .disabled(model.active || working || (size ?? 0) == 0)
+            if model.active { Text("Not possible while recording.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary) }
+            if !error.isEmpty { Text(error).font(MosFont.of(13)).foregroundStyle(MosColor.warning) }
+        }
+        .task(id: model.active) { if !model.active { await measure() } }
+        .confirmationDialog("Delete the raw sensor data for good? Runs and statistics stay. Offline copies made here are deleted too.",
+                            isPresented: $confirm, titleVisibility: .visible) {
+            Button("Delete raw data", role: .destructive) { Task { await delete() } }
+        }
+    }
+
+    private func measure() async {
+        do { size = try await Task.detached { try RunJournal().rawDataSize() }.value } catch { size = nil; self.error = error.localizedDescription }
+    }
+    private func delete() async {
+        guard !model.active, !working else { return }
+        working = true
+        error = ""
+        var failure = ""
+        do { try await Task.detached { try RunJournal().deleteRawData() }.value } catch { failure = error.localizedDescription }
+        deleted()
+        await measure()
+        if !failure.isEmpty { error = failure }
+        working = false
+    }
+}
+
+/// Adds the private studio clips from a folder in the Files app. They stay on this phone.
+struct PrivateRecordings: View {
+    @Environment(AppModel.self) private var model
+    @State private var choosing = false
+    @State private var working = false
+    @State private var result = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            ForEach(model.voicePacks.sorted { $0.key < $1.key }, id: \.key) { name, pack in
+                HStack {
+                    Text(name.replacingOccurrences(of: "_", with: " ").capitalized)
+                    Spacer()
+                    Text(state(pack)).foregroundStyle(MosColor.secondary)
+                }.font(MosFont.of(14))
+            }
+            Button(working ? "Importing" : "Import recordings from Files") { choosing = true }.buttonStyle(BigButtonStyle()).disabled(working || model.active)
+            Text(result.isEmpty ? "Unzip the pack in the Files app first, then choose its folder. The recordings stay on this phone." : result)
+                .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+        }
+        .onAppear { model.refreshVoicePacks() }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { choice in
+            switch choice {
+            case .success(let folder):
+                working = true
+                Task {
+                    do {
+                        let count = try await model.importVoicePacks(folder)
+                        result = count == 0 ? "No new recordings found in this folder." : "\(count) recordings imported."
+                    } catch { result = error.localizedDescription }
+                    working = false
+                }
+            case .failure(let error): result = error.localizedDescription
+            }
+        }
+    }
+
+    private func state(_ pack: VoiceLibrary.Pack) -> String {
+        if pack.complete { return "Complete" }
+        if pack.installed == 0 && pack.damaged == 0 { return "Not installed" }
+        return "\(pack.installed) of \(pack.installed + pack.missing + pack.damaged)" + (pack.damaged > 0 ? ", \(pack.damaged) damaged" : "")
     }
 }

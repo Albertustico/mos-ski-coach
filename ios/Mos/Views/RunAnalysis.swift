@@ -327,8 +327,8 @@ struct SegmentView: View {
     }
 
     private func surface(_ rows: [TurnMetrics]) -> some View {
-        let named = rows.compactMap(\.prediction).filter { $0.surfaceName != nil }
-        let groups = Dictionary(grouping: named, by: { $0.surfaceName ?? "" })
+        let named = rows.compactMap(\.prediction).filter { $0.terrainLabel != nil }
+        let groups = Dictionary(grouping: named, by: { $0.terrainLabel ?? "" })
         let best = groups.max { $0.value.count < $1.value.count }
         let sure = best.map { group in group.value.compactMap(\.surfaceConfidence).reduce(0, +) / max(1, group.value.count) }
         return VStack(alignment: .leading, spacing: 14) {

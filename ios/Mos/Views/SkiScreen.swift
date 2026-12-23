@@ -178,7 +178,7 @@ struct SkiScreen: View {
                     }
                     SkiPanel(index: index, section: $section, openHistory: { leave(.history) }, openPrograms: { sheet = .programs })
                     if let drill = model.offered {
-                        Button("START \(drill.rawValue.uppercased())") { model.acceptDrill() }.buttonStyle(MainPillStyle(outlined: true))
+                        Button("START \(drill.title.uppercased())") { model.acceptDrill() }.buttonStyle(MainPillStyle(outlined: true))
                     }
                     Button { sheet = .cockpit } label: { RowLabel(title: "Live cockpit", symbol: "gauge.with.needle").background(MosColor.tile, in: Capsule()) }
                 }.padding(.horizontal, 15).padding(.bottom, 14)

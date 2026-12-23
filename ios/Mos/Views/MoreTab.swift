@@ -27,8 +27,8 @@ struct MorePageView: View {
         case .sources:
             Screen(title: "Map sources") {
                 Card {
-                    Text(MosMapView.attribution)
-                    Text("Elevation: Terrain Tiles (Mapzen, AWS Open Data). Fonts: Outfit and Noto Sans (OFL). Map engine: MapLibre Native (BSD).")
+                    Text(MosMapView.fullAttribution)
+                    Text("Fonts: Outfit and Noto Sans (OFL). Map engine: MapLibre Native (BSD).")
                 }.font(MosFont.of(14))
             }.navigationBarTitleDisplayMode(.inline)
         }
@@ -243,6 +243,10 @@ struct VoicesPage: View {
                             RowLabel(title: v.name, symbol: "speaker.wave.1", trailing: voice == v.identifier ? "checkmark" : "play")
                         }
                     }
+                }
+                VStack(alignment: .leading, spacing: 9) {
+                    Caps("Private recordings").padding(.leading, 20)
+                    PrivateRecordings().padding(20).instrumentCard()
                 }
                 Text("Choosing a voice plays a sample, except in Track mode and when the coach is off.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
