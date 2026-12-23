@@ -224,7 +224,7 @@ struct RunDetailView: View {
                     Picker("View", selection: $relief) { Text("Map").tag(false); Text("3D track").tag(true) }
                     if a.technique { Picker("Path colour", selection: $speedColour) { Text("Edge").tag(false); Text("Speed").tag(true) } }
                 }.pickerStyle(.segmented)
-                Text(edge ? "Path colour: estimated edge angle, 0 to 70°" : "Path colour: speed, 0 to 70 km/h").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                Text(edge ? "Light to dark blue: estimated edge angle, 0 to 70°. Grey: not measured." : "Light to dark blue: speed, 0 to 70 km/h. Grey: not measured.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             } else {
                 Text("No GPS track for this run.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }

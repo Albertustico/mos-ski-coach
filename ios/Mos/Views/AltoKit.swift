@@ -265,29 +265,6 @@ struct Stat: View {
 
 // MARK: English names for values the core reports in German
 
-extension SwingPrediction {
-    var surfaceName: String? {
-        guard let surface else { return nil }
-        if chopped == true { return "Rough" }
-        switch surface {
-        case .ice: return "Ice"
-        case .hard, .grip: return "Groomed"
-        case .soft: return "Soft"
-        }
-    }
-}
-
-extension SwingKind {
-    var label: String {
-        switch self {
-        case .short: return "Short turn"
-        case .medium: return "Medium radius"
-        case .gs: return "Long radius"
-        case .drift: return "Skidded"
-        }
-    }
-}
-
 extension Metric {
     var label: String {
         switch self {
@@ -339,29 +316,6 @@ extension Exercise {
         case .leapers: return ["Change both edges at the same moment.", "Stay light through the transition.", "The app scores the time between left and right boot, not a jump."]
         case .pivot: return ["Turn both boots evenly with little edge angle.", "Stay in a narrow corridor.", "The app scores parallel rotation at a low edge angle."]
         case .steps: return ["Take small steps through the whole turn.", "Keep the beat even.", "The app scores the rhythm of your turns only."]
-        }
-    }
-}
-
-extension SkiState {
-    var label: String {
-        switch self {
-        case .pause: return "Pause"
-        case .run: return "Run"
-        case .lift: return "Lift"
-        }
-    }
-}
-
-extension CoachingFocus {
-    var label: String {
-        switch self {
-        case .automatic: return "Automatic"
-        case .angle: return "Edge angle"
-        case .symmetry: return "Symmetry"
-        case .parallel: return "Parallel skis"
-        case .transition: return "Edge change"
-        case .rhythm: return "Rhythm"
         }
     }
 }
