@@ -361,7 +361,7 @@ public enum CoachChat {
             guard let top = runs.compactMap(\.measuredTopSpeed).max() else { return "I have no speed reading for today." }
             return "Top speed today: \(i(top * 3.6)) km/h."
         }
-        let scores = runs.compactMap { $0.moIQ ?? $0.quality?.iq }     // the score the app shows
+        let scores = runs.comparableScores
         let heights = runs.compactMap(\.measuredDescent)
         var text = "Today: \(count(runs.count, "run")), \(turns(runs)), \(vertical(heights, of: runs.count))."
         if let best = scores.max(), let now = scores.last {

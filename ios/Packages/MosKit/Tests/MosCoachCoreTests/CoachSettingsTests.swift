@@ -17,7 +17,7 @@ final class CoachSettingsTests: XCTestCase {
 
     func testEveryValueSurvives() throws {
         var s = CoachSettings()
-        s.mode = .pro; s.discipline = .short; s.skill = .grip; s.skillLevel = 17; s.exercise = .tracks; s.axis = .rotary
+        s.mode = .pro; s.discipline = .short; s.card = .card(.grip, .short); s.skillLevel = 17; s.liveChoice = [.active: false, .flow: true]; s.exercise = .tracks; s.axis = .rotary; s.focusMetric = .early
         s.metric = .parallel; s.targetStyle = .fixed; s.fixedGoal = 95
         s.monitorIQ = true; s.liveAudio = true; s.streakSpeech = false; s.rewardSounds = false; s.scoreOnly = true; s.liftOnly = true
         s.reportIQ = false; s.reportFocus = true; s.reportTerrain = true; s.reportAchievements = true; s.reportAngles = true; s.reportSpeed = true
@@ -38,8 +38,11 @@ final class CoachSettingsTests: XCTestCase {
         XCTAssertEqual(CoachSettings(stored: ["fixedGoal": Double.nan]).fixedGoal, 40)
     }
 
-    func testSkillOnlyInTrainingAndSilentModesStaySilent() {
-        XCTAssertNil(CoachSettings(stored: ["mode": SkiMode.flow.rawValue, "skill": SkiSkill.grip.rawValue]).skill)
+    func testSkillOfAnOlderVersionAndSilentModes() {
+        let old = CoachSettings(stored: ["mode": SkiMode.flow.rawValue, "discipline": Discipline.short.rawValue, "skill": SkiSkill.grip.rawValue])
+        XCTAssertEqual(old.card?.title, "Creating more grip")
+        XCTAssertNil(CoachSettings(stored: ["card": "Carving.Removed"]).card)
+        XCTAssertNil(CoachSettings(stored: ["focusMetric": Metric.angle.rawValue]).focusMetric, "more edge angle is no goal of the coach")
         XCTAssertFalse(CoachSettings(stored: ["mode": SkiMode.track.rawValue, "liveAudio": true]).liveAudio)
     }
 }

@@ -31,7 +31,7 @@ public extension Metric {
     static let focusGroups: [(axis: SkillAxis, metrics: [Metric])] = [
         (.balance,[.stability]), (.edging,[.early,.similarity]), (.rotary,[.parallel,.shape,.sync]), (.rhythm,[.rhythm])]
     static var focusable: [Metric] { focusGroups.flatMap(\.metrics) }
-    var lowerIsBetter: Bool { self == .stability || self == .sync }
+    var lowerIsBetter: Bool { self == .stability || self == .sync || self == .centered }
 }
 private extension Metric {
     /// What one point of a score is worth in the unit of the metric, and the best target that is still asked for.
@@ -46,18 +46,33 @@ public struct ActiveCoach: Sendable {
     /// Set while a single metric is the focus. Then `target` is in its unit and `axis` is nil.
     public private(set) var metric: Metric?
     public private(set) var count = 0
+    /// Changes with every new target. A streak belongs to one version.
+    public private(set) var version = 0
     private var baseline = [[Double]]()
     private var tier = 0
+    /// The answer to one turn, judged by the target that was valid before it.
+    public struct Result: Equatable, Sendable {
+        public let ping, raised: Bool
+        /// Hits in a row for that target, including this turn.
+        public let streak: Int
+        fileprivate static let none = Self(ping: false, raised: false, streak: 0)
+    }
     public init() {}
     public mutating func interrupt() {
         streak = 0
-        if target == nil { self = Self() }
+        if target == nil { restart() }
     }
-    public mutating func turn(_ scores: [Double], selected: SkillAxis? = nil, adjustment: Double = 0) -> (ping: Bool, raised: Bool) {
-        if metric != nil { self = Self() }
+    /// Another focus or style: a new baseline, and the target after it is a new version.
+    public mutating func restart() {
+        let next = version + 1
+        self = Self()
+        version = next
+    }
+    public mutating func turn(_ scores: [Double], selected: SkillAxis? = nil, adjustment: Double = 0) -> Result {
+        if metric != nil { restart() }
         guard scores.count == 4, scores.allSatisfy({ (0...100).contains($0) }) else {
             interrupt()
-            return (false,false)
+            return .none
         }
         count += 1
         guard let axis, let target, let index = SkillAxis.allCases.firstIndex(of:axis) else {
@@ -69,18 +84,18 @@ public struct ActiveCoach: Sendable {
                 self.axis = SkillAxis.allCases[index]
                 self.target = min(97,max(1,medians[index].rounded()+2+adjustment))
             }
-            return (false,false)
+            return .none
         }
-        guard scores[index] >= target else { streak = 0; return (false,false) }
-        return hit(next:target+1)
+        guard scores[index] >= target else { streak = 0; return .none }
+        return hit(next:min(97,target+1))
     }
     /// The same with one metric as the focus. A turn without a reliable reading breaks the streak and never counts as a
     /// miss of 0. A metric outside `Metric.focusable` is not coached.
-    public mutating func turn(_ turn: TurnMetrics, focus: Metric, adjustment: Double = 0) -> (ping: Bool, raised: Bool) {
-        if metric != focus { self = Self() }
+    public mutating func turn(_ turn: TurnMetrics, focus: Metric, adjustment: Double = 0) -> Result {
+        if metric != focus { restart() }
         guard Metric.focusable.contains(focus), let value = focus.reading(turn), value.isFinite, value >= 0 else {
             interrupt()
-            return (false,false)
+            return .none
         }
         metric = focus
         count += 1
@@ -92,16 +107,18 @@ public struct ActiveCoach: Sendable {
                 let start = focus.lowerIsBetter ? median : median.rounded()
                 self.target = bounded(start + sign*(2+adjustment)*focus.step)
             }
-            return (false,false)
+            return .none
         }
-        guard sign*value >= sign*target else { streak = 0; return (false,false) }
+        guard sign*value >= sign*target else { streak = 0; return .none }
         return hit(next:bounded(target + sign*focus.step))
     }
-    private mutating func hit(next: Double) -> (ping: Bool, raised: Bool) {
+    private mutating func hit(next: Double) -> Result {
         streak += 1
-        let up = tier < 3 && streak == (tier+1)*10
-        if up { tier += 1; target = next }
-        return (true,up)
+        let reached = streak
+        // the hits so far belong to the old target
+        let up = tier < 3 && streak == 10 && next != target
+        if up { tier += 1; target = next; version += 1; streak = 0 }
+        return Result(ping: true, raised: up, streak: reached)
     }
     /// "Edge Similarity" or "Balance", nil during the baseline of the recommended area.
     public var focusName: String? { metric?.rawValue ?? axis?.rawValue.capitalized }
@@ -124,7 +141,8 @@ public struct ActiveCoach: Sendable {
 
 public struct LiftReview: Codable, Sendable {
     public let iq: Int
-    public let previous: Int?
+    /// Only from a comparable run, see `ScoreContext`.
+    public private(set) var previous: Int?
     public let left, right: Double?
     public let scores: [Double]
     public var focusReading:String?
@@ -137,10 +155,14 @@ public struct LiftReview: Codable, Sendable {
     public var shortRhythm: Bool?
     public var lateSwitch: Bool?
     public var edgeGap: Bool?
+    /// nil: saved by an older version, or not clear enough. Then nothing is compared with it.
+    public var context: ScoreContext?
 
     public mutating func analyze(_ valid: [TurnMetrics], prior: Self?) {
         guard valid.count >= 6 else { return }
-        previousScores = prior?.scores
+        let same = prior.flatMap { p in context.flatMap { $0.comparable(to: p.context) ? p : nil } }
+        previous = same?.iq
+        previousScores = same?.scores
         let durations = valid.map(\.duration)
         let gaps = valid.map { abs($0.edgeDifference) }
         let lag = valid.compactMap { $0.syncMS.map { abs(Double($0)) } }
@@ -177,12 +199,12 @@ public struct LiftReview: Codable, Sendable {
                 "\(observation) \(tip)",
                 "Try \(focus.drill.rawValue) next? Tap to accept."]
     }
+    /// The measured area that fell most since the last comparable run. It does not claim to be the cause of the score.
     public var decline: String? {
         guard let previous, previous > iq, let old = previousScores, old.count == 4, scores.count == 4 else { return nil }
-        let weights = [0.30,0.30,0.25,0.15]
-        let changes = (0..<4).map { (old[$0]-scores[$0])*weights[$0] }
+        let changes = (0..<4).map { old[$0]-scores[$0] }
         guard let i = changes.indices.max(by:{changes[$0] < changes[$1]}), changes[i] > 0 else { return nil }
-        return "\(SkillAxis.allCases[i].rawValue) contributed the largest drop, from \(Int(old[i].rounded())) to \(Int(scores[i].rounded()))."
+        return "The biggest measured change was \(SkillAxis.allCases[i].rawValue), from \(Int(old[i].rounded())) to \(Int(scores[i].rounded()))."
     }
 
     public static func answer(_ phrase: String, review: Self?, temperatures: [Int]) -> String? {
@@ -199,8 +221,9 @@ public struct LiftReview: Codable, Sendable {
             guard let edge = left ? review.left : review.right else { return "No reliable edge reading." }
             return "\(left ? "Left" : "Right") peak edge angle: \(Int(edge.rounded())) degrees."
         }
-        if has("warum","why","lower","niedrig"), let reason = review.decline {
-            return review.parts[0] + " " + reason
+        if has("warum","why","lower","niedrig") {
+            if let reason = review.decline { return review.parts[0] + " " + reason }
+            if review.previous == nil { return review.parts[0] + "There is no comparable earlier run." }
         }
         if has("train","next","näch") { return review.parts.suffix(2).joined(separator:" ") }
         return review.parts.prefix(3).joined(separator:" ")
@@ -258,25 +281,46 @@ public enum TargetStyle:String,CaseIterable,Sendable {
     case monitor = "Monitor", adaptive = "Adaptive", fixed = "Fixed"
 }
 
-/// Feedback targets in degrees or percent. Recalculate after each block of ten valid turns.
+/// Feedback targets in the unit of the metric. An adaptive target is checked after each block of ten valid turns.
 public struct FocusTarget:Sendable {
     public private(set) var target:Double?
     public private(set) var streak = 0
+    /// Changes with every new target. A streak belongs to one version.
+    public private(set) var version = 0
     private var block = [Double]()
+    /// Smaller changes than this keep the target, so that it does not jump back and forth.
+    private static let smallest = 2.0
     public init() {}
-    public mutating func record(_ reading:Double?,fixed:Double?,limit:Double) -> Bool {
+    /// Another style: an adaptive target starts again with a new baseline.
+    public mutating func restart() {
+        let next = version + 1
+        self = Self()
+        version = next
+    }
+    private mutating func set(_ next:Double) {
+        guard next != target else { return }
+        target = next
+        version += 1
+        streak = 0
+    }
+    /// A target chosen by the rider. Call it before `record`, so that the first turn already counts for it.
+    public mutating func fix(_ value:Double,limit:Double) { set(min(limit,max(0,value))) }
+    /// The turn is judged by the target that was valid before it.
+    public mutating func record(_ reading:Double?,fixed:Double?,limit:Double,lowerIsBetter:Bool = false) -> Bool {
         guard let reading,reading.isFinite,reading >= 0 else {
             streak = 0
             block.removeAll()
             return false
         }
-        if let fixed { target = min(limit,max(0,fixed)) }
-        let hit = target.map { reading >= $0 } ?? false
+        if let fixed { fix(fixed,limit:limit) }
+        let hit = target.map { lowerIsBetter ? reading <= $0 : reading >= $0 } ?? false
         streak = hit ? streak+1 : 0
         if fixed == nil {
             block.append(reading)
             if block.count == 10 {
-                target = min(limit,(OfflineCoach.median(block) ?? 0).rounded()+1)
+                let middle = (OfflineCoach.median(block) ?? 0).rounded()
+                let next = min(limit,max(1,middle+(lowerIsBetter ? -1 : 1)))
+                if target.map({ abs($0-next) >= Self.smallest }) ?? true { set(next) }
                 block.removeAll()
             }
         }

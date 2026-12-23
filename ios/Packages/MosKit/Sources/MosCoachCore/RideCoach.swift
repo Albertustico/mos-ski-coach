@@ -59,7 +59,7 @@ public struct RideCoach: Sendable {
     /// `speed`: the current speed in m/s, nil if it is unknown or out of date. Then the coach is silent.
     /// `personal`: how often the rider missed this drill in the past, 0...1.
     public mutating func turn(_ m: TurnMetrics, now: Double, speed: Double? = nil, personal: (Drill) -> Double = { _ in 0.4 }) -> VoiceEvent? {
-        guard m.reliable == true, now - m.end < 1, m.end <= now + 0.1 else { return interrupt() }
+        guard m.reliable == true, m.justEnded(at: now) else { return interrupt() }
         if let last = recent.last, m.start - last.end > 3 { recent = [] }      // stopped or lost turns in between
         recent = Array((recent + [m]).suffix(Self.window))
         if watching != nil { since = Array((since + [m]).suffix(Self.window)) }

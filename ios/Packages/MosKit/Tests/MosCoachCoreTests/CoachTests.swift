@@ -132,7 +132,7 @@ final class CoachTests: XCTestCase {
 
     func testRecordsAndDrillsSkipRejectedData() {
         var ok = RunSummary(turns: (0..<12).map { turn($0) }), gap = ok
-        ok.moIQ = 101
+        ok.scoreVersion = nil; ok.moIQ = 101        // a run of an older version
         gap.maxEdge = 80; gap.hasGap = true
         let best = PersonalRecords([ok, gap])
         XCTAssertEqual(best.edge, 40)
@@ -274,7 +274,7 @@ final class CoachTests: XCTestCase {
         XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: CoachMemory()).contains("12 turns"))
         XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()).contains("40 degrees"))
         var scored = s
-        scored.moIQ = 104
+        scored.scoreVersion = nil; scored.moIQ = 104        // a run of an older version
         XCTAssertTrue(CoachChat.answer("How did I ski today?", runs: [scored], memory: CoachMemory()).contains("\(ScoreName.title) 104"))
         let answers = CoachChat.suggestions.map { CoachChat.answer($0, runs: [s], memory: CoachMemory()) }
         XCTAssertEqual(Set(answers).count, CoachChat.suggestions.count, "every suggested question has its own answer")

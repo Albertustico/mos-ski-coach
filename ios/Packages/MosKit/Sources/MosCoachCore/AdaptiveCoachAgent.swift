@@ -143,11 +143,11 @@ public enum CoachCommand: Equatable, Sendable {
     }
     public static func report(_ s: RunSummary) -> String {
         let speed = s.measuredTopSpeed.map { "top speed \(Int(($0*3.6).rounded())) kilometers per hour" } ?? "top speed unknown"
-        guard let q = s.quality else { return "Last run: \(s.turnCount == 0 ? "no turns recognized" : s.turnCount == 1 ? "1 turn" : "\(s.turnCount) turns"), \(speed). No \(ScoreName.title) available." }
+        guard let iq = s.altoIQ, let q = s.scoredQuality else { return "Last run: \(s.turnCount == 0 ? "no turns recognized" : s.turnCount == 1 ? "1 turn" : "\(s.turnCount) turns"), \(speed). No \(ScoreName.title) available." }
         let values = [q.balance,q.edging,q.rotary,q.rhythm]
         let i = values.indices.min { values[$0] < values[$1] } ?? 0
         let tip = [Drill.center,.early,.parallel,.rhythm][i]
-        return "\(ScoreName.title) \(q.iq), peak edge angle \(Int(s.maxEdge.rounded())) degrees, \(speed). \(tip.prompt)"
+        return "\(ScoreName.title) \(iq), peak edge angle \(Int(s.maxEdge.rounded())) degrees, \(speed). \(tip.prompt)"
     }
 }
 
@@ -155,8 +155,8 @@ public struct PersonalRecords: Equatable, Sendable {
     public var iq: Int?
     public var speed = 0.0, edge = 0.0, descent = 0.0
     public init(_ runs: [RunSummary]) {
+        iq = runs.filter { $0.phone?.manual != true && $0.countsInTotals }.comparableScores.max()
         for r in runs where r.phone?.manual != true && r.countsInTotals {
-            if let value = r.moIQ ?? r.quality?.iq { iq = max(iq ?? 0,value) }
             if r.measured && r.hasGap != true { edge = max(edge,r.maxEdge) }
             speed = max(speed,r.topSpeed)
             descent = max(descent,r.descent)

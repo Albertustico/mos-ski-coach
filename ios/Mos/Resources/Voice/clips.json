@@ -868,5 +868,6 @@
 {"id": "sfx_voice_cancel_pre_ack", "pack": "sfx", "event": "explicit_user_requested_cancel_pre_mute", "size": 25946, "sha256": "37dc36cccebc5cc525eafd8f545de2a6d29ff83e0841a446605c300ba933cd45", "gain": 0, "seconds": 0.52, "unused": "no_producer"},
 {"id": "sfx_voice_manual_repeat", "pack": "sfx", "event": "user_explicit_repeat_accepted", "size": 25946, "sha256": "de076dde391a6fdbfbc6efbbbd17697f0f875e4fab42fbd5b13d505972d8e92b", "gain": 0, "seconds": 0.52, "unused": "no_producer"},
 {"id": "sfx_voice_preference_changed", "pack": "sfx", "event": "confirmed_feedback_preference_changed", "size": 25946, "sha256": "bafcd7ce2bc609c5d59f3826716a59fccdf78e13baeb4e1eea99c11746f61b52", "gain": 0, "seconds": 0.52, "unused": "no_producer"},
-{"id": "sfx_voice_question_not_understood", "pack": "sfx", "event": "explicit_question_unresolved", "size": 25946, "sha256": "a0a4e86696e5c2e7e8a475674324f46824272f8fde71c3cb6d85e4f02bf995c9", "gain": 0, "seconds": 0.52}
+{"id": "sfx_voice_question_not_understood", "pack": "sfx", "event": "explicit_question_unresolved", "size": 25946, "sha256": "a0a4e86696e5c2e7e8a475674324f46824272f8fde71c3cb6d85e4f02bf995c9", "gain": 0, "seconds": 0.52},
+{"id": "reward_hit", "pack": "reward", "file": "ALTO_TURN_SUCCESS_USER_MASTER.wav", "size": 93486, "sha256": "ab63986f0d968fc76b1153ef2e3896c884a4a7bfa6408d8a7ac0d56e8d88055b", "gain": -6, "seconds": 0.49, "unused": "turn_reward"}
 ]}

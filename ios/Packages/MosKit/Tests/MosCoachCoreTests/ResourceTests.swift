@@ -92,8 +92,8 @@ final class ResourceTests: XCTestCase {
         for _ in 1...10 { XCTAssertFalse(coach.record(39,fixed:nil,limit:90)) }
         XCTAssertEqual(coach.target,40)
         for _ in 1...10 { XCTAssertTrue(coach.record(42,fixed:nil,limit:90)) }
-        XCTAssertEqual(coach.streak,10)
         XCTAssertEqual(coach.target,43)
+        XCTAssertEqual(coach.streak,0,"the ten hits belonged to the old target")
         XCTAssertFalse(coach.record(nil,fixed:nil,limit:90))
         XCTAssertEqual(coach.streak,0)
         XCTAssertTrue(coach.record(40,fixed:40,limit:90))

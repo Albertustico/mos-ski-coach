@@ -4,16 +4,27 @@ import MosFusion
 public enum Discipline: String, CaseIterable, Codable, Sendable {
     case parallel = "Parallel", carving = "Carving", short = "Short Turns", moguls = "Moguls", powder = "Powder"
 
-    public init?(_ turn: TurnMetrics) {
+    /// nil: the turn lies between the styles or was not measured reliably.
+    /// Moguls, ruts and chopped snow look the same to the sensors, and so do powder and slush. These two styles are only
+    /// used if the rider has chosen them, and then only for turns that fit.
+    public init?(_ turn: TurnMetrics, chosen: Discipline? = nil) {
         guard turn.reliable == true, turn.quality != nil, let prediction = turn.prediction else { return nil }
-        if (prediction.surfaceConfidence ?? 0) >= 55 {
-            if prediction.chopped == true { self = .moguls; return }
-            if prediction.surface == .soft { self = .powder; return }
-        }
-        switch prediction.kind {
+        if chosen == .moguls, prediction.uneven == true { self = .moguls; return }
+        if chosen == .powder, prediction.snow == .soft { self = .powder; return }
+        guard let style = prediction.style else { return nil }
+        self.init(style, chosen: chosen)
+    }
+    /// A medium turn is neither clearly short nor clearly long. It fits both, so only the choice of the rider decides.
+    init?(_ style: TurnStyle, chosen: Discipline?) {
+        if style == .medium, chosen == .carving || chosen == .short { self = chosen! } else { self.init(style) }
+    }
+    /// nil for medium turns: neither clearly short nor clearly long.
+    init?(_ style: TurnStyle) {
+        switch style {
+        case .medium: return nil
         case .short: self = .short
-        case .medium,.gs: self = .carving
-        case .drift: self = .parallel
+        case .long: self = .carving
+        case .skidded: self = .parallel
         }
     }
 
@@ -114,6 +125,7 @@ public enum SkiSkill: String, CaseIterable, Sendable {
 
 public struct SkillSegment: Sendable {
     public let discipline: Discipline
+    /// Value for comparing segments of one style, from 3 turns on. It is no Alto:IQ, see `AltoScore`.
     public let iq: Int
     public let metrics: [SkiSkill:Double]
     /// Mean of the readings behind the skills of `Discipline.path` that are no `SkiSkill`.
@@ -173,6 +185,7 @@ public struct SkillReport: Sendable {
     public let best: [Discipline:Int]
     public let averages: [SkiSkill:Double]
     private let readings: [Metric:Double]
+    private let supports: [String:Int]
     /// Median and middle half of all segments of this style among the last 50, next to the best ones above. The middle
     /// half needs four segments. Styles are never mixed.
     public let typical: Int?
@@ -204,7 +217,14 @@ public struct SkillReport: Sendable {
             if !values.isEmpty { means[metric] = values.reduce(0,+)/Double(values.count) }
         }
         readings = means
+        supports = Dictionary(uniqueKeysWithValues:(discipline.path + discipline.extras).map { card in
+            (card.key,top.filter { $0.average(card)?.isFinite == true }.count)
+        })
     }
+    /// Fewer segments than this are too few for an estimated level.
+    public static let neededSupport = 3
+    /// How many of the `included` segments really have a reading for this card. Show it as "3 of 5".
+    public func support(_ skill: PathSkill) -> Int { supports[skill.key] ?? 0 }
     public func average(_ skill: PathSkill) -> Double? {
         switch skill.source {
         case .skill(let s): return averages[s]
