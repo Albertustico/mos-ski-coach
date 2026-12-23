@@ -647,7 +647,8 @@ final class AppModel {
         ski.onReady = { [weak self] in
             guard let self else { return }
             self.lastCue = "Both sensors ready. Recording your ski day."
-            if self.mode != .track { self.voice.play(.sensorBothReady) }
+            // indoors there is no speed and so no speech, then it waits for the first measured standstill
+            if self.mode != .track, !self.voice.play(.sensorBothReady), !self.voicePhase(self.live).resting { self.afterRun.append(.sensorBothReady) }
         }
         ski.onGPS = { [weak self] ok in self?.gpsOK = ok }
         ski.onSkew = { [weak self] value in self?.skew = value }
@@ -785,7 +786,15 @@ final class AppModel {
     func recalibrate() { ski.recalibrate() }
     func blink(_ side: Side) { ski.sensors.send(.blink, to: side) }
     func sleep(_ side: Side) { ski.sensors.send(.sleep, to: side) }
-    func testVoice() { if mode != .track { voice.say([Cue("sys_002")]) } }
+    /// While recording, the voice is only free at rest. A view can disable the test and say why.
+    var canTestVoice: Bool { mode != .track && (!active || voicePhase(live).resting) }
+    func testVoice() {
+        guard canTestVoice else {
+            lastCue = mode == .track ? "The voice is off in this mode." : "The voice test needs a measured standstill or the lift while recording."
+            return
+        }
+        voice.say([Cue("sys_002")])
+    }
 
     // MARK: callbacks
 
