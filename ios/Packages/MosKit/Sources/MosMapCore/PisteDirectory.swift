@@ -201,8 +201,34 @@ public struct PisteDirectory: Sendable {
     }
 
     static let maxAccuracy = 25.0       // m, worse positions say nothing about a piste
-    static let onPiste = 30.0           // m from the centre line
-    static let clearance = 12.0         // m by which the next piste has to be further away
+    static let onPiste = 25.0           // m from the centre line
+    static let clearance = 8.0          // m by which the next piste has to be further away
+    static let step = 50.0              // m between the two fixes that give the direction
+    static let alignment = 0.85         // share of a step that has to lead along the piste, about 30 degrees
+    static let maxMisses = 8            // positions beside the piste, or unclear, before a stretch ends
+
+    /// Metres that have to be skied along a piste: a useful length, and on long pistes a quarter of it, at most 500 m.
+    static func needed(length: Double) -> Double { max(min(170, max(80, 0.6 * length)), min(0.25 * length, 500)) }
+
+    /// The closest point of an entry to a position that lies on or near it.
+    private func foot(_ lat: Double, _ lon: Double, on entry: Int) -> (lat: Double, lon: Double)? {
+        var best: (d: Double, lat: Double, lon: Double)?
+        let x = Self.column(lon), y = Self.row(lat)
+        let kx = cos(lat * .pi / 180)
+        for i in (x - 1)...(x + 1) {
+            for j in (y - 1)...(y + 1) {
+                for index in grid[Self.cell(i, j)] ?? [] where segments[Int(index)].entry == Int32(entry) {
+                    let s = segments[Int(index)]
+                    let dx = (s.bLon - s.aLon) * kx, dy = s.bLat - s.aLat, l = dx * dx + dy * dy
+                    let t = l > 0 ? min(max(((lon - s.aLon) * kx * dx + (lat - s.aLat) * dy) / l, 0), 1) : 0
+                    let at = (lat: s.aLat + t * (s.bLat - s.aLat), lon: s.aLon + t * (s.bLon - s.aLon))
+                    let d = Self.distance(lat, lon, at.lat, at.lon)
+                    if d < best?.d ?? .infinity { best = (d, at.lat, at.lon) }
+                }
+            }
+        }
+        return best.map { ($0.lat, $0.lon) }
+    }
 
     public func visit(_ track: [TrackPoint]) -> Visit {
         var fixes: [(t: Double, lat: Double, lon: Double)] = []
@@ -212,7 +238,7 @@ public struct PisteDirectory: Sendable {
             fixes.append((p.fixTime ?? p.t, p.lat, p.lon))
         }
         var votes: [Int: Int] = [:]
-        var ridden: Set<Int> = []
+        var along: [Int: Double] = [:]      // metres skied in the direction of each piste
         var chain: (entry: Int, lat: Double, lon: Double, lastT: Double, lastLat: Double, lastLon: Double, misses: Int)?
         for f in fixes {
             let around = near(f.lat, f.lon, 150)
@@ -224,17 +250,25 @@ public struct PisteDirectory: Sendable {
             if let first = pistes.first, first.value <= Self.onPiste,
                pistes.count == 1 || pistes[1].value - first.value >= Self.clearance { match = first.key }
             if let c = chain, f.t - c.lastT > 10 || Self.distance(c.lastLat, c.lastLon, f.lat, f.lon) > 200 { chain = nil }
-            if let match, chain?.entry == match, let c = chain {
+            if let match, let c = chain, c.entry == match {
                 chain = (match, c.lat, c.lon, f.t, f.lat, f.lon, 0)
-                // the straight line from where it began: standing still with a jumping position adds nothing
-                let e = entries[match]
-                if e.isNamed && Self.distance(c.lat, c.lon, f.lat, f.lon) >= min(150, max(80, 0.6 * e.length)) { ridden.insert(match) }
-            } else if let c = chain, c.misses < 2 {
+                // Over a whole step the track has to lead along the piste: crossing it moves hardly anything along it,
+                // and standing still with a jumping position never makes a step.
+                let moved = Self.distance(c.lat, c.lon, f.lat, f.lon)
+                if moved >= Self.step {
+                    if let a = foot(c.lat, c.lon, on: match), let b = foot(f.lat, f.lon, on: match),
+                       Self.distance(a.lat, a.lon, b.lat, b.lon) >= Self.alignment * moved {
+                        along[match, default: 0] += moved
+                    }
+                    chain = (match, f.lat, f.lon, f.t, f.lat, f.lon, 0)
+                }
+            } else if let c = chain, c.misses < Self.maxMisses {
                 chain?.misses += 1
             } else {
                 chain = match.map { ($0, f.lat, f.lon, f.t, f.lat, f.lon, 0) }
             }
         }
+        let ridden = Set(along.filter { entries[$0.key].isNamed && $0.value >= Self.needed(length: entries[$0.key].length) }.keys)
         let top = votes.max { $0.value < $1.value }
         let area = top.flatMap { $0.value * 2 > fixes.count ? $0.key : nil }
         return Visit(area: area, pistes: ridden.filter { area != nil && entries[$0].area == area })
