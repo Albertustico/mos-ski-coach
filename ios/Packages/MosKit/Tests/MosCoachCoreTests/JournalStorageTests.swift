@@ -122,6 +122,18 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertEqual(run.track.last?.accuracy, 5)
     }
 
+    /// A crash in a gondola must not add a ski run.
+    func testInterruptedDescentWithoutTurnsWaitsForConfirmation() throws {
+        let j = try RunJournal(url)
+        try j.begin(epoch: day, phone: false)
+        for i in 0..<60 { try j.append(.init(point: point(i))) }
+        try j.flush()
+        let s = try XCTUnwrap(RunJournal(url).recover().first?.run.summary)
+        XCTAssertGreaterThan(s.descent, 100)
+        XCTAssertNil(s.confirmed)
+        XCTAssertFalse(s.countsInTotals)
+    }
+
     /// Edges of rejected turns are not measurements, also after a crash.
     func testInterruptedRunWithoutRatedTurnsIsNotMeasured() throws {
         for rated in [false, true] {

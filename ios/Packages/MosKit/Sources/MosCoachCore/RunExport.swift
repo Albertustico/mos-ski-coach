@@ -45,18 +45,18 @@ public struct RunExport: Codable {
             let points = track.filter { $0.lat.isFinite && $0.lon.isFinite }.map { p in
                 "<trkpt lat=\"\(p.lat)\" lon=\"\(p.lon)\">\(p.knownAltitude.map { "<ele>\($0)</ele>" } ?? "")<time>\(date(p.t))</time></trkpt>"
             }.joined(separator:"\n")
-            return Data("<gpx version=\"1.1\" creator=\"Alto\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><trkseg>\(points)</trkseg></trk></gpx>".utf8)
+            return Data("<gpx version=\"1.1\" creator=\"Alto\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk>\(summary.countsInTotals ? "" : "<desc>\(summary.status)</desc>")<trkseg>\(points)</trkseg></trk></gpx>".utf8)
         case "csv":
-            var csv = "utc,type,latitude,longitude,alt_m,speed_m_s,left_deg,right_deg,g,duration_s,roll_rms_deg,sync_ms,valid,gps_accuracy_m,gps_fix_utc\n"
+            var csv = "utc,type,latitude,longitude,alt_m,speed_m_s,left_deg,right_deg,g,duration_s,roll_rms_deg,sync_ms,valid,gps_accuracy_m,gps_fix_utc,run_status\n"
             for p in track {
                 let edges = p.knownEdges(summary)
                 let cells = [p.lat, p.lon, p.knownAltitude, p.knownSpeed, edges.left, edges.right, p.knownG]
-                csv += "\(date(p.t)),gps,\(cells.map(cell).joined(separator:",")),,,,,\(cell(p.accuracy)),\(p.fixTime.map(date) ?? "")\n"
+                csv += "\(date(p.t)),gps,\(cells.map(cell).joined(separator:",")),,,,,\(cell(p.accuracy)),\(p.fixTime.map(date) ?? ""),\(summary.status)\n"
             }
             for t in turns {
                 let rms = t.syncRMS.map { String($0) } ?? ""
                 let lag = t.syncMS.map { String($0) } ?? ""
-                csv += "\(date(t.start)),turn,,,,,,,,\(t.duration),\(rms),\(lag),\(t.reliable.map(String.init) ?? "unknown"),,\n"
+                csv += "\(date(t.start)),turn,,,,,,,,\(t.duration),\(rms),\(lag),\(t.reliable.map(String.init) ?? "unknown"),,,\(summary.status)\n"
             }
             return Data(csv.utf8)
         default:
@@ -81,9 +81,13 @@ extension TrackPoint {
 }
 
 extension RunSummary {
+    /// For export: whether this is a ski run in the statistics. A descent without turns can also be a gondola or a bus.
+    var status: String { countsInTotals ? "counted" : confirmed == false ? "rejected" : "unconfirmed" }
+
     /// For export: values that were not measured are null.
     public func known() throws -> JSONValue {
         var o = try JSONValue(self)
+        o["status"] = .string(status)
         if !measured {
             for k in ["medianEdge", "maxEdge", "medianEdgeLeftTurns", "medianEdgeRightTurns", "earlyEdging", "edgeSimilarity",
                       "parallelism", "rollRate", "backseatShare", "forwardShare", "rough", "sub"] { o[k] = .null }

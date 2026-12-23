@@ -109,9 +109,9 @@ final class StoredRunTests: XCTestCase {
         var s = RunSummary()
         s.start = 5000
         let rows = try csv(RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: [a, c], turns: [TurnMetrics()]))
-        XCTAssertEqual(Set(rows.map(\.count)), [15])
-        XCTAssertEqual(Array(rows[1][13...]), ["4.5", "1969-12-31T23:59:59.500Z"])
-        XCTAssertEqual(Array(rows[2][13...]), ["", ""])
+        XCTAssertEqual(Set(rows.map(\.count)), [16])
+        XCTAssertEqual(Array(rows[1][13...14]), ["4.5", "1969-12-31T23:59:59.500Z"])
+        XCTAssertEqual(Array(rows[2][13...14]), ["", ""])
     }
 
     func testEngineRecordsThePositionWithItsTimeAndAccuracy() {
@@ -123,6 +123,67 @@ final class StoredRunTests: XCTestCase {
         let track = e.wholeSession()?.track ?? []
         XCTAssertGreaterThan(track.count, 5)
         XCTAssertTrue(track.allSatisfy { $0.fixTime == 1 && $0.accuracy == 5 })
+    }
+
+    // MARK: confirmed descents
+
+    private struct Stored: Decodable { var summaries: [Data], turn: Data, track: Data }
+
+    /// The bytes were written by the code of 2.8 (6bbef25) and 2.9 (3d1843a): a boot run, one with a gap and a phone run.
+    func testRunsOfVersion28And29StayReadableAndCount() throws {
+        let package = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { u, _ in u.deletingLastPathComponent() }
+        for version in ["2.8", "2.9"] {
+            let file = package.appendingPathComponent("Fixtures/stored/run-\(version).json")
+            let stored = try JSONDecoder().decode(Stored.self, from: Data(contentsOf: file))
+            let runs = try stored.summaries.map { try JSONDecoder().decode(RunSummary.self, from: $0) }
+            XCTAssertEqual(runs.map(\.turnCount), [10, 10, 14])
+            XCTAssertEqual(runs.map(\.descent), [190.1, 120, 200])
+            XCTAssertEqual(runs.map(\.measured), [true, true, false])
+            XCTAssertEqual(runs.map(\.confirmed), [nil, nil, nil])
+            XCTAssertTrue(runs.allSatisfy(\.countsInTotals))
+            XCTAssertEqual(runs[0].moIQ, 104)
+            XCTAssertEqual(try JSONDecoder().decode(TurnMetrics.self, from: stored.turn).maxEdge, 43.5)
+            XCTAssertEqual(StoredRun.track(stored.track)?.count, 20)
+
+            for (data, old) in zip(stored.summaries, runs) {
+                for answer in [true, false, nil] {
+                    var expected = old
+                    expected.confirmed = answer
+                    let new = try XCTUnwrap(StoredRun.summary(data, confirmed: answer))
+                    XCTAssertEqual(try JSONDecoder().decode(RunSummary.self, from: new), expected)
+                }
+            }
+        }
+    }
+
+    func testAnswerChangesNothingElse() throws {
+        var o = try JSONValue(RunSummary())
+        o["descent"] = .double(411.123456789)
+        o["fromALaterVersion"] = .string("x")
+        let data = try JSONEncoder().encode(o)
+        let yes = try XCTUnwrap(StoredRun.summary(data, confirmed: true))
+        var read = try JSONDecoder().decode(JSONValue.self, from: yes)
+        XCTAssertEqual(read["confirmed"], .bool(true))
+        read["confirmed"] = nil
+        XCTAssertEqual(read, o)
+        let undone = try XCTUnwrap(StoredRun.summary(yes, confirmed: nil))
+        XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: undone), o)
+        XCTAssertNil(StoredRun.summary(Data([1, 2]), confirmed: true))
+        XCTAssertNil(StoredRun.summary(Data("{}".utf8), confirmed: true))
+    }
+
+    func testExportMarksDescentsThatDoNotCount() throws {
+        for (answer, status) in [(nil, "unconfirmed"), (false, "rejected"), (true, "counted")] as [(Bool?, String)] {
+            var s = RunSummary()
+            s.descent = 411; s.topSpeed = 20; s.distance = 5000; s.confirmed = answer
+            let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: [point(edge: 0)], turns: [])
+            XCTAssertEqual(try csv(e).map(\.last), ["run_status", status])
+            XCTAssertEqual(try s.known()["status"], .string(status))
+            XCTAssertEqual(String(decoding: try e.data("gpx"), as: UTF8.self).contains("<desc>\(status)</desc>"), answer != true)
+            let d = JSONDecoder()
+            d.dateDecodingStrategy = .iso8601
+            XCTAssertEqual(try d.decode(RunExport.self, from: e.data("json")).summary, s)
+        }
     }
 
     // MARK: export
