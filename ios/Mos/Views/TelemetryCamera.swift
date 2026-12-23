@@ -1,5 +1,6 @@
 import AVFoundation
 import MosFusion
+import MosMapCore
 import MosVideo
 import SwiftUI
 
@@ -24,6 +25,7 @@ private final class MovieCapture: NSObject, AVCaptureFileOutputRecordingDelegate
     private let queue = DispatchQueue(label:"ski.film")
     private let output = AVCaptureMovieFileOutput()
     var finished: (@MainActor (URL?,String?) -> Void)?
+    var began: (@MainActor (Date) -> Void)?
     func prepare(_ ready:@escaping @MainActor (Bool)->Void) {
         queue.async { [self] in
             guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera,for:.video,position:.back),
@@ -49,6 +51,10 @@ private final class MovieCapture: NSObject, AVCaptureFileOutputRecordingDelegate
             if close { session.stopRunning() }
         }
     }
+    func fileOutput(_ output:AVCaptureFileOutput,didStartRecordingTo url:URL,from connections:[AVCaptureConnection]) {
+        let now = Date()
+        DispatchQueue.main.async { [weak self] in self?.began?(now) }
+    }
     func fileOutput(_ output:AVCaptureFileOutput,didFinishRecordingTo url:URL,from connections:[AVCaptureConnection],error:Error?) {
         let message = error?.localizedDescription
         DispatchQueue.main.async { [weak self] in self?.finished?(message == nil ? url : nil,message) }
@@ -68,31 +74,35 @@ struct TelemetryCamera: View {
     @State private var ends: [Double] = []
     @State private var original: URL?
     @State private var started = Date()
+    /// When the first picture was written. The button is pressed a moment earlier.
+    @State private var firstPicture: Date?
+
+    private func degrees(_ v: Double?) -> String { v.map { Show.int($0)+"°" } ?? "–" }
 
     var body: some View {
         ZStack {
             CameraFeed(session:camera.session).ignoresSafeArea()
             VStack {
                 HStack {
-                    IQDial(score:model.live.quality?.iq,size:72)
+                    IQDial(score:model.live.stale ? nil : model.live.quality?.iq,size:72)
                     if !model.usesPhone {
-                        Value(title:"L / R",value:"\(Show.int(model.live.edgeLeft))° \(Show.int(model.live.edgeRight))°",size:18)
+                        Value(title:"L / R",value:degrees(now.edges().left)+" "+degrees(now.edges().right),size:18)
                     }
-                    Value(title:"km/h",value:Show.int(model.live.speed*3.6),size:18)
-                    Value(title:"G",value:Show.decimal(model.live.g),size:18)
+                    Value(title:"km/h",value:model.live.knownSpeed.map { Show.int($0*3.6) } ?? "–",size:18)
+                    Value(title:"G",value:model.live.stale ? "–" : Show.decimal(model.live.g),size:18)
                 }.padding().instrumentCard()
                 Spacer()
-                Text(message.isEmpty ? "Live-HUD · Video ohne Ton" : message)
+                Text(message.isEmpty ? "Live HUD · Video without sound" : message)
                     .padding(12).instrumentCard()
-                if let original { ShareLink("Original sichern",item:original).buttonStyle(BigButtonStyle()) }
-                Button(recording ? "Aufnahme beenden" : "Video starten") {
+                if let original { ShareLink("Save original",item:original).buttonStyle(BigButtonStyle()) }
+                Button(recording ? "Stop recording" : "Start video") {
                     if recording { finish() }
                     else {
-                        points=[]; scores=[]; ends=[]; message=""; original=nil
+                        points=[]; scores=[]; ends=[]; message=""; original=nil; firstPicture=nil
                         started=Date(); recording=true; sample(); camera.start()
                     }
                 }.buttonStyle(BigButtonStyle(filled:true)).disabled(!ready || processing || !model.active)
-                Button("Zurück") { dismiss() }.buttonStyle(BigButtonStyle()).disabled(recording || processing)
+                Button("Back") { dismiss() }.buttonStyle(BigButtonStyle()).disabled(recording || processing)
             }.padding()
         }
         .interactiveDismissDisabled(recording || processing)
@@ -100,40 +110,46 @@ struct TelemetryCamera: View {
         .onChange(of:model.live.turnsTotal) { _,_ in if recording { ends.append(Date().timeIntervalSince(started)) } }
         .onChange(of:model.active) { _,active in if !active && recording { finish() } }
         .task {
-            guard await AVCaptureDevice.requestAccess(for:.video) else { message="Kein Kamerazugriff"; return }
+            guard await AVCaptureDevice.requestAccess(for:.video) else { message="No access to the camera"; return }
             camera.finished = { url,error in
                 recording=false
-                guard let url else { processing=false; message=error ?? "Aufnahme fehlgeschlagen"; return }
+                guard let url else { processing=false; message=error ?? "Recording failed"; return }
                 original=url
                 Task { await burn(url) }
             }
-            camera.prepare { ok in ready=ok; if !ok { message="Kamera nicht verfügbar" } }
+            camera.began = { firstPicture=$0 }
+            camera.prepare { ok in ready=ok; if !ok { message="Camera not available" } }
         }
-        .onDisappear { camera.finished=nil; camera.stop(close:true) }
+        .onDisappear { camera.finished=nil; camera.began=nil; camera.stop(close:true) }
+    }
+    /// The camera needs no place, so the position stays empty. Old boot values are left out, the speed comes from GPS.
+    private var now: TrackPoint {
+        let l = model.live
+        return TrackPoint(t:Date().timeIntervalSince(started),lat:0,lon:0,speed:l.knownSpeed ?? -1,alt:0,
+                          edgeLeft:l.stale ? .nan : l.edgeLeft,edgeRight:l.stale ? .nan : l.edgeRight,g:l.stale ? .nan : l.g)
     }
     private func sample() {
-        let l = model.live
-        points.append(TrackPoint(t:Date().timeIntervalSince(started),lat:0,lon:0,speed:l.speed,alt:0,
-                                 edgeLeft:l.edgeLeft,edgeRight:l.edgeRight,g:l.g))
-        scores.append(l.quality?.iq)
+        points.append(now)
+        scores.append(model.live.stale ? nil : model.live.quality?.iq)
     }
     private func finish() {
-        sample(); processing=true; recording=false; message="Video wird gesichert"; camera.stop()
+        sample(); processing=true; recording=false; message="Saving video"; camera.stop()
     }
     private func burn(_ url:URL) async {
         processing=true
         defer { processing=false }
-        var hud = HUDData(track:points,turnEnds:ends,t0:0,start:started,msi:nil,focus:model.mode.rawValue,focusProgress:0)
+        var hud = HUDData(track:points,turnEnds:ends,msi:nil,focus:model.mode.rawValue,focusProgress:nil)
         hud.scores=scores
         do {
             let duration = try await AVURLAsset(url:url).load(.duration).seconds
-            let offset = max(0,(points.last?.t ?? 0)-duration)
-            let result = try await VideoOverlay.render(video:url,recorded:started,offset:offset,data:hud) { p in
+            let byEnd = max(0,(points.last?.t ?? 0)-duration)
+            let offset = firstPicture.map { max(0,$0.timeIntervalSince(started)) } ?? byEnd
+            let result = try await VideoOverlay.render(video:url,sync:VideoSync(offset:offset,uncertainty:abs(offset-byEnd)),data:hud) { p in
                 message="HUD · \(Int(p*100)) %"
             }
             defer { try? FileManager.default.removeItem(at:result) }
             try await VideoOverlay.saveToPhotos(result)
-            message="Video mit HUD in Fotos gesichert"
+            message="Video with HUD saved to Photos"
         } catch { message=error.localizedDescription }
     }
 }

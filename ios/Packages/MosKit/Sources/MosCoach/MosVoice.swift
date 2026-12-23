@@ -4,10 +4,19 @@ import Foundation
 import MediaPlayer
 import MosCoachCore
 
-/// Plays announcements. The audio session is active only while speaking, so music gets quieter and louder again.
+/// Plays what `SpeechGate` allows. The audio session is active only while speaking, so music gets quieter and louder again.
 @MainActor
 public final class MosVoice: NSObject {
-    public var muted = false { didSet { if muted { stop() } } }
+    public var muted = false {
+        didSet {
+            guard muted != oldValue else { return }
+            if muted { stop(); perform(gate.hold(.muted, now: now)) }
+            else {
+                gate.release(.muted)
+                headphonesBack()        // whoever switches the coach on again wants to hear it, also over the speaker
+            }
+        }
+    }
     public var onSpoken: ((String) -> Void)?
     public var onMarker: (() -> Void)?
     public var onMode: (() -> Void)?
@@ -20,7 +29,9 @@ public final class MosVoice: NSObject {
     public var onMuteToggle: (() -> Void)?
 
     private let folder: URL
-    private var queue: [Cue] = []
+    private var gate = SpeechGate()
+    private var watcher: Task<Void, Never>?
+    private var rest: [Cue] = []            // of the active announcement
     private var player: AVAudioPlayer?
     private let synthesizer = AVSpeechSynthesizer()
     private let mix = IOSDucking()
@@ -29,7 +40,10 @@ public final class MosVoice: NSObject {
     private let english: [String:String]
     public private(set) var speaking = false
     private var history = RecentCueHistory()
-    public func newSession() { history = RecentCueHistory() }
+    public func newSession() {
+        history = RecentCueHistory()
+        headphonesBack()
+    }
     public func contextual(_ themes:[String])->Cue? {
         for theme in themes.shuffled() {
             let pool = english.filter { $0.key.hasPrefix("mx_"+theme+"_") }
@@ -41,55 +55,164 @@ public final class MosVoice: NSObject {
     }
     public func newLine(_ options:[String])->String? { history.fresh(options) }
     private var generation = 0      // invalidates delayed steps after stop()
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    /// Which recordings are on the phone, per pack: studio, p0, p1, p2, sfx.
+    public private(set) var packs: [String: VoiceLibrary.Pack] = [:]
+    /// Announcements that are held back because the headphones are gone.
+    public private(set) var waitsForHeadphones = false
+    private let catalog: VoiceCatalog
+    private var files: [String: URL] = [:]
+    private var triggerOf: [String: String] = [:]
+    private var ledger = CueLedger()
+    private static let ledgerKey = "voiceLedger.v1"
+    private static var packFolder: URL {
+        URL.applicationSupportDirectory.appendingPathComponent("VoicePacks", isDirectory: true)
+    }
 
     public init(folder: URL) {
         self.folder = folder
         english = (try? JSONDecoder().decode([String:String].self,from:Data(contentsOf:folder.appendingPathComponent("english.json")))) ?? [:]
+        catalog = (try? VoiceCatalog(folder: folder)) ?? .empty
         super.init()
+        for trigger in catalog.triggers.values { for clip in trigger.clips { triggerOf[clip] = trigger.id } }
+        if let data = UserDefaults.standard.data(forKey: Self.ledgerKey) {
+            ledger = (try? JSONDecoder().decode(CueLedger.self, from: data)) ?? CueLedger()
+        }
+        // the recordings of the app are usable at once, the check of all packs takes a moment
+        for clip in catalog.clips.values where clip.pack == "studio" { files[clip.id] = folder.appendingPathComponent(clip.id + ".mp3") }
+        Task { await refreshPacks() }
         synthesizer.delegate = self
         synthesizer.usesApplicationAudioSession = true
-        // a phone call stops the players without a callback
-        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
-            guard n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue else { return }
-            Task { @MainActor in self?.stop() }
-        }
+        observeSession()
     }
 
-    public func text(for cue: Cue) -> String { cue.spoken ?? english[cue.id] ?? cue.id.replacingOccurrences(of:"_",with:" ") }
+    private func refreshPacks() async {
+        let catalog = catalog, folders = [folder, folder.appendingPathComponent("Packs"), Self.packFolder]
+        let library = await Task.detached(priority: .utility) { VoiceLibrary(catalog: catalog, folders: folders) }.value
+        files = library.files
+        packs = library.packs
+    }
+
+    /// Adds the private recordings from an unzipped folder of the Files app. They stay on this phone.
+    public func importPacks(from source: URL) async throws -> Int {
+        let catalog = catalog, target = Self.packFolder
+        let count = try await Task.detached(priority: .utility) { () throws -> Int in
+            let access = source.startAccessingSecurityScopedResource()
+            defer { if access { source.stopAccessingSecurityScopedResource() } }
+            return try VoiceLibrary.install(from: source, to: target, catalog: catalog)
+        }.value
+        await refreshPacks()
+        return count
+    }
+
+    public func text(for cue: Cue) -> String {
+        if catalog.clips[cue.id]?.isSound == true { return "" }
+        return cue.spoken ?? english[cue.id] ?? catalog.clips[cue.id]?.text ?? cue.id.replacingOccurrences(of:"_",with:" ")
+    }
 
     public func music(_ index: Int) { stop(); mix.setMusic(index) }
     public func ping(angle: Double) {
-        guard !muted, !speaking else { return }
+        guard !muted, !speaking, gate.allowsTone(now) else { return }
         mix.ping(angle)
+    }
+
+    // MARK: what to say
+
+    /// Tell the coach where the skier is. Until the first call nothing is filtered and no event is announced.
+    /// `uncertain` silences everything at once, also the reward tone and a beat that is already scheduled.
+    public func enter(_ phase: VoicePhase) {
+        perform(gate.enter(phase, now: now))
+        quietIfUncertain()
+    }
+
+    /// The same from a new measurement. Call it with every live state of a recording: if none arrives for a moment,
+    /// nobody knows any more whether the rider moves, and everything stops by itself.
+    public func follow(_ moment: RideMoment) {
+        perform(gate.follow(moment, now: now))
+        quietIfUncertain()
+        guard watcher == nil, gate.needsCheck else { return }
+        watcher = Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self else { return }
+                self.perform(self.gate.check(self.now))
+                self.quietIfUncertain()
+                guard self.gate.needsCheck else { self.watcher = nil; return }
+            }
+        }
+    }
+
+    private func quietIfUncertain() {
+        guard gate.phase == .uncertain else { return }
+        mix.cancelPing()
+        stopBeat()
+    }
+
+    /// Only for the button "Test voice". It also speaks at an unknown speed, see `RideMoment.allowsVoiceTest`.
+    /// false: silent, because of a run, a lift ride, movement, the mute button, a call or missing headphones.
+    @discardableResult public func test() -> Bool {
+        guard !muted else { return false }
+        perform(gate.test(now: now))
+        return gate.active?.isTest == true
+    }
+
+    /// Announces an event with a recording that fits and was not heard for the longest time.
+    /// false: silence, because of the phase, a cooldown, a missing pack or a more important announcement.
+    /// `text` is spoken by the system voice if no recording is installed.
+    @discardableResult public func play(_ event: VoiceEvent, otherwise text: String? = nil) -> Bool {
+        guard !muted, let trigger = catalog[event], let phase = gate.phase, trigger.phases.contains(phase) else { return false }
+        let date = Date()
+        var cue: Cue
+        if let clip = ledger.choose(trigger, catalog: catalog, installed: Set(files.keys), phase: phase, now: date) {
+            cue = Cue(clip)
+            if catalog.clips[clip]?.isSound == true && speaking { return false }
+        } else {
+            guard ledger.rested(trigger, now: date), let first = trigger.clips.first,
+                  let line = text ?? (trigger.fallback == .speech ? self.text(for: Cue(first)) : nil) else { return false }
+            cue = .speech(line)
+        }
+        guard gate.active?.cues != [cue], !gate.waiting.contains(where: { $0.cues == [cue] }) else { return false }
+        // a hint about the last turn is worthless a few seconds later
+        let step = gate.submit([cue], priority: trigger.priority, phases: trigger.phases, patience: phase == .ride ? 3 : 60, now: now)
+        let accepted = gate.active?.cues == [cue] || gate.waiting.contains { $0.cues == [cue] }
+        if accepted && cue.spoken != nil { remember(trigger.id, nil) }
+        perform(step)
+        return accepted
+    }
+
+    private func remember(_ trigger: String, _ clip: String?) {
+        ledger.used(trigger, clip: clip, now: Date())
+        UserDefaults.standard.set(try? JSONEncoder().encode(ledger), forKey: Self.ledgerKey)
     }
 
     public func say(_ cues: [Cue]) {
         guard !muted, !cues.isEmpty else { return }
-        mix.cancelPing()
-        queue += cues
-        if !speaking {
-            speaking = true
-            activate(attempt: 0, generation: generation)
-        }
+        // what was said standing or in the lift must not run on into the descent, and the other way round
+        let phases: Set<VoicePhase>? = gate.phase.map { $0 == .ride ? [.ride] : [.lift, .stopped] }
+        perform(gate.submit(cues, priority: .system, phases: phases, patience: gate.phase == .ride ? 4 : 60, now: now))
     }
-
-    private let engine = AVAudioEngine()
-    private let node = AVAudioPlayerNode()
-    private var beatActive = false
 
     public func latest(_ text: String) {
         stop()
         say([.speech(text)])
     }
 
+    // MARK: beat
+
+    private var engine = AVAudioEngine()
+    private var node = AVAudioPlayerNode()
+    private var beatActive = false
+
     /// The player clock schedules one target ahead. A missing turn never creates an endless click.
     public func beat(after seconds: Double) {
-        guard !muted, seconds > 0, !speaking else { return }
+        guard !muted, seconds > 0, !speaking, gate.allowsTone(now) else { return }
         let audio = AVAudioSession.sharedInstance()
         guard let format = AVAudioFormat(standardFormatWithSampleRate:44100,channels:1),
               let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2500) else { return }
         do {
-            if !beatActive {
+            // a route change stops the engine, and playing on a stopped one would crash
+            if !beatActive || !engine.isRunning {
                 try audio.setCategory(.playback,mode:.default,options:.mixWithOthers)
                 try audio.setActive(true)
                 if node.engine == nil {
@@ -112,73 +235,119 @@ public final class MosVoice: NSObject {
     }
 
     public func stopBeat() {
-        guard beatActive else { return }
+        guard endBeat(), !speaking else { return }
+        mix.restore()
+    }
+    @discardableResult private func endBeat() -> Bool {
+        guard beatActive else { return false }
         node.stop()
         engine.stop()
         beatActive = false
-        mix.restore()
+        return true
     }
 
+    // MARK: carrying out the gate
+
     public func stop() {
-        stopBeat()
         mix.cancelPing()
+        perform(gate.cancel())
+        if speaking { release() }       // the short pause after the last word
+        stopBeat()
+    }
+
+    private func perform(_ step: SpeechGate.Step) {
+        if step.stop { silence() }
+        if let item = step.start { begin(item) } else if step.stop { release() }
+    }
+
+    private func silence() {
         generation += 1
-        queue = []
+        rest = []
         player?.stop()
         player = nil
         currentSpeech = nil
         synthesizer.stopSpeaking(at: .immediate)
-        if speaking { release() }
     }
 
-    // MARK: session
+    private func begin(_ item: SpeechGate.Item) {
+        generation += 1
+        endBeat()
+        mix.cancelPing()
+        rest = item.cues
+        speaking = true
+        let sound = item.cues.allSatisfy { catalog.clips[$0.id]?.isSound == true }
+        activate(attempt: 0, generation: generation, speech: !sound)
+    }
 
-    private func activate(attempt: Int, generation g: Int) {
+    private func activate(attempt: Int, generation g: Int, speech: Bool) {
         do {
             // no .allowBluetooth: it would switch AirPods to the poor call quality
-            try mix.duck()
+            try mix.duck(speech: speech)
+            mix.blocked = false             // the gate would not have let anything through
             playNextCue()
         } catch {
-            guard attempt < 3 else {
-                queue = []
-                release()
+            guard attempt < 3 else {        // a phone call has the audio: drop everything instead of talking later
+                perform(gate.cancel())
                 return
             }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(300))
                 guard let self, self.generation == g else { return }
-                self.activate(attempt: attempt + 1, generation: g)
+                self.activate(attempt: attempt + 1, generation: g, speech: speech)
             }
         }
     }
 
     private func release() {
+        generation += 1
         speaking = false
         mix.restore()
     }
 
-    // MARK: playback
-
     private func playNextCue() {
-        guard !queue.isEmpty else {
-            let g = generation
+        generation += 1
+        let g = generation
+        guard !rest.isEmpty else {
+            if let ticket = gate.active?.ticket {
+                let step = gate.finished(ticket, now: now)
+                if step.start != nil { perform(step); return }
+            }
+            // the music comes back a little later, so that it does not pump between two announcements
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(300))
-                guard let self, self.generation == g, self.speaking else { return }
-                if self.queue.isEmpty { self.release() } else { self.playNextCue() }
+                guard let self, self.generation == g else { return }
+                self.release()
             }
             return
         }
-        let cue = queue.removeFirst()
+        let cue = rest.removeFirst()
         fallback = text(for:cue)
-        let url = folder.appendingPathComponent(cue.id + ".mp3")
-        if english[cue.id] != nil, let clip = try? AVAudioPlayer(contentsOf:url) {
+        if cue.spoken == nil, let url = files[cue.id], let clip = try? AVAudioPlayer(contentsOf:url) {
             player = clip
             clip.delegate = self
-            if clip.play() { history.played(fallback); onSpoken?(fallback); return }
+            clip.volume = catalog.clips[cue.id]?.volume ?? 1
+            if clip.play() {
+                if let trigger = triggerOf[cue.id] { remember(trigger, cue.id) }
+                if catalog.clips[cue.id]?.isSound != true { history.played(fallback); onSpoken?(fallback) }
+                watch(g, seconds: clip.duration + 2)
+                return
+            }
             player = nil
         }
         speakFallback(fallback)
+    }
+
+    /// If iOS loses the end of a clip, the coach must neither block for ever nor keep the music quiet.
+    private func watch(_ g: Int, seconds: Double) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, self.generation == g else { return }
+            self.player?.stop()
+            self.player = nil
+            self.currentSpeech = nil
+            self.synthesizer.stopSpeaking(at: .immediate)
+            self.playNextCue()
+        }
     }
 
     private var selectedVoice: AVSpeechSynthesisVoice? {
@@ -192,11 +361,80 @@ public final class MosVoice: NSObject {
             playNextCue()
             return
         }
-        let u = AVSpeechUtterance(string: text)
+        generation += 1
+        let u = AVSpeechUtterance(string: SpokenText.prepare(text))
         u.voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "en-US")
         currentSpeech = u
         synthesizer.speak(u)
         history.played(text); onSpoken?(text)
+        watch(generation, seconds: 6 + Double(text.count) / 6)
+    }
+
+    // MARK: calls, headphones, restart of the media services
+
+    private func observeSession() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+            let began = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+            Task { @MainActor in self?.interrupted(began) }
+        }
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] n in
+            let lost = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+            let before = (n.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription).map(Self.isPrivate) ?? false
+            Task { @MainActor in self?.routeChanged(lostHeadphones: lost && before) }
+        }
+        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.rebuild() }
+        }
+    }
+
+    nonisolated private static func isPrivate(_ route: AVAudioSessionRouteDescription) -> Bool {
+        route.outputs.contains { [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }
+    }
+
+    /// Nothing is repeated after a call: it was about a turn or a lift ride that is long over.
+    private func interrupted(_ began: Bool) {
+        if began {
+            endBeat()
+            mix.blocked = true
+            perform(gate.hold(.interruption, now: now))
+            if speaking { release() }
+        } else {
+            gate.release(.interruption)
+            mix.blocked = waitsForHeadphones
+            if !speaking { mix.restore() }
+        }
+    }
+
+    private func routeChanged(lostHeadphones: Bool) {
+        let here = Self.isPrivate(AVAudioSession.sharedInstance().currentRoute)
+        if lostHeadphones && !here {
+            waitsForHeadphones = true
+            endBeat()
+            mix.blocked = true
+            perform(gate.hold(.headphones, now: now))
+            if speaking { release() }
+        } else if waitsForHeadphones && here {
+            headphonesBack()
+        }
+    }
+
+    private func headphonesBack() {
+        guard waitsForHeadphones else { return }
+        waitsForHeadphones = false
+        gate.release(.headphones)
+        mix.blocked = false
+        if !speaking { mix.restore() }
+    }
+
+    private func rebuild() {
+        silence()
+        _ = gate.cancel()
+        speaking = false
+        beatActive = false
+        engine = AVAudioEngine()
+        node = AVAudioPlayerNode()
+        mix.rebuild()
     }
 
     // MARK: AirPods tap, best effort
@@ -240,6 +478,10 @@ extension MosVoice: AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
             self.player = nil
             if flag { self.playNextCue() } else { self.speakFallback(self.fallback) }
         }
+    }
+
+    nonisolated public func audioPlayerDecodeErrorDidOccur(_ broken: AVAudioPlayer, error: Error?) {
+        audioPlayerDidFinishPlaying(broken, successfully: false)
     }
 
     nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
