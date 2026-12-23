@@ -53,4 +53,7 @@ public extension TrackPoint {
 public extension TurnMetrics {
     /// m/s, nil if unknown. Turns saved by older versions have 0 without GPS, and nobody turns at 0.
     var knownSpeed: Double? { speed.isFinite && speed > 0 ? speed : nil }
+    /// True during the first second after the turn, the only time to talk about it. An end in the future is a wrong clock;
+    /// 0.1 s are allowed because the boots and the caller do not read the clock at the same moment.
+    func justEnded(at now: Double) -> Bool { end.isFinite && now - end < 1 && end <= now + 0.1 }
 }

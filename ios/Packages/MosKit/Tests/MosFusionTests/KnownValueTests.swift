@@ -23,4 +23,14 @@ final class KnownValueTests: XCTestCase {
         m.speed = 12.5
         XCTAssertEqual(m.knownSpeed, 12.5)
     }
+
+    /// Audit A17.
+    func testATurnFromTheFutureHasNotJustEnded() {
+        var m = TurnMetrics()
+        m.start = 99; m.duration = 1
+        for now in [100, 100.5, 99.95] { XCTAssertTrue(m.justEnded(at: now)) }
+        for now in [101, 99.5, 50, -.infinity, .nan] { XCTAssertFalse(m.justEnded(at: now)) }
+        m.start = .nan
+        XCTAssertFalse(m.justEnded(at: 100))
+    }
 }

@@ -82,11 +82,11 @@ public struct TrackReplay: Sendable {
         return a.t...b.t
     }
 
-    /// True if the path between two neighbouring fixes may be drawn.
-    func connected(_ a: TrackPoint, _ b: TrackPoint) -> Bool {
+    /// True if the path between two neighbouring fixes may be drawn or exported. `t` of both is the time of the fix.
+    public static func connected(_ a: TrackPoint, _ b: TrackPoint) -> Bool {
         let dt = b.t - a.t
         // Fixes in quick succession are further apart than the skier went, but only by their own error.
-        let error = [a, b].reduce(0) { $0 + min(Self.accuracy($1) ?? 5, Self.maxFixError) }
+        let error = [a, b].reduce(0) { $0 + min(accuracy($1) ?? 5, Self.maxFixError) }
         return dt > 0 && dt < Self.maxGap && metres(a.lat, a.lon, b.lat, b.lon) <= Self.maxSpeed * dt + error
     }
 
@@ -121,7 +121,7 @@ public struct TrackReplay: Sendable {
                 ? ReplayPosition(lat: a.lat, lon: a.lon, spread: fastest(a, nil, until: t) * age, accuracy: known, isFix: false) : nil
         }
         let b = fixes[n]
-        guard connected(a, b) else { return nil }
+        guard Self.connected(a, b) else { return nil }
         let dt = b.t - a.t, f = (t - a.t) / dt
         let d = metres(a.lat, a.lon, b.lat, b.lon), s = max(fastest(a, b, until: b.t) * dt, d)
         // The skier was at most s·f away from the first fix and s·(1-f) from the second. The farthest point of that
@@ -153,7 +153,7 @@ public struct TrackReplay: Sendable {
     public func steps(in range: ClosedRange<Double>? = nil) -> [(from: TrackPoint, to: TrackPoint)] {
         zip(fixes, fixes.dropFirst()).compactMap { a, b in
             if let range, a.t < range.lowerBound || b.t > range.upperBound { return nil }
-            return connected(a, b) ? (a, b) : nil
+            return Self.connected(a, b) ? (a, b) : nil
         }
     }
 
