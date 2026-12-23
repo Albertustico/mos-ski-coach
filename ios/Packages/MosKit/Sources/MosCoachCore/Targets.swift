@@ -6,10 +6,10 @@ public enum Focus: String, Codable, Sendable, CaseIterable {
     case edges, balance, parallel, rhythm
     public var title: String {
         switch self {
-        case .edges: return "Kanten"
+        case .edges: return "Edges"
         case .balance: return "Balance"
-        case .parallel: return "Parallelität"
-        case .rhythm: return "Rhythmus"
+        case .parallel: return "Parallel Skis"
+        case .rhythm: return "Rhythm"
         }
     }
 }

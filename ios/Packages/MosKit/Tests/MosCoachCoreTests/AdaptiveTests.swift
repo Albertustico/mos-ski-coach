@@ -78,7 +78,7 @@ final class AdaptiveTests: XCTestCase {
         s.quality = TurnQuality(balance: 40,edging: 94,rotary: 88,rhythm: 90)
         s.maxEdge = 52; s.topSpeed = 10
         let answer = CoachCommand.report(s)
-        XCTAssertTrue(answer.contains("52 Grad") && answer.contains("36 Stundenkilometer"))
-        XCTAssertTrue(answer.contains("mittig"))
+        XCTAssertTrue(answer.contains("52 degrees") && answer.contains("36 kilometers per hour"))
+        XCTAssertTrue(answer.contains("centered"))
     }
 }

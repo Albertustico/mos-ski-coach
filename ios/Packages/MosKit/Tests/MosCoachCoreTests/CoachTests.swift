@@ -30,7 +30,7 @@ final class CoachTests: XCTestCase {
         let text = book.text(for: cue)
         XCTAssertTrue(text.contains("links 52 Grad"))
         XCTAssertTrue(text.contains("Rücklage bei Linksschwüngen"))
-        XCTAssertTrue(text.contains("Ski:IQ"))
+        XCTAssertTrue(text.contains(ScoreName.title))
         XCTAssertNil(Coach.liftCue(run([])))
     }
 
@@ -80,7 +80,7 @@ final class CoachTests: XCTestCase {
         XCTAssertEqual(c.memory.targets, targets)
         XCTAssertEqual(c.memory.plan, plan)
         XCTAssertNil(Coach.liftCue(bad))
-        XCTAssertFalse(CoachChat.answer("Wie war mein Kantenwinkel?", runs: [bad.summary], memory: c.memory).contains("0 Grad"))
+        XCTAssertFalse(CoachChat.answer("Wie war mein Kantenwinkel?", runs: [bad.summary], memory: c.memory).contains("0 degrees"))
         _ = c.runStarted(t: 0)
         for t in 20..<60 { XCTAssertNil(c.turn(turn(t) { $0.reliable = false }, t: Double(t))) }
 
@@ -182,10 +182,17 @@ final class CoachTests: XCTestCase {
     }
 
     func testChatAndMemory() throws {
-        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [], memory: CoachMemory()).contains("noch keinen Lauf"))
+        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [], memory: CoachMemory()).contains("No runs yet"))
         let s = RunSummary(turns: (0..<12).map { turn($0) })
-        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: CoachMemory()).contains("12 Schwünge"))
-        XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()).contains("40 Grad"))
+        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: CoachMemory()).contains("12 turns"))
+        XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()).contains("40 degrees"))
+        var scored = s
+        scored.moIQ = 104
+        XCTAssertTrue(CoachChat.answer("How did I ski today?", runs: [scored], memory: CoachMemory()).contains("\(ScoreName.title) 104"))
+        let answers = CoachChat.suggestions.map { CoachChat.answer($0, runs: [s], memory: CoachMemory()) }
+        XCTAssertEqual(Set(answers).count, CoachChat.suggestions.count, "every suggested question has its own answer")
+        XCTAssertEqual(CoachChat.answer("How good are my edges?", runs: [s], memory: CoachMemory()),
+                       CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()))
         var m = CoachMemory()
         m.profile.add(turn())
         XCTAssertEqual(try JSONDecoder().decode(CoachMemory.self, from: JSONEncoder().encode(m)), m)

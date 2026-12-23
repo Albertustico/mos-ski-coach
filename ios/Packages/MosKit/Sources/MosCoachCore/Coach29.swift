@@ -47,7 +47,9 @@ public enum Wake {
 }
 
 public struct Trophy:Identifiable,Equatable {
+    /// Stored in "awards29", so it never changes. Show `title`.
     public let name:String
+    public var title:String { name.replacingOccurrences(of:"Ski:IQ",with:ScoreName.title) }
     public let goal:Int
     public let value:Int
     public var id:String { name }
