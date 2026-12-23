@@ -1,19 +1,22 @@
 import Foundation
 
 /// The Alto:IQ of a run: the best 8 consecutive turns. An own formula (`TurnQuality.iq`) on an own estimate of motion.
-/// Every window lies within one style, one kind of terrain and one unbroken stretch of time.
+/// The four parts weigh the same in every style. Every window lies within one style, one kind of terrain and one unbroken stretch of time.
 public struct AltoScore: Codable, Equatable, Sendable {
     /// Change it whenever the selection, the weights or the parts of `TurnQuality` change. Values of different versions
     /// must not be compared.
-    public static let currentVersion = "alto-iq.best8.1"
+    public static let currentVersion = "alto-iq.best8.2"
     public static let turnsNeeded = 8
     /// Neighbouring turns share their edge change. Anything longer is a movement that was not recognised or rejected.
     static let maxPause = 0.25              // s
+    /// Turns near a border change between `medium` and their neighbour. From this many clear ones on, the window has their style.
+    static let clearTurns = 6
 
     public private(set) var version = AltoScore.currentVersion
     public let value: Int
     /// Mean of the 8 turns.
     public let quality: TurnQuality
+    /// Compare only scores of the same style.
     public let style: TurnStyle
     /// nil if it was not measured for all 8 turns.
     public let uneven: Bool?
@@ -32,13 +35,21 @@ public struct AltoScore: Codable, Equatable, Sendable {
             guard length >= turnsNeeded else { continue }
             let first = i + 1 - turnsNeeded, window = turns[first...i]
             let uneven = window.map { $0.prediction?.uneven }
-            guard Set(uneven.compactMap { $0 }).count <= 1, let style = window.last?.prediction?.style,
+            guard Set(uneven.compactMap { $0 }).count <= 1, let style = style(of: window.compactMap { $0.prediction?.style }),
                   let quality = TurnQuality.average(window.compactMap(\.quality)) else { continue }
             guard quality.iq > best?.value ?? -1 else { continue }
             best = AltoScore(value: quality.iq, quality: quality, style: style, uneven: uneven.contains(nil) ? nil : uneven[0],
                              firstTurn: first, start: turns[first].start, end: turns[i].end)
         }
         return best
+    }
+
+    /// Medium turns go together with short or with long ones. Short and long turns, or skidded and others, never do.
+    private static func style(of turns: [TurnStyle]) -> TurnStyle? {
+        let clear = turns.filter { $0 != .medium }
+        guard let first = clear.first else { return .medium }
+        guard clear.allSatisfy({ $0 == first }), first != .skidded || clear.count == turns.count else { return nil }
+        return clear.count >= clearTurns ? first : .medium
     }
 
     /// How many turns of the open row count, at most 8.
@@ -48,6 +59,9 @@ public struct AltoScore: Codable, Equatable, Sendable {
         return min(length, turnsNeeded)
     }
 
+    /// Whether two neighbouring turns can belong to one window.
+    private static func fits(_ a: TurnStyle, _ b: TurnStyle) -> Bool { a == b || style(of: [a, b]) != nil }
+
     /// Length of the row that ends with turn `i`, if the row before it had `length` turns.
     private static func follows(_ i: Int, in turns: [TurnMetrics], after length: Int) -> Int {
         let t = turns[i]
@@ -55,7 +69,7 @@ public struct AltoScore: Codable, Equatable, Sendable {
               [q.balance, q.edging, q.rotary, q.rhythm].allSatisfy(\.isFinite), t.start.isFinite, t.duration > 0 else { return 0 }
         guard length > 0 else { return 1 }
         let last = turns[i - 1]
-        let joined = last.prediction?.style == style && last.isRight != t.isRight && abs(t.start - last.end) <= maxPause
+        let joined = last.prediction?.style.map { fits($0, style) } == true && last.isRight != t.isRight && abs(t.start - last.end) <= maxPause
         return joined ? length + 1 : 1
     }
 }

@@ -18,17 +18,20 @@ public enum SwingKind: String, Codable, CaseIterable, Sendable {
 /// How a turn was skied, as coarse as two boot sensors can tell. The size of a turn and whether it was skidded are
 /// different things; "carved" cannot be measured and is not claimed for anything that is not `skidded`.
 public enum TurnStyle: String, Codable, CaseIterable, Sendable {
-    case short, long, skidded
+    /// `medium` is the wide range in between: not skidded, but neither clearly short nor clearly long.
+    case short, medium, long, skidded
     public var title: String {
         switch self {
         case .short: return "Short turns"
+        case .medium: return "Medium turns"
         case .long: return "Long turns"
         case .skidded: return "Skidded turns"
         }
     }
 }
-public extension SwingKind {
-    var style: TurnStyle {
+extension SwingKind {
+    /// Never `medium`: that is the lack of a clear one, see `SwingPrediction.style`.
+    var clearStyle: TurnStyle {
         switch self {
         case .short: return .short
         case .medium, .gs: return .long
@@ -53,8 +56,11 @@ public struct SwingPrediction: Codable, Equatable, Sendable {
     public var kind: SwingKind
     /// Relative model value 0...100. It says how much nearer the class is than the others, not how often it is right.
     public var confidence: Int
-    /// The same for `kind.style`: a turn between medium and long is a long one for certain. nil in older runs.
+    /// The same for short, long or skidded: a turn between medium radius and long radius is a long one for certain.
+    /// nil in older runs.
     public var styleConfidence: Int?
+    /// The same for "not skidded", whatever the length. nil in older runs.
+    public var cleanConfidence: Int?
     public var surface: Surface?
     public var surfaceConfidence: Int?
     public var grade: Double?
@@ -63,8 +69,11 @@ public struct SwingPrediction: Codable, Equatable, Sendable {
 
     /// Smallest model value that decides anything. A cautious start value, not calibrated with labelled turns from snow.
     public static let decisive = 70
-    /// nil if the turn lies between the styles.
-    public var style: TurnStyle? { (styleConfidence ?? confidence) >= Self.decisive ? kind.style : nil }
+    /// nil if the turn may as well be skidded, or is unlike everything the model knows.
+    public var style: TurnStyle? {
+        if (styleConfidence ?? confidence) >= Self.decisive { return kind.clearStyle }
+        return (cleanConfidence ?? 0) >= Self.decisive ? .medium : nil
+    }
     /// nil without vibration data or if the turn lies between the snow types. Soft is soft: slush, powder and
     /// spring snow cannot be told apart.
     public var snow: Surface? { (surfaceConfidence ?? 0) >= Self.decisive ? surface : nil }
@@ -87,14 +96,15 @@ struct PrototypeBank: Sendable {
     let seeds: [[Double]]
     var centers: [[Double]]
     init(_ seeds: [[Double]]) { self.seeds = seeds; centers = seeds }
-    /// `group`: classes that count as one for the third value. Changes nothing.
-    func predict(_ x: [Double], group: (Int) -> Int = { $0 }) -> (best: Int, confidence: Int, grouped: Int) {
+    /// `sum`: model value of several classes together. Changes nothing.
+    func predict(_ x: [Double]) -> (best: Int, confidence: Int, sum: ((Int) -> Bool) -> Int) {
         let distances = centers.map { row in zip(row,x).reduce(0.0) { $0 + pow($1.0-$1.1,2) } }
         let best = distances.indices.min { distances[$0] < distances[$1] }!
         let shares = distances.map { exp((distances[best]-$0)*0.7) }
-        let same = shares.indices.filter { group($0) == group(best) }.reduce(0.0) { $0 + shares[$1] }
         let scale = 100 / shares.reduce(0,+) / (1 + 0.045*distances[best])
-        return (best,Int(scale.rounded()),Int((scale*same).rounded()))
+        return (best,Int(scale.rounded()),{ part in
+            Int((scale * shares.indices.filter(part).reduce(0.0) { $0 + shares[$1] }).rounded())
+        })
     }
     mutating func learn(_ x: [Double]) {
         let (best,confidence,_) = predict(x)
@@ -179,9 +189,11 @@ public struct AISwingClassifier: Sendable {
     /// Only looks at the model. The turn may still be rejected, so it must not change anything yet.
     func classify(_ f: Features) -> SwingPrediction {
         let kinds = SwingKind.allCases
-        let (kind,confidence,style) = swing.predict(f.swing) { TurnStyle.allCases.firstIndex(of: kinds[$0].style)! }
-        var result = SwingPrediction(kind: kinds[kind],confidence: confidence,styleConfidence: style,grade: f.grade,
-                                     highBand: f.band,chopped: f.chopped)
+        let (kind,confidence,sum) = swing.predict(f.swing)
+        var result = SwingPrediction(kind: kinds[kind],confidence: confidence,
+                                     styleConfidence: sum { kinds[$0].clearStyle == kinds[kind].clearStyle },
+                                     cleanConfidence: sum { kinds[$0] != .drift },
+                                     grade: f.grade,highBand: f.band,chopped: f.chopped)
         if let x = f.snow {
             let (index,score,_) = snow.predict(x)
             result.surface = Surface.allCases[index]
