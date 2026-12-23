@@ -19,6 +19,11 @@ public struct LiveState: Sendable {
     public var turnsTotal = 0
     public var msi: Int?
     public var calibration: [Side: CalibrationStatus] = [:]
+    /// No pair of boot samples yet, or none for more than a second: the angles and g above are old and must not be shown as live.
+    public var stale = false
+    /// One boot is tilted against the other in turns to both sides. That is a crooked sensor rather than technique,
+    /// so turns are not rated until it is calibrated again.
+    public var mountDoubt = false
     public init() {}
 }
 
@@ -37,6 +42,8 @@ public struct FinishedRun: Codable, Sendable {
     public var turns: [TurnMetrics]
     public var jumps: [Jump]
     public var track: [TrackPoint]
+    /// Without the turns that were rejected for bad sensor data.
+    public var measuredTurns: [TurnMetrics] { turns.filter { $0.reliable != false } }
     public init(summary: RunSummary, turns: [TurnMetrics], jumps: [Jump], track: [TrackPoint]) {
         self.summary = summary; self.turns = turns; self.jumps = jumps; self.track = track
     }
@@ -77,6 +84,8 @@ public final class SessionEngine {
     public var wrongSide = false
     private var pausedAt: Double?
     private var missingData = false
+    private var lastPair: Double?
+    private var bootDifference: [Bool: [Double]] = [:]     // left minus right roll, by turn direction
     private var pairer = SamplePairer()
     private var segmenter: TurnSegmenter
     private var jumper: JumpDetector
@@ -120,11 +129,13 @@ public final class SessionEngine {
 
     public func restoreCalibration(_ m: MountCalibration, side: Side) {
         if side == .left { calLeft.restore(m) } else { calRight.restore(m) }
+        forgetMountDoubt()
         updateCalibrationText()
     }
 
     public func recalibrate() {
         live.motion = MotionAnalyzer()
+        forgetMountDoubt()
         calLeft.restart()
         calRight.restart()
         updateCalibrationText()
@@ -151,7 +162,7 @@ public final class SessionEngine {
                 e = calRight.process(s, speed: speed, accelerating: startedFromStop)
                 m = calRight.mount
             }
-            if e == .calibrated, let m { events.append(.calibrated(side, m)) }
+            if e == .calibrated, let m { forgetMountDoubt(); events.append(.calibrated(side, m)) }
         }
         updateCalibrationText()
         for (l, r) in pairer.add(samples, side: side) {
@@ -247,6 +258,15 @@ public final class SessionEngine {
 
     /// Entry point for calibrated samples, also used by the tests.
     public func process(t: Double, _ left: BodySample, _ right: BodySample, measured: Bool = true) -> [Event] {
+        if let last = buffer.last?.t, t <= last {
+            guard last - t > 0.25 else { return [] }        // jitter
+            // the clock was set back: nothing measured before belongs to this time
+            buffer = []
+            segmenter.reset()
+            apex = ApexDetector()
+            lastTrack = min(lastTrack, t - 0.1)
+            if live.state == .run && !usesPhone { missingData = true }
+        }
         var l = left, r = right
         var events: [Event] = []
         if let j = jumper.push(t: t, gLeft: l.g, gRight: r.g) {
@@ -261,11 +281,13 @@ public final class SessionEngine {
 
         var s = PairedSample(t: t, left: l, right: r, beta: usesPhone ? 0 : slopeNow.beta, slopePitch: slopeNow.pitch)
         if measured { s.rms = live.motion.energyMG; s.zcr = live.motion.crossings }
-        if measured, !usesPhone, live.state == .run, let peak = apex.push(s) { events.append(.apex(peak)) }
+        // The mean of two angles on both sides of +-180 is near 0, so each boot has to be upright by itself.
+        let upright = [l, r].allSatisfy { abs($0.roll) <= cfg.maxRoll && abs($0.pitch) <= cfg.maxPitch }
+        if measured, upright, !usesPhone, live.state == .run, let peak = apex.push(s) { events.append(.apex(peak)) }
         let edges = usesPhone ? (0, 0) : (s.edgeLeft, s.edgeRight)     // the phone knows nothing about the edges
         buffer.append(s)
         let before = segmenter.lastEdgeChange
-        let span = segmenter.push(t: t, phi: s.meanRoll)
+        let span = segmenter.push(t: t, phi: upright ? s.meanRoll : .nan)
         if segmenter.lastEdgeChange != before {
             edgeTimes.append(t)
             events.append(.edgeChange(t: t))
@@ -274,6 +296,8 @@ public final class SessionEngine {
         if let first = buffer.first, t - first.t > cfg.maxTurn + 2 { buffer.removeAll { t - $0.t > cfg.maxTurn + 1 } }
 
         live.t = t
+        lastPair = t
+        live.stale = false
         live.signedLeft = usesPhone ? 0 : s.left.roll - s.beta
         live.signedRight = usesPhone ? 0 : s.right.roll - s.beta
         live.edgeLeft = edges.0
@@ -330,6 +354,9 @@ public final class SessionEngine {
             m = p
         }
         m.speed = live.speed
+        let slippedLeft = calLeft.turnFinished() == .slipped, slippedRight = calRight.turnFinished() == .slipped
+        if !usesPhone { checkMounting(inTurn.filter { $0.t >= span.start && $0.t <= span.end }, right: m.isRight) }
+        let mounted = !slippedLeft && !slippedRight && !calLeft.slipSuspected && !calRight.slipSuspected && !live.mountDoubt
         if !usesPhone, var quality = m.quality {
             let rows = inTurn.filter { $0.t >= span.start && $0.t <= span.end }
             let rms = rows.compactMap(\.rms), zcr = rows.compactMap(\.zcr)
@@ -364,14 +391,14 @@ public final class SessionEngine {
                 quality.edging += (100-quality.edging)*relief
                 quality.rotary += (100-quality.rotary)*relief
             }
-            m.reliable = (!enforceQuality || (!wrongSide && health.permits(live.t))) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
+            m.reliable = mounted && (!enforceQuality || (!wrongSide && health.permits(live.t))) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
             m.quality = m.reliable == true ? quality : nil
             if live.state == .run { live.quality = m.quality }
         }
         if usesPhone { allTurns.append(m) }
         var events: [Event] = [.turn(m)]
-        if calLeft.turnFinished() == .slipped { events.append(.slipped(.left)) }
-        if calRight.turnFinished() == .slipped { events.append(.slipped(.right)) }
+        if slippedLeft { events.append(.slipped(.left)) }
+        if slippedRight { events.append(.slipped(.right)) }
         if live.state == .run {
             if !usesPhone { live.motion.turn(m) }
             turns.append(m)
@@ -382,7 +409,23 @@ public final class SessionEngine {
         return events
     }
 
+    /// Technique (A-frame, inside ski) changes its sign with the direction of the turn, a crooked sensor does not.
+    /// Two sensors that are crooked in the same way cannot be told from a skier who prefers one side.
+    private func checkMounting(_ rows: [PairedSample], right: Bool) {
+        bootDifference[right, default: []].append(mean(rows.map { $0.left.roll - $0.right.roll }))
+        if bootDifference[right]!.count > 5 { bootDifference[right]!.removeFirst() }
+        guard let a = bootDifference[true], let b = bootDifference[false],
+              min(a.count, b.count) >= cfg.mountDoubtTurns else { return }
+        live.mountDoubt = abs(median(a) + median(b)) / 2 > cfg.mountDoubtAngle
+    }
+
+    private func forgetMountDoubt() {
+        bootDifference = [:]
+        live.mountDoubt = false
+    }
+
     private func tick(_ t: Double) -> [Event] {
+        if !usesPhone, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
         guard let last = lastTick else { lastTick = t; return [] }
         guard t - last >= 1 else { return [] }
         lastTick = t

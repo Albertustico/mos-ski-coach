@@ -101,6 +101,10 @@ public struct SamplePairer: Sendable {
     public init() {}
 
     public mutating func add(_ samples: [SensorSample], side: Side) -> [(SensorSample, SensorSample)] {
+        // After a time sync the clock may step back. Older samples from the future would block the queue for seconds.
+        if let first = samples.first {
+            if side == .left { left.removeAll { $0.t >= first.t } } else { right.removeAll { $0.t >= first.t } }
+        }
         if side == .left { left += samples } else { right += samples }
         var out: [(SensorSample, SensorSample)] = []
         var i = 0, j = 0

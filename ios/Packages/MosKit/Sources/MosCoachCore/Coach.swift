@@ -164,9 +164,9 @@ public struct Coach: Sendable {
 
     public static func liftCue(_ run: FinishedRun) -> Cue? {
         guard let q = run.summary.quality,
-              let best = run.turns.max(by: { $0.maxEdge < $1.maxEdge }) else { return nil }
-        let left = run.turns.filter { !$0.isRight && $0.backseat }.count
-        let right = run.turns.filter { $0.isRight && $0.backseat }.count
+              let best = run.measuredTurns.max(by: { $0.maxEdge < $1.maxEdge }) else { return nil }
+        let left = run.measuredTurns.filter { !$0.isRight && $0.backseat }.count
+        let right = run.measuredTurns.filter { $0.isRight && $0.backseat }.count
         let issue: Int
         if max(left,right) > 0 { issue = left == right ? 3 : (left > right ? 1 : 2) }
         else if min(q.balance,q.edging,q.rotary,q.rhythm) >= 85 { issue = 0 }
@@ -197,22 +197,31 @@ public struct Coach: Sendable {
 
     /// Run finished: summary plus at most two explanations, then the targets adapt.
     public mutating func runFinished(_ run: FinishedRun, battery: [Side: Int] = [:]) -> [Cue] {
-        let turns = run.turns, s = run.summary
+        let turns = run.measuredTurns, s = run.summary
         runNumber += 1
         if usesPhone { return phoneRunFinished(s) }
         memory.runsTotal += 1
-        if memory.runsTotal == 1, let msi = s.msi { memory.targets = CoachTargets(msi: msi) }
+        guard s.measured else { return batteryCues(battery) }
+        // the first rated run sets the targets, even if an unusable run came before it
+        if Self.teaches(run), memory.targets == CoachTargets(), let msi = s.msi { memory.targets = CoachTargets(msi: msi) }
         let inZone = turns.filter { memory.targets.edgeInZone($0) }.count
         let findings = self.findings(run)
 
-        memory.plan.record(hitRate: focusHitRate(run), sub: s.sub)
-        memory.targets.record(turns)
+        if Self.teaches(run) {
+            memory.plan.record(hitRate: focusHitRate(run), sub: s.sub)
+            memory.targets.record(turns)
+        }
 
         // without 8 turns in a row there is no index, so the short version leaves it out
         let numbers = [runNumber, s.turnCount, inZone, Int(s.maxEdge.rounded())]
         var cues = [s.msi.map { Cue("run_summary", numbers + [$0], focus: focus) }
             ?? Cue("run_summary_short", numbers, focus: focus)]
         cues += findings.prefix(2)
+        return cues + batteryCues(battery)
+    }
+
+    private mutating func batteryCues(_ battery: [Side: Int]) -> [Cue] {
+        var cues: [Cue] = []
         for side in Side.allCases where (battery[side] ?? 100) < 15 && !batteryWarned.contains(side) {
             batteryWarned.insert(side)
             cues.append(Cue("battery", side: side))
@@ -220,10 +229,16 @@ public struct Coach: Sendable {
         return cues
     }
 
+    /// Enough reliable turns, and no gap or swapped boots, to judge technique and progress. A few good turns between
+    /// rejected ones do not represent the run.
+    static func teaches(_ run: FinishedRun) -> Bool {
+        run.summary.measured && run.summary.hasGap != true && run.measuredTurns.count >= 6
+    }
+
     /// Full-sentence analysis, most important first.
     public func findings(_ run: FinishedRun) -> [Cue] {
-        let turns = run.turns, s = run.summary
-        guard !turns.isEmpty else { return [] }
+        let turns = run.measuredTurns, s = run.summary
+        guard Self.teaches(run) else { return [] }
         var out: [(Focus, Cue)] = []
         if s.parallelism < 70 && s.medianEdge < 20 { out.append((.parallel, Cue("wedge"))) }
         let noForward = zip(turns.indices, turns).contains { i, _ in
@@ -290,11 +305,12 @@ public struct Coach: Sendable {
     }
 
     private func focusHitRate(_ run: FinishedRun) -> Double {
-        let n = Double(max(run.turns.count, 1)), t = memory.targets
+        let turns = run.measuredTurns
+        let n = Double(max(turns.count, 1)), t = memory.targets
         switch focus {
-        case .edges: return Double(run.turns.filter { t.edgeInZone($0) }.count) / n
-        case .balance: return Double(run.turns.filter { $0.lean >= -t.backseat.value }.count) / n
-        case .parallel: return Double(run.turns.filter { $0.edgeSimilarity >= t.similarity.value && !$0.aFrame }.count) / n
+        case .edges: return Double(turns.filter { t.edgeInZone($0) }.count) / n
+        case .balance: return Double(turns.filter { $0.lean >= -t.backseat.value }.count) / n
+        case .parallel: return Double(turns.filter { $0.edgeSimilarity >= t.similarity.value && !$0.aFrame }.count) / n
         case .rhythm: return run.summary.sub.rhythm / 100
         }
     }
@@ -320,6 +336,10 @@ public enum CoachChat {
         let focus = memory.plan.focus
         if has("fokus", "üben", "ueben", "tipp", "verbesser", "focus", "practice", "work on", "tip", "improve") {
             return "Your focus: \(focus.title). \(advice(focus))"
+        }
+        if !last.measured, has("kante", "kantenwinkel", "aufkant", "edge", "edging", "rücklage", "ruecklage", "balance", "vorlage",
+                               "backseat", "leaning back", "sitting back", "parallel", "pflug", "innenski", "wedge", "inside ski") {
+            return "The sensor data from your last run isn't good enough to judge your technique."
         }
         if has("kante", "kantenwinkel", "aufkant", "edge", "edging") {
             return "Edge angle on your last run: median \(i(last.medianEdge)) degrees, peak \(i(last.maxEdge)) degrees. "

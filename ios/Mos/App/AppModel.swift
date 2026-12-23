@@ -749,7 +749,7 @@ final class AppModel {
         if active && useRemote && l.t-lastMedia >= 1 {
             lastMedia = l.t
             let score = l.quality.map { String($0.iq) } ?? "–"
-            let angle = recordsWithPhone ? "iPhone" : "L \(Show.int(l.edgeLeft))°  R \(Show.int(l.edgeRight))°"
+            let angle = recordsWithPhone ? "iPhone" : l.stale ? "L –  R –" : "L \(Show.int(l.edgeLeft))°  R \(Show.int(l.edgeRight))°"
             voice.media(title:"\(ScoreName.title) \(score)  ·  \(angle)", mode:mode.rawValue)
         }
         live = l
@@ -759,7 +759,7 @@ final class AppModel {
         let eligible = wakeEnabled && !muted && mode != .track && !voice.speaking && pendingBrief == nil &&
             Wake.allowed(speed:l.speed,lift:l.state == .lift,wind:false)
         assistant.update(eligible) { [weak self] in self?.handlePhrase($0) }
-        rolls.append(l.roll)
+        if !l.stale { rolls.append(l.roll) }
         if rolls.count > 120 { rolls.removeFirst(rolls.count - 120) }
         if let p, l.state != .pause, track.last.map({ $0.lat != p.lat || $0.lon != p.lon }) ?? true { track.append(p) }
     }
@@ -919,7 +919,7 @@ extension AppModel {
         case .best: reply = runs.compactMap(score).max().map { "Best \(ScoreName.title), \($0)." } ?? missing
         case .speed: reply = runs.first.map { "Peak speed, \(Int($0.topSpeed*3.6)) kilometers per hour." } ?? missing
         case .duration: reply = runs.first.map { "Last run, \(Int($0.end.timeIntervalSince($0.start))) seconds." } ?? missing
-        case .angle: reply = runs.first.flatMap { $0.summary.phone == nil ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing
+        case .angle: reply = runs.first.flatMap { $0.summary.measured ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing
         case .tempo:
             if let r = runs.first, r.end > r.start {
                 reply = "\(Int(60*Double(r.turnCount)/r.end.timeIntervalSince(r.start))) turns per minute."
