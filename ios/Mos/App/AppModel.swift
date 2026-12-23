@@ -329,7 +329,7 @@ final class AppModel {
             return
         }
         latestTurn = m
-        voice.enter(voicePhase(live))       // the snow of this turn already counts for what is said about it
+        voice.follow(RideMoment(live, turn: latestTurn))       // the snow of this turn already counts for what is said about it
         let pm = Calendar.current.component(.hour,from: Date()) >= 13
         if mode == .pro && progress == nil {
             progress = agent.start(steep:(m.prediction?.grade ?? 0) >= 18,afternoon:pm,challenge:false,focus:coaching)
@@ -795,14 +795,14 @@ final class AppModel {
     func recalibrate() { ski.recalibrate() }
     func blink(_ side: Side) { ski.sensors.send(.blink, to: side) }
     func sleep(_ side: Side) { ski.sensors.send(.sleep, to: side) }
-    /// While recording, the voice is only free at rest. A view can disable the test and say why.
-    var canTestVoice: Bool { mode != .track && (!active || voicePhase(live).resting) }
+    /// While recording, the test also plays at an unknown speed, for example indoors, but not in a run, on a lift or in motion.
+    var canTestVoice: Bool { mode != .track && (!active || RideMoment(live, turn: nil).allowsVoiceTest) }
     func testVoice() {
         guard canTestVoice else {
-            lastCue = mode == .track ? "The voice is off in this mode." : "The voice test needs a measured standstill or the lift while recording."
+            lastCue = mode == .track ? "The voice is off in this mode." : "The voice test does not play during a run, on the lift or while you move."
             return
         }
-        voice.say([Cue("sys_002")])
+        voice.test()
     }
 
     // MARK: callbacks
@@ -831,7 +831,7 @@ final class AppModel {
         let boarding = active && l.state == .lift && live.state != .lift
         live = l
         guard active else { return }
-        voice.enter(voicePhase(l))      // a debrief ends here when the descent begins
+        voice.follow(RideMoment(l, turn: latestTurn))      // a debrief ends here when the descent begins
         if boarding && pendingBrief == nil && mode != .track && !assistant.listening {
             if !voice.play(.liftStarted), liveAudio, let turn = latestTurn, Date().timeIntervalSince(lastSpeech) >= 90, let tip = contextualTip(turn) {
                 lastSpeech = Date()

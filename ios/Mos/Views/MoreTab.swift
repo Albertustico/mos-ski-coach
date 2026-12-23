@@ -233,7 +233,7 @@ extension AppModel {
     var voiceTestBlock: String? {
         if muted { return "The coach is off." }
         if canTestVoice { return nil }
-        return mode == .track ? "The voice is off in Track mode." : "While recording, the test only plays when you stand still or ride the lift."
+        return mode == .track ? "The voice is off in Track mode." : "While recording, the test does not play during a run, on the lift or while you move."
     }
 }
 
