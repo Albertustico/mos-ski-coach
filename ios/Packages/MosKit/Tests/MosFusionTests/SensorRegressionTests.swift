@@ -405,6 +405,27 @@ final class SensorRegressionTests: XCTestCase {
         XCTAssertTrue(run.track.allSatisfy { $0.edges().left == nil && $0.knownSpeed == 11 })
         let copy = try JSONDecoder().decode(FinishedRun.self, from: JSONEncoder().encode(run))
         XCTAssertEqual(copy.summary, s)
+        // it may have been a gondola, so it counts only when the rider says so
+        XCTAssertNil(s.confirmed)
+        XCTAssertTrue(s.needsConfirmation)
+        XCTAssertFalse(s.countsInTotals)
+        XCTAssertEqual([e.live.descent, e.live.distance, e.live.topSpeed], [0, 0, 0])
+        for answer in [true, false] {
+            var a = s
+            a.confirmed = answer
+            XCTAssertEqual(a.countsInTotals, answer)
+            XCTAssertFalse(a.needsConfirmation)
+        }
+        // runs with turns and phone runs need no answer
+        let skied = rated()
+        let run2 = try XCTUnwrap(runs(go(skied, 0..<60, from: 2000) + skied.finish()).first).summary
+        XCTAssertGreaterThan(skied.live.descent, 100)
+        var phone = RunSummary()
+        phone.phone = PhoneSummary()
+        for r in [run2, phone] {
+            XCTAssertTrue(r.countsInTotals)
+            XCTAssertFalse(r.needsConfirmation)
+        }
 
         // boots that work and see no turn: riding a lift down
         let down = rated()

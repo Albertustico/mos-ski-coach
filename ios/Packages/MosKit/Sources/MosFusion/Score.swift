@@ -65,6 +65,13 @@ public struct RunSummary: Codable, Equatable, Sendable {
     public var moIQ: Int?
     public var hasGap: Bool?
     public var interrupted: Bool?
+    /// The rider's answer to whether this was a ski run. nil: not answered. Runs saved before this existed have none.
+    public var confirmed: Bool?
+    /// Whether height, distance, speed and the run itself count in totals, records, trophies and Health. A descent
+    /// without recognised turns may as well have been a gondola or a bus, so it counts only when the rider says so.
+    public var countsInTotals: Bool { confirmed ?? (turnCount > 0 || phone != nil) }
+    /// The rider should be asked. Not true any more after a no.
+    public var needsConfirmation: Bool { confirmed == nil && !countsInTotals }
     public var start = 0.0, end = 0.0
     public var turnCount = 0
     public var medianEdge = 0.0, maxEdge = 0.0
