@@ -124,16 +124,21 @@ public final class RunJournal {
 
     /// Consistent snapshot, including WAL pages. Never copy a live SQLite main file by itself.
     public func snapshot() throws -> URL {
-        let files = FileManager.default, folder = files.temporaryDirectory
-        // earlier copies are as large as the journal and contain the location
-        for old in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        where old.lastPathComponent.hasPrefix("Mos-") && old.pathExtension == "sqlite" { try? files.removeItem(at: old) }
-        let target = folder.appendingPathComponent("Mos-\(UUID().uuidString).sqlite")
+        let files = FileManager.default
+        Self.removeSnapshots()
+        let target = files.temporaryDirectory.appendingPathComponent("Mos-\(UUID().uuidString).sqlite")
         do { try sql("VACUUM INTO '\(target.path.replacingOccurrences(of: "'", with: "''"))'") } catch {
             try? files.removeItem(at: target)
             throw error
         }
         return target
+    }
+
+    /// Earlier copies are as large as the journal and contain the location.
+    private static func removeSnapshots() {
+        let files = FileManager.default
+        for old in (try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        where old.lastPathComponent.hasPrefix("Mos-") && old.pathExtension == "sqlite" { try? files.removeItem(at: old) }
     }
 
     /// If this throws, the start is kept and written together with the first rows.
@@ -187,6 +192,70 @@ public final class RunJournal {
         }
         waiting.removeAll(keepingCapacity: true)
         failedAt = nil
+    }
+
+    // MARK: deleting raw data
+
+    /// Raw data up to the last end mark, which is written only after every run before it is in the database.
+    /// Up to version 2.9 raw rows shared a record with points and turns; only those records contain the two names.
+    private static let closedRaw = """
+        id<=(SELECT COALESCE(max(id),0) FROM log WHERE kind='end') AND (kind='raw' OR (kind='data' AND
+        (instr(payload,CAST('packet' AS BLOB))>0 OR instr(payload,CAST('phone' AS BLOB))>0)))
+        """
+
+    /// About how many bytes `deleteRawData()` can free: raw data of closed recordings and space left over by an interrupted deletion.
+    /// Reads the file, so do not call it on the main thread.
+    public func rawDataSize() throws -> Int {
+        var size: Int64 = 0
+        try query("SELECT COALESCE(sum(length(payload)),0) FROM log WHERE \(Self.closedRaw)") { size += sqlite3_column_int64($0, 0) }
+        var free: Int64 = 0, page: Int64 = 0
+        try query("PRAGMA freelist_count") { free = sqlite3_column_int64($0, 0) }
+        try query("PRAGMA page_size") { page = sqlite3_column_int64($0, 0) }
+        return Int(size + free * page)
+    }
+
+    /// Deletes the raw data of closed recordings for good. Runs, turns, points and everything after the last end mark stay.
+    /// It can be interrupted at any time and called again. Only for a tap of the user, not during a recording and not on the main thread.
+    /// If this throws, nothing but raw data is gone, and `rawDataSize()` tells what is left.
+    public func deleteRawData() throws {
+        try removeRawRecords()
+        Self.removeSnapshots()
+        // hands the space back to the system
+        try sql("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
+    /// Small transactions: each one is either complete or did not happen.
+    func removeRawRecords(batch: Int = 200) throws {
+        var ids = [Int64]()
+        try query("SELECT id FROM log WHERE \(Self.closedRaw) ORDER BY id") { ids.append(sqlite3_column_int64($0, 0)) }
+        let decoder = PropertyListDecoder()
+        for start in stride(from: 0, to: ids.count, by: batch) {
+            try sql("BEGIN IMMEDIATE")
+            do {
+                for id in ids[start..<min(start + batch, ids.count)] {
+                    var kind = ""
+                    try query("SELECT kind FROM log WHERE id=?", id: id) { kind = sqlite3_column_text($0, 0).map { String(cString: $0) } ?? "" }
+                    var kept = [Row]()
+                    if kind == "data" {
+                        // what cannot be read may hold a turn, so it stays
+                        guard let rows = try? decoder.decode([Row].self, from: payload(id)) else { continue }
+                        kept = rows.filter { $0.point != nil || $0.turn != nil }.map { Row(point: $0.point, turn: $0.turn) }
+                    }
+                    if kept.isEmpty { try sql("DELETE FROM log WHERE id=\(id)") } else { try replace(id, encoder.encode(kept)) }
+                }
+                try sql("COMMIT")
+            } catch { try? sql("ROLLBACK"); throw error }
+        }
+    }
+
+    private func replace(_ id: Int64, _ data: Data) throws {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        try check(sqlite3_prepare_v2(db, "UPDATE log SET payload=? WHERE id=\(id)", -1, &stmt, nil))
+        try data.withUnsafeBytes { b in
+            try check(sqlite3_bind_blob(stmt, 1, b.baseAddress, Int32(b.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self)))
+            try check(sqlite3_step(stmt), SQLITE_DONE)
+        }
     }
 
     // MARK: reading
