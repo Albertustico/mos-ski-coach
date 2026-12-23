@@ -6,7 +6,7 @@ import MosMap
 import MosStore
 import SwiftUI
 
-enum MorePage: Hashable { case settings, audio, voices, hardware, map, history, video, programs, chat, diagnostics, lesson, sources }
+enum MorePage: Hashable { case settings, audio, voices, hardware, map, resorts, history, video, programs, chat, diagnostics, lesson, sources }
 
 struct MorePageView: View {
     let page: MorePage
@@ -18,6 +18,7 @@ struct MorePageView: View {
         case .voices: VoicesPage()
         case .hardware: HardwarePage(done: openSki)
         case .map: MapPage()
+        case .resorts: ResortsView()
         case .history: ActivityView()
         case .video: AnalysisStudio().pageTitle("")
         case .programs: ProgramView().pageTitle("")
@@ -83,6 +84,7 @@ struct MoreTab: View {
                         link("All runs and records", "list.bullet", .history, runs.isEmpty ? "" : String(runs.counted.count))
                         link("Training and challenges", "medal", .programs)
                         Button { rider = true } label: { RowLabel(title: "Trophies and rider data", symbol: "trophy") }
+                        link("Resorts and pistes", "mountain.2", .resorts)
                         link("Video studio", "video", .video)
                         link("Ask the coach", "bubble.left", .chat)
                     }

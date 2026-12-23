@@ -1,0 +1,251 @@
+import MosCoachCore
+import MosFusion
+import MosMapCore
+import MosStore
+import SwiftData
+import SwiftUI
+
+/// What the resort pages show: the bundled piste names and the rider's own runs matched against them.
+struct ResortData: Sendable {
+    var directory: PisteDirectory
+    var progress: [Int: PisteDirectory.Progress] = [:]
+    var nearest: (area: Int, distance: Double)?
+    /// Day of the last recorded position.
+    var lastSeen: Date?
+
+    struct Input: Sendable {
+        var start: Date
+        var descent: Double
+        var track: Data
+        var counted: Bool
+    }
+
+    static func load(_ runs: [Input], cached: PisteDirectory?) async -> ResortData? {
+        await Task.detached(priority: .userInitiated) { () -> ResortData? in
+            var directory = cached
+            if directory == nil, let url = Bundle.main.resourceURL?.appendingPathComponent("Maps/ski_index_at.json"),
+               let json = try? Data(contentsOf: url) {
+                directory = try? PisteDirectory(json: json)
+            }
+            guard let directory else { return nil }
+            var data = ResortData(directory: directory)
+            var visits: [(start: Date, descent: Double, visit: PisteDirectory.Visit)] = []
+            var last: TrackPoint?
+            for run in runs.sorted(by: { $0.start < $1.start }) {
+                let track = StoredRun.track(run.track) ?? []
+                if let point = track.last(where: \.hasPosition) { last = point; data.lastSeen = run.start }
+                if run.counted { visits.append((run.start, run.descent, directory.visit(track))) }
+            }
+            data.progress = PisteDirectory.progress(visits)
+            data.nearest = last.flatMap { directory.nearestArea(lat: $0.lat, lon: $0.lon) }
+            return data
+        }.value
+    }
+}
+
+private enum PisteLook {
+    static func color(_ kind: String?) -> Color {
+        switch kind {
+        case "novice": return Color(hex: 0x6CB4FF)
+        case "easy": return Color(hex: 0x2E7DFF)
+        case "intermediate": return Color(hex: 0xFF3B30)
+        case "advanced", "expert", "freeride", "extreme": return Color(hex: 0x111111)
+        default: return MosColor.grey
+        }
+    }
+
+    /// "Intermediate", "Chair lift". Empty if the map data says nothing.
+    static func label(_ entry: PisteDirectory.Entry) -> String {
+        entry.kinds.filter { $0 != "unknown" }
+            .map { $0.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").capitalized }
+            .joined(separator: ", ")
+    }
+}
+
+private struct PisteRow: View {
+    var entry: PisteDirectory.Entry
+    var area = ""
+    var ridden = false
+    var body: some View {
+        HStack(spacing: 14) {
+            Group {
+                if entry.isLift {
+                    Image(systemName: "cablecar").font(.system(size: 14))
+                } else {
+                    Circle().fill(PisteLook.color(entry.kinds.first)).frame(width: 12, height: 12)
+                }
+            }.frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
+                Text([PisteLook.label(entry), Show.km(entry.length), area].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+            }
+            Spacer(minLength: 6)
+            if ridden { Image(systemName: "checkmark").foregroundStyle(MosColor.iceBlue).accessibilityLabel("Skied") }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 8).frame(minHeight: 56)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct AreaRow: View {
+    var name: String
+    var detail = ""
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
+                if !detail.isEmpty { Text(detail).font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
+            }
+            Spacer(minLength: 6)
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+        }
+        .foregroundStyle(MosColor.text)
+        .padding(.horizontal, 20).padding(.vertical, 8).frame(minHeight: 60).contentShape(Rectangle())
+    }
+}
+
+private struct MapDataCredit: View {
+    var body: some View {
+        Text("Austria only. © OpenStreetMap contributors, OpenSkiData (ODbL). Names missing in the map data stay empty.")
+            .font(MosFont.of(11)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+private func riddenText(_ ridden: Int, of total: Int) -> String {
+    total == 0 ? "No named pistes" : "\(ridden) of \(total) pistes"
+}
+
+struct ResortsView: View {
+    @Query private var runs: [Run]
+    @State private var data: ResortData?
+    @State private var failed = false
+    @State private var query = ""
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 16) {
+                if let data {
+                    TextField("Search pistes, lifts, areas", text: $query)
+                        .font(MosFont.of(15)).autocorrectionDisabled()
+                        .padding(.horizontal, 20).frame(minHeight: 52).instrumentCard(26)
+                    if query.trimmingCharacters(in: .whitespaces).isEmpty { overview(data) } else { results(data) }
+                    MapDataCredit()
+                } else if failed {
+                    Text("The piste names could not be read.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                } else {
+                    ProgressView().padding(.top, 40)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }
+        .background(MosColor.background)
+        .foregroundStyle(MosColor.text)
+        .pageTitle("Resorts")
+        .task(id: runs.count) {
+            let input = runs.map { ResortData.Input(start: $0.start, descent: $0.descent, track: $0.trackData, counted: $0.summary.countsInTotals) }
+            let loaded = await ResortData.load(input, cached: data?.directory)
+            data = loaded
+            failed = loaded == nil
+        }
+    }
+
+    @ViewBuilder private func overview(_ data: ResortData) -> some View {
+        let directory = data.directory
+        if let near = data.nearest, let seen = data.lastSeen {
+            section("Nearest to your last position") {
+                link(data, near.area, "\(near.distance < 100 ? "You were there" : Show.km(near.distance) + " away") · \(Show.shortDay(seen))")
+            }
+        } else {
+            Text("No recorded position yet. The nearest resort shows here after your first run with GPS.")
+                .font(MosFont.of(13)).foregroundStyle(MosColor.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20).instrumentCard()
+        }
+        let visited = data.progress.keys.sorted { data.progress[$0]?.lastDay ?? .distantPast > data.progress[$1]?.lastDay ?? .distantPast }
+        if !visited.isEmpty {
+            section("Your resorts") {
+                ForEach(visited, id: \.self) { area in
+                    let p = data.progress[area] ?? .init()
+                    link(data, area, "\(p.days == 1 ? "1 day" : "\(p.days) days") · \(p.runs == 1 ? "1 run" : "\(p.runs) runs") · \(riddenText(p.ridden.count, of: directory.pisteCount(area: area)))")
+                }
+            }
+        }
+        Caps("All resorts").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
+        ForEach(directory.areas.indices.sorted { directory.areas[$0].name.localizedStandardCompare(directory.areas[$1].name) == .orderedAscending }, id: \.self) { area in
+            link(data, area).instrumentCard(26)
+        }
+    }
+
+    @ViewBuilder private func results(_ data: ResortData) -> some View {
+        let hits = data.directory.search(query, limit: 80)
+        if hits.isEmpty {
+            Text("Nothing found.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+        }
+        ForEach(hits) { entry in
+            let ridden = entry.area.map { data.progress[$0]?.ridden.contains(entry.id) == true } ?? false
+            let row = PisteRow(entry: entry, area: entry.area.map { data.directory.areas[$0].name } ?? "", ridden: ridden)
+            if let area = entry.area {
+                NavigationLink { AreaView(data: data, area: area) } label: { row.instrumentCard(26) }
+            } else {
+                row.instrumentCard(26)
+            }
+        }
+        if hits.count == 80 { Text("More matches. Type more to narrow them down.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Caps(title).padding(.leading, 20)
+            VStack(spacing: 0) { content() }.instrumentCard()
+        }
+    }
+
+    private func link(_ data: ResortData, _ area: Int, _ detail: String = "") -> some View {
+        NavigationLink { AreaView(data: data, area: area) } label: { AreaRow(name: data.directory.areas[area].name, detail: detail) }
+    }
+}
+
+struct AreaView: View {
+    var data: ResortData
+    var area: Int
+    @State private var lifts = false
+
+    var body: some View {
+        let progress = data.progress[area]
+        let entries = data.directory.search("", area: area, lifts: lifts)
+        ScrollView {
+            LazyVStack(spacing: 12) {
+                Text(data.directory.areas[area].name).font(MosFont.of(22, .medium)).multilineTextAlignment(.center).padding(.vertical, 8)
+                VStack(spacing: 14) {
+                    HStack {
+                        Stat(title: "Days", value: progress.map { String($0.days) } ?? "--")
+                        Stat(title: "Runs", value: progress.map { String($0.runs) } ?? "--")
+                    }
+                    HStack {
+                        Stat(title: "Vertical", value: Show.height(progress?.descent ?? 0))
+                        Stat(title: "Named pistes skied", value: progress.map { "\($0.ridden.count) of \(data.directory.pisteCount(area: area))" } ?? "--")
+                    }
+                }.padding(22).instrumentCard()
+                Text("A piste is ticked when a recorded run followed it for a good stretch. Where pistes run too close to tell apart, it stays open.")
+                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
+                Picker("Show", selection: $lifts) {
+                    Text("Pistes").tag(false)
+                    Text("Lifts").tag(true)
+                }.pickerStyle(.segmented)
+                if entries.isEmpty {
+                    Text(lifts ? "The map data names no lifts here." : "The map data names no pistes here.")
+                        .font(MosFont.of(13)).foregroundStyle(MosColor.secondary).padding(.top, 8)
+                }
+                ForEach(entries) { entry in
+                    PisteRow(entry: entry, ridden: progress?.ridden.contains(entry.id) == true).instrumentCard(26)
+                }
+                MapDataCredit()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }
+        .background(MosColor.background)
+        .foregroundStyle(MosColor.text)
+        .pageTitle("")
+    }
+}

@@ -7,6 +7,7 @@ Stand: 2026-12-23. Prüfsummen und Kopfdaten sind aus den Dateien im Repo gelese
 | `skiwelt_base.pmtiles` | Grundkarte | 0–15, SkiWelt 12,00–12,42° O, 47,36–47,58° N | Protomaps-Tagesbuild, Bauzeit laut Datei 2026-03-28 | ODbL, © OpenStreetMap |
 | `ski_at.pmtiles` | Pisten, Lifte, Skigebiete | 6–14, Österreich | OpenSkiData / OpenSkiMap, im Repo seit 2026-12-19 | ODbL |
 | `ski_lines_at.json` | Mittellinien von Pisten und Liften mit Höhe | Österreich | wie `ski_at.pmtiles` | ODbL |
+| `ski_index_at.json` | Namen, Nummern, Schwierigkeit, Lifttyp und Gebiet der Pisten und Lifte | Österreich | mit `piste_index.py` aus `ski_at.pmtiles` erzeugt (OpenSkiData / OpenStreetMap) | ODbL, abgeleitete Datei unter gleicher Lizenz |
 | `contours_skiwelt.pmtiles` | Höhenlinien, 20 m | 11–15, SkiWelt | AWS Terrain Tiles (Terrarium), mit `build_maps.py` berechnet | Quellenangabe, siehe unten |
 
 SHA-256:
@@ -16,7 +17,10 @@ SHA-256:
 050871d0fb1e572810875c89096859d682b8f723b664a9d590e0e5b566511297  ski_at.pmtiles
 786d14497babf10be3429e0a110194109d38a756c1e245f00c2d3c68de7d5e06  contours_skiwelt.pmtiles
 e77f7509c90b47d6c701ec90d52388f3960458f72708cd83b406f5830b0d0b83  ski_lines_at.json
+5258a59a27c5c3bda07e3ce0b9769a74cd883726eca82d347cb0378c8c3e087d  ski_index_at.json
 ```
+
+Die Zuordnung zu einem Gebiet folgt dem Umriss des Gebiets. Hat ein Gebiet nur einen Punkt (auch die SkiWelt), zählt das zusammenhängende Netz aus Pisten und Liften um diesen Punkt. Was so nicht eindeutig ist, bleibt ohne Gebiet.
 
 ## Bedingungen
 

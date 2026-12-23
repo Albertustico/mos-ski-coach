@@ -31,6 +31,7 @@ from skimage.measure import find_contours
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from geojson_to_pmtiles import LayerSpec, verify, write_pmtiles  # noqa: E402
+from piste_index import build as build_index  # noqa: E402
 
 CACHE, OUT = HERE / "cache", HERE / "out"
 BUNDLE = HERE.parent / "ios" / "Mos" / "Resources" / "Maps"
@@ -279,6 +280,7 @@ def main():
         OUT / "ski_at.pmtiles", ATTRIBUTION, "mos-ski",
     )
     write_lines_json(runs, lifts, OUT / "ski_lines_at.json")
+    build_index(OUT / "ski_at.pmtiles", OUT / "ski_index_at.json")
 
     if a.profile in ("skiwelt", "all"):
         extract_base(OUT / "skiwelt_base.pmtiles", SKIWELT_BBOX, 15)
@@ -295,7 +297,7 @@ def main():
     for p in sorted(OUT.glob("*.pmtiles")):
         info = verify(p)
         print(f"  {info['file']:<28}{info['mb']:>9} MB  z{info['zoom']}  {info['tiles']} tiles  {info['layers'][:6]}")
-    for n in ("skiwelt_base.pmtiles", "ski_at.pmtiles", "contours_skiwelt.pmtiles", "ski_lines_at.json"):
+    for n in ("skiwelt_base.pmtiles", "ski_at.pmtiles", "contours_skiwelt.pmtiles", "ski_lines_at.json", "ski_index_at.json"):
         p = OUT / n
         if not p.exists():
             continue
