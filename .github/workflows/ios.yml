@@ -21,7 +21,7 @@ concurrency:
 jobs:
   ios:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 180
+    timeout-minutes: 210
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     defaults:
@@ -171,7 +171,7 @@ jobs:
           xcrun simctl bootstatus "$ID" -b
           (sleep 23; xcrun simctl io "$ID" screenshot build/permission.png) &
           xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO \
-            -derivedDataPath build/dd -resultBundlePath build/motion.xcresult test-without-building 2>&1 | tee build/motion.log || true
+            -only-testing:MotionTests/MotionTests -derivedDataPath build/dd -resultBundlePath build/motion.xcresult test-without-building 2>&1 | tee build/motion.log || true
           grep 'Motion authorization verified' build/motion.log
           grep 'TEST EXECUTE SUCCEEDED' build/motion.log
       - name: Capture 55 views on the iPhone
@@ -204,6 +204,14 @@ jobs:
             xcrun simctl io "$ID" screenshot "build/view$i-end.png" || failed=yes
           done
           test -z "$failed"
+      - name: Tap through the app on the iPhone
+        if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO \
+            -only-testing:MotionTests/FlowTests -derivedDataPath build/dd -resultBundlePath build/flow.xcresult \
+            test-without-building 2>&1 | tee build/flow.log | grep -E "Test Case|error:|TEST EXECUTE" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Capture 55 views on an iPad
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
         timeout-minutes: 35
