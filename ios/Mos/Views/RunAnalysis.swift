@@ -192,6 +192,7 @@ struct DayView: View {
                         card(run)
                     }
                     DaySummary(date: date, runs: runs)
+                    if !runs.isEmpty { DayNoteCard(date: date) }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 16)
                 .frame(maxWidth: 620).frame(maxWidth: .infinity)
@@ -649,6 +650,9 @@ struct MetricsView: View {
                         rule
                         line(.figure(id, segment, .pitch), title: "Slope pitch, estimate", value: pitch.map { Show.int($0) + "°" })
                         ForEach(Self.fields.dropFirst(4), id: \.self) { row($0, rows, id) }
+                        let smooth = EdgingSmoothness.of(rows)?.value
+                        rule
+                        line(.figure(id, segment, .smoothness), title: "Edging smoothness, estimate", value: smooth.map { Show.int($0) + "%" }, share: smooth)
                     }.padding(.leading, 27).padding(.trailing, 18).instrumentCard()
                     Text("All values are estimated from the motion of your boots. Open a value marked -- to see why it is missing. Turns without reliable data are left out.")
                         .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).padding(.horizontal, 10)

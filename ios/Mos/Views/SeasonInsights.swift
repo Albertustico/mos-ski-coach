@@ -97,7 +97,7 @@ struct TurnTypes {
 enum TrendValue: Hashable {
     case metric(Metric), figure(TurnFigure)
 
-    @MainActor static let all: [TrendValue] = [.figure(.iq)] + Metric.pillars.indices.map { .figure(.pillar($0)) } + [.figure(.tempo), .figure(.peakG)]
+    @MainActor static let all: [TrendValue] = [.figure(.iq)] + Metric.pillars.indices.map { .figure(.pillar($0)) } + [.figure(.tempo), .figure(.peakG), .figure(.smoothness)]
         + MetricsView.fields.map { .metric($0) }
 
     var title: String {
@@ -116,6 +116,7 @@ enum TrendValue: Hashable {
         switch self {
         case .metric(let m): return m.meanValue(rows)
         case .figure(.tempo): return RunAnalysis.tempo(rows.filter { $0.reliable == true })
+        case .figure(.smoothness): return EdgingSmoothness.of(rows)?.value
         case .figure(let f):
             let values = rows.compactMap { f.reading($0) }
             return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
@@ -133,7 +134,7 @@ enum TrendValue: Hashable {
         let high = values.max() ?? 1
         switch self {
         case .figure(.iq): return min(80, ((values.min() ?? 80) / 20).rounded(.down) * 20)...160
-        case .figure(.pillar): return 0...100
+        case .figure(.pillar), .figure(.smoothness): return 0...100
         case .metric(let m) where m.unit == "%": return 0...100
         default: return 0...TurnBars.limit(high)
         }

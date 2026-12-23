@@ -32,7 +32,7 @@ import SwiftData
             let session = store.beginSession(at: morning)
             var clock = 0.0
             for (i, styles) in day.runs.enumerated() {
-                let run = make(styles, start: clock, line: i, form: Double(n) * 2.5, random: &random)
+                let run = make(styles, start: clock, line: i, form: Double(n) * 2.5, poses: n == 3, random: &random)
                 add(run, i + 1, morning, session, store)
                 clock = run.summary.end + 780
             }
@@ -226,7 +226,7 @@ import SwiftData
         return out
     }
 
-    private static func make(_ styles: [Style], start: Double, line: Int, form: Double, random: inout SplitMix) -> FinishedRun {
+    private static func make(_ styles: [Style], start: Double, line: Int, form: Double, poses: Bool = false, random: inout SplitMix) -> FinishedRun {
         var turns: [TurnMetrics] = []
         var track: [TrackPoint] = []
         var t = start, right = true
@@ -254,6 +254,7 @@ import SwiftData
                 m.syncRMS = 3 + random.next(1); m.syncMS = 18
                 m.wedge = false; m.drift = false
                 m.reliable = i != style.turns - 1
+                if edge >= 15 { m.edgingSmoothness = EdgingSmoothness(value: 82 + 6 * wave + random.next(6), confidence: edge >= 30 ? .medium : .low) }
                 m.prediction = prediction(style, grade: style.grade + random.next(2))
                 let base = style.score + form + 5 * wave
                 m.quality = quality(balance: base + random.next(5), edging: base - 6 + random.next(6), rotary: base + 4 + random.next(5), rhythm: base + 2 + random.next(6))
@@ -262,13 +263,16 @@ import SwiftData
                 for k in 0..<steps {
                     let phase = Double(k) / Double(steps)
                     let bend = sin(phase * .pi) * (right ? 1.0 : -1.0)
-                    let heading = bearing + cos(phase * .pi) * (right ? -0.75 : 0.75)
+                    let heading = bearing + cos(phase * .pi) * (right ? 0.75 : -0.75)     // 0 is south, so a right turn lowers it
                     north -= cos(heading) * speed * 0.1; east += sin(heading) * speed * 0.1
                     altitude -= speed * 0.1 * sin(style.grade * .pi / 180) * 0.8
                     distance += speed * 0.1; top = max(top, speed)
+                    let compass = remainder(180 - heading * 180 / .pi, 360)
+                    func boot(_ angle: Double) -> BootPose { BootPose(roll: bend * angle, pitch: 5 + 3 * cos(phase * .pi), heading: compass) }
+                    let boots = poses ? BootPoses(left: boot(right ? edge : m.maxEdgeInside), right: boot(right ? m.maxEdgeInside : edge)) : nil
                     track.append(TrackPoint(t: t + phase * duration, lat: 47.4735 + north / 111_320, lon: 12.2255 + east / 75_250, speed: speed, alt: altitude,
                                             edgeLeft: bend * (right ? edge : m.maxEdgeInside), edgeRight: bend * (right ? m.maxEdgeInside : edge),
-                                            g: 1 + abs(bend) * (m.gPeak - 1)))
+                                            g: 1 + abs(bend) * (m.gPeak - 1), boots: boots))
                 }
                 t += duration
                 right.toggle()

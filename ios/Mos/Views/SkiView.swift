@@ -27,6 +27,7 @@ struct SkiView: View {
                             .clipShape(RoundedRectangle(cornerRadius:26,style:.continuous))
                         source
                     } else if model.usesPhone { phoneNumbers } else { numbers }
+                    if model.paused { PauseNotice() }
                     if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
                     if let p = model.live.prediction, !model.usesPhone, !model.live.stale {
                         HStack {
@@ -59,7 +60,7 @@ struct SkiView: View {
                                     .padding(.horizontal, 18).padding(.vertical, 12)
                             }.frame(maxWidth: .infinity).instrumentCard()
                         } else {
-                            MotionLiveCard(live: model.live, phone: false)
+                            MotionLiveCard(live: model.live, phone: false, problem: motionProblem)
                         }
                     }
                 }
@@ -72,6 +73,13 @@ struct SkiView: View {
                         .background(model.assistant.listening ? MosColor.iceBlue : MosColor.card,
                                     in: RoundedRectangle(cornerRadius: 24))
                 }.accessibilityLabel(model.assistant.listening ? "Finish question" : "Ask the coach")
+                if model.active {
+                    Button { model.togglePause() } label: {
+                        Image(systemName: model.paused ? "play.fill" : "pause.fill").font(.system(size: 28, weight: .semibold)).frame(width: 82, height: 76)
+                            .foregroundStyle(model.paused ? Color.white : MosColor.text)
+                            .background(model.paused ? MosColor.navy : MosColor.card, in: RoundedRectangle(cornerRadius: 24))
+                    }.accessibilityLabel(model.paused ? "Resume recording" : "Pause recording")
+                }
                 startButton(compact: true)
             }
         }
@@ -97,7 +105,7 @@ struct SkiView: View {
     private var header: some View {
         HStack(spacing: 5) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.active ? model.live.state.title : "Ready").font(MosFont.of(24, .bold))
+                Text(model.paused ? "Paused" : model.active ? model.live.state.title : "Ready").font(MosFont.of(24, .bold))
                 Text(status).font(MosFont.of(13)).foregroundStyle(ready ? MosColor.secondary : MosColor.warning)
             }
             Spacer()
@@ -141,7 +149,7 @@ struct SkiView: View {
             }
             HStack {
                 TimelineView(.periodic(from: .now, by: 1)) { c in
-                    Value(title: "Time", value: Show.time(model.started.map { c.date.timeIntervalSince($0) } ?? 0), size: 20)
+                    Value(title: "Time", value: Show.time(model.recordingTime(at: c.date)), size: 20)
                 }
                 .frame(height: 44)
                 Value(title: "Turns", value: "\(l.turnsTotal)", size: 20)
@@ -161,7 +169,7 @@ struct SkiView: View {
             }
             HStack {
                 TimelineView(.periodic(from: .now, by: 1)) { c in
-                    Value(title: "Time", value: Show.time(model.started.map { c.date.timeIntervalSince($0) } ?? 0), size: 20)
+                    Value(title: "Time", value: Show.time(model.recordingTime(at: c.date)), size: 20)
                 }
                 .frame(height: 44)
                 Value(title: "G", value: model.active ? Show.decimal(l.g) : "--", size: 20)
@@ -211,7 +219,7 @@ struct SkiView: View {
     /// The edge angle of a boot, nil unless its sensor is measuring right now.
     private func measured(_ side: Side, _ degrees: Double) -> Double? {
         let sensor = model.sensors[side]
-        let valid = !model.usesPhone && sensor?.connected == true && model.active && model.live.t > 0 && !model.live.stale
+        let valid = !model.usesPhone && sensor?.connected == true && model.active && !model.paused && model.live.t > 0 && !model.live.stale
             && sensor?.imuError == false && model.sensorProblem == nil && degrees.isFinite
         return valid ? degrees : nil
     }
@@ -225,10 +233,19 @@ struct SkiView: View {
                          source: sensor?.firmware == "2.2" ? "ESP32" : "IMU")
     }
 
+    /// Reason why the live picture shows no angles.
+    private var motionProblem: String? {
+        if model.paused { return "Recording paused" }
+        if let p = model.sensorProblem { return p }
+        if model.sensors.values.contains(where: { $0.connected && $0.imuError }) { return "Sensor error. Check sides and firmware." }
+        return connected == 2 ? nil : "\(connected) of 2 sensors connected"
+    }
+
     private var connected: Int { Side.allCases.filter { model.sensors[$0]?.connected == true }.count }
     private var ready: Bool { model.problem == nil && (model.usesPhone ? model.prefersPhone || model.active : connected == 2 && model.sensorProblem == nil) }
     private var status: String {
         if let p = model.problem { return p }
+        if model.paused { return "Nothing is recorded" }
         if model.sensors.values.contains(where:{ $0.connected && $0.imuError }) { return "Sensor error. Check sides and firmware." }
         if model.usesPhone {
             if model.active { return "The iPhone is recording. Lock the screen and put it away." }

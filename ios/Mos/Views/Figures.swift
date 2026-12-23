@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Values per turn that are not one of the coaching metrics.
 enum TurnFigure: Hashable {
-    case iq, pillar(Int), skill(SkiSkill), tempo, release, peakG, pitch, surface, lean
+    case iq, pillar(Int), skill(SkiSkill), tempo, release, peakG, pitch, surface, lean, smoothness
 
     var title: String {
         switch self {
@@ -19,6 +19,7 @@ enum TurnFigure: Hashable {
         case .pitch: return "Pitch"
         case .surface: return "Snow surface"
         case .lean: return "Lean (estimate)"
+        case .smoothness: return "Edging smoothness (estimate)"
         }
     }
     var definition: String {
@@ -32,6 +33,7 @@ enum TurnFigure: Hashable {
         case .pitch: return "Estimated steepness of the slope during the turn."
         case .surface: return "Snow type estimated from vibration. The bar shows how sure the estimate is."
         case .lean: return "Lean of your body, estimated from speed and turning. Measured with the iPhone in your pocket, not an edge angle."
+        case .smoothness: return "How evenly your outside boot tilts in and out during the turn. Extra corrections lower it. An estimate of Alto that has no part in any score. A high value does not prove that there were no corrections."
         }
     }
     var missing: String {
@@ -43,6 +45,7 @@ enum TurnFigure: Hashable {
         case .pitch: return "The pitch could not be estimated. That needs boot sensors and a known descent."
         case .surface: return "No snow type could be told apart in these turns."
         case .lean: return "The lean is unknown because the speed was not measured."
+        case .smoothness: return "Not measured. It needs turns with enough edge angle and is missing in runs recorded before Alto stored it."
         }
     }
     /// The track is only needed for the weight release.
@@ -58,6 +61,7 @@ enum TurnFigure: Hashable {
         case .pitch: value = m.prediction?.grade
         case .surface: value = m.prediction?.terrainLabel == nil ? nil : m.prediction?.surfaceConfidence.map(Double.init)
         case .lean: value = m.inclination
+        case .smoothness: value = m.reliable == true ? m.edgingSmoothness?.value : nil
         }
         return value.flatMap { $0.isFinite ? $0 : nil }
     }
@@ -68,14 +72,14 @@ enum TurnFigure: Hashable {
         case .tempo: return Show.int(v) + " tpm"
         case .peakG: return Show.decimal(v) + " g"
         case .pitch, .lean: return Show.int(v) + "°"
-        case .surface, .release: return Show.int(v) + " %"
+        case .surface, .release, .smoothness: return Show.int(v) + " %"
         }
     }
     func series(_ rows: [TurnMetrics], _ track: [TrackPoint]) -> TurnSeries {
         var top: Double?
         switch self {
         case .iq: top = 160
-        case .pillar, .surface, .release: top = 100
+        case .pillar, .surface, .release, .smoothness: top = 100
         case .skill(let s): top = s.unit == "%" ? 100 : nil
         default: break
         }
@@ -203,6 +207,11 @@ struct FigureView: View {
                         if figure == .surface {
                             Stat(title: "Most common", value: a.terrain(segment)?.name ?? "--")
                             Stat(title: "Certainty", value: a.terrain(segment)?.confidence.map { "\($0) %" } ?? "--")
+                        } else if figure == .smoothness {
+                            // the same median as in the list, only known from six turns on
+                            let all = EdgingSmoothness.of(part)
+                            Stat(title: "Median", value: all.map { figure.text($0.value) } ?? "--")
+                            Stat(title: "Certainty", value: all?.confidence.rawValue.capitalized ?? "--")
                         } else {
                             Stat(title: "Average", value: values.isEmpty ? "--" : figure.text(values.reduce(0, +) / Double(values.count)))
                             Stat(title: "Highest", value: values.max().map(figure.text) ?? "--")

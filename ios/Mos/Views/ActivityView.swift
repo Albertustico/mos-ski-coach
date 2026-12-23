@@ -141,7 +141,13 @@ struct RunDetailView: View {
                 map(a, summary)
                 if a.track.count > 1 { replay(a, summary) }
                 if a.technique && !a.rows.isEmpty { turns(a) }
-                if summary.turnCount > 0 { MotionCard(run: run) }
+                if summary.turnCount > 0 { 
+                    // the map and the charts stand where the 3D view was closed
+                    MotionCard(run: run, onTime: { t in
+                        playing = false
+                        shown = max(1, a.track.firstIndex { $0.t > t } ?? a.track.count)
+                    })
+                }
                 if a.technique { edges(a) }
                 if let phone = summary.phone { phoneValues(summary, phone) } else { values(a, summary) }
                 if a.technique { subScores(summary) }

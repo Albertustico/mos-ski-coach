@@ -100,8 +100,8 @@ struct SkiScreen: View {
                     Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold)).frame(width: 28, height: 28)
                         .background(MosColor.background, in: Circle()).frame(width: 40, height: 44)
                 }.accessibilityLabel("Back to Home")
-                if model.active { Circle().fill(MosColor.recording).frame(width: 9, height: 9).padding(.leading, 6) }
-                Text(model.active ? "Recording" : "Ski").font(MosFont.of(19.5, .medium)).padding(.leading, 8)
+                if model.active { Circle().fill(model.paused ? MosColor.grey : MosColor.recording).frame(width: 9, height: 9).padding(.leading, 6) }
+                Text(model.paused ? "Paused" : model.active ? "Recording" : "Ski").font(MosFont.of(19.5, .medium)).padding(.leading, 8)
                 Spacer(minLength: 0)
                 Button { if model.active { camera = true } else { sheet = .studio } } label: { Image(systemName: "video").font(.system(size: 17)).frame(width: 40, height: 44) }
                     .accessibilityLabel(model.active ? "Film with live values" : "Video studio")
@@ -193,6 +193,7 @@ struct SkiScreen: View {
                 .accessibilityLabel(tall ? "Collapse panel" : "Expand panel").accessibilityAddTraits(.isButton)
             ScrollView {
                 VStack(spacing: 13) {
+                    if model.paused { PauseNotice() }
                     if model.active { live }
                     if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
                     if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem) {
@@ -208,7 +209,12 @@ struct SkiScreen: View {
             Rectangle().fill(MosColor.line).frame(height: 1)
             Group {
                 if model.active {
-                    Button { stop = true } label: { Label("STOP", systemImage: "stop.circle") }.buttonStyle(MainPillStyle(outlined: true)).tint(MosColor.recording)
+                    HStack(spacing: 10) {
+                        Button { withAnimation(.spring(duration: 0.3)) { model.togglePause() } } label: {
+                            Label(model.paused ? "RESUME" : "PAUSE", systemImage: model.paused ? "play.circle" : "pause.circle")
+                        }.buttonStyle(MainPillStyle(outlined: !model.paused))
+                        Button { stop = true } label: { Label("STOP", systemImage: "stop.circle") }.buttonStyle(MainPillStyle(outlined: true)).tint(MosColor.recording)
+                    }
                 } else {
                     Button { begin() } label: {
                         HStack(spacing: 10) {
@@ -229,11 +235,11 @@ struct SkiScreen: View {
     private var live: some View {
         HStack {
             TimelineView(.periodic(from: .now, by: 1)) { clock in
-                Stat(title: "Time", value: Show.time(clock.date.timeIntervalSince(model.started ?? clock.date)))
+                Stat(title: "Time", value: Show.time(model.recordingTime(at: clock.date)))
             }
             Stat(title: "Turns", value: String(model.live.turnsTotal))
             Stat(title: "Vert", value: Show.height(model.live.descent))
-            Stat(title: "Speed", value: model.live.knownSpeed.map { Show.speed($0) } ?? "--")
+            Stat(title: "Speed", value: (model.paused ? nil : model.live.knownSpeed).map { Show.speed($0) } ?? "--")
         }.padding(.horizontal, 20).frame(minHeight: 62).background(MosColor.tile, in: Capsule())
     }
 
