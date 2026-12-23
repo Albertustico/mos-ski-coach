@@ -12,6 +12,8 @@ public struct SensorSample: Sendable {
     public var vibration: UInt16?
     public var reconstructed = false
     public var lowRate = false
+    /// The offset between the sensor and the phone clock is not settled yet.
+    public var clockUncertain = false
     public init(t: Double, q: Quat, acc: Vec3, gyro: Vec3, still: Bool = false) {
         self.t = t; self.q = q; self.acc = acc; self.gyro = gyro; self.still = still
     }
@@ -25,6 +27,9 @@ public struct BodySample: Sendable {
     public var linY = 0.0
     public var linX = 0.0       // m/s^2, gravity removed
     public var g = 1.0
+    /// Of the long axis in the sensor's own world, positive to the right, see `BootPose.heading`.
+    public var heading: Double?
+    public var quality = BootPose.Quality.measured
     public init(roll: Double = 0, pitch: Double = 0, yawRate: Double = 0, linX: Double = 0, g: Double = 1) {
         self.roll = roll; self.pitch = pitch; self.yawRate = yawRate; self.linX = linX; self.g = g
     }
@@ -74,9 +79,9 @@ public struct MountCalibration: Codable, Equatable, Sendable {
 /// Automatic mounting calibration of one sensor.
 public struct Calibrator: Sendable {
     public enum Phase: String, Sendable {
-        case stand = "Stehe ruhig …"
-        case ride = "Fahre los …"
-        case done = "Kalibriert"
+        case stand = "Stand still …"
+        case ride = "Start skiing …"
+        case done = "Calibrated"
     }
     public enum Event: Equatable, Sendable { case calibrated, slipped }
 
@@ -106,6 +111,9 @@ public struct Calibrator: Sendable {
     private var turnAxis: AxisEstimator?
     private var leanRows: [LeanRow] = []
     private var startImpulse = Vec3()
+    private var oddAxes: [Vec3] = []
+    /// The last turns disagree with the mounting, not yet often enough to drop it. Their angles are not trustworthy.
+    public var slipSuspected: Bool { !oddAxes.isEmpty }
 
     public init(config: FusionConfig = FusionConfig()) { cfg = config }
 
@@ -115,6 +123,7 @@ public struct Calibrator: Sendable {
         z = m.rBS.r2
         referenceZ = z
         turnAxis = AxisEstimator(z: z)
+        oddAxes = []
         phase = .done
     }
 
@@ -128,14 +137,17 @@ public struct Calibrator: Sendable {
     /// The turn direction comes from the gyro rate about the world vertical, which does not depend on the mounting.
     /// GPS course is about 1 s late and sampled at 1 Hz: with short turns it is in antiphase and flips the axis.
     /// accelerating: true while the speed rises from below 1 to above 3 m/s.
-    public mutating func process(_ s: SensorSample, speed: Double, accelerating: Bool = false) -> Event? {
+    /// speed: nil if unknown. That is no proof of standing, so the gyro offset is not learned from it.
+    public mutating func process(_ s: SensorSample, speed: Double?, accelerating: Bool = false) -> Event? {
+        guard s.q.isUnit else { clearWindow(); return nil }
         let gap = s.t - (lastT ?? s.t)
         let discontinuity = gap <= 0 || gap > (s.lowRate ? 0.16 : 0.065)
         if discontinuity { clearWindow() }
         let dt = discontinuity ? 0 : clamp(gap, 0, s.lowRate ? 0.11 : 0.02)
         lastT = s.t
         if s.reconstructed { clearWindow(); return nil }
-        updateStill(s, dt, allowAlignment: speed < 1.5 || (speed < 12 && !accelerating))
+        updateStill(s, dt, allowAlignment: speed.map { $0 < 1.5 || ($0 < 12 && !accelerating) } ?? !accelerating,
+                    standing: speed.map { $0 < 1.5 } ?? false)
         let w = s.gyro - gyroBias
         switch phase {
         case .stand:
@@ -145,7 +157,7 @@ public struct Calibrator: Sendable {
                 let gravity = s.q.matrix.transposed * Vec3(0, 0, cfg.g)
                 startImpulse = startImpulse + (s.acc - gravity) * dt
             }
-            guard speed > cfg.axisMinSpeed else { return nil }
+            guard let speed, speed > cfg.axisMinSpeed else { return nil }
             axis?.add(w)
             let yaw = (s.q.matrix * w).z * deg
             leanRows.append(LeanRow(q: s.q, right: -yaw))
@@ -153,7 +165,13 @@ public struct Calibrator: Sendable {
             guard let a = axis, a.count >= cfg.axisSamples, a.count % 52 == 0 else { return nil }
             let (x, ratio) = a.result
             guard ratio > cfg.axisRatio else { return nil }
-            finish(axis: x * sign(for: x))
+            guard let direction = sign(for: x) else {
+                // Legs swinging on the chair also have one clear axis, but it is not the long axis of the boot.
+                axis = AxisEstimator(z: z)
+                leanRows = []
+                return nil
+            }
+            finish(axis: x * direction)
             return .calibrated
         case .done:
             turnAxis?.add(w)
@@ -169,16 +187,21 @@ public struct Calibrator: Sendable {
         guard ratio > cfg.axisRatio, est.count > 30 else { return nil }
         let x = axis.dot(m.rBS.r0) < 0 ? axis * -1 : axis
         if x.angle(to: m.rBS.r0) > cfg.slipAngle {
+            // Flexing in time with the roll tilts the axis of a single turn. A boot that slipped stays where it is.
+            if let last = oddAxes.last, x.angle(to: last) > cfg.slipAngle { oddAxes = [] }
+            oddAxes.append(x)
+            guard oddAxes.count >= cfg.slipTurns else { return nil }
             restart()
             return .slipped
         }
+        oddAxes = []
         mount?.rBS = MountCalibration.matrix(x: m.rBS.r0 * (1 - cfg.refineAlpha) + x * cfg.refineAlpha, z: z)
         return nil
     }
 
     /// Transform into the ski frame. nil until calibrated.
     public func body(_ s: SensorSample) -> BodySample? {
-        guard let m = mount else { return nil }
+        guard let m = mount, s.q.isUnit else { return nil }
         let rWS = s.q.matrix
         let r = rWS * m.rBS.transposed
         let a = m.rBS * s.acc
@@ -190,13 +213,19 @@ public struct Calibrator: Sendable {
             linX: lin.x,
             g: a.norm / cfg.g)
         body.linY = lin.y
+        let ahead = (x: r.r0.x, y: r.r1.x)
+        if abs(r.r2.x) < 0.97 { body.heading = -atan2(ahead.y, ahead.x) * deg }
+        if s.clockUncertain || slipSuspected { body.quality = .doubtful } else if s.reconstructed { body.quality = .filled }
         return body
     }
 
-    private mutating func updateStill(_ s: SensorSample, _ dt: Double, allowAlignment: Bool) {
+    private mutating func updateStill(_ s: SensorSample, _ dt: Double, allowAlignment: Bool, standing: Bool) {
         if phase == .done, let m = mount {
-            guard abs(s.acc.norm / cfg.g - 1) < 0.08,
-                  (s.gyro - gyroBias).norm * deg < 2, s.gyro.norm * deg < 3 else {
+            // A stored mounting comes without an offset, and the offset itself may exceed the limit for "still".
+            // Only while standing: gliding through a long slow bend looks the same. 20 deg/s as in the firmware.
+            let ref = biasKnown || !standing ? gyroBias : (n > 0 ? sumW * (1 / n) : s.gyro)
+            guard abs(s.acc.norm / cfg.g - 1) < 0.08, (s.gyro - ref).norm * deg < 2,
+                  s.gyro.norm * deg < (standing ? 20 : 3) else {
                 clearWindow()
                 return
             }
@@ -210,7 +239,7 @@ public struct Calibrator: Sendable {
             let avg = sumA * (1/n)
             let variance = max(0, energy/n - avg.dot(avg))
             guard sqrt(variance) < 0.04 * cfg.g else { return }
-            gyroBias = gyroBias * 0.8 + sumW * (0.2/n)
+            gyroBias = biasKnown ? gyroBias * 0.8 + sumW * (0.2/n) : sumW * (1/n)
             biasKnown = true
             // Only rotate about the boot's longitudinal axis. Bound total
             // correction relative to the original mount even on a long incline.
@@ -250,7 +279,8 @@ public struct Calibrator: Sendable {
     }
 
     /// Leaning right must go together with turning right. The start-up acceleration is the tie breaker.
-    private func sign(for x: Vec3) -> Double {
+    /// nil if neither says that this is the long axis of the boot.
+    private func sign(for x: Vec3) -> Double? {
         let m = MountCalibration.matrix(x: x, z: z).transposed
         let lean = leanRows.map { row -> Double in
             let r = row.q.matrix * m
@@ -263,8 +293,10 @@ public struct Calibrator: Sendable {
             cov += (a - ml) * (b - mr); vl += (a - ml) * (a - ml); vr += (b - mr) * (b - mr)
         }
         let corr = vl > 0 && vr > 0 ? cov / (vl * vr).squareRoot() : 0
-        if abs(corr) > 0.2 { return corr > 0 ? 1 : -1 }
-        return startImpulse.dot(x) >= 0 ? 1 : -1
+        if abs(corr) > 0.2, (vr / Double(max(right.count, 1))).squareRoot() > 3 { return corr > 0 ? 1 : -1 }
+        let forward = startImpulse.dot(x)
+        guard startImpulse.norm > 1, abs(forward) >= 0.7 * startImpulse.norm else { return nil }
+        return forward > 0 ? 1 : -1
     }
 
     private mutating func finish(axis x: Vec3) {
@@ -272,6 +304,7 @@ public struct Calibrator: Sendable {
         mount = MountCalibration(rBS: MountCalibration.matrix(x: x, z: z), theta0: 0)
         turnAxis = AxisEstimator(z: z)
         referenceZ = z
+        oddAxes = []
         axis = nil
         leanRows = []
         phase = .done

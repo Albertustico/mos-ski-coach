@@ -2,8 +2,10 @@ import Foundation
 
 public struct LocationFix: Codable, Equatable, Sendable {
     public var t, lat, lon, speed, course: Double   // m/s, deg clockwise from north; course < 0 = unknown
-    public init(t: Double, lat: Double, lon: Double, speed: Double, course: Double) {
+    public var accuracy: Double?                    // horizontal, m
+    public init(t: Double, lat: Double, lon: Double, speed: Double, course: Double, accuracy: Double? = nil) {
         self.t = t; self.lat = lat; self.lon = lon; self.speed = speed; self.course = course
+        self.accuracy = accuracy
     }
 }
 

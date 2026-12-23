@@ -113,7 +113,7 @@ public struct LiftReview: Codable, Sendable {
         guard let focus, let high = scores.indices.max(by:{scores[$0] < scores[$1]}), let low = scores.min() else { return [] }
         let tip = focus.advice
         let observation = evidence ?? "\(focus.rawValue) scored \(Int(low.rounded())) out of a hundred."
-        return ["Ski IQ \(iq). \(trend)", "Your strongest area was \(SkillAxis.allCases[high].rawValue).",
+        return ["\(ScoreName.title) \(iq). \(trend)", "Your strongest area was \(SkillAxis.allCases[high].rawValue).",
                 "\(observation) \(tip)",
                 "Try \(focus.drill.rawValue) next? Tap to accept."]
     }
@@ -157,6 +157,18 @@ public struct LiftBuilder {
     ])
     private var lastRun: String?
     public init() {}
+    /// One recorded idea for the next run, after the debrief. nil: the measured values do not support one.
+    public static func next(_ review: LiftReview) -> VoiceEvent? {
+        guard let focus = review.focus, let low = review.scores.min() else { return nil }
+        if review.lateSwitch == true { return .nextSwitch }
+        if low >= 85 { return .nextKeep }
+        switch focus {
+        case .balance: return .nextBalance
+        case .edging: return .nextEdging
+        case .rotary: return .nextRotary
+        case .rhythm: return .nextRhythm
+        }
+    }
     public mutating func build(_ review: LiftReview, runID: String, stopped: Bool, enabled: Bool) -> [Cue] {
         let parts = review.parts
         guard enabled, stopped, parts.count == 4, !runID.isEmpty, runID != lastRun else { return [] }

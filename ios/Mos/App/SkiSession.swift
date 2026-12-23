@@ -12,19 +12,32 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     private var journal: RunJournal?
     private var writeFailed = false
+    private var journalPhone = false
+    /// Everything is on disk again: called once a second and at the end.
+    private func flushJournal() {
+        persist {
+            try $0.flush()
+            if writeFailed { writeFailed = false; main { $0.onProblem?(nil) } }
+        }
+    }
     private var flusher: DispatchSourceTimer?
     var onCommit: (@MainActor (Bool) -> Void)?
     var onReady: (@MainActor () -> Void)?
     var onGPS: (@MainActor (Bool) -> Void)?
     var onSkew: (@MainActor (Double?) -> Void)?
     private func persist(_ block: (RunJournal) throws -> Void) {
-        guard !writeFailed else { return }
         do {
-            if journal == nil { journal = try RunJournal() }
+            if journal == nil {
+                let j = try RunJournal()
+                journal = j
+                // also if the journal opens only later in the day; what fails here is kept and reported by the next flush
+                try? j.begin(epoch:MosClock.date(0),phone:journalPhone)
+            }
             if let journal { try block(journal) }
         } catch {
+            // The journal keeps what it could not write and tries again.
+            if !writeFailed { main { $0.onProblem?("Journal not available. Check the free storage.") } }
             writeFailed = true
-            main { $0.onProblem?("Journal nicht verfügbar. Freien Speicher prüfen.") }
         }
     }
     let queue: DispatchQueue
@@ -75,12 +88,12 @@ final class SkiSession: NSObject, @unchecked Sendable {
             guard engine?.usesPhone == false, engine?.live.state == .pause, !checkingSide else { return }
             checkingSide = true
             leftPeak = 0; rightPeak = 0
-            main { $0.onSideCheck?("Jetzt nur den linken Schuh für fünf Sekunden bewegen.") }
+            main { $0.onSideCheck?("Now move only the left boot for five seconds.") }
             queue.asyncAfter(deadline:.now()+5) { [self] in
                 checkingSide = false
                 let result = SideCheck.resolve(left:leftPeak,right:rightPeak)
                 if result != .unknown { engine?.wrongSide = result == .swapped }
-                main { $0.onSideCheck?(result.rawValue) }
+                main { $0.onSideCheck?(result.title) }
             }
         }
     }
@@ -89,6 +102,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var runOpen = false
     private var altitudeBase: Double?
     private var relativeAltitude: Double?
+    private var gpsHeight: (altitude: Double, accuracy: Double)?     // of the last position
     private var fix: LocationFix?
     private var lastLive = 0.0
     private var saidReady = false
@@ -104,8 +118,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
         location.activityType = .otherNavigation
         location.pausesLocationUpdatesAutomatically = false
         sensors.onPacket = { [weak self] side,data in
-            guard let self, self.engine?.usesPhone == false else { return }
-            self.persist { try $0.append(.init(side:side,packet:data)) }
+            guard let self, let e = self.engine, !e.usesPhone, !e.isPaused else { return }
+            self.persist { try $0.append(.init(side:side,packet:data,arrival:self.sensors.packetArrival)) }
         }
         sensors.onSamples = { [weak self] samples, side in self?.samples(samples, side) }
         sensors.onInfo = { [weak self] side, info in self?.update(side, info) }
@@ -142,10 +156,12 @@ final class SkiSession: NSObject, @unchecked Sendable {
             let e = SessionEngine(index:index,config:config,phone:phone)
             writeFailed = false
             e.enforceQuality = !phone
-            persist { try $0.begin(epoch:MosClock.date(0),phone:phone) }
+            journal = nil
+            journalPhone = phone
+            persist { _ in }
             let timer = DispatchSource.makeTimerSource(queue:queue)
             timer.schedule(deadline:.now()+1,repeating:1)
-            timer.setEventHandler { [weak self] in self?.persist { try $0.flush() } }
+            timer.setEventHandler { [weak self] in self?.flushJournal() }
             timer.resume()
             flusher = timer
             coach = Coach(memory: memory, phone: phone)
@@ -158,6 +174,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             accuracy = nil
             begin = MosClock.now
             relativeAltitude = nil
+            gpsHeight = nil
             fix = nil
             saidReady = false
             // the mounting of the last hours is probably still right, an older one is not
@@ -215,7 +232,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         }
         motion.deviceMotionUpdateInterval = 0.01
         motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: motionQueue) { [weak self] d, _ in
-            guard let self, let d, let engine = self.engine else { return }
+            guard let self, let d, let engine = self.engine, !engine.isPaused else { return }
             // the sensor clock stops while the phone sleeps, the session clock does not
             let t = MosClock.now - max(ProcessInfo.processInfo.systemUptime - d.timestamp, 0)
             let g = d.gravity, a = d.userAcceleration, w = d.rotationRate
@@ -227,7 +244,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     }
 
     private func onMotionMissing() {
-        main { $0.onProblem?("Dieses Gerät liefert keine Bewegungsdaten. Schwünge werden nicht erkannt.") }
+        main { $0.onProblem?("This device provides no motion data. Turns are not detected.") }
     }
 
     func stop() {
@@ -250,13 +267,36 @@ final class SkiSession: NSObject, @unchecked Sendable {
             }
             flusher?.cancel()
             flusher = nil
-            persist { try $0.flush() }
+            flushJournal()
             journal = nil
             let ok = !writeFailed
             main { $0.onCommit?(ok) }
             engine = nil
             let live = LiveState()
             main { $0.onLive?(live, nil) }
+        }
+    }
+
+    /// Pause by hand. The open run is closed and saved like at the end of a descent. GPS and sensors stay connected,
+    /// but nothing of what they send is recorded.
+    func pause() {
+        queue.async { [self] in
+            guard let engine, !engine.isPaused else { return }
+            handle(engine.pause())
+            runOpen = false
+            persist { try $0.cut() }
+            flushJournal()
+            lastLive = 0
+            publish()
+        }
+    }
+
+    func resume() {
+        queue.async { [self] in
+            guard let engine, engine.isPaused else { return }
+            // the position from before the pause must not become the first one after it
+            fix = nil
+            engine.resume()
         }
     }
 
@@ -282,7 +322,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         engine.health.add(s,side:side,arrival:MosClock.now)
         handle(engine.sensor(s, side: side))
         let live = engine.live
-        if live.state == .run, let cue = coach.roll(live.roll, t: live.t) { say([cue]) }
+        if live.state == .run, !live.stale, let cue = coach.roll(live.roll, t: live.t) { say([cue]) }
         publish()
     }
 
@@ -316,8 +356,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         let l = engine.live
         if let fix, now-fix.t > 3 { main { $0.onGPS?(false) } }
         let point = fix.map {
-            TrackPoint(t: now, lat: $0.lat, lon: $0.lon, speed: l.speed, alt: (altitudeBase ?? 0) + (relativeAltitude ?? 0),
-                       edgeLeft: l.edgeLeft, edgeRight: l.edgeRight, g: l.g)
+            TrackPoint(t: now, fix: $0, speed: l.knownSpeed ?? -1, alt: trackHeight(base: altitudeBase, relative: relativeAltitude, gps: gpsHeight?.altitude, gpsAccuracy: gpsHeight?.accuracy ?? -1), live: l)
         }
         let skew = engine.health.skew
         main { $0.onSkew?(skew); $0.onLive?(l, point) }
@@ -393,7 +432,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
 #if DEBUG
 extension SkiSession {
-    /// Only for .github/workflows/simulator.yml: the simulator has no motion sensors. Feeds a calculated run in real time.
+    /// Only for the simulator views in .github/workflows/ios.yml: the simulator has no motion sensors. Feeds a calculated run in real time.
     /// `still`: at home, only the leg turns left and right.
     func playDemo(still: Bool) {
         location.stopUpdatingLocation()
@@ -439,18 +478,21 @@ extension SkiSession: CLLocationManagerDelegate {
             main { $0.onGPS?(gps) }
             for l in locations where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 && abs(l.timestamp.timeIntervalSinceNow) <= 3 {
                 let t = now + l.timestamp.timeIntervalSinceNow
-                let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, course: l.course)
+                let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, course: l.course, accuracy: l.horizontalAccuracy)
                 if altitudeBase == nil, let r = relativeAltitude, l.verticalAccuracy > 0, l.verticalAccuracy < 20 || now - begin > 20 {
                     // without a base there is no height and no descent, so after 20 s a rough one has to do
                     altitudeBase = l.altitude - r
                 }
                 fix = f
+                gpsHeight = (l.altitude, l.verticalAccuracy)
                 let lve = engine.live
-                if !CMAltimeter.isRelativeAltitudeAvailable(), l.verticalAccuracy >= 0, l.verticalAccuracy <= 20 {
+                if !CMAltimeter.isRelativeAltitudeAvailable(), l.verticalAccuracy > 0, l.verticalAccuracy <= 20 {
                     handle(engine.barometer(altitude:l.altitude,t:t))
                 }
                 if lve.state == .run {
-                    let point = TrackPoint(t:t,lat:f.lat,lon:f.lon,speed:f.speed,alt:l.altitude,edgeLeft:lve.edgeLeft,edgeRight:lve.edgeRight,g:lve.g)
+                    // a negative speed means unknown, also in the journal
+                    let height = trackHeight(base:altitudeBase,relative:relativeAltitude,gps:l.altitude,gpsAccuracy:l.verticalAccuracy)
+                    let point = TrackPoint(t:t,fix:f,speed:f.speed,alt:height,live:lve)
                     persist { try $0.append(.init(point:point)) }
                 }
                 handle(engine.location(f))
@@ -469,11 +511,11 @@ extension SkiSession: CLLocationManagerDelegate {
     private func warnAboutAccuracy() {
         let s = location.authorizationStatus
         guard wantsLocation, s == .authorizedWhenInUse || s == .authorizedAlways, location.accuracyAuthorization == .reducedAccuracy else { return }
-        main { $0.onProblem?("„Genauer Standort“ ist aus. Einstellungen → Datenschutz → Ortungsdienste → Alto einschalten.") }
+        main { $0.onProblem?("Precise Location is off. Turn it on under Settings → Privacy & Security → Location Services → Alto.") }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard (error as? CLError)?.code == .denied else { return }
-        main { $0.onProblem?("Der Standort ist für Alto nicht erlaubt. Einstellungen → Datenschutz → Ortungsdienste.") }
+        main { $0.onProblem?("Alto may not use your location. Allow it under Settings → Privacy & Security → Location Services.") }
     }
 }

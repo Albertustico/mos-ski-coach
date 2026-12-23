@@ -67,7 +67,7 @@ mos-ski-coach/
 │                                 voice_lines.json, voice_matrix.json, swift_test.ps1
 ├── maps/                         build_maps.py, geojson_to_pmtiles.py, extract_alps.py,
 │                                 render_alps.py, cache/, offline_alps/, elevation_dem/
-└── .github/workflows/            ios.yml, simulator.yml, maps.yml
+└── .github/workflows/            ios.yml, maps.yml
 ~~~
 
 Datenweg vom 88-Byte-Paket über MosBLE → SkiSession → SessionEngine → TurnMetrics und FinishedRun → AppModel → MosStore und Views. MosCoachCore wählt Cues, MosVoice spielt vorhandene Dateien oder en-US-Sprachsynthese. VoiceCommandEngine liefert deutschen Text an AppModel. PisteIndex nutzt Höhen entlang der Linien für den Steilheitskontext. Die PMTiles-Datei ist davon getrennt für die Darstellung zuständig. Den tatsächlichen Speicherort einzelner Referenzmodule mit `git ls-files` prüfen.
@@ -105,7 +105,6 @@ git log -3 --oneline
 git diff --stat 9ce239f 3d1843a
 git diff 9ce239f 3d1843a -- ios/Mos/App
 Get-Content .github/workflows/ios.yml
-Get-Content .github/workflows/simulator.yml
 .\tools\swift_test.ps1
 ~~~
 
@@ -127,17 +126,15 @@ python maps/extract_alps.py
 python maps/render_alps.py
 ~~~
 
-Nach Prüfung gezielt nur geänderte Projektdateien stagen, `git diff --cached --check` ausführen und regulär committen. Ein Push startet iOS automatisch. Für unveränderten Stand alternativ `gh workflow run ios.yml --ref codex/ski-coach-atom` verwenden. Simulator separat starten. Nur Läufe mit der korrekten Quell-SHA auswerten.
+Nach Prüfung gezielt nur geänderte Projektdateien stagen, `git diff --cached --check` ausführen und regulär committen. Ein Push startet nichts mehr. `ios.yml` wird von Hand gestartet und liefert Tests, IPA, Simulatorbilder und Protokolle in einem Lauf. Es läuft oder wartet immer nur ein Mac-Lauf. Nur Läufe mit der korrekten Quell-SHA auswerten.
 
 ~~~powershell
 git push origin codex/ski-coach-atom
-gh workflow run simulator.yml --ref codex/ski-coach-atom
+gh workflow run ios.yml --ref codex/ski-coach-atom -f runner=macos-26
 gh run list -b codex/ski-coach-atom -L 5
 $sha = git rev-parse HEAD
 $ios = gh run list -w ios.yml --commit $sha -L 1 --json databaseId --jq '.[0].databaseId'
-$sim = gh run list -w simulator.yml --commit $sha -L 1 --json databaseId --jq '.[0].databaseId'
 gh run watch $ios --exit-status
-gh run watch $sim --exit-status
 gh run download $ios -n Mos.ipa -D "ios/build/$ios"
 gh run download $sim -n simulator -D "ios/build/$sim"
 ~~~

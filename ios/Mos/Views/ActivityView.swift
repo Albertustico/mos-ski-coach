@@ -1,445 +1,477 @@
+import MosCoachCore
 import MosFusion
 import MosMap
-import MosCoachCore
 import MosStore
 import SwiftData
 import SwiftUI
 
+/// All runs with the personal records. Shown inside the navigation stack of More.
 struct ActivityView: View {
     @Environment(AppModel.self) private var model
-    @State private var liveCamera = false
+    @State private var camera = false
     @Query(sort: \Run.start, order: .reverse) private var runs: [Run]
 
     private struct Day: Identifiable { var id: Date; var runs: [Run] }
     private var days: [Day] {
-        let groups = Dictionary(grouping: runs) { Calendar.current.startOfDay(for: $0.start) }
-        return groups.map { Day(id: $0.key, runs: $0.value) }.sorted { $0.id > $1.id }
+        Dictionary(grouping: runs) { Calendar.current.startOfDay(for: $0.start) }
+            .map { Day(id: $0.key, runs: $0.value) }.sorted { $0.id > $1.id }
     }
-
-    #if DEBUG
-    /// Launch option of .github/workflows/simulator.yml.
-    @State private var opensLast = UserDefaults.standard.bool(forKey: "openLastRun")
-    #endif
 
     var body: some View {
-        NavigationStack {
-            #if DEBUG
-            list.navigationDestination(isPresented: $opensLast) { if let r = runs.first { RunDetailView(run: r) } }
-            #else
-            list
-            #endif
-        }
-    }
-
-    private var list: some View {
-        Group {
-            Screen(title: "Analyse") {
+        ScrollView {
+            LazyVStack(spacing: 15) {
                 if model.active {
-                    Button { liveCamera = true } label: { Label("Live-Telemetrie filmen",systemImage:"video.fill") }
-                        .buttonStyle(BigButtonStyle(filled:true))
+                    Button { camera = true } label: { Label("FILM WITH LIVE VALUES", systemImage: "video") }.buttonStyle(MainPillStyle())
                 }
-                NavigationLink("Videostudio") { AnalysisStudio() }.buttonStyle(BigButtonStyle())
-                if !runs.isEmpty { records }
                 if runs.isEmpty {
-                    Card { Text("Noch keine Abfahrten. Tippe unter „Ski“ auf START.").font(MosFont.of(17)) }
-                }
+                    VStack(spacing: 18) { Text("No runs yet. Open Ski and press START.").font(MosFont.of(15)); OpenSkiButton() }.frame(maxWidth: .infinity).padding(30).instrumentCard()
+                } else { records }
                 ForEach(days) { day in
-                    Text(Show.day(day.id)).font(MosFont.of(20, .bold)).padding(.top, 8)
-                    Text(total(day)).font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
-                    ForEach(day.runs) { r in
-                        NavigationLink { RunDetailView(run: r) } label: { row(r) }.buttonStyle(.plain)
-                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        NavigationLink(value: Route.day(day.id)) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Caps(Show.day(day.id), size: 12, color: MosColor.text)
+                                    Text(total(day)).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "map")
+                            }.padding(22).contentShape(Rectangle())
+                        }
+                        ForEach(day.runs) { run in
+                            Rectangle().fill(MosColor.line).frame(height: 1).padding(.horizontal, 22)
+                            NavigationLink(value: Route.run(run.persistentModelID)) { row(run) }
+                            if run.summary.needsConfirmation { RunDecision(run: run).padding(.horizontal, 10).padding(.bottom, 12) }
+                        }
+                    }.instrumentCard()
                 }
-            }
-            .fullScreenCover(isPresented:$liveCamera) { TelemetryCamera() }
-            .toolbar(.hidden, for: .navigationBar)
+            }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
+        .background(MosColor.background).foregroundStyle(MosColor.text)
+        .pageTitle("All runs")
+        .fullScreenCover(isPresented: $camera) { TelemetryCamera() }
     }
 
     private var records: some View {
-        let best = PersonalRecords(runs.map(\.summary))
-        return Card {
-            Label("Persönliche Rekorde",systemImage: "trophy.fill").font(MosFont.of(19,.bold)).foregroundStyle(MosColor.text)
+        let summaries = runs.map(\.summary).filter(\.countsInTotals)
+        let all = PersonalRecords(summaries)
+        // edge and score fields of a run without boot measurement are unknown, not zero
+        let boots = PersonalRecords(summaries.filter { $0.rated })
+        return VStack(alignment: .leading, spacing: 17) {
+            Caps("Personal records, one run", size: 12, color: MosColor.text)
             HStack {
-                Value(title: "Ski:IQ",value: best.iq.map { String($0) } ?? "–",size: 22)
-                Value(title: "Kante",value: best.edge > 0 ? "\(Show.int(best.edge))°" : "–",size: 22)
-                Value(title: "km/h",value: Show.int(best.speed*3.6),size: 22)
-                Value(title: "Höhenm.",value: Show.int(best.descent),size: 22)
+                record(ScoreName.title, boots.iq.map(String.init), holder { $0.rated ? ($0.moIQ ?? $0.quality?.iq).map(Double.init) : nil }) { .figure($0, nil, .iq) }
+                record("Edge", boots.edge > 0 ? Show.int(boots.edge) + "°" : nil, holder { $0.rated ? $0.maxEdge : nil }) { .metric($0, nil, .angle) }
+                record("Speed", all.speed > 0 ? Show.speed(all.speed) : nil, holder { $0.topSpeed }) { .trace($0, nil, .speed) }
+                record("Vert", all.descent > 0 ? Show.grouped(all.descent) + " m" : nil, holder { $0.descent }) { .trace($0, nil, .altitude) }
             }
-        }
+        }.padding(22).instrumentCard()
     }
 
-    private func total(_ d: Day) -> String {
-        let turns = d.runs.map(\.turnCount).reduce(0, +)
-        let height = d.runs.map(\.descent).reduce(0, +)
-        return "\(d.runs.count) \(d.runs.count == 1 ? "Lauf" : "Läufe") · \(turns) Turns · \(Show.int(height)) Höhenmeter"
+    /// Run that holds the record. Same choice of runs as `PersonalRecords`.
+    private func holder(_ value: (RunSummary) -> Double?) -> PersistentIdentifier? {
+        var best: (PersistentIdentifier, Double)?
+        for run in runs {
+            let s = run.summary
+            guard s.countsInTotals, s.phone?.manual != true, let v = value(s), v > 0, v > (best?.1 ?? 0) else { continue }
+            best = (run.persistentModelID, v)
+        }
+        return best?.0
     }
 
-    private func row(_ r: Run) -> some View {
-        let phone = r.summary.phone
-        return Card {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(phone?.manual == true ? "Aufzeichnung" : "Lauf \(r.number)") · \(Show.clock(r.start))").font(MosFont.of(18, .semibold))
-                    if let grade = RunGeometry.grade(descent: r.descent,distance: r.distance) {
-                        Text("\(Show.int(r.descent)) hm · Ø Gefälle \(Show.decimal(grade))°")
-                            .font(MosFont.of(15,.medium)).foregroundStyle(MosColor.text)
-                    }
-                    Text(phone == nil ? "\(r.turnCount) Turns · max. \(Show.int(r.maxEdge))° · \(Show.speed(r.topSpeed))"
-                        : "\(r.turnCount) Turns · \(Show.int(r.descent)) hm · \(Show.speed(r.topSpeed))")
-                        .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
-                }
-                Spacer()
-                if phone == nil {
-                    Text(r.summary.quality.map { String($0.iq) } ?? "–").font(MosFont.number(32)).foregroundStyle(MosColor.iceBlue)
-                } else {
-                    Image(systemName: "iphone").font(.system(size: 26)).foregroundStyle(MosColor.secondary)
-                        .accessibilityLabel("Mit dem iPhone gemessen")
-                }
+    @ViewBuilder private func record(_ title: String, _ value: String?, _ run: PersistentIdentifier?, _ route: (PersistentIdentifier) -> Route) -> some View {
+        if let value, let run { StatLink(title: title, value: value, route: route(run)) } else { Stat(title: title, value: value ?? "--") }
+    }
+
+    private func total(_ day: Day) -> String {
+        let counted = day.runs.counted
+        let turns = counted.reduce(0) { $0 + $1.turnCount }, height = counted.reduce(0.0) { $0 + $1.descent }
+        return counted.isEmpty ? day.runs.countText : "\(day.runs.countText) · \(Show.turnText(turns)) · \(Show.height(height))"
+    }
+
+    private func row(_ run: Run) -> some View {
+        let summary = run.summary
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)") · \(Show.clock(run.start))").font(MosFont.of(15, .medium))
+                Text("\(Show.turnText(run.turnCount)) · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                if let open = summary.openLabel { Text(open).font(MosFont.of(12, .medium)).foregroundStyle(MosColor.deepTeal) }
             }
-            .frame(minHeight: 48)
-        }
+            Spacer()
+            if summary.phone != nil { Image(systemName: "iphone").foregroundStyle(MosColor.secondary).accessibilityLabel("Recorded with the iPhone") }
+            else { ScoreText(score: summary.rated ? summary.quality?.iq : nil, size: 19) }
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+        }.padding(.horizontal, 22).frame(minHeight: 68).contentShape(Rectangle())
     }
 }
 
+/// One run with replay, values and tools. Segments and metrics open their own screens.
 struct RunDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
+    @Environment(AppModel.self) private var model
     let run: Run
-    @State private var measured: [TurnMetrics] = []
-    @State private var pins: [MapPin] = []
     @State private var selection: Pick?
     private struct Pick: Identifiable { let id: Int }
-    @State private var angleTrace: [TracePoint] = []
-    @State private var syncTrace: [TracePoint] = []
-    @State private var altitudeTrace: [TracePoint] = []
-    @State private var track: [TrackPoint] = []
+    @State private var altitude: [TracePoint] = []
     @State private var shown = 0
     @State private var playing = false
     @State private var relief = false
-    @State private var speedColour = false
+    @AppStorage("speedPath") private var speedColour = false
     @State private var video = false
-    @State private var inspectMetrics = false
     @State private var confirmDelete = false
+    @State private var deleteFailed = false
 
     var body: some View {
-        Screen(title: run.summary.phone?.manual == true ? "Aufzeichnung" : "Lauf \(run.number)") {
-            if run.summary.phone == nil {
-                Button { selection = Pick(id:-1) } label: {
-                    Card {
-                        HStack(spacing:18) {
-                            IQDial(score:run.summary.quality?.iq)
-                            VStack(alignment:.leading,spacing:4) {
-                                Text("Primary Focus").font(.caption).foregroundStyle(MosColor.secondary)
-                                Text(run.summary.quality.map { Metric.pillars[$0.focusIndex] } ?? "–").font(.title2.bold())
-                                Text("4 Kategorien · 12 Metriken").font(.caption)
-                            }
-                            Spacer()
-                            Image(systemName:"chevron.right")
-                        }
-                    }
-                }.buttonStyle(.plain)
-            }
-            if run.summary.hasGap == true { Text("Datenlücke · keine Technikwertung") }
-            if run.summary.interrupted == true { Text("Wiederhergestellt · unvollständig") }
-            if let iq = run.summary.moIQ, let base = run.summary.baselineIQ {
-                Text("Ski:IQ \(iq) · Baseline \(base) · Δ \(iq-base)")
-            }
-            ForEach((UserDefaults.standard.array(forKey:"runMarkers") as? [Date] ?? []).filter { $0 >= run.start && $0 <= run.end },id:\.self) { date in
-                Button {
-                    playing = false
-                    let t = run.summary.start + date.timeIntervalSince(run.start)
-                    shown = min(track.count,1+(track.firstIndex { $0.t >= t } ?? track.count))
-                } label: { Label("Markierung · "+Show.time(date.timeIntervalSince(run.start)),systemImage:"flag.fill") }
-                .buttonStyle(BigButtonStyle()).disabled(track.isEmpty)
-            }
-            NavigationLink("Timeline & Export") { RevisionView(run:run) }.buttonStyle(BigButtonStyle())
-            NavigationLink("Video mit Kurvenmarkern") {
-                AnalysisStudio(markers:run.turns.map { $0.start-run.summary.start }.sorted(), telemetry:track, origin:run.summary.start)
-            }.buttonStyle(BigButtonStyle())
-            if run.summary.phone == nil, let lo = track.first?.t, let hi = track.last?.t, hi > lo {
-                AngleCanvas(left:AnglePlot.make(track.map { .init(t:$0.t,degrees:$0.edgeLeft) },from:lo,through:hi,widthPoints:360,maxGap:2),
-                            right:AnglePlot.make(track.map { .init(t:$0.t,degrees:$0.edgeRight) },from:lo,through:hi,widthPoints:360,maxGap:2),
-                            rangeT:lo...hi,summary:"Kantenwinkel beider Schuhe im Zeitverlauf")
-            }
-            if run.summary.phone == nil && !track.isEmpty {
-                HStack {
-                    Button("Kante") { speedColour = false }.buttonStyle(BigButtonStyle(filled: !speedColour))
-                    Button("Tempo") { speedColour = true }.buttonStyle(BigButtonStyle(filled: speedColour))
+        let a = RunAnalysis.of(run)
+        let summary = run.summary
+        ScrollView {
+            VStack(alignment: .leading, spacing: 15) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(Show.day(run.start)).font(MosFont.of(17, .medium))
+                    Spacer()
+                    Text("\(Show.clock(run.start)) to \(Show.clock(run.end))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                }.padding(.horizontal, 6)
+                if summary.hasQuestion { RunDecision(run: run) }
+                if summary.phone == nil {
+                    if let reason = summary.unratedReason { notice(reason + (summary.turnCount == 0 ? " Distance, height and speed come from GPS and barometer." : "")) }
                 }
-            }
-            if track.count > 1 {
-                HStack {
-                    Button("Karte") { relief = false }.buttonStyle(BigButtonStyle(filled: !relief))
-                    Button("3D-Spur") { relief = true }.buttonStyle(BigButtonStyle(filled: relief))
+                if summary.interrupted == true { notice("Restored after an interruption. The run is incomplete.") }
+                if summary.phone == nil { score(a, summary) }
+                map(a, summary)
+                if a.track.count > 1 { replay(a, summary) }
+                if a.technique && !a.rows.isEmpty { turns(a) }
+                if summary.turnCount > 0 { 
+                    // the map and the charts stand where the 3D view was closed
+                    MotionCard(run: run, onTime: { t in
+                        playing = false
+                        shown = max(1, a.track.firstIndex { $0.t > t } ?? a.track.count)
+                    })
                 }
-            }
-            Group {
-                if relief {
-                    TrackRelief(points: track, shown: shown, speed: run.summary.phone != nil || speedColour)
-                } else {
-                    CreditedMap(track: Array(track.prefix(shown)), fit: true, colour: run.summary.phone == nil && !speedColour ? .edge : .speed,
-                                turnPins: shown == track.count ? pins : [],
-                                onTurn: { id in if let i = Int(id) { selection = Pick(id:i) } })
-                }
-            }
-            .frame(height: 340)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            if !measured.isEmpty {
-                Button("View details · All metrics") { inspectMetrics = true }.buttonStyle(BigButtonStyle())
-                    .sheet(isPresented:$inspectMetrics) { SegmentInspector(rows:measured,track:track) }
-                Text("Schwünge · \(measured.count)").font(.headline)
-                ScrollView(.horizontal,showsIndicators:false) {
-                    LazyHStack {
-                        ForEach(measured.indices,id:\.self) { i in
-                            let m = measured[i]
-                            Button { selection = Pick(id:i) } label: {
-                                VStack(alignment:.leading,spacing:6) {
-                                    Label("\(i+1) · \(m.isRight ? "R" : "L")",systemImage:m.isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
-                                    Text("Ski:IQ \(m.quality.map { String($0.iq) } ?? "–")").foregroundStyle(MosColor.iceBlue)
-                                    Text("\(Show.decimal(m.duration)) s")
-                                }.font(.subheadline.monospacedDigit()).padding(16).instrumentCard()
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-            if run.summary.phone != nil || speedColour {
-                Text("Farbe der Strecke: Tempo von 0 bis 70 km/h").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
-            }
-            if run.summary.phone == nil && !speedColour {
-                Text("Dunkelblau bis Eisweiß · geschätzte Kante 0–70°").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
-            }
-            if track.count > 1 {
-                profile
-                replay
-            }
-            if let p = run.summary.phone { phoneValues(run.summary, p) } else {
-                if let quality = run.summary.quality { qualityCard(quality) }
-                TurnTrace(title: "Kantenwinkel · Maximum", points: angleTrace)
-                TurnTrace(title: "Synchronität · RMS-Abweichung", points: syncTrace)
-                values(run.summary)
-                subScores(run.summary)
-            }
-            Button("Video mit Overlay") { video = true }.buttonStyle(BigButtonStyle(filled: true)).disabled(track.isEmpty)
-            Button("Lauf löschen", role: .destructive) { confirmDelete = true }.buttonStyle(BigButtonStyle())
+                if a.technique { edges(a) }
+                if let phone = summary.phone { phoneValues(summary, phone) } else { values(a, summary) }
+                if a.technique { subScores(summary) }
+                markers(a, summary)
+                tools(a, summary)
+            }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
-        .navigationBarTitleDisplayMode(.inline)
+        .background(MosColor.tile).foregroundStyle(MosColor.text)
+        .pageTitle(summary.phone?.manual == true ? "Recording" : "Run \(run.number)", line: true, color: MosColor.tile)
         .task {
-            track = run.track
-            let step = max(1, (track.count + 499) / 500)
-            altitudeTrace = track.indices.compactMap { i in
-                guard (i % step == 0 || i == track.count - 1), track[i].alt.isFinite else { return nil }
-                return TracePoint(id: i, value: track[i].alt)
-            }
-            let decoder = JSONDecoder()
-            var decoded = [TurnMetrics]()
-            var angles = [TracePoint](), sync = [TracePoint]()
-            for (i, record) in run.turns.sorted(by: { $0.start < $1.start }).enumerated() {
-                guard let m = try? decoder.decode(TurnMetrics.self, from: record.metricsData) else { continue }
-                if run.summary.phone == nil { decoded.append(m) }
-                guard m.reliable != false else { continue }
-                if m.maxEdge.isFinite { angles.append(TracePoint(id: i + 1, value: m.maxEdge)) }
-                if let rms = m.syncRMS, rms.isFinite { sync.append(TracePoint(id: i + 1, value: rms)) }
-            }
-            measured = decoded
-            pins = decoded.indices.compactMap { i in
-                guard let point = decoded[i].position(on:track) else { return nil }
-                return MapPin(id:String(i),title:"Schwung \(i+1)",lat:point.0,lon:point.1,
-                              symbol:decoded[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
-            }
-            angleTrace = angles
-            syncTrace = sync
-            shown = track.count
+            altitude = TracePoint.make(a.track) { $0.shownAltitude }
+            shown = a.track.count
+            #if DEBUG
+            if UserDefaults.standard.string(forKey: "review") == "47" { relief = true }
+            #endif
         }
         .task(id: playing) {
-            // three times real time
+            // three times real time, also over a gap in the track
+            guard playing, a.track.indices.contains(shown - 1) else { return }
+            var time = a.track[shown - 1].t
+            var last = ContinuousClock.now
             while playing, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
-                shown = min(shown + 3, track.count)
-                if shown >= track.count { playing = false }
+                let now = ContinuousClock.now, d = last.duration(to: now).components
+                last = now
+                time += (Double(d.seconds) + Double(d.attoseconds) * 1e-18) * 3
+                while shown < a.track.count, a.track[shown].t <= time { shown += 1 }
+                if shown >= a.track.count { playing = false }
             }
         }
-        .sheet(item:$selection) { pick in
-            if measured.indices.contains(pick.id) {
-                let t = measured[pick.id]
-                IQDetail(title:"Schwung \(pick.id+1)",quality:t.quality,rows:[t],single:true)
+        .sheet(item: $selection) { pick in
+            if a.rows.indices.contains(pick.id) {
+                IQDetail(title: "Turn \(pick.id + 1)", quality: a.rows[pick.id].reliable == true ? a.rows[pick.id].quality : nil, rows: [a.rows[pick.id]], single: true,
+                         run: run, turn: pick.id, reason: summary.unratedReason)
             } else {
-                IQDetail(title:"Ski:IQ · Lauf \(run.number)",quality:run.summary.quality,rows:measured)
+                IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: a.technique ? summary.quality : nil, rows: a.technique ? a.rows : [], run: run,
+                         reason: summary.unratedReason)
             }
         }
-        .sheet(isPresented: $video) { VideoView(run: run, track: track) }
-        .confirmationDialog("Aus der Historie entfernen? Das Rohdatenjournal bleibt erhalten.", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Löschen", role: .destructive) {
-                dismiss()
-                context.delete(run)
-                try? context.save()
-            }
+        .sheet(isPresented: $video) { VideoView(run: run, track: a.track) }
+        .confirmationDialog("Remove this run from the history? The raw data journal stays.", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { delete() }
         }
+        .alert("The run could not be deleted. Nothing was changed.", isPresented: $deleteFailed) { Button("OK") {} }
     }
 
-    private func qualityCard(_ q: TurnQuality) -> some View {
-        Card {
-            Button("Ski:IQ · \(q.iq) / 160") { selection = Pick(id:-1) }.font(MosFont.of(22, .bold)).foregroundStyle(MosColor.iceBlue)
-            HStack {
-                Value(title: "Balance", value: Show.int(q.balance), size: 22)
-                Value(title: "Edging", value: Show.int(q.edging), size: 22)
-                Value(title: "Rotary", value: Show.int(q.rotary), size: 22)
-                Value(title: "Rhythm", value: Show.int(q.rhythm), size: 22)
-            }
-            DisclosureGroup("Einzelne Schwünge") {
-                ForEach(run.turns.sorted { $0.start < $1.start }, id: \.persistentModelID) { record in
-                    if let m = try? JSONDecoder().decode(TurnMetrics.self, from: record.metricsData),
-                       let score = m.quality {
-                        VStack(alignment: .leading) {
-                            Text("\(m.isRight ? "Rechts" : "Links") · IQ \(score.iq) · \(Show.int(m.maxEdge))°")
-                            Text("Balance \(Show.int(score.balance)) · Kante \(Show.int(score.edging))")
-                            Text("Steuerung \(Show.int(score.rotary)) · Rhythmus \(Show.int(score.rhythm))")
-                            if let ai = m.prediction {
-                                Text("\(ai.kind.rawValue) · \(ai.confidence) %")
-                                if let snow = ai.surface, let confidence = ai.surfaceConfidence {
-                                    Text("\(ai.terrainLabel ?? snow.rawValue) · \(confidence) %")
-                                }
-                            }
-                            if let ms = m.transitionMS { Text("Wechsel \(ms) ms") }
-                            if let ms = m.engagementMS { Text("Kantengriff zur Falllinie ≈ \(ms) ms") }
-                            if let rms = m.syncRMS { Text("Schuhwinkel RMS ≈ \(Show.decimal(rms))°") }
-                            if let ms = m.syncMS { Text("Seitenversatz \(ms) ms") }
-                            if m.backseat { Text("Schuhneigung nach hinten · Schätzung") }
-                            if m.aFrame { Text("A-Frame möglich") }
-                            if m.wedge == true { Text("Pflug möglich") }
-                            if m.drift == true { Text("Drift möglich") }
-                        }.font(MosFont.of(14)).frame(maxWidth: .infinity, alignment: .leading)
-                        Divider()
+    /// The crew entry and the ski day in Health must not keep values of a deleted run. Season and trophies follow in SeasonShell.
+    private func delete() {
+        let session = run.session, counted = run.summary.countsInTotals
+        session?.runs.removeAll { $0.persistentModelID == run.persistentModelID }
+        context.delete(run)
+        do { try context.save() } catch {
+            context.rollback()
+            deleteFailed = true
+            return
+        }
+        dismiss()
+        model.updateCrew()
+        if counted, let session { HealthExport.decided(session, counts: false) }
+    }
+
+    private func notice(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle").font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning)
+            .padding(18).frame(maxWidth: .infinity, alignment: .leading).instrumentCard(26)
+    }
+
+    private func score(_ a: RunAnalysis, _ summary: RunSummary) -> some View {
+        let quality = a.technique ? summary.quality : nil
+        return VStack(spacing: 0) {
+            Button { selection = Pick(id: -1) } label: {
+                HStack(spacing: 18) {
+                    ScoreText(score: quality?.iq, size: 28)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Caps("Primary focus", size: 10)
+                        Text(quality.map { Metric.pillars[$0.focusIndex] } ?? "Not scored").font(MosFont.of(16, .medium))
+                        if let iq = summary.moIQ, let base = summary.baselineIQ {
+                            Text("\(iq - base >= 0 ? "+" : "")\(iq - base) to your baseline of \(base)").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                        }
                     }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+                }.padding(22).contentShape(Rectangle())
+            }
+            if let q = quality {
+                HStack {
+                    ForEach(Array([q.balance, q.edging, q.rotary, q.rhythm].enumerated()), id: \.offset) { i, v in
+                        StatLink(title: Metric.pillars[i], value: Show.int(v), route: .figure(run.persistentModelID, nil, .pillar(i)))
+                    }
+                }.padding(.horizontal, 22).padding(.bottom, 18)
+            }
+            if a.technique {
+                Rectangle().fill(MosColor.line).frame(height: 1)
+                NavigationLink(value: Route.metrics(run.persistentModelID, nil)) {
+                    HStack { Text("All metrics").font(MosFont.of(15, .medium)); Spacer(); Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)) }
+                        .padding(.horizontal, 22).frame(minHeight: 56).contentShape(Rectangle())
                 }
             }
+        }.instrumentCard()
+    }
+
+    // MARK: Map and replay
+
+    private func map(_ a: RunAnalysis, _ summary: RunSummary) -> some View {
+        let edge = a.technique && !speedColour
+        let pins: [MapPin] = shown == a.track.count && a.technique ? a.rows.indices.compactMap { i in
+            guard let point = a.rows[i].position(on: a.track) else { return nil }
+            return MapPin(id: String(i), title: "Turn \(i + 1)", lat: point.0, lon: point.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
+        } : []
+        return VStack(spacing: 12) {
+            Group {
+                if relief {
+                    TrackRelief(points: a.track, shown: shown, speed: !edge, turns: a.technique ? a.rows : [],
+                                onPick: { t in
+                                    playing = false
+                                    shown = max(1, a.track.firstIndex { $0.t > t } ?? a.track.count)
+                                },
+                                onTurn: { selection = Pick(id: $0) })
+                } else {
+                    CreditedMap(track: Array(a.track.prefix(shown)), fit: true, colour: edge ? .edge : .speed, turnPins: pins,
+                                onTurn: { id in if let i = Int(id) { selection = Pick(id: i) } })
+                }
+            }.frame(height: 310).clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+            if a.track.count > 1 {
+                HStack(spacing: 10) {
+                    Picker("View", selection: $relief) { Text("Map").tag(false); Text("3D track").tag(true) }
+                    if a.technique { Picker("Path colour", selection: $speedColour) { Text("Edge").tag(false); Text("Speed").tag(true) } }
+                }.pickerStyle(.segmented)
+                Text(edge ? "Light to dark blue: estimated edge angle, 0 to 70°. Grey: not measured." : "Light to dark blue: speed, 0 to 70 km/h. Grey: not measured.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+            } else {
+                Text("No map. There was no GPS signal during this run.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
         }
     }
 
-    private func values(_ s: RunSummary) -> some View {
-        Card {
+    private func replay(_ a: RunAnalysis, _ summary: RunSummary) -> some View {
+        let track = a.track
+        let i = max(min(shown, track.count) - 1, 0)
+        let p = track[i]
+        return VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Value(title: "Ski:IQ", value: s.quality.map { String($0.iq) } ?? "–", size: 34, color: MosColor.text)
-                Value(title: "Turns", value: "\(s.turnCount)", size: 34)
-                Value(title: "Top", value: Show.speed(s.topSpeed))
+                Caps("Altitude and replay", size: 12, color: MosColor.text)
+                Spacer()
+                Button {
+                    if shown >= track.count { shown = 1 }
+                    playing.toggle()
+                } label: { Image(systemName: playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44).background(MosColor.tile, in: Circle()) }
+                    .accessibilityLabel(playing ? "Pause" : "Play replay")
             }
+            GeometryReader { geo in
+                TraceChart(title: "Altitude", points: altitude, cursor: i).contentShape(Rectangle())
+                    .onTapGesture { point in seek(point.x / max(1, geo.size.width), track.count) }
+                    .gesture(DragGesture(minimumDistance: 10).onChanged { seek($0.location.x / max(1, geo.size.width), track.count) })
+            }.frame(height: 105)
+                .overlay { if altitude.count < 2 { Text("No altitude recorded").font(MosFont.of(13)).foregroundStyle(MosColor.secondary).allowsHitTesting(false) } }
+                .accessibilityElement().accessibilityLabel("Altitude profile").accessibilityValue(p.shownAltitude.map { Show.int($0) + " metres" } ?? "Not recorded")
+                .accessibilityAdjustableAction { direction in
+                    playing = false
+                    shown = min(track.count, max(1, shown + (direction == .increment ? 50 : -50)))
+                }
             HStack {
-                Value(title: "Kante Median", value: "\(Show.int(s.medianEdge))°")
-                Value(title: "Kante max.", value: "\(Show.int(s.maxEdge))°")
-                Value(title: "G Median", value: Show.decimal(s.gPeak))
+                Stat(title: "Time", value: Show.time(p.t - (track.first?.t ?? p.t)))
+                StatLink(title: "Altitude", value: p.shownAltitude.map { Show.grouped($0) + " m" } ?? "--", route: .trace(run.persistentModelID, nil, .altitude))
+                StatLink(title: "Speed", value: p.shownSpeed.map { Show.speed($0) } ?? "--", route: .trace(run.persistentModelID, nil, .speed))
+                if a.technique {
+                    StatLink(title: "Edge L / R", value: [p.edges().left, p.edges().right].map { $0.map { Show.int($0) + "°" } ?? "--" }.joined(separator: " / "),
+                             route: .metric(run.persistentModelID, nil, .angle))
+                }
             }
-            HStack {
-                Value(title: "Höhenmeter", value: Show.int(s.descent))
-                Value(title: "Distanz", value: Show.km(s.distance))
-                Value(title: "Zeit", value: Show.time(s.end - s.start))
-            }
+        }.padding(22).instrumentCard()
+    }
+
+    private func seek(_ fraction: CGFloat, _ count: Int) {
+        playing = false
+        shown = 1 + Int(min(1, max(0, Double(fraction))) * Double(count - 1))
+    }
+
+    // MARK: Turns
+
+    private func turns(_ a: RunAnalysis) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Caps("Turns (\(a.rows.count))", size: 12, color: MosColor.text).padding(.leading, 22)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 9) {
+                    ForEach(a.rows.indices, id: \.self) { i in
+                        let m = a.rows[i]
+                        Button { selection = Pick(id: i) } label: {
+                            VStack(spacing: 8) {
+                                Label("\(i + 1)", systemImage: m.isRight ? "arrow.turn.up.right" : "arrow.turn.up.left").font(MosFont.of(12))
+                                ScoreText(score: m.reliable == true ? m.quality?.iq : nil, size: 18)
+                                Text(m.reliable == true ? "\(Show.int(m.maxEdge))°" : "--").font(MosFont.of(12)).monospacedDigit()
+                            }.frame(width: 82, height: 110).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                        }.accessibilityLabel("Turn \(i + 1), \(m.isRight ? "right" : "left")")
+                    }
+                }.padding(.horizontal, 18)
+            }.frame(height: 110)
+        }.padding(.vertical, 22).instrumentCard()
+    }
+
+    @ViewBuilder private func edges(_ a: RunAnalysis) -> some View {
+        // the same moment as in the altitude profile and on the map
+        if let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo, let now = a.track.indices.contains(shown - 1) ? a.track[shown - 1].t : a.track.last?.t {
+            AngleCanvas(left: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().left ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
+                        right: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().right ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
+                        rangeT: lo...hi, summary: "Edge angle of both boots over the run", cursor: now,
+                        reading: edgeReading(a, now, from: lo), onPick: { t in
+                            playing = false
+                            shown = max(1, a.track.firstIndex { $0.t > t } ?? a.track.count)
+                        })
+            if let i = a.rows.firstIndex(where: { $0.start <= now && now < $0.end }) { TurnPick(run: run, rows: a.rows, pick: i).padding(.horizontal, 8) }
         }
+    }
+
+    private func edgeReading(_ a: RunAnalysis, _ t: Double, from lo: Double) -> String {
+        let point = a.track.last { $0.t <= t }
+        let edges = [point?.edges().left, point?.edges().right]
+        return "\(Show.time(t - lo)) · Left \(edges[0].map { Show.int($0) + "°" } ?? "--") · Right \(edges[1].map { Show.int($0) + "°" } ?? "--")"
+    }
+
+    // MARK: Values
+
+    private func values(_ a: RunAnalysis, _ s: RunSummary) -> some View {
+        let known = a.technique && s.turnCount > 0, id = run.persistentModelID
+        return VStack(spacing: 19) {
+            HStack {
+                StatLink(title: "Turns", value: Show.turns(s.turnCount), route: .metrics(id, nil))
+                StatLink(title: "Edge median", value: known ? Show.int(s.medianEdge) + "°" : "--", route: .metric(id, nil, .angle))
+                StatLink(title: "Edge max", value: known ? Show.int(s.maxEdge) + "°" : "--", route: .metric(id, nil, .angle))
+            }
+            HStack {
+                StatLink(title: "G median", value: known ? Show.decimal(s.gPeak) + " g" : "--", route: .figure(id, nil, .peakG))
+                StatLink(title: "Top speed", value: Show.topSpeed(s.topSpeed), route: .trace(id, nil, .speed))
+                Stat(title: "Avg slope", value: RunGeometry.grade(descent: s.descent, distance: s.distance).map { Show.decimal($0) + "°" } ?? "--")
+            }
+            HStack {
+                StatLink(title: "Vertical", value: Show.height(s.descent), route: .trace(id, nil, .altitude))
+                Stat(title: "Distance", value: Show.distance(s.distance))
+                Stat(title: "Time", value: Show.time(s.end - s.start))
+            }
+        }.padding(22).instrumentCard()
     }
 
     private func phoneValues(_ s: RunSummary, _ p: PhoneSummary) -> some View {
-        let seconds = { (v: Double?) in v.map { "\(Show.decimal($0)) s" } ?? "–" }
-        return Card {
+        let seconds = { (v: Double?) in v.map { Show.decimal($0) + " s" } ?? "--" }
+        let turned = s.turnCount > 0, id = run.persistentModelID
+        return VStack(alignment: .leading, spacing: 19) {
             HStack {
-                Value(title: "Turns", value: "\(s.turnCount)", size: 34, color: MosColor.text)
-                Value(title: "Top", value: Show.speed(s.topSpeed))
-                Value(title: "Rhythmus", value: p.rhythm.map { Show.int($0) } ?? "–")
-            }
-            HStack {
-                Value(title: "≈ Schräglage", value: s.turnCount > 0 ? "\(Show.int(p.inclination))°" : "–")
-                Value(title: "≈ maximal", value: s.turnCount > 0 ? "\(Show.int(p.maxInclination))°" : "–")
-                Value(title: "G Median", value: s.turnCount > 0 ? Show.decimal(s.gPeak) : "–")
+                StatLink(title: "Turns", value: Show.turns(s.turnCount), route: .figure(id, nil, .lean))
+                StatLink(title: "Lean (est.)", value: turned ? Show.int(p.inclination) + "°" : "--", route: .figure(id, nil, .lean))
+                StatLink(title: "Lean max", value: turned ? Show.int(p.maxInclination) + "°" : "--", route: .figure(id, nil, .lean))
             }
             HStack {
-                Value(title: "Linksschwung", value: seconds(p.leftSeconds))
-                Value(title: "Rechtsschwung", value: seconds(p.rightSeconds))
+                Stat(title: "Left turn", value: seconds(p.leftSeconds))
+                Stat(title: "Right turn", value: seconds(p.rightSeconds))
+                Stat(title: "Rhythm", value: p.rhythm.map { Show.int($0) + "%" } ?? "--")
             }
             HStack {
-                Value(title: "Höhenmeter", value: Show.int(s.descent))
-                Value(title: "Distanz", value: Show.km(s.distance))
-                Value(title: "Zeit", value: Show.time(s.end - s.start))
+                StatLink(title: "Vertical", value: Show.height(s.descent), route: .trace(id, nil, .altitude))
+                Stat(title: "Distance", value: Show.distance(s.distance))
+                StatLink(title: "Top speed", value: Show.topSpeed(s.topSpeed), route: .trace(id, nil, .speed))
             }
-            if p.manual == true {
-                Text("Ohne erkannte Abfahrt gespeichert.").font(MosFont.of(15, .medium))
-            }
-            Text("Mit dem iPhone in der Tasche gemessen. Die Schräglage ist aus Tempo und Kurve geschätzt und kein Kantenwinkel. Kanten, Balance, Parallelität und Ski:IQ gibt es nur mit den Sensoren am Schuh.")
-                .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
-        }
+            if p.manual == true { Text("Saved without a detected descent.").font(MosFont.of(14, .medium)) }
+            Text("Measured with the iPhone in your pocket. Lean is estimated from speed and turning and is not an edge angle. Edges, balance and \(ScoreName.title) need the boot sensors.")
+                .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+        }.padding(22).instrumentCard()
     }
 
     private func subScores(_ s: RunSummary) -> some View {
-        Card {
-            Text("Teilwerte").font(MosFont.of(18, .semibold))
-            bar("Kantenwinkel", s.sub.edge)
-            bar("Frühes Aufkanten", s.sub.early)
-            bar("Gleiche Kanten", s.sub.similarity)
-            bar("Parallelität", s.sub.parallel)
-            bar("Balance", s.sub.balance)
-            bar("Dynamik", s.sub.dynamics)
-            bar("Rhythmus", s.sub.rhythm)
-            if s.rough {
-                Text("Unruhiges Gelände: Kantenwerte zählen nicht.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
-            }
-        }
+        VStack(alignment: .leading, spacing: 15) {
+            Caps("Score parts", size: 12, color: MosColor.text)
+            let id = run.persistentModelID
+            bar("Edge angle", s.sub.edge, .metric(id, nil, .angle))
+            bar("Early edging", s.sub.early, .metric(id, nil, .early))
+            bar("Edging similarity", s.sub.similarity, .metric(id, nil, .similarity))
+            bar("Parallel skis", s.sub.parallel, .metric(id, nil, .parallel))
+            bar("Balance", s.sub.balance, .metric(id, nil, .centered))
+            bar("Dynamics", s.sub.dynamics, .figure(id, nil, .peakG))
+            bar("Rhythm", s.sub.rhythm, .metric(id, nil, .duration))
+            if s.rough { Text("Rough terrain: edge values do not count here.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
+        }.padding(22).instrumentCard()
+    }
+    private func bar(_ title: String, _ v: Double, _ route: Route) -> some View {
+        NavigationLink(value: route) {
+            VStack(spacing: 7) {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    Text(Show.int(v)).monospacedDigit()
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                }.font(MosFont.of(14))
+                GeometryReader { geo in
+                    Capsule().fill(MosColor.tile)
+                    Capsule().fill(MosColor.navy).frame(width: geo.size.width * CGFloat(min(100, max(0, v))) / 100)
+                }.frame(height: 7)
+            }.frame(minHeight: 36).contentShape(Rectangle())
+        }.accessibilityElement(children: .combine).accessibilityHint("Opens the chart")
     }
 
-    private var profile: some View {
-        let low = track.map(\.alt).min() ?? 0
-        let high = track.map(\.alt).max() ?? 0
-        let current = min(track.count-1,max(0,shown-1))
-        return Card {
-            HStack {
-                Text("Höhenprofil").font(MosFont.of(18,.bold))
-                Spacer()
-                Text("\(Show.int(track[current].alt)) m").font(MosFont.number(18)).foregroundStyle(MosColor.text)
-            }
-            GeometryReader { geo in
-                TraceChart(title: "Höhe", points: altitudeTrace, cursor: current)
-                    .contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                    playing = false
-                    let fraction = clamp(Double(value.location.x/max(1,geo.size.width)))
-                    shown = 1 + Int(fraction*Double(track.count-1))
-                })
-            }.frame(height: 110)
-            Text("\(Show.int(high)) m bis \(Show.int(low)) m · Zum Spulen ziehen")
-                .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
-        }
-    }
+    // MARK: Tools
 
-    private var replay: some View {
-        let p = track[max(min(shown, track.count) - 1, 0)]
-        let position = Binding<Double>(get: { Double(shown) }, set: {
-            playing = false
-            shown = Int($0)
-        })
-        return Card {
-            HStack {
-                if run.summary.phone == nil {
-                    Value(title: "Kante L / R", value: "\(Show.int(abs(p.edgeLeft)))° / \(Show.int(abs(p.edgeRight)))°")
-                } else {
-                    Value(title: "Höhe", value: "\(Show.int(p.alt)) m")
+    @ViewBuilder private func markers(_ a: RunAnalysis, _ summary: RunSummary) -> some View {
+        let dates = (UserDefaults.standard.array(forKey: "runMarkers") as? [Date] ?? []).filter { $0 >= run.start && $0 <= run.end }
+        if !dates.isEmpty {
+            RowGroup(title: "Your markers") {
+                ForEach(dates, id: \.self) { date in
+                    Button {
+                        playing = false
+                        let t = summary.start + date.timeIntervalSince(run.start)
+                        shown = min(a.track.count, 1 + (a.track.firstIndex { $0.t >= t } ?? a.track.count))
+                    } label: { RowLabel(title: Show.time(date.timeIntervalSince(run.start)), symbol: "flag", trailing: "arrow.up") }.disabled(a.track.isEmpty)
                 }
-                Value(title: "Speed", value: Show.speed(p.speed))
-                Value(title: "G", value: Show.decimal(p.g))
             }
-            Slider(value: position, in: 1...Double(track.count))
-            Button(playing ? "Pause" : "Replay abspielen") {
-                if shown >= track.count { shown = 1 }
-                playing.toggle()
-            }
-            .buttonStyle(BigButtonStyle())
         }
     }
 
-    private func bar(_ title: String, _ v: Double) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title).font(MosFont.of(15))
-                Spacer()
-                Text(Show.int(v)).font(MosFont.number(15))
+    private func tools(_ a: RunAnalysis, _ summary: RunSummary) -> some View {
+        VStack(spacing: 15) {
+            RowGroup(title: "Video and export") {
+                Button { video = true } label: { RowLabel(title: "Video with overlay", symbol: "video") }.disabled(a.track.isEmpty)
+                NavigationLink {
+                    AnalysisStudio(markers: a.rows.map { $0.start - summary.start }, telemetry: a.technique ? a.track : [], origin: summary.start).pageTitle("")
+                } label: { RowLabel(title: "Video with turn markers", symbol: "film") }
+                NavigationLink { RevisionView(run: run).pageTitle("") } label: { RowLabel(title: "Timeline and export", symbol: "square.and.arrow.up") }
             }
-            ProgressView(value: min(max(v, 0), 100), total: 100).tint(MosColor.text)
+            Button("Delete run", role: .destructive) { confirmDelete = true }.font(MosFont.of(15, .medium)).foregroundStyle(MosColor.warning).frame(minHeight: 48)
         }
-        .accessibilityElement(children: .combine)
     }
 }

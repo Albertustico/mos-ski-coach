@@ -2,6 +2,7 @@ import SwiftUI
 import MosFusion
 import MosStore
 import MosCoachCore
+import MosMapCore
 
 struct Markup: View {
     @Binding var points: [CGPoint]
@@ -13,15 +14,17 @@ struct Markup: View {
                     let group = Array(pixels[i..<min(i+3,pixels.count)])
                     var path = Path()
                     path.addLines(group)
-                    context.stroke(path,with:.color(MosColor.text),lineWidth:3)
+                    // drawn over a video, so white with a dark edge in every colour scheme
+                    context.stroke(path,with:.color(.black.opacity(0.55)),lineWidth:6)
+                    context.stroke(path,with:.color(.white),lineWidth:3)
                     for p in group {
-                        context.fill(Path(ellipseIn:CGRect(x:p.x-4,y:p.y-4,width:8,height:8)),with:.color(MosColor.text))
+                        context.fill(Path(ellipseIn:CGRect(x:p.x-4,y:p.y-4,width:8,height:8)),with:.color(.white))
                     }
                     if group.count == 3 {
                         let b = group[1]
                         func angle(_ a: CGPoint) -> Double { atan2(Double(a.y-b.y),Double(a.x-b.x)) }
                         let value = acos(cos(angle(group[0])-angle(group[2]))) * 180 / Double.pi
-                        context.draw(Text("\(Int(value.rounded()))°").foregroundColor(MosColor.text),at:CGPoint(x:b.x,y:b.y-18))
+                        context.draw(Text("\(Int(value.rounded()))°").bold().foregroundColor(.white),at:CGPoint(x:b.x,y:b.y-18))
                     }
                 }
             }.contentShape(Rectangle()).onTapGesture { p in
@@ -33,55 +36,119 @@ struct Markup: View {
 
 struct RevisionView: View {
     let run: Run
+    @State private var original: RunExport?
+    @State private var replay: TrackReplay?
+    @State private var cursor = 0.0
+    @State private var section = 0.0...1.0
     @State private var merged = false
     @State private var parts = [RunExport]()
-    @State private var cut = 1.0
     @State private var urls = [URL]()
+    @State private var sectionURLs = [URL]()
     @State private var error = ""
     private var key: String { "edit.v1.\(run.start.timeIntervalSince1970)" }
     private var next: Run? { run.session?.sortedRuns.first { $0.start > run.start } }
+    private var phone: Bool { run.summary.phone != nil }
+
     private func export(_ r: Run) -> RunExport {
         let turns = r.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }.sorted { $0.start < $1.start }
         return RunExport(start:r.start,summary:r.summary,track:r.track,turns:turns)
     }
+    private func load() {
+        guard original == nil else { return }
+        let e = export(run)
+        original = e
+        let r = TrackReplay(e.track,rated:e.summary.rated)
+        if let range = r.range { replay = r; section = range; cursor = range.lowerBound }
+        apply(UserDefaults.standard.integer(forKey:key))
+    }
+    private func files(_ p: RunExport,_ name: String) throws -> [URL] {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(key)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        return try ["gpx","csv","json"].filter { $0 != "gpx" || !p.track.isEmpty }.map { ext in
+            let url = folder.appendingPathComponent("\(name).\(ext)")
+            try p.data(ext).write(to:url,options:.atomic)
+            return url
+        }
+    }
     private func apply(_ revision: Int) {
+        guard let original else { return }
         merged = revision < 0 && next != nil
-        let original = export(run)
         if revision < 0, let next { parts = [original.merged(with:export(next))] }
         else { parts = original.split(at:revision) }
         UserDefaults.standard.set(revision,forKey:key)
         urls = []
+        error = ""
         do {
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(key)
-            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-            for (i,p) in parts.enumerated() {
-                for ext in ["gpx","csv","json"] where ext != "gpx" || !p.track.isEmpty {
-                    let url = folder.appendingPathComponent("Run-\(run.number)-\(i+1).\(ext)")
-                    try p.data(ext).write(to:url,options:.atomic)
-                    urls.append(url)
-                }
-            }
+            for (i,p) in parts.enumerated() { urls += try files(p,"Run-\(run.number)-\(i+1)") }
         } catch { self.error = error.localizedDescription }
     }
+    private func turns(in range: ClosedRange<Double>) -> [TurnMetrics] {
+        (original?.turns ?? []).filter { $0.start >= range.lowerBound && $0.end <= range.upperBound }
+    }
+    private func exportSection() {
+        guard var part = original else { return }
+        part.track = part.track.filter { section.contains($0.t) }
+        part.turns = turns(in:section)
+        error = ""
+        do { sectionURLs = try files(part,"Run-\(run.number)-section") } catch { self.error = error.localizedDescription }
+    }
+
     var body: some View {
-        Screen(title:"Timeline") {
-            Text("Eigene Karten- und Exportfassung. Originaldaten und Gesamtwertung bleiben erhalten.")
-            if parts.count == 1, let p = parts.first, p.track.count > 2 {
-                let i = min(Int(cut),p.track.count-1)
-                Text("Schnitt bei \(Show.decimal(p.track[i].t-p.track[0].t)) s")
-                Slider(value:$cut,in:1...Double(p.track.count-1),step:1)
-                Button("Teilen") { apply(i) }.buttonStyle(BigButtonStyle()).disabled(merged)
+        Screen(title:"Timeline and export") {
+            if let replay {
+                TrackReplayView(replay:replay,phone:phone,cursor:$cursor,section:$section)
+                numbers(TrackSection(replay,section))
+                Button("Export this section") { exportSection() }.buttonStyle(BigButtonStyle(filled:true))
+                links(sectionURLs)
+            } else {
+                Text("This run has no recorded track.")
             }
-            if next != nil { Button("Mit nächstem Lauf verbinden") { apply(-1) }.buttonStyle(BigButtonStyle()) }
-            Button("Original wiederherstellen") { apply(0) }.buttonStyle(BigButtonStyle())
-            ForEach(parts.indices,id:\.self) { i in
-                Text("Teil \(i+1) · \(parts[i].turns.count) Kurven")
-                if !parts[i].track.isEmpty { CreditedMap(track:parts[i].track,fit:true).frame(height:210) }
+            Text("Split or join").font(MosFont.of(20,.semibold))
+            Text("Your own version for maps and export. The recorded data and the score of the run stay as they are.")
+            if let original, let i = original.track.firstIndex(where:{ $0.t >= cursor }), i > 0, !merged, parts.count == 1 {
+                Button("Split at \(Show.time(cursor-original.track[0].t))") { apply(i) }.buttonStyle(BigButtonStyle())
             }
-            ForEach(urls,id:\.self) { url in
-                ShareLink(item:url) { Text(url.lastPathComponent) }.buttonStyle(BigButtonStyle())
+            if next != nil, !merged { Button("Join with the next run") { apply(-1) }.buttonStyle(BigButtonStyle()) }
+            if merged || parts.count > 1 {
+                Button("Restore the original") { apply(0) }.buttonStyle(BigButtonStyle())
+                ForEach(parts.indices,id:\.self) { i in
+                    Text(merged ? "Joined run · \(parts[i].turns.count) turns" : "Part \(i+1) · \(parts[i].turns.count) turns")
+                    if !parts[i].track.isEmpty {
+                        CreditedMap(track:parts[i].track,fit:true,colour:run.summary.rated ? .edge : .speed).frame(height:210)
+                            .id("\(i)-\(parts[i].track.count)")
+                    }
+                }
             }
-            Text(error)
-        }.onAppear { apply(UserDefaults.standard.integer(forKey:key)) }
+            Text("Export files").font(MosFont.of(20,.semibold))
+            links(urls)
+            if !error.isEmpty { Text(error).foregroundStyle(MosColor.warning) }
+        }
+        .onAppear { load() }
+        .onChange(of:section) { _,_ in sectionURLs = [] }
+    }
+
+    private func numbers(_ s: TrackSection) -> some View {
+        Card {
+            Text("Selected section").font(MosFont.of(18,.semibold))
+            HStack {
+                Value(title:"Time",value:Show.time(s.duration),size:22)
+                Value(title:"Distance",value:s.distance.map { Show.int($0)+" m" } ?? "–",size:22)
+                Value(title:"Descent",value:s.descent.map { Show.int($0)+" m" } ?? "–",size:22)
+            }
+            HStack {
+                Value(title:"Top km/h",value:s.topSpeed.map { Show.int($0*3.6) } ?? "–",size:22)
+                Value(title:"Turns",value:"\(turns(in:section).count)",size:22)
+                if !phone { Value(title:"Edge median",value:s.medianEdge.map { Show.int($0)+"°" } ?? "–",size:22) }
+            }
+            if s.coverage < 0.95 {
+                Text("GPS covers \(Show.int(s.coverage*100)) % of this section. The distance leaves out the rest.")
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
+        }
+    }
+    private func links(_ list: [URL]) -> some View {
+        ForEach(list,id:\.self) { url in
+            ShareLink(item:url) { Text(url.lastPathComponent) }.buttonStyle(BigButtonStyle())
+        }
     }
 }
