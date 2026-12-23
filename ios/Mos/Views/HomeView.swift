@@ -14,7 +14,7 @@ struct HomeView: View {
 
     private struct Point: Identifiable { var id: Int; var score: Int; var run: Run }
     private var points: [Point] {
-        let scored = runs.filter { $0.summary.hasGap != true && $0.summary.phone == nil && $0.summary.quality != nil }.prefix(20).reversed()
+        let scored = runs.filter { $0.summary.measured && $0.summary.quality != nil }.prefix(20).reversed()
         return scored.enumerated().compactMap { i, run in run.summary.quality.map { Point(id: i, score: $0.iq, run: run) } }
     }
     private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == SeasonIndex.year(of: Date()) } }
@@ -83,7 +83,7 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var leaders: some View {
-        let scored = season.filter { $0.summary.phone == nil && $0.summary.hasGap != true && value($0) != nil }
+        let scored = season.filter { $0.summary.measured && value($0) != nil }
         if !scored.isEmpty {
             RowGroup(title: "Best by estimated surface") {
                 ForEach([false, true], id: \.self) { rough in

@@ -27,7 +27,8 @@ struct SkiView: View {
                             .clipShape(RoundedRectangle(cornerRadius:26,style:.continuous))
                         source
                     } else if model.usesPhone { phoneNumbers } else { numbers }
-                    if let p = model.live.prediction, !model.usesPhone {
+                    if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
+                    if let p = model.live.prediction, !model.usesPhone, !model.live.stale {
                         HStack {
                             Value(title: "Turn, confidence",value: "\(p.kind.label) · \(p.confidence) %",size: 17)
                             if p.surface != nil, let confidence = p.surfaceConfidence {
@@ -49,9 +50,13 @@ struct SkiView: View {
                     } else {
                         ZStack {
                             CurveTrail(rolls: model.rolls)
-                            SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.signedLeft,
-                                        right: model.usesPhone ? model.live.roll : model.live.signedRight)
-                                .frame(width: 290,height: 160)
+                            if model.usesPhone || !model.live.stale {
+                                SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.signedLeft,
+                                            right: model.usesPhone ? model.live.roll : model.live.signedRight)
+                                    .frame(width: 290,height: 160)
+                            } else {
+                                Text("No current sensor data").font(MosFont.of(15,.medium)).foregroundStyle(MosColor.secondary).frame(height: 160)
+                            }
                         }.instrumentCard()
                     }
                 }
@@ -119,7 +124,7 @@ struct SkiView: View {
                 gauge(.right, l.signedRight)
             }.padding(16).instrumentCard()
             HStack {
-                Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 36)
+                Value(title: "km/h", value: model.gpsOK ? Show.int(l.speed * 3.6) : "--", size: 36)
                 Button { inspect = true } label: { IQDial(score:model.latestTurn?.quality?.iq,size:86) }
                     .buttonStyle(.plain).accessibilityLabel("Open score details")
                 Value(title: "GPS", value: model.gpsOK ? "OK" : "--", size: 22)
@@ -203,7 +208,7 @@ struct SkiView: View {
     private func gauge(_ side: Side, _ degrees: Double) -> some View {
         let sensor = model.sensors[side]
         let online = sensor?.connected == true
-        let valid = online && model.active && model.live.t > 0 && sensor?.imuError == false
+        let valid = online && model.active && model.live.t > 0 && !model.live.stale && sensor?.imuError == false
             && model.sensorProblem == nil && degrees.isFinite
         return EdgeGauge(name: side == .left ? "Left" : "Right",
                          angle: valid ? degrees : nil, battery: online ? sensor?.battery : nil,
@@ -223,6 +228,8 @@ struct SkiView: View {
         if let p = model.sensorProblem { return p }
         guard connected == 2 else { return "\(connected) of 2 sensors connected" }
         guard model.active else { return "Both sensors connected" }
+        if model.live.stale { return "No current sensor data" }
+        if model.live.mountDoubt { return "Calibrate again. Turns are not scored." }
         guard let slow = model.live.calibration.values.min(by: { $0.progress < $1.progress }), slow.progress < 1 else {
             return "Calibrated"
         }

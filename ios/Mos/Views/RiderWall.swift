@@ -13,7 +13,7 @@ struct RiderWall: View {
     @AppStorage("bootFlex") private var flex = 100
     @State private var edges = [Double]()
     private var ranking: [Int] {
-        runs.map(\.summary).filter { $0.hasGap != true && $0.phone == nil }.compactMap { $0.moIQ ?? $0.quality?.iq }.sorted(by:>)
+        runs.map(\.summary).filter { $0.measured }.compactMap { $0.moIQ ?? $0.quality?.iq }.sorted(by:>)
     }
     var body: some View {
         NavigationStack {
@@ -56,7 +56,7 @@ struct RiderWall: View {
                     let start = Calendar.current.date(from:DateComponents(year:startYear,month:7,day:1)) ?? now
                     let season = runs.filter { $0.start >= start }
                     badge("10,000 vertical metres",season.reduce(0.0) { $0 + $1.descent } >= 10000)
-                    badge("\(ScoreName.title) Club, 120",season.contains { $0.summary.hasGap != true && ($0.summary.moIQ ?? $0.summary.quality?.iq ?? 0) >= 120 })
+                    badge("\(ScoreName.title) Club, 120",season.contains { $0.summary.measured && ($0.summary.moIQ ?? $0.summary.quality?.iq ?? 0) >= 120 })
                     badge("98 % symmetry",model.symBest >= 98)
                     badge("10 high-angle turns",model.angleBest >= 10)
                     badge("30 s Rhythm & Carve",model.bestConsistency > 0)

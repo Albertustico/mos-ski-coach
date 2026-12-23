@@ -94,7 +94,7 @@ struct RootView: View {
 
     private func rebuild() async {
         var result = [SeasonIndex.Entry]()
-        for run in runs where run.summary.phone == nil && run.summary.hasGap != true {
+        for run in runs where run.summary.measured {
             if Task.isCancelled { return }
             let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
             for segment in SkillSegment.split(turns.sorted { $0.start < $1.start }).reversed() {

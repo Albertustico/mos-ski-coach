@@ -54,8 +54,8 @@ struct ActivityView: View {
     private var records: some View {
         let summaries = runs.map(\.summary)
         let all = PersonalRecords(summaries)
-        // edge and score fields of a run with a data gap are unknown, not zero
-        let boots = PersonalRecords(summaries.filter { $0.hasGap != true && $0.phone == nil })
+        // edge and score fields of a run without boot measurement are unknown, not zero
+        let boots = PersonalRecords(summaries.filter { $0.measured })
         return VStack(alignment: .leading, spacing: 17) {
             Caps("Personal records", size: 12, color: MosColor.text)
             HStack {
@@ -81,7 +81,7 @@ struct ActivityView: View {
             }
             Spacer()
             if summary.phone != nil { Image(systemName: "iphone").foregroundStyle(MosColor.secondary).accessibilityLabel("Recorded with the iPhone") }
-            else { ScoreText(score: summary.hasGap == true ? nil : summary.quality?.iq, size: 19) }
+            else { ScoreText(score: summary.measured ? summary.quality?.iq : nil, size: 19) }
             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
         }.padding(.horizontal, 22).frame(minHeight: 68).contentShape(Rectangle())
     }
@@ -112,7 +112,10 @@ struct RunDetailView: View {
                     Spacer()
                     Text("\(Show.clock(run.start)) to \(Show.clock(run.end))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                 }.padding(.horizontal, 6)
-                if summary.hasGap == true { notice("Sensor data has a gap. Edge angles and technique are unknown for this run.") }
+                if summary.phone == nil {
+                    if !summary.measured { notice("No reliable boot measurement. Edge angles and technique are unknown for this run.") }
+                    else if summary.hasGap == true { notice("Part of the sensor data is missing. Values come from the measured turns only.") }
+                }
                 if summary.interrupted == true { notice("Restored after an interruption. The run is incomplete.") }
                 if summary.phone == nil { score(a, summary) }
                 map(a, summary)

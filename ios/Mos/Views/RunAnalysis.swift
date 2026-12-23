@@ -23,7 +23,7 @@ struct RunAnalysis {
         var a = RunAnalysis()
         a.rows = run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
         a.track = run.track
-        a.technique = summary.phone == nil && summary.hasGap != true
+        a.technique = summary.measured
         if a.technique { a.segments = SkillSegment.split(a.rows) }
         cache[id] = a
         order.append(id)
@@ -191,7 +191,7 @@ struct DayView: View {
             }
             ForEach(a.segments.indices, id: \.self) { i in pill(id, a, i) }
             if !a.technique {
-                note(run.summary.phone != nil ? "Recorded with the iPhone only" : "Gap in the sensor data")
+                note(run.summary.phone != nil ? "Recorded with the iPhone only" : "No reliable boot measurement")
             } else if a.segments.isEmpty || a.leftover > 0 {
                 note("3 turns in one style required")
             }

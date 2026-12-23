@@ -172,6 +172,7 @@ struct SkiScreen: View {
             ScrollView {
                 VStack(spacing: 13) {
                     if model.active { live }
+                    if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
                     if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem) {
                         Text(problem).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -236,5 +237,19 @@ struct SkiScreen: View {
                 }.buttonStyle(MainPillStyle(outlined: true))
             }.padding(26).frame(maxWidth: 405).instrumentCard(38).padding(.horizontal, 15).frame(maxHeight: .infinity)
         }.transition(.opacity)
+    }
+}
+
+/// The boots read differently in turns to both sides, so a sensor has moved. Turns do not count until it is calibrated again.
+struct MountDoubt: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let standing = model.live.state == .pause
+        VStack(alignment: .leading, spacing: 13) {
+            Label("Calibrate the sensors again", systemImage: "exclamationmark.triangle").font(MosFont.of(16, .medium)).foregroundStyle(MosColor.warning)
+            Text("A sensor may have moved on the boot. Your turns are not scored until you calibrate. Stop at the edge of the slope and stand still.")
+                .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            Button("CALIBRATE NOW") { model.recalibrate() }.buttonStyle(MainPillStyle(outlined: true)).disabled(!standing).opacity(standing ? 1 : 0.45)
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 }

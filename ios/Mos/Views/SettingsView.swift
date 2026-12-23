@@ -34,7 +34,7 @@ struct SettingsView: View {
             Button("Check sides: move the left boot") { model.verifyLeft() }.buttonStyle(BigButtonStyle())
                 .disabled(!model.active || model.recordsWithPhone || model.live.state != .pause)
             Text(model.sideResult.isEmpty ? "Press START, stand still with both sensors connected, then move only the left boot." : model.sideResult)
-            Button("Calibrate again") { model.recalibrate() }.buttonStyle(BigButtonStyle())
+            Button("Calibrate again") { model.recalibrate() }.buttonStyle(BigButtonStyle()).disabled(!model.active || model.recordsWithPhone)
             maps
             voice
             Card {
