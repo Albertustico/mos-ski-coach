@@ -10,9 +10,9 @@ final class VoiceCatalogTests: XCTestCase {
 
     func testEveryClipHasATriggerOrAReason() throws {
         let c = try VoiceCatalog(folder: folder)
-        XCTAssertEqual(c.clips.count, 871)
+        XCTAssertEqual(c.clips.count, 873)
         XCTAssertEqual(Dictionary(grouping: c.clips.values, by: \.pack).mapValues(\.count),
-                       ["studio": 150, "p0": 100, "p1": 200, "p2": 300, "sfx": 120, "reward": 1])
+                       ["studio": 150, "p0": 100, "p1": 200, "p2": 300, "sfx": 120, "reward": 3])
         XCTAssertEqual(Set(c.triggers.keys), Set(VoiceEvent.allCases.map(\.rawValue)))
         let used = c.triggers.values.flatMap(\.clips)
         XCTAssertEqual(used.count, Set(used).count, "a clip belongs to one trigger")
@@ -100,21 +100,26 @@ final class VoiceCatalogTests: XCTestCase {
     }
 
     /// The tone Moritz chose. The original stays unchanged and outside the repository, the candidates are not in the catalog.
-    func testRewardToneIsTheOriginal() throws {
+    func testRewardTonesAreTheApprovedFiles() throws {
         let c = try VoiceCatalog(folder: folder)
-        let clip = try XCTUnwrap(c.clips[RewardTone.hit.rawValue])
-        XCTAssertEqual(clip.fileName, "ALTO_TURN_SUCCESS_USER_MASTER.wav")
-        XCTAssertEqual(clip.sha256, "ab63986f0d968fc76b1153ef2e3896c884a4a7bfa6408d8a7ac0d56e8d88055b")
-        XCTAssertTrue(clip.isSound)
-        for tone in RewardTone.allCases { XCTAssertEqual(c.clips[tone.rawValue] != nil, tone.approved) }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(clip.fileName).path))
-
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), target = temp.appendingPathComponent("target")
-        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        let approved: [RewardTone: String] = [
+            .hit: "ab63986f0d968fc76b1153ef2e3896c884a4a7bfa6408d8a7ac0d56e8d88055b",
+            .five: "9576a1e8f60d69128cbfe387e604227bf6b38f72f66041377f35a41324b5c14f",
+            .ten: "3c219a05125f196f6c1ee8a86e5e5674f6093110b3cae1ef40913384bd34ffd2"]
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), source = temp.appendingPathComponent("source"), target = temp.appendingPathComponent("target")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temp) }
-        try Data(count: clip.size!).write(to: temp.appendingPathComponent(clip.fileName))
-        XCTAssertEqual(try VoiceLibrary.install(from: temp, to: target, catalog: c) { _ in clip.sha256 }, 1)
-        XCTAssertEqual(VoiceLibrary(catalog: c, folders: [target]) { _ in clip.sha256 }.packs["reward"], .init(installed: 1))
+        for tone in RewardTone.allCases {
+            let clip = try XCTUnwrap(c.clips[tone.rawValue])
+            XCTAssertEqual(clip.sha256, approved[tone])
+            XCTAssertTrue(clip.isSound)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(clip.fileName).path), "the repository is public")
+            try Data(count: clip.size!).write(to: source.appendingPathComponent(clip.fileName))
+        }
+        XCTAssertEqual(try VoiceLibrary.install(from: source, to: target, catalog: c) { _ in nil }, 3)
+        let library = VoiceLibrary(catalog: c, folders: [target]) { _ in nil }
+        XCTAssertEqual(library.packs["reward"], .init(installed: 3))
+        for tone in RewardTone.allCases { XCTAssertEqual(tone.clip(in: library.files), tone.rawValue) }
     }
 
     func testLedgerRotatesRestsAndSurvivesARestart() throws {

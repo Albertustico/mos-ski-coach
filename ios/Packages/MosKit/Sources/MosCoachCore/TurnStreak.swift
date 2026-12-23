@@ -78,15 +78,14 @@ public struct TrainingContext: Sendable {
     }
 }
 
-/// The tones for confirmed hits. The recordings are private and not part of the repository.
+/// The tones for confirmed hits, all three approved by Moritz. The recordings are private and not part of the repository.
 public enum RewardTone: String, CaseIterable, Sendable {
     case hit = "reward_hit", five = "reward_streak_5", ten = "reward_streak_10"
 
-    /// Moritz chose the tone for a hit himself. The two others are candidates nobody has listened to yet, so they stay
-    /// silent. Set them to true only after Moritz has approved them.
-    public var approved: Bool { self == .hit }
-    /// The tone that may really be played: without approval the normal one.
-    public var audible: Self { approved ? self : .hit }
+    /// The recording to play: its own, else the normal hit, else nil for the calculated tone.
+    public func clip(in files: [String: URL]) -> String? {
+        [rawValue, Self.hit.rawValue].first { files[$0] != nil }
+    }
 
     static func after(_ streak: Int) -> Self { streak == 5 ? .five : streak == 10 ? .ten : .hit }
 }

@@ -93,9 +93,14 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(tones, (1...12).map { .tone($0 == 5 ? .five : $0 == 10 ? .ten : .hit) })
     }
 
-    func testCandidatesAreNotApprovedAndTheNormalToneSounds() {
-        XCTAssertEqual(RewardTone.allCases.filter(\.approved), [.hit])
-        for tone in RewardTone.allCases { XCTAssertEqual(tone.audible, .hit) }
+    func testEveryRewardHasItsOwnToneAndFallsBackToTheHit() {
+        let url = URL(fileURLWithPath: "/x")
+        let all = Dictionary(uniqueKeysWithValues: RewardTone.allCases.map { ($0.rawValue, url) })
+        for tone in RewardTone.allCases {
+            XCTAssertEqual(tone.clip(in: all), tone.rawValue)
+            XCTAssertEqual(tone.clip(in: ["reward_hit": url]), "reward_hit")
+            XCTAssertNil(tone.clip(in: [:]))
+        }
     }
 
     func testRewardsFollowTheSwitches() {
