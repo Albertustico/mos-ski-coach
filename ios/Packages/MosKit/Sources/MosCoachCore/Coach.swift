@@ -208,7 +208,10 @@ public struct Coach: Sendable {
         let findings = self.findings(run)
 
         if Self.teaches(run) {
-            memory.plan.record(hitRate: focusHitRate(run), sub: s.sub)
+            // the stored balance also contains `forwardMove`, which shows how the boots slow down and not where the body is
+            var sub = s.sub
+            sub.balance = 100 * max(0, 1 - s.backseatShare / 0.5)
+            memory.plan.record(hitRate: focusHitRate(run), sub: sub)
             memory.targets.record(turns)
         }
 
@@ -241,10 +244,7 @@ public struct Coach: Sendable {
         guard Self.teaches(run) else { return [] }
         var out: [(Focus, Cue)] = []
         if s.parallelism < 70 && s.medianEdge < 20 { out.append((.parallel, Cue("wedge"))) }
-        let noForward = zip(turns.indices, turns).contains { i, _ in
-            i >= 5 && turns[(i - 5)...i].filter { !$0.forwardMove }.count >= 4
-        }
-        if s.backseatShare > 0.4 || (noForward && s.forwardShare < 0.34) { out.append((.balance, Cue("backseat"))) }
+        if s.backseatShare > 0.4 { out.append((.balance, Cue("backseat"))) }
         let frames = turns.filter { $0.aFrame }
         if frames.count >= 3 && Double(frames.count) >= 0.4 * Double(turns.count) {
             out.append((.parallel, Cue("aframe", [Int(median(frames.map(\.edgeDifference)).rounded())])))
@@ -296,8 +296,7 @@ public struct Coach: Sendable {
     private var isBackseat: Bool {
         guard recent.count >= 5 else { return false }
         let back = recent.filter { $0.lean < -memory.targets.backseat.value }.count
-        let noForward = recent.count == 6 && recent.filter { !$0.forwardMove }.count >= 4
-        return Double(back) > 0.4 * Double(recent.count) || noForward
+        return Double(back) > 0.4 * Double(recent.count)
     }
 
     private var aFrameCount: Int { recent.suffix(5).filter { $0.aFrame }.count }
@@ -353,8 +352,7 @@ public enum CoachChat {
                 + "Your target is \(i(t.edge.value)) degrees. Early edging: \(i(last.earlyEdging)) out of 100."
         }
         if has("rücklage", "ruecklage", "balance", "vorlage", "backseat", "leaning back", "sitting back") {
-            return "Possible backseat in \(i(last.backseatShare * 100))% of your turns, moving forward at the turn change in "
-                + "\(i(last.forwardShare * 100))%. \(advice(.balance))"
+            return "Possible backseat in \(i(last.backseatShare * 100))% of your turns. \(advice(.balance))"
         }
         if has("parallel", "pflug", "innenski", "wedge", "inside ski") {
             return "Parallel skis: \(i(last.parallelism))%. Edge similarity: \(i(last.edgeSimilarity)) out of 100. \(advice(.parallel))"

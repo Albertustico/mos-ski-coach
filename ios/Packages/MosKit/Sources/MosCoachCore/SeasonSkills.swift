@@ -37,6 +37,9 @@ public enum Discipline: String, CaseIterable, Codable, Sendable {
         case .powder: return [0.40,0.10,0.15,0.35]
         }
     }
+    func score(_ quality: TurnQuality) -> Int {
+        Int((zip(quality.axes,weights).reduce(0.0) { $0 + $1.0 * $1.1 }*1.6).rounded())
+    }
 }
 
 public enum SkiSkill: String, CaseIterable, Sendable {
@@ -113,11 +116,23 @@ public struct SkillSegment: Sendable {
     public let discipline: Discipline
     public let iq: Int
     public let metrics: [SkiSkill:Double]
+    /// Mean of the readings behind the skills of `Discipline.path` that are no `SkiSkill`.
+    public let readings: [Metric:Double]
     public private(set) var turnRange = 0..<0
-    public init(discipline: Discipline, iq: Int, metrics: [SkiSkill:Double]) {
+    /// Seconds between two turns that still belong together.
+    static let longestGap = 2.0
+    public init(discipline: Discipline, iq: Int, metrics: [SkiSkill:Double], readings: [Metric:Double] = [:]) {
         self.discipline = discipline
         self.iq = iq
         self.metrics = metrics
+        self.readings = readings
+    }
+    public func average(_ skill: PathSkill) -> Double? {
+        switch skill.source {
+        case .skill(let s): return metrics[s]
+        case .metric(let m): return readings[m]
+        case .none: return nil
+        }
     }
 
     /// Input is one run in chronological order. Break at gaps and changes of style.
@@ -129,19 +144,20 @@ public struct SkillSegment: Sendable {
         func emit() {
             defer { group.removeAll(keepingCapacity:true) }
             guard group.count >= 3, let style, let quality = TurnQuality.average(group.compactMap(\.quality)) else { return }
-            let weighted = zip(quality.axes,style.weights).reduce(0.0) { $0 + $1.0 * $1.1 }
             var metrics = [SkiSkill:Double]()
             for skill in SkiSkill.allCases {
                 let values = group.compactMap(skill.measurement).filter(\.isFinite)
                 if !values.isEmpty { metrics[skill] = values.reduce(0,+)/Double(values.count) }
             }
-            var result = Self(discipline:style,iq:Int((weighted*1.6).rounded()),metrics:metrics)
+            var readings = [Metric:Double]()
+            for metric in [Metric.shape,.similarity,.sync] { readings[metric] = metric.meanValue(group) }
+            var result = Self(discipline:style,iq:style.score(quality),metrics:metrics,readings:readings)
             result.turnRange = startIndex..<(startIndex + group.count)
             segments.append(result)
         }
         for (index,t) in turns.enumerated() {
             let next = Discipline(t)
-            if next != style || (group.last.map { t.start-$0.end > 2 } ?? false) { emit() }
+            if next != style || (group.last.map { t.start-$0.end > longestGap } ?? false) { emit() }
             style = next
             if style != nil {
                 if group.isEmpty { startIndex = index }
@@ -156,6 +172,12 @@ public struct SkillSegment: Sendable {
 public struct SkillReport: Sendable {
     public let best: [Discipline:Int]
     public let averages: [SkiSkill:Double]
+    private let readings: [Metric:Double]
+    /// Median and middle half of all segments of this style among the last 50, next to the best ones above. The middle
+    /// half needs four segments. Styles are never mixed.
+    public let typical: Int?
+    public let usual: ClosedRange<Int>?
+    public let count: Int
     private let discipline: Discipline
     public let leaders:[Int]
     public let included: Int
@@ -163,7 +185,11 @@ public struct SkillReport: Sendable {
         self.discipline = discipline
         let window = newestFirst.prefix(50)
         best = Dictionary(grouping:newestFirst,by:\.discipline).compactMapValues { $0.map(\.iq).max() }
-        let top = window.filter { $0.discipline == discipline }.sorted { $0.iq > $1.iq }.prefix(5)
+        let same = window.filter { $0.discipline == discipline }.sorted { $0.iq > $1.iq }
+        let top = same.prefix(5)
+        count = same.count
+        typical = OfflineCoach.median(same.map { Double($0.iq) }).map { Int($0.rounded()) }
+        usual = same.count < 4 ? nil : same[same.count - 1 - same.count/4].iq...same[same.count/4].iq
         leaders = top.map(\.iq)
         included = top.count
         var result = [SkiSkill:Double]()
@@ -172,6 +198,23 @@ public struct SkillReport: Sendable {
             if !values.isEmpty { result[skill] = values.reduce(0,+)/Double(values.count) }
         }
         averages = result
+        var means = [Metric:Double]()
+        for metric in Set(top.flatMap(\.readings.keys)) {
+            let values = top.compactMap { $0.readings[metric] }.filter(\.isFinite)
+            if !values.isEmpty { means[metric] = values.reduce(0,+)/Double(values.count) }
+        }
+        readings = means
+    }
+    public func average(_ skill: PathSkill) -> Double? {
+        switch skill.source {
+        case .skill(let s): return averages[s]
+        case .metric(let m): return readings[m]
+        case .none: return nil
+        }
+    }
+    /// The measured card of the path with the lowest level. A card without a level is never recommended.
+    public var recommendedCard: PathSkill? {
+        discipline.path.compactMap { card in card.level(average(card)).map { (card,$0) } }.min { $0.1 < $1.1 }?.0
     }
     public var recommended: SkiSkill? {
         discipline.skills.filter { averages[$0] != nil }.min { $0.level(averages[$0] ?? 0) < $1.level(averages[$1] ?? 0) }

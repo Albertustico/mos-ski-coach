@@ -157,6 +157,35 @@ final class CoachTests: XCTestCase {
         XCTAssertEqual(cues.map(\.0), [20, 40, 60])
     }
 
+    /// `forwardMove` only says that the boots slowed down against the skis early in the turn. Without it nobody leans back.
+    func testNoBrakingBootIsNoBackseat() {
+        let calm: (inout TurnMetrics) -> Void = { $0.lean = 3; $0.forwardMove = false }
+        let r = run((0..<12).map { turn($0, calm) })
+        XCTAssertEqual(r.summary.backseatShare, 0)
+        XCTAssertFalse(Coach().findings(r).contains(Cue("backseat")))
+
+        // the focus of the next runs does not depend on it either
+        let moving = run((0..<12).map { turn($0) { $0.lean = 3 } })
+        var a = Coach(), b = Coach()
+        _ = a.runFinished(r)
+        _ = b.runFinished(moving)
+        XCTAssertEqual(a.focus, b.focus)
+
+        // while skiing, with balance as the focus
+        var c = coach { $0.lean = -6; $0.backseat = true }
+        XCTAssertEqual(c.focus, .balance)
+        XCTAssertFalse(play(&c, from: 1, count: 60, calm).map(\.1.id).contains("backseat_run"))
+
+        let text = CoachChat.answer("Am I in the backseat?", runs: [r.summary], memory: CoachMemory())
+        XCTAssertFalse(text.lowercased().contains("moving forward"), text)
+        XCTAssertTrue(text.contains("0%"), text)
+    }
+
+    func testRealBackseatIsStillFound() {
+        let r = run((0..<12).map { i in turn(i) { if i < 6 { $0.lean = -6; $0.backseat = true } } })
+        XCTAssertTrue(Coach().findings(r).contains(Cue("backseat")))
+    }
+
     func testAFrameWaitsForStraightSection() {
         let frame: (inout TurnMetrics) -> Void = { $0.aFrame = true; $0.edgeDifference = 14; $0.edgeSimilarity = 30; $0.parallelism = 50 }
         var c = coach(frame)
