@@ -33,37 +33,37 @@ final class SkiHaptics {
 }
 
 struct StartSki: AppIntent {
-    static var title: LocalizedStringResource = "Ski-Aufzeichnung starten"
+    static var title: LocalizedStringResource = "Start ski recording"
     static var openAppWhenRun = true
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let model = CoachDevice.model
         if !model.active && !RawDataCleaner.shared.working { model.toggleSession() }
-        let answer = model.active ? "Die Aufzeichnung läuft." : RawDataCleaner.shared.working ? "Die Rohdaten werden gerade gelöscht. Versuche es gleich noch einmal." : "Der vorherige Skitag wird noch gespeichert."
+        let answer = model.active ? "Recording is on." : RawDataCleaner.shared.working ? "The raw data is being deleted. Try again in a moment." : "The last ski day is still being saved."
         return .result(dialog:"\(answer)")
     }
 }
 struct ReadIQ: AppIntent {
-    static var title: LocalizedStringResource = "Alto:IQ abfragen"
+    static var title: LocalizedStringResource = "Ask for Alto:IQ"
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let model = CoachDevice.model
         let value = model.active ? model.latestTurn?.quality?.iq : nil
-        let answer = value.map { "Dein letzter Schwung hat \(ScoreName.title) \($0)." } ?? "Noch kein gewerteter Schwung."
+        let answer = value.map { "Your last turn has \(ScoreName.title) \($0)." } ?? "No scored turn yet."
         return .result(dialog:"\(answer)")
     }
 }
 struct SkiFlow: AppIntent {
-    static var title: LocalizedStringResource = "Flow-Modus wählen"
+    static var title: LocalizedStringResource = "Choose Flow mode"
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let model = CoachDevice.model
         model.mode = .flow
         model.muted = true
-        return .result(dialog:"Flow ist aktiv. Der Coach ist stumm.")
+        return .result(dialog:"Flow is on. The coach is silent.")
     }
 }
 struct SkiShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent:StartSki(),phrases:["Starte \(.applicationName) Skifahren"],shortTitle:"Ski starten",systemImageName:"figure.skiing.downhill")
-        AppShortcut(intent:ReadIQ(),phrases:["Wie ist mein aktueller IQ bei \(.applicationName)"],shortTitle:"Alto:IQ",systemImageName:"gauge")
-        AppShortcut(intent:SkiFlow(),phrases:["Wechsle auf Flow bei \(.applicationName)"],shortTitle:"Flow",systemImageName:"speaker.slash")
+        AppShortcut(intent:StartSki(),phrases:["Start skiing with \(.applicationName)"],shortTitle:"Start skiing",systemImageName:"figure.skiing.downhill")
+        AppShortcut(intent:ReadIQ(),phrases:["What is my current IQ in \(.applicationName)"],shortTitle:"Alto:IQ",systemImageName:"gauge")
+        AppShortcut(intent:SkiFlow(),phrases:["Switch to Flow in \(.applicationName)"],shortTitle:"Flow",systemImageName:"speaker.slash")
     }
 }

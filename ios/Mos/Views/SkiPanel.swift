@@ -496,7 +496,7 @@ struct FeedbackOptions: View {
             if model.mode != .track {
                 Toggle("Hey Coach · offline",isOn:$settings.wakeEnabled)
                 if model.wakeEnabled {
-                    Text(model.assistant.armed ? "Microphone active · say Hey Coach" : "Listening pauses at speed or in sustained noise. Needs German offline speech recognition.").font(.caption)
+                    Text(model.assistant.armed ? "Microphone active · say Hey Coach" : "Listening pauses at speed or in sustained noise. Needs offline speech recognition on this iPhone.").font(.caption)
                 }
                 Toggle("During turns",isOn:$settings.liveAudio)
                 Text("When you stop").font(.headline)
