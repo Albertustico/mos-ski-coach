@@ -37,9 +37,12 @@ final class PisteDirectoryTests: XCTestCase {
         // straight lines through the middle of piste 1 (1.1 km north), one position every 10 m
         for degrees in [30.0, 45, 60, 90] {
             let a = degrees * .pi / 180, kx = 111_195 * cos(47.503 * .pi / 180)
-            let line = (-25...25).map { i in
-                TrackPoint(t: Double(i + 25), lat: 47.503 + Double(i) * 10 * cos(a) / 111_195, lon: 12.2 + Double(i) * 10 * sin(a) / kx,
-                           speed: 10, alt: 0, edgeLeft: 0, edgeRight: 0, g: 1, accuracy: 5)
+            var line: [TrackPoint] = []
+            for i in -25...25 {
+                let metres = Double(i) * 10
+                let lat: Double = 47.503 + metres * cos(a) / 111_195
+                let lon: Double = 12.2 + metres * sin(a) / kx
+                line.append(TrackPoint(t: Double(i + 25), lat: lat, lon: lon, speed: 10, alt: 0, edgeLeft: 0, edgeRight: 0, g: 1, accuracy: 5))
             }
             XCTAssertFalse(d.visit(line).pistes.contains(0), "\(degrees) degrees")
         }
