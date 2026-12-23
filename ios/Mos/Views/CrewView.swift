@@ -5,8 +5,9 @@ import UniformTypeIdentifiers
 
 /// Local ranking. Friends exchange a small JSON file over AirDrop, there is no server.
 struct CrewView: View {
-    enum Board: String, CaseIterable { case msi, edges, moguls
-        var title: String { self == .msi ? ScoreName.title : self == .edges ? "Edge" : "Rough" }
+    /// No ranking by edge angle: nobody should tip further to beat a friend.
+    enum Board: String, CaseIterable { case msi, moguls
+        var title: String { self == .msi ? ScoreName.title : "Rough" }
     }
     @Environment(AppModel.self) private var model
     @State private var board = Board.msi
@@ -19,14 +20,13 @@ struct CrewView: View {
     private func score(_ e: CrewEntry) -> Int {
         switch board {
         case .msi: return e.msi
-        case .edges: return e.edge
         case .moguls: return e.moguls
         }
     }
 
     private func scoreText(_ e: CrewEntry) -> String {
         let s = score(e)
-        return s == 0 ? "--" : board == .edges ? "\(s)°" : "\(s)"
+        return s == 0 ? "--" : "\(s)"
     }
 
     var body: some View {
