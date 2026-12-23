@@ -1,0 +1,23 @@
+name: Runner check
+on: push
+permissions:
+  contents: read
+concurrency:
+  group: runner-check
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - run: uname -m
+      - if: startsWith(matrix.os, 'macos')
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devicetypes | grep -i '13-mini'
