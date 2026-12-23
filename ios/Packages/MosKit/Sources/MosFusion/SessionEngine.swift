@@ -163,6 +163,8 @@ public final class SessionEngine {
             if e == .calibrated, let m { forgetMountDoubt(); events.append(.calibrated(side, m)) }
         }
         updateCalibrationText()
+        // the clock also runs here, because without GPS and barometer nothing else calls `tick`
+        if !usesPhone, let t = samples.last?.t, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
         for (l, r) in pairer.add(samples, side: side) {
             guard var bl = calLeft.body(l), var br = calRight.body(r) else { continue }
             bl.roll += edgeOffset
