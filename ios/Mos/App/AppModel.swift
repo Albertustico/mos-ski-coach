@@ -761,8 +761,10 @@ final class AppModel {
     private func finish(_ s: Session) {
         let runs = s.runs.filter { $0.summary.countsInTotals }, start = s.start
         let totals = (runs.count, runs.map(\.turnCount).reduce(0, +), runs.map(\.descent).reduce(0, +), runs.map(\.topSpeed).max() ?? 0)
+        // the store deletes a session without runs, it must not be read after that
+        let hasRuns = !s.runs.isEmpty
         store.finish(s, at: Date())
-        HealthExport.finish(s)
+        if hasRuns { HealthExport.finish(s) }
         closing = nil
         guard let (check, whole) = ended else { return }
         ended = nil
@@ -941,7 +943,7 @@ final class AppModel {
     func updateCrew() {
         let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.countsInTotals }
         let best = runs.compactMap { $0.summary.quality?.iq }.max() ?? 0
-        let edge = runs.filter { $0.turnCount >= 8 }.map(\.medianEdge).max() ?? 0
+        let edge = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.map(\.medianEdge).max() ?? 0
         let moguls = runs.filter(\.rough).compactMap { $0.summary.quality?.iq }.max() ?? 0
         let me = CrewEntry(id: userID, name: userName, msi: best, edge: Int(edge.rounded()), moguls: moguls, updated: Date())
         crew = CrewEntry.merge(crew, [me])
