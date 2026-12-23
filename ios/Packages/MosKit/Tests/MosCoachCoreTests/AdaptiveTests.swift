@@ -59,6 +59,7 @@ final class AdaptiveTests: XCTestCase {
         XCTAssertEqual(p.hits,6)
         XCTAssertLessThan(p.hits,p.target)
         var one = RunSummary(), two = RunSummary()
+        one.turnCount = 10; two.turnCount = 10       // a run without turns waits for the confirmation
         one.topSpeed = 14; one.descent = 500
         two.maxEdge = 55; two.topSpeed = 9
         let records = PersonalRecords([one,two])

@@ -155,7 +155,7 @@ public struct PersonalRecords: Equatable, Sendable {
     public var iq: Int?
     public var speed = 0.0, edge = 0.0, descent = 0.0
     public init(_ runs: [RunSummary]) {
-        for r in runs where r.phone?.manual != true {
+        for r in runs where r.phone?.manual != true && r.countsInTotals {
             if let value = r.moIQ ?? r.quality?.iq { iq = max(iq ?? 0,value) }
             if r.measured && r.hasGap != true { edge = max(edge,r.maxEdge) }
             speed = max(speed,r.topSpeed)

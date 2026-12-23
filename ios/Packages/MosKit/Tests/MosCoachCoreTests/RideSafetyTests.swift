@@ -170,6 +170,26 @@ final class RideSafetyTests: XCTestCase {
         for v in [nil, 0, .nan] as [Double?] { XCTAssertNil(TopSpeed.sentence(v, phase: .lift)) }
     }
 
+    /// A bus ride without boot data looks like a schuss. Until the rider says yes it is in no sum and no record.
+    func testUnconfirmedDescentsAreNotCounted() {
+        var ski = RunSummary(), bus = RunSummary()
+        ski.turnCount = 12; ski.descent = 300; ski.topSpeed = 10
+        bus.descent = 420; bus.topSpeed = 20; bus.hasGap = true
+        func chat(_ q: String, _ r: [RunSummary]) -> String { CoachChat.answer(q, runs: r, memory: CoachMemory()) }
+        XCTAssertTrue(chat("How was my day?", [ski, bus]).contains("Today: 1 run, 12 turns, 300 vertical meters."))
+        XCTAssertEqual(chat("How fast was I?", [ski, bus]), "Top speed today: 36 km/h.")
+        XCTAssertTrue(chat("How was my day?", [bus]).contains("once you confirm"))
+        XCTAssertEqual(PersonalRecords([ski, bus]).speed, 10)
+        XCTAssertEqual(PersonalRecords([ski, bus]).descent, 300)
+
+        var no = bus
+        no.confirmed = false
+        XCTAssertTrue(chat("How was my day?", [no]).hasPrefix("No runs yet today"))
+        bus.confirmed = true
+        XCTAssertTrue(chat("How was my day?", [ski, bus]).contains("Today: 2 runs, at least 12 turns, 720 vertical meters."))
+        XCTAssertEqual(PersonalRecords([ski, bus]).speed, 20)
+    }
+
     func testUnknownIsNotZero() {
         var a = RunSummary(), b = RunSummary()
         a.turnCount = 10; b.turnCount = 12; b.descent = 300; b.topSpeed = 10
@@ -181,6 +201,7 @@ final class RideSafetyTests: XCTestCase {
         XCTAssertTrue(chat("How was my day?", [b]).contains("12 turns, 300 vertical meters."))
         var missed = b
         missed.turnCount = 0
+        missed.confirmed = true
         XCTAssertTrue(chat("How was my day?", [missed]).contains("1 run, no turns recognized, 300 vertical meters."))
         XCTAssertTrue(chat("How was my day?", [missed, b]).contains("2 runs, at least 12 turns, 600 vertical meters."))
         XCTAssertTrue(CoachCommand.report(missed).hasPrefix("Last run: no turns recognized, top speed 36"))

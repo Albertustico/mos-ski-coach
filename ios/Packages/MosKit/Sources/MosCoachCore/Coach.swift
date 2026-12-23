@@ -198,9 +198,9 @@ public struct Coach: Sendable {
     /// Run finished: summary plus at most two explanations, then the targets adapt.
     public mutating func runFinished(_ run: FinishedRun, battery: [Side: Int] = [:]) -> [Cue] {
         let turns = run.measuredTurns, s = run.summary
-        runNumber += 1
+        if s.countsInTotals { runNumber += 1 }
         if usesPhone { return phoneRunFinished(s) }
-        memory.runsTotal += 1
+        if s.countsInTotals { memory.runsTotal += 1 }
         guard s.measured else { return batteryCues(battery) }
         // the first rated run sets the targets, even if an unusable run came before it
         if Self.teaches(run), memory.targets == CoachTargets(), let msi = s.msi { memory.targets = CoachTargets(msi: msi) }
@@ -329,7 +329,12 @@ public enum CoachChat {
     public static let suggestions = ["How did I ski today?", "What's my focus?", "How good are my edges?",
                                      "Am I in the backseat?", "How fast was I?"]
 
-    public static func answer(_ question: String, runs: [RunSummary], memory: CoachMemory) -> String {
+    /// `all`: the runs of today, oldest first. A descent that may have been a gondola or a bus counts only after a yes.
+    public static func answer(_ question: String, runs all: [RunSummary], memory: CoachMemory) -> String {
+        let runs = all.filter(\.countsInTotals)
+        if runs.isEmpty, all.contains(where: \.needsConfirmation) {
+            return "I only have a descent without recognized turns today. It counts once you confirm that it was a ski run."
+        }
         let q = question.lowercased()
         func has(_ w: String...) -> Bool { w.contains { q.contains($0) } }
         guard let last = runs.last else { return "No runs yet today. Go ski one and I'll take a look." }
