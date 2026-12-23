@@ -57,6 +57,12 @@ struct RiderWall: View {
                     }
                 } header: { Text("Trophies · \(model.awards.filter(\.unlocked).count) / \(model.awards.count)") }
                 footer: { Text("First Chair counts a descent before 9 am. All-Weather counts clean turns on groomed, icy, soft and chopped snow. Surface estimates come from the boot sensors.") }
+                Section {
+                    let marks = model.milestones.unlocked
+                    if marks.isEmpty { Text("No mark yet. The first one is \(ScoreName.title) \(MilestoneLedger.goals[0]) in one style.").foregroundStyle(MosColor.secondary) }
+                    ForEach(marks.sorted { $0.goal > $1.goal }) { mark in Label(mark.title,systemImage:"medal.fill") }
+                } header: { Text("\(ScoreName.title) marks") }
+                footer: { Text("Personal marks, not a rank. A mark needs eight turns in a row in one style and stays once unlocked.") }
                 Section("Season badges") {
                     let now = Date()
                     let year = Calendar.current.component(.year,from:now)

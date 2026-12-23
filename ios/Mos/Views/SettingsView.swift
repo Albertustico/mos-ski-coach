@@ -240,7 +240,7 @@ struct PrivateRecordings: View {
         VStack(alignment: .leading, spacing: 13) {
             ForEach(model.voicePacks.sorted { $0.key < $1.key }, id: \.key) { name, pack in
                 HStack {
-                    Text(name.replacingOccurrences(of: "_", with: " ").capitalized)
+                    Text(name == "reward" ? "Reward sounds" : name.replacingOccurrences(of: "_", with: " ").capitalized)
                     Spacer()
                     Text(state(pack)).foregroundStyle(MosColor.secondary)
                 }.font(MosFont.of(14))

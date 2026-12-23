@@ -101,7 +101,7 @@ struct HomeTab: View {
         let counted = season.counted
         let days = Set(counted.map { Calendar.current.startOfDay(for: $0.start) }).count
         let banner = HStack(spacing: 12) {
-            ScoreTile(score: best?.segment.iq)
+            ScoreTile(score: best?.segment.iq, label: "Segment")
             VStack(alignment: .leading, spacing: 4) {
                 Caps("Season best", size: 13, color: .white)
                 Caps(best.map { $0.segment.discipline.rawValue + " segment" } ?? "No scored segment yet", size: 10, color: .white)
@@ -142,7 +142,7 @@ struct HomeTab: View {
                     .font(MosFont.of(15, .medium)).lineLimit(1)
             }
             Spacer(minLength: 4)
-            ScoreText(score: index.best(on: day.id), size: 19)
+            ScoreText(score: index.best(on: day.id), size: 19, label: "Segment")
             Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
         }
         .padding(.horizontal, 23).frame(minHeight: 75).contentShape(Rectangle())
@@ -245,7 +245,7 @@ struct ProfileView: View {
                     bestEver
                     VStack(spacing: 14) {
                         Radar(best: bests)
-                        Text("Best \(ScoreName.title) per style, all seasons").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                        Text("Best segment score per style, all seasons").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                     }.frame(maxWidth: .infinity).padding(.top, 16).padding(.bottom, 22)
                 }.instrumentCard()
                 skills
@@ -284,7 +284,7 @@ struct ProfileView: View {
     }
     private var bestCard: some View {
         HStack {
-            ScoreTile(score: index.best?.iq)
+            ScoreTile(score: index.best?.iq, label: "Segment")
             Spacer()
             VStack(spacing: 11) {
                 Caps("Best ever", size: 13, color: .white)
@@ -296,7 +296,7 @@ struct ProfileView: View {
 
     private var skills: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Caps("\(ScoreName.title) by style", size: 12, color: MosColor.text)
+            Caps("Segment score by style", size: 12, color: MosColor.text)
             ForEach(Discipline.allCases, id: \.self) { d in
                 NavigationLink(value: Route.style(d)) {
                     HStack(spacing: 12) {

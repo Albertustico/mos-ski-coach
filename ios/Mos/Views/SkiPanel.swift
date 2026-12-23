@@ -97,7 +97,7 @@ struct SkiPanel: View {
             if let card = model.card {
                 let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline)
                 NavigationStack {
-                    SkillLesson(route: SkillRoute(card: card), average: report.average(card)) { lesson = false }
+                    SkillLesson(route: SkillRoute(card: card), report: report) { lesson = false }
                         .environment(\.pageRoot, true)
                         .toolbar { Button("Done") { lesson = false } }
                 }.buttonStyle(.plain)
@@ -145,7 +145,8 @@ struct SkiPanel: View {
     private var training: some View {
         let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline)
         let card = model.card
-        let best = card.flatMap { model.level($0, average: report.average($0)) }
+        let earned = card.flatMap { model.levels.earned($0) }
+        let best = earned ?? card.flatMap { model.levels.estimate($0, report) }
         return VStack(spacing: 14) {
             Button { skills = true } label: {
                 HStack {
@@ -168,14 +169,14 @@ struct SkiPanel: View {
                         HStack(spacing: 14) {
                             VStack(spacing: 11) {
                                 LevelBadge(level: best, width: 48).frame(height: 40)
-                                Caps("Best ever", size: 9)
+                                Caps(best != nil && earned == nil ? "Estimate" : "Earned", size: 9)
                             }
                             Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
                         }.padding(.leading, 18).padding(.trailing, 6)
                     }.contentShape(Rectangle())
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Training level \(model.training.level). " + (best.map { "Best ever level \($0)" } ?? "No level yet"))
+                .accessibilityLabel("Training level \(model.training.level). " + (best.map { (earned == nil ? "Estimated level " : "Earned level ") + String($0) } ?? "No level yet"))
                 .accessibilityAddTraits(.isButton).accessibilityHint("Opens the lesson of this skill")
                 if model.active { HitDots(hits: model.training.hits) }
             }
@@ -319,8 +320,7 @@ struct ModePicker: View {
         model.liveAudio = mode != .flow && mode != .track
         model.scoreOnly = false
         if mode == .pro, let suggested = report.recommendedCard {
-            let level = model.level(suggested, average: report.average(suggested)) ?? 0
-            model.train(suggested, level: min(30, level + 1))
+            model.train(suggested, level: model.levels.next(suggested, report) ?? 1)
         }
         dismiss()
     }
@@ -368,7 +368,7 @@ struct FocusPicker: View {
                 Button {
                     let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: d)
                     if let card = report.recommendedCard ?? d.cards.first(where: \.measured) {
-                        model.train(card, level: min(30, (model.level(card, average: report.average(card)) ?? 0) + 1))
+                        model.train(card, level: model.levels.next(card, report) ?? 1)
                     }
                     dismiss()
                 } label: { PickCard(title: d.rawValue, on: model.discipline == d, height: 74, size: 14.5) { DisciplineIcon(discipline: d, size: 28) } }
@@ -384,12 +384,12 @@ struct SkillPicker: View {
     var body: some View {
         PickPage(title: "Select Skill") {
             ForEach(model.discipline.cards) { card in
-                let level = model.level(card, average: nil)
+                let level = model.levels.earned(card)
                 Button {
                     model.train(card, level: min(30, (level ?? 0) + 1))
                     dismiss()
                 } label: {
-                    PickCard(title: card.title, text: card.measured ? level.map { "Best level \($0)" } ?? "No level yet" : "Drill without a level", on: model.card == card) { ModeIcon(mode: .pro) }
+                    PickCard(title: card.title, text: card.measured ? level.map { "Earned level \($0)" } ?? "No earned level yet" : "Drill without a level", on: model.card == card) { ModeIcon(mode: .pro) }
                 }
             }
         }
