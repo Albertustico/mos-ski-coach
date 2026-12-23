@@ -534,6 +534,7 @@ struct RecapView: View {
                     score(loaded.days)
                     TurnTypesCard(types: loaded.types, period: .season(year))
                     styles(loaded.entries)
+                    SnowBestCard(runs: season)
                 } else { ProgressView().padding(40) }
             }
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
