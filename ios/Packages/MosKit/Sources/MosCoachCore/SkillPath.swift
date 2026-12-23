@@ -162,25 +162,47 @@ public extension Discipline {
 public struct SkillLevels: Equatable, Sendable {
     public private(set) var saved: [String: Int]
     public init(_ saved: [String: Int] = [:]) { self.saved = saved }
+
+    /// Reached in training, 16 of 20 turns. nil: not yet.
+    public func earned(_ skill: PathSkill) -> Int? { skill.measured ? saved[skill.key].map { min(SkillTraining.top, $0) } : nil }
+    /// What the best segments suggest. Never an earned level. nil: no reading, or too few segments have one.
+    public func estimate(_ skill: PathSkill, _ report: SkillReport) -> Int? {
+        report.support(skill) >= SkillReport.neededSupport ? skill.level(report.average(skill)) : nil
+    }
+    /// All 30 levels were earned. After that there is only free practice.
+    public func completed(_ skill: PathSkill) -> Bool { earned(skill) == SkillTraining.top }
+    /// The level the next training starts with. nil: this card has no levels.
+    public func next(_ skill: PathSkill, _ report: SkillReport) -> Int? {
+        guard skill.measured else { return nil }
+        return min(SkillTraining.top, max(earned(skill) ?? 0, estimate(skill, report) ?? 0) + 1)
+    }
     /// The higher of the earned level and the level of the season average. nil: nothing known, or no level for this card.
+    /// It mixes both, so do not call it earned. Prefer `earned` and `estimate`.
     public func level(_ skill: PathSkill, average: Double?) -> Int? {
         guard skill.measured else { return nil }
         return [saved[skill.key], skill.level(average)].compactMap { $0 }.max()
     }
     public mutating func earn(_ level: Int, _ skill: PathSkill) {
         guard skill.measured else { return }
-        saved[skill.key] = max(saved[skill.key] ?? 0, min(30, max(1, level)))
+        saved[skill.key] = max(saved[skill.key] ?? 0, min(SkillTraining.top, max(1, level)))
     }
 }
 
 /// Training of one level: 16 hits in the last 20 counted turns. A turn of another style or without a reliable
-/// reading does not count, neither as a hit nor as a miss.
+/// reading does not count, neither as a hit nor as a miss. The window may span several runs: it is no streak,
+/// see `TurnStreak`.
 public struct SkillTraining: Codable, Equatable, Sendable {
     public static let turns = 20, needed = 16, top = 30
     public private(set) var level: Int
     public private(set) var hits = [Bool]()
+    /// Level 30 is done. The hits are still counted, but nothing more can be earned.
+    public private(set) var finished: Bool
     public var hitCount: Int { hits.filter { $0 }.count }
-    public init(level: Int = 1) { self.level = min(Self.top, max(1, level)) }
+    /// `finished`: `SkillLevels.completed`, it only matters at the last level.
+    public init(level: Int = 1, finished: Bool = false) {
+        self.level = min(Self.top, max(1, level))
+        self.finished = finished && self.level == Self.top
+    }
 
     public struct Result: Equatable, Sendable {
         public let hit: Bool
@@ -189,17 +211,30 @@ public struct SkillTraining: Codable, Equatable, Sendable {
     }
     /// nil: the turn does not count.
     public mutating func record(_ turn: TurnMetrics, skill: PathSkill) -> Result? {
-        guard Discipline(turn) == skill.discipline, let value = skill.measurement(turn) else { return nil }
+        guard Discipline(turn, chosen: skill.discipline) == skill.discipline, let value = skill.measurement(turn) else { return nil }
         let hit = skill.reaches(value, level: level)
         return Result(hit: hit, earned: record(hit))
     }
-    /// Returns the completed level. After the last one the training goes on at that level.
+    /// Returns the completed level, the last one only once.
     public mutating func record(_ hit: Bool) -> Int? {
         hits = Array((hits + [hit]).suffix(Self.turns))
-        guard hits.count == Self.turns, hitCount >= Self.needed else { return nil }
+        guard !finished, hits.count == Self.turns, hitCount >= Self.needed else { return nil }
         let done = level
-        level = min(Self.top, level + 1)
+        if level == Self.top { finished = true } else { level += 1 }
         hits = []
         return done
+    }
+}
+
+public extension PathSkill {
+    /// Every card of every style, also the older ones without a place in the path.
+    static let all: [PathSkill] = Discipline.allCases.flatMap { $0.path + $0.extras }
+    init?(key: String) {
+        guard let card = Self.all.first(where: { $0.key == key }) else { return nil }
+        self = card
+    }
+    /// The card behind an older skill, under the title of the path if there is one.
+    static func card(_ skill: SkiSkill, _ discipline: Discipline) -> PathSkill {
+        all.first { $0.discipline == discipline && $0.skill == skill } ?? PathSkill(skill, discipline)
     }
 }

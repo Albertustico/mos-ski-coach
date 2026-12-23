@@ -17,7 +17,25 @@ public final class MosVoice: NSObject {
             }
         }
     }
+    /// A sentence begins.
     public var onSpoken: ((String) -> Void)?
+    /// The sentence that began last has ended. true: it was played to the end.
+    public var onSpokenEnd: ((Bool) -> Void)?
+    private var sentence = false
+    private var heard = false
+    private func sentenceBegins(_ text: String) {
+        sentenceEnds()
+        sentence = true
+        heard = false
+        onSpoken?(text)
+    }
+    private func sentenceEnds() {
+        guard sentence else { return }
+        let complete = heard
+        sentence = false
+        heard = false
+        onSpokenEnd?(complete)
+    }
     public var onMarker: (() -> Void)?
     public var onMode: (() -> Void)?
     public func media(title: String, mode: String) {
@@ -112,9 +130,17 @@ public final class MosVoice: NSObject {
     }
 
     public func music(_ index: Int) { stop(); mix.setMusic(index) }
-    public func ping(angle: Double) {
+    /// One tone for a confirmed hit. Without the private recording it is the built-in one.
+    public func reward(_ tone: RewardTone) {
         guard !muted, !speaking, gate.allowsTone(now) else { return }
-        mix.ping(angle)
+        let id = tone.audible.rawValue
+        if let url = files[id], mix.play(url, volume: catalog.clips[id]?.volume ?? 1) { return }
+        mix.ping()
+    }
+    /// The optional marker at the apex. It says when, not how well, so it always sounds the same.
+    public func markApex() {
+        guard !muted, !speaking, gate.allowsTone(now) else { return }
+        mix.ping()
     }
 
     // MARK: what to say
@@ -263,6 +289,7 @@ public final class MosVoice: NSObject {
     private func silence() {
         generation += 1
         rest = []
+        sentenceEnds()
         player?.stop()
         player = nil
         currentSpeech = nil
@@ -307,6 +334,7 @@ public final class MosVoice: NSObject {
     private func playNextCue() {
         generation += 1
         let g = generation
+        sentenceEnds()
         guard !rest.isEmpty else {
             if let ticket = gate.active?.ticket {
                 let step = gate.finished(ticket, now: now)
@@ -328,7 +356,7 @@ public final class MosVoice: NSObject {
             clip.volume = catalog.clips[cue.id]?.volume ?? 1
             if clip.play() {
                 if let trigger = triggerOf[cue.id] { remember(trigger, cue.id) }
-                if catalog.clips[cue.id]?.isSound != true { history.played(fallback); onSpoken?(fallback) }
+                if catalog.clips[cue.id]?.isSound != true { history.played(fallback); sentenceBegins(fallback) }
                 watch(g, seconds: clip.duration + 2)
                 return
             }
@@ -366,7 +394,7 @@ public final class MosVoice: NSObject {
         u.voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "en-US")
         currentSpeech = u
         synthesizer.speak(u)
-        history.played(text); onSpoken?(text)
+        history.played(text); sentenceBegins(text)
         watch(generation, seconds: 6 + Double(text.count) / 6)
     }
 
@@ -476,7 +504,7 @@ extension MosVoice: AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
             guard let self else { return }
             guard let current = self.player, ObjectIdentifier(current) == id else { return }
             self.player = nil
-            if flag { self.playNextCue() } else { self.speakFallback(self.fallback) }
+            if flag { self.heard = true; self.playNextCue() } else { self.speakFallback(self.fallback) }
         }
     }
 
@@ -489,6 +517,7 @@ extension MosVoice: AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.speaking, let current = self.currentSpeech, ObjectIdentifier(current) == id else { return }
             self.currentSpeech = nil
+            self.heard = true
             self.playNextCue()
         }
     }

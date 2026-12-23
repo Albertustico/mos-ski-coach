@@ -40,8 +40,11 @@ public struct VoiceClip: Decodable, Sendable {
     public let sha256: String?
     /// Why no trigger uses this clip.
     public let unused: String?
+    /// File name if it is not the id with ".mp3".
+    public let file: String?
+    public var fileName: String { file ?? id + ".mp3" }
     public var volume: Float { Float(pow(10, min(0, gain) / 20)) }
-    public var isSound: Bool { pack == "sfx" }
+    public var isSound: Bool { pack == "sfx" || pack == "reward" }
 }
 
 /// triggers.json and clips.json: every recording with its trigger, or the reason why it stays silent.
@@ -83,7 +86,7 @@ public struct VoiceLibrary: Sendable {
         for clip in catalog.clips.values {
             var pack = packs[clip.pack] ?? Pack(), found = false
             for folder in folders where files[clip.id] == nil {
-                let url = folder.appendingPathComponent(clip.id + ".mp3")
+                let url = folder.appendingPathComponent(clip.fileName)
                 guard let data = try? Data(contentsOf: url) else { continue }
                 found = true
                 if Self.intact(data, clip, digest) { files[clip.id] = url }
@@ -106,11 +109,11 @@ public struct VoiceLibrary: Sendable {
                                digest: (Data) -> String? = VoiceLibrary.sha256) throws -> Int {
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         var count = 0
+        let wanted = Dictionary(catalog.clips.values.map { ($0.fileName, $0) }, uniquingKeysWith: { a, _ in a })
         let all = FileManager.default.enumerator(at: source, includingPropertiesForKeys: nil)
         while let url = all?.nextObject() as? URL {
-            guard url.pathExtension == "mp3", let clip = catalog.clips[url.deletingPathExtension().lastPathComponent],
-                  clip.sha256 != nil, let data = try? Data(contentsOf: url), intact(data, clip, digest) else { continue }
-            try data.write(to: target.appendingPathComponent(clip.id + ".mp3"), options: .atomic)
+            guard let clip = wanted[url.lastPathComponent], clip.sha256 != nil, let data = try? Data(contentsOf: url), intact(data, clip, digest) else { continue }
+            try data.write(to: target.appendingPathComponent(clip.fileName), options: .atomic)
             count += 1
         }
         return count

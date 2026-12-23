@@ -8,11 +8,12 @@ final class IOSDucking {
     private var engine = AVAudioEngine()
     private var music = AVAudioPlayerNode()
     private var bell = AVAudioPlayerNode()
+    private var chime: AVAudioPlayer?
     private let format = AVAudioFormat(standardFormatWithSampleRate:44100,channels:1)!
     private var style = 0
     private var ticket = 0
     /// Headphones gone or a call: the own beat stays off as well.
-    var blocked = false { didSet { if blocked { ticket += 1; bell.stop(); music.stop(); engine.stop() } } }
+    var blocked = false { didSet { if blocked { ticket += 1; bell.stop(); chime?.stop(); music.stop(); engine.stop() } } }
 
     init() { connect() }
 
@@ -21,6 +22,7 @@ final class IOSDucking {
         engine = AVAudioEngine()
         music = AVAudioPlayerNode()
         bell = AVAudioPlayerNode()
+        chime = nil
         ticket += 1
         connect()
         if style > 0 { setMusic(style) }
@@ -85,19 +87,41 @@ final class IOSDucking {
     }
 
     func cancelPing() {
-        guard bell.isPlaying else { return }
+        guard bell.isPlaying || chime?.isPlaying == true else { return }
         ticket += 1
         bell.stop()
+        chime?.stop()
         restore()
     }
 
-    func ping(_ angle: Double) {
+    /// The recorded tone for a hit, only made quieter. false: the file cannot be played.
+    func play(_ url: URL, volume: Float) -> Bool {
+        if chime?.url != url { chime = try? AVAudioPlayer(contentsOf:url) }
+        guard let chime else { return false }
+        do { try duck(speech:false) } catch { restore(); return true }        // a call has the audio
+        ticket += 1
+        let id = ticket
+        bell.stop()
+        chime.currentTime = 0
+        chime.volume = volume
+        guard chime.play() else { restore(); return false }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for:.seconds(chime.duration+0.1))
+            guard let self, self.ticket == id else { return }
+            chime.stop()
+            self.restore()
+        }
+        return true
+    }
+
+    /// Always the same pitch: it must not reward more edge angle.
+    func ping() {
         guard let b = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:6174),
               let samples = b.floatChannelData?[0] else { return }
         b.frameLength = b.frameCapacity
         for i in 0..<Int(b.frameLength) {
             let t = Double(i)/44100
-            let p = 2*Double.pi*(720+angle*7)*t
+            let p = 2*Double.pi*(720+45*7.0)*t
             samples[i] = Float(0.21*(sin(p)+0.24*sin(2.01*p))*min(1,t*400)*exp(-38*t))
         }
         do {
