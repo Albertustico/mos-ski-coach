@@ -213,7 +213,7 @@ public struct Coach: Sendable {
         }
 
         // without 8 turns in a row there is no index, so the short version leaves it out
-        let numbers = [runNumber, s.turnCount, inZone, Int(s.maxEdge.rounded())]
+        let numbers = [runNumber, turns.count, inZone, Int(s.maxEdge.rounded())]
         var cues = [s.msi.map { Cue("run_summary", numbers + [$0], focus: focus) }
             ?? Cue("run_summary_short", numbers, focus: focus)]
         cues += findings.prefix(2)
