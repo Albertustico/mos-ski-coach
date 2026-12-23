@@ -47,16 +47,16 @@ public struct RunExport: Codable {
             }.joined(separator:"\n")
             return Data("<gpx version=\"1.1\" creator=\"Alto\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><trkseg>\(points)</trkseg></trk></gpx>".utf8)
         case "csv":
-            var csv = "utc,type,latitude,longitude,alt_m,speed_m_s,left_deg,right_deg,g,duration_s,roll_rms_deg,sync_ms,valid\n"
+            var csv = "utc,type,latitude,longitude,alt_m,speed_m_s,left_deg,right_deg,g,duration_s,roll_rms_deg,sync_ms,valid,gps_accuracy_m,gps_fix_utc\n"
             for p in track {
                 let edges = p.knownEdges(summary)
                 let cells = [p.lat, p.lon, p.knownAltitude, p.knownSpeed, edges.left, edges.right, p.g]
-                csv += "\(date(p.t)),gps,\(cells.map(cell).joined(separator:",")),,,,\n"
+                csv += "\(date(p.t)),gps,\(cells.map(cell).joined(separator:",")),,,,,\(cell(p.accuracy)),\(p.fixTime.map(date) ?? "")\n"
             }
             for t in turns {
                 let rms = t.syncRMS.map { String($0) } ?? ""
                 let lag = t.syncMS.map { String($0) } ?? ""
-                csv += "\(date(t.start)),turn,,,,,,,,\(t.duration),\(rms),\(lag),\(t.reliable.map(String.init) ?? "unknown")\n"
+                csv += "\(date(t.start)),turn,,,,,,,,\(t.duration),\(rms),\(lag),\(t.reliable.map(String.init) ?? "unknown"),,\n"
             }
             return Data(csv.utf8)
         default:

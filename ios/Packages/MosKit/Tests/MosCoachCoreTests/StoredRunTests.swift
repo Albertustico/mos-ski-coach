@@ -75,7 +75,71 @@ final class StoredRunTests: XCTestCase {
         XCTAssertNil(StoredRun.track(Data([9, 9, 9])))
     }
 
+    /// Bytes as every version up to 2.9 stored them: two points, 8 values each.
+    func testReadsTrackOfOlderVersions() throws {
+        var old = Data([1])
+        for v in [100.0, 47.5, 12.25] { withUnsafeBytes(of: v.bitPattern.littleEndian) { old.append(contentsOf: $0) } }
+        for v: Float in [0, 0, 0, 9, 1500, 30, 31, 1.5, 0.5, 0.25, -0.25, 10, 1499, 32, 33, 1.25] {
+            withUnsafeBytes(of: v.bitPattern.littleEndian) { old.append(contentsOf: $0) }
+        }
+        let track = try XCTUnwrap(StoredRun.track(old))
+        XCTAssertEqual(track, [
+            TrackPoint(t: 100, lat: 47.5, lon: 12.25, speed: 9, alt: 1500, edgeLeft: 30, edgeRight: 31, g: 1.5),
+            TrackPoint(t: 100.5, lat: 47.75, lon: 12, speed: 10, alt: 1499, edgeLeft: 32, edgeRight: 33, g: 1.25),
+        ])
+        XCTAssertNil(track[0].fixTime)
+        XCTAssertNil(track[0].accuracy)
+        XCTAssertEqual(TrackCodec.encode(track), old)       // without the new values the format stays the old one
+        // a point in the journal of 2.9 or in an exported file has no such keys either
+        let json = #"{"t":1,"lat":47,"lon":12,"speed":9,"alt":1500,"edgeLeft":30,"edgeRight":31,"g":1}"#
+        XCTAssertNil(try JSONDecoder().decode(TrackPoint.self, from: Data(json.utf8)).accuracy)
+    }
+
+    func testTrackKeepsTimeAndAccuracyOfThePosition() throws {
+        var a = point(edge: 30), b = point(edge: 31), c = point(edge: 32)
+        a.t = 5000; b.t = 5000.5; c.t = 5001
+        a.fixTime = 4999.5; a.accuracy = 4.5        // a position is older than its point
+        b.accuracy = 6
+        let back = try XCTUnwrap(StoredRun.track(StoredRun.data([a, b, c])))
+        XCTAssertEqual(back.map(\.fixTime), [4999.5, nil, nil])
+        XCTAssertEqual(back.map(\.accuracy), [4.5, 6, nil])
+        XCTAssertEqual(back.map(\.t), [5000, 5000.5, 5001])
+        XCTAssertNil(TrackCodec.decode(TrackCodec.encode([a, b]).dropLast()))
+
+        var s = RunSummary()
+        s.start = 5000
+        let rows = try csv(RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: [a, c], turns: [TurnMetrics()]))
+        XCTAssertEqual(Set(rows.map(\.count)), [15])
+        XCTAssertEqual(Array(rows[1][13...]), ["4.5", "1969-12-31T23:59:59.500Z"])
+        XCTAssertEqual(Array(rows[2][13...]), ["", ""])
+    }
+
+    func testEngineRecordsThePositionWithItsTimeAndAccuracy() {
+        let e = SessionEngine(phone: true)
+        _ = e.location(LocationFix(t: 1, lat: 47.4, lon: 12.2, speed: 8, course: 180, accuracy: 5))
+        for i in 0..<100 {
+            _ = e.phone(PhoneSample(t: 1 + Double(i) / 100, gravity: Vec3(0, -1, 0), rotation: Vec3(0, 0, 0), acceleration: Vec3(0, -1, 0)))
+        }
+        let track = e.wholeSession()?.track ?? []
+        XCTAssertGreaterThan(track.count, 5)
+        XCTAssertTrue(track.allSatisfy { $0.fixTime == 1 && $0.accuracy == 5 })
+    }
+
     // MARK: export
+
+    /// A run with a gap has points with and without angles.
+    func testEachPointSaysWhetherItsAngleIsKnown() throws {
+        var s = RunSummary()
+        s.hasGap = true; s.maxEdge = 45
+        XCTAssertTrue(s.measured)
+        var half = point(edge: 0)
+        half.edgeRight = 33
+        let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: [point(edge: 0), half, point(edge: 31)], turns: [])
+        XCTAssertEqual(try csv(e).dropFirst().map { Array($0[6...7]) }, [["", ""], ["", "33.0"], ["31.0", "31.0"]])
+        guard case .array(let track)? = try e.known()["track"] else { return XCTFail("no track") }
+        XCTAssertEqual(track.map { $0["edgeLeft"] }, [.null, .null, .int(31)])
+        XCTAssertEqual(track.map { $0["edgeRight"] }, [.null, .int(33), .int(31)])
+    }
 
     func testUnknownPointsAreEmptyInCSVAndGPX() throws {
         var s = RunSummary()

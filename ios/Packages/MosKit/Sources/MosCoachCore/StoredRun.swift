@@ -51,7 +51,7 @@ public enum StoredRun {
     public static func track(_ data: Data) -> [TrackPoint]? {
         #if canImport(Darwin)
         // compressed data starts with "bvx", the codec with its version
-        if data.first != 1 { return (try? (data as NSData).decompressed(using: .lzfse)).flatMap { TrackCodec.decode($0 as Data) } }
+        if data.starts(with: Data("bvx".utf8)) { return (try? (data as NSData).decompressed(using: .lzfse)).flatMap { TrackCodec.decode($0 as Data) } }
         #endif
         return TrackCodec.decode(data)
     }
