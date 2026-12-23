@@ -48,6 +48,9 @@ struct HomeTab: View {
         }
         .sheet(isPresented: $records) { RiderWall(runs: runs) }
         .sheet(isPresented: $history) { HomeView() }
+        #if DEBUG
+        .onAppear { if UserDefaults.standard.string(forKey: "review") == "44" { year = SeasonIndex.year(of: Date()) - 1 } }
+        #endif
     }
 
     private var header: some View {

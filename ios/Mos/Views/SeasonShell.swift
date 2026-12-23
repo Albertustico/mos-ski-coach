@@ -46,6 +46,9 @@ struct RootView: View {
     @State private var skiStart = SkiScreen.Start.none
     #if DEBUG
     @State private var seeded = false
+    @State private var reviewSheet: ReviewSheet?
+    @State private var reviewTimeline: Run?
+    @State private var reviewStudio: Run?
     #endif
 
     var body: some View {
@@ -86,6 +89,14 @@ struct RootView: View {
         // The ski screen shows the report itself.
         .sheet(item: Binding<AppModel.Report?>(get: { showRider ? nil : model.report }, set: { model.report = $0 })) { ReportView(report: $0) }
         #if DEBUG
+        // `-end YES` shows long screens from their end. The leading edge keeps horizontal lists at their start.
+        .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "end") ? .bottomLeading : nil)
+        .sheet(item: $reviewSheet) { reviewContent($0) }
+        .sheet(item: $reviewTimeline) { run in NavigationStack { RevisionView(run: run) } }
+        .sheet(item: $reviewStudio) { run in
+            let a = RunAnalysis.of(run)
+            NavigationStack { AnalysisStudio(markers: a.rows.map { $0.start - run.summary.start }, telemetry: a.track, origin: run.summary.start) }
+        }
         .overlay {
             if UserDefaults.standard.bool(forKey: "checkMotion") {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -158,7 +169,39 @@ struct RootView: View {
     private static let activityProbe = CMMotionActivityManager()
     private static let stepsProbe = CMPedometer()
 
-    /// Screens for .github/workflows/simulator.yml. Number 9 and up use made-up runs that exist only in debug builds.
+    private enum ReviewSheet: Int, Identifiable {
+        case history, friends, score, turn, gapScore
+        var id: Int { rawValue }
+    }
+
+    @ViewBuilder private func reviewContent(_ sheet: ReviewSheet) -> some View {
+        let run = sheet == .gapScore ? reviewRun(.gap) : reviewRun(nil)
+        switch sheet {
+        case .history: HomeView()
+        case .friends: CrewView()
+        case .score, .turn, .gapScore:
+            if let run {
+                let a = RunAnalysis.of(run)
+                if sheet == .turn, let turn = a.rows.first {
+                    IQDetail(title: "Turn 1", quality: turn.quality, rows: [turn], single: true, run: run, turn: 0)
+                } else {
+                    IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: a.technique ? run.summary.quality : nil, rows: a.technique ? a.rows : [], run: run,
+                             reason: run.summary.unratedReason)
+                }
+            }
+        }
+    }
+
+    /// The newest scored run with several segments, or one of the runs with missing data.
+    private func reviewRun(_ kind: ReviewSeed.Case?) -> Run? {
+        let all = (try? model.store.context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start, order: .reverse)]))) ?? []
+        guard let kind else { return all.first { RunAnalysis.of($0).segments.count > 1 } ?? all.first }
+        let day = Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(-ReviewSeed.incompleteDay) * 86_400)
+        return all.first { $0.number == kind.rawValue && $0.start >= day && $0.start < day.addingTimeInterval(86_400) }
+    }
+
+    /// Screens for the simulator views in .github/workflows/ios.yml. Number 9 and up use made-up runs that exist only in debug builds.
+    /// 0 to 21 main screens, 22 to 48 more screens and incomplete data, 49 to 54 without any run again.
     private func review() {
         let d = UserDefaults.standard
         if d.bool(forKey: "checkMotion") {
@@ -167,11 +210,11 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...21).contains(id) else { return }
-        if id >= 9 { ReviewSeed.fill(model.store) }
-        let all = (try? model.store.context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start, order: .reverse)]))) ?? []
-        let run = all.first { RunAnalysis.of($0).segments.count > 1 } ?? all.first
-        func open(_ make: (Run) -> [Route]) { if let run { path = make(run) } }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...54).contains(id) else { return }
+        if id >= 49 { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
+        if id >= 22 { model.mode = .flow }
+        func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
+        func detail(_ kind: ReviewSeed.Case) { open(kind) { [.run($0.persistentModelID)] } }
         switch id {
         case 1: tab = .more; more = [.lesson]
         case 2: tab = .more
@@ -193,6 +236,39 @@ struct RootView: View {
         case 19: open { [.run($0.persistentModelID)] }
         case 20: tab = .ski; skiStart = .sensors
         case 21: tab = .ski; model.prefersPhone = true; if !model.active { model.toggleSession() }
+        case 22: reviewSheet = .history
+        case 23: reviewTimeline = reviewRun(nil)
+        case 24: reviewStudio = reviewRun(nil)
+        case 25: ReviewSeed.addFriends(model); reviewSheet = .friends
+        case 26: showRider = true
+        case 27: model.report = ReviewSeed.report(saved: true)
+        case 28: model.report = ReviewSeed.report(saved: false)
+        case 29: detail(.gap)
+        case 30: detail(.phoneOnly)
+        case 31: detail(.unconfirmed)
+        case 32: detail(.noPosition)
+        case 33: detail(.noAltitude)
+        case 34: detail(.oneSide)
+        case 35: open(.long) { [.metric($0.persistentModelID, nil, .angle)] }
+        case 36: open(.gap) { [.day($0.start)] }
+        case 37: path = [.style(.carving)]
+        case 38: open { [.trace($0.persistentModelID, nil, .altitude)] }
+        case 39: reviewSheet = .score
+        case 40: reviewSheet = .turn
+        case 41: open { [.figure($0.persistentModelID, 0, .pitch)] }
+        case 42: tab = .coaching // CoachingTab opens the recent performance
+        case 43: ReviewSeed.addFriends(model); tab = .community
+        case 44: break // HomeTab shows the season before
+        case 45: reviewSheet = .gapScore
+        case 46: open(.phoneOnly) { [.figure($0.persistentModelID, nil, .lean)] }
+        case 47: open { [.run($0.persistentModelID)] } // RunDetailView shows the 3D track
+        case 48: tab = .ski; model.prefersPhone = true; if !model.active { model.toggleSession() }; skiStart = .cockpit
+        case 49: path = [.profile]
+        case 50: reviewSheet = .history
+        case 51: tab = .more; more = [.video]
+        case 52: tab = .more; more = [.history]
+        case 53: showRider = true
+        case 54: reviewSheet = .friends
         default: break
         }
     }

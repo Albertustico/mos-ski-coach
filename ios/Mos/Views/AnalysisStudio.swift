@@ -256,6 +256,9 @@ struct AnalysisStudio: View {
                 p.strongestEdge().map { TracePoint(id:Int(((p.t-origin)*1000).rounded()),value:$0) }
             }
             if !curve.contains(where:{ $0.value>0 }) { curve = [] }
+            #if DEBUG
+            if let film = await ReviewSeed.clip() { load(film) }
+            #endif
         }
         .sheet(isPresented: $picking) { VideoPicker { url,_ in picking = false; load(url) } }
         .fullScreenCover(isPresented: $filming) { Capture { url in filming = false; load(url) }.ignoresSafeArea() }

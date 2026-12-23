@@ -154,6 +154,9 @@ struct RunDetailView: View {
         .task {
             altitude = TracePoint.make(a.track) { $0.shownAltitude }
             shown = a.track.count
+            #if DEBUG
+            if UserDefaults.standard.string(forKey: "review") == "47" { relief = true }
+            #endif
         }
         .task(id: playing) {
             // three times real time
