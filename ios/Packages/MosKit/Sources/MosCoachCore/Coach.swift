@@ -335,14 +335,14 @@ public enum CoachChat {
         if has("schnell", "geschwindigkeit", "tempo", "km", "fast", "speed") {
             return "Top speed today: \(i((runs.map(\.topSpeed).max() ?? 0) * 3.6)) km/h."
         }
-        let scores = runs.compactMap(\.msi)
+        let scores = runs.compactMap { $0.moIQ ?? $0.quality?.iq }     // the score the app shows
         let turns = runs.map(\.turnCount).reduce(0, +)
         let height = runs.map(\.descent).reduce(0, +)
         var text = "Today: \(count(runs.count, "run")), \(count(turns, "turn")), \(i(height)) vertical meters."
         if let best = scores.max(), let now = scores.last {
-            text += " Best index \(best), most recent \(now)."
+            text += " Best \(ScoreName.title) \(best), most recent \(now)."
         } else {
-            text += " I need at least 8 turns in a row for an index."
+            text += " I need more reliable turns for your \(ScoreName.title)."
         }
         return text + " Next up: \(focus.title). \(advice(focus))"
     }

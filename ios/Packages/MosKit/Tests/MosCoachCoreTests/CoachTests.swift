@@ -165,6 +165,9 @@ final class CoachTests: XCTestCase {
         let s = RunSummary(turns: (0..<12).map { turn($0) })
         XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: CoachMemory()).contains("12 turns"))
         XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()).contains("40 degrees"))
+        var scored = s
+        scored.moIQ = 104
+        XCTAssertTrue(CoachChat.answer("How did I ski today?", runs: [scored], memory: CoachMemory()).contains("\(ScoreName.title) 104"))
         let answers = CoachChat.suggestions.map { CoachChat.answer($0, runs: [s], memory: CoachMemory()) }
         XCTAssertEqual(Set(answers).count, CoachChat.suggestions.count, "every suggested question has its own answer")
         XCTAssertEqual(CoachChat.answer("How good are my edges?", runs: [s], memory: CoachMemory()),

@@ -1,6 +1,14 @@
 import Foundation
 import MosFusion
 
+/// Writing for the system voice.
+public enum SpokenText {
+    /// "Alto:IQ 99" is read as "Alto I Q 99", not as one word and without a pause at the colon.
+    public static func prepare(_ text: String) -> String {
+        text.replacingOccurrences(of: "[: ]IQ\\b", with: " I Q", options: .regularExpression)
+    }
+}
+
 /// manifest.json of the voice pack: turns a cue into a list of clips and a readable sentence.
 public struct PhraseBook: Decodable, Sendable {
     struct Segment: Decodable, Sendable { var clip, slot, left, right: String? }

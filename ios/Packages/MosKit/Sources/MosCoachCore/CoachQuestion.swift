@@ -10,14 +10,14 @@ public enum CoachQuestion {
         if let report = report(q) { return report }
         if has("warum", "wieso", "weshalb", "why") {
             if has("sagst du nichts", "sagst du nix", "so still", "so ruhig", "schweig", "quiet", "silent", "not talking") { return .askSilent }
-            if has("kein") && has("index", "score", "wertung", "punkte") || has("no score") { return .askNoScore }
+            if has("kein") && has(" iq ", " i q ", "index", "score", "wertung", "punkte") || has("no score") { return .askNoScore }
             if has("lücke", "daten fehl", "fehlen daten", "missing data", "gap in") { return .askDataGap }
         }
         if has("ohne internet", "ohne netz", "offline", "flugmodus", "without internet") { return .askOffline }
         if has("stumm", "leise stellen", "mute you", "wie stoppe ich dich") { return .askMute }
         if has("wie genau", "genauigkeit", "how accurate", "accuracy") { return .askAccuracy }
         if has("was ist", "was bedeutet", "what is", "what does", "wie berechne") {
-            if has("index", "score", "wertung", "punktzahl") { return .askScore }
+            if has(" iq ", " i q ", "index", "score", "wertung", "punktzahl") { return .askScore }
             if has("rhythmus", "rhythm") { return .askRhythm }
             if has("rotary", "drehung", "rotation") { return .askRotary }
             if has("gyro") { return .askGyro }

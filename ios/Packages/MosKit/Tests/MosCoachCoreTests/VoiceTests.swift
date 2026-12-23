@@ -331,7 +331,7 @@ final class CoachQuestionTests: XCTestCase {
             ("Kannst du meinen Druck messen?", .askWeight), ("Erkennst du Rücklage?", .askBackseat),
             ("Siehst du meine Schultern?", .askUpperBody), ("Can you measure my edge angle?", .askBootRoll),
             ("Kannst du messen, ob ich carve?", .askCarve), ("Warum sagst du nichts?", .askSilent),
-            ("Was ist der Alto Index?", .askScore), ("Wie genau bist du?", .askAccuracy),
+            ("Was ist der \(ScoreName.title)?", .askScore), ("Was ist Alto IQ?", .askScore), ("Was bedeutet Alto I Q?", .askScore), ("Wie genau bist du?", .askAccuracy),
             ("Funktionierst du ohne Internet?", .askOffline),
             ("Ich bin müde", .reportTired), ("Mein Knie tut weh", .reportPain), ("Mir ist kalt", .reportCold),
             ("Die Piste ist eisig", .reportIce), ("Es ist sehr voll hier", .reportCrowded),
@@ -342,6 +342,11 @@ final class CoachQuestionTests: XCTestCase {
             ("Wie viele Schwünge?", nil), ("xyz", nil),
         ]
         for (phrase, expected) in cases { XCTAssertEqual(CoachQuestion.parse(phrase), expected, phrase) }
+    }
+
+    func testTheVoiceSpellsTheScore() {
+        XCTAssertEqual(SpokenText.prepare("Alto:IQ 99. Best Ski IQ, 101."), "Alto I Q 99. Best Ski I Q, 101.")
+        XCTAssertEqual(SpokenText.prepare("Unique line: next run."), "Unique line: next run.")
     }
 
     func testStoredKeysStayGermanAndTitlesAreEnglish() {

@@ -326,7 +326,7 @@ public final class MosVoice: NSObject {
             return
         }
         generation += 1
-        let u = AVSpeechUtterance(string: text)
+        let u = AVSpeechUtterance(string: SpokenText.prepare(text))
         u.voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "en-US")
         currentSpeech = u
         synthesizer.speak(u)
