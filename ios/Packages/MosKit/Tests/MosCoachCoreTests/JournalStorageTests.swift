@@ -276,5 +276,140 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(begin), 1)
         XCTAssertEqual(entries.first?.run.track.count, 3600)
     }
+
+    // MARK: deleting raw data
+
+    /// Points and turns of all records, closed or not, and the number of raw rows.
+    private func content(_ url: URL) throws -> (points: [Double], turns: [Double], raw: Int, runs: Int) {
+        var db: OpaquePointer?, stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_finalize(stmt); sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT kind,payload FROM log ORDER BY id", -1, &stmt, nil), SQLITE_OK)
+        var result = (points: [Double](), turns: [Double](), raw: 0, runs: 0)
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let kind = String(cString: sqlite3_column_text(stmt, 0))
+            if kind == "run" { result.runs += 1 }
+            guard kind == "data" || kind == "raw", let b = sqlite3_column_blob(stmt, 1) else { continue }
+            for row in try PropertyListDecoder().decode([RunJournal.Row].self, from: Data(bytes: b, count: Int(sqlite3_column_bytes(stmt, 1)))) {
+                if let p = row.point { result.points.append(p.t) }
+                if let m = row.turn { result.turns.append(m.start) }
+                if row.packet != nil || row.phone != nil { result.raw += 1 }
+            }
+        }
+        return result
+    }
+
+    private func record(_ j: RunJournal, from first: Int, close: Bool) throws {
+        try j.begin(epoch: day, phone: false)
+        for i in first..<(first + 300) {
+            try j.append(.init(side: .left, packet: Data(repeating: UInt8(i % 256), count: 400), arrival: Double(i)))
+            if i % 10 == 0 { try j.append(.init(point: point(i))); try j.append(.init(turn: turn(i))) }
+        }
+        try j.flush(run: finished([turn(first)]), epoch: day, end: close)
+    }
+
+    func testDeletesOnlyRawDataOfClosedRecordings() throws {
+        let j = try RunJournal(url)
+        try record(j, from: 0, close: true)
+        try record(j, from: 1000, close: false)
+        let before = try content(url), open = try j.recover()
+        XCTAssertEqual(before.raw, 600)
+        XCTAssertGreaterThan(try j.rawDataSize(), 300 * 400)
+
+        try j.deleteRawData()
+        let after = try content(url)
+        XCTAssertEqual(after.raw, 300)
+        XCTAssertEqual(after.points, before.points)
+        XCTAssertEqual(after.turns, before.turns)
+        XCTAssertEqual(after.runs, before.runs)
+        XCTAssertEqual(try j.recover().map(\.run.turns), open.map(\.run.turns))
+        XCTAssertEqual(try j.rawDataSize(), 0)
+        // recording goes on, and the rest can go once it is closed
+        try j.flush(end: true)
+        try j.deleteRawData()
+        XCTAssertEqual(try content(url).raw, 0)
+        XCTAssertEqual(try content(url).points, before.points)
+    }
+
+    func testFileGetsSmaller() throws {
+        let j = try RunJournal(url)
+        for r in 0..<10 { try record(j, from: r * 1000, close: true) }
+        func size() throws -> Int { ["", "-wal"].reduce(0) { $0 + ((try? Data(contentsOf: URL(fileURLWithPath: url.path + $1)))?.count ?? 0) } }
+        let before = try size()
+        try j.deleteRawData()
+        XCTAssertLessThan(try size(), before / 4)
+    }
+
+    /// Version 2.9 kept raw rows, points and turns in one record.
+    func testDeletesRawDataOfVersion29() throws {
+        let package = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { u, _ in u.deletingLastPathComponent() }
+        try FileManager.default.copyItem(at: package.appendingPathComponent("Fixtures/journal/piste-2.9.sqlite"), to: url)
+        let j = try RunJournal(url)
+        let before = try content(url)
+        XCTAssertEqual(before.raw, 50)
+        try j.deleteRawData()
+        XCTAssertEqual(try content(url).raw, 50)        // the last day is not in the database yet
+        XCTAssertEqual(try j.recover().count, 2)
+
+        try j.flush(end: true)
+        XCTAssertGreaterThan(try j.rawDataSize(), 0)
+        try j.deleteRawData()
+        let after = try content(url)
+        XCTAssertEqual(after.raw, 0)
+        XCTAssertEqual(after.points, before.points)
+        XCTAssertEqual(after.turns, before.turns)
+        XCTAssertEqual(after.runs, before.runs)
+    }
+
+    /// The app can be ended at any byte of the deletion.
+    func testInterruptedDeletionLosesNoRun() throws {
+        let j = try RunJournal(url)
+        try record(j, from: 0, close: true)
+        try record(j, from: 1000, close: false)
+        execute("PRAGMA wal_checkpoint(TRUNCATE)", on: url)
+        let before = try content(url), main = try Data(contentsOf: url)
+        try j.removeRawRecords(batch: 1)
+        let log = try Data(contentsOf: URL(fileURLWithPath: url.path + "-wal"))
+        XCTAssertEqual(try Data(contentsOf: url), main)     // so the log holds the whole deletion
+        var partly = 0
+        for cut in stride(from: 0, through: log.count, by: max(log.count / 40, 1)) {
+            let copy = folder.appendingPathComponent("cut-\(cut)")
+            try main.write(to: copy)
+            try log.prefix(cut).write(to: URL(fileURLWithPath: copy.path + "-wal"))
+            let k = try RunJournal(copy)
+            let left = try content(copy)
+            if left.raw > 300 && left.raw < 600 { partly += 1 }
+            XCTAssertEqual(left.points, before.points, "cut at \(cut)")
+            XCTAssertEqual(left.turns, before.turns, "cut at \(cut)")
+            XCTAssertEqual(left.runs, 2, "cut at \(cut)")
+            XCTAssertEqual(try k.recover().count, 1, "cut at \(cut)")
+            try k.deleteRawData()
+            XCTAssertEqual(try content(copy).raw, 300, "cut at \(cut)")
+        }
+        XCTAssertGreaterThan(partly, 0)
+    }
+
+    func testDeletionOnAFullDiskCanBeRepeated() throws {
+        let j = try RunJournal(url)
+        try record(j, from: 0, close: true)
+        let before = try content(url)
+        try withoutSpace { XCTAssertThrowsError(try j.deleteRawData()) }
+        XCTAssertEqual(try content(url).points, before.points)
+        XCTAssertGreaterThan(try j.rawDataSize(), 0)
+        try j.deleteRawData()
+        XCTAssertEqual(try j.rawDataSize(), 0)
+        XCTAssertEqual(try content(url).turns, before.turns)
+        XCTAssertEqual(try content(url).runs, 1)
+    }
+
+    /// Records deleted, but the app ended before the file was made smaller.
+    func testSpaceLeftOverByAnInterruptionIsStillOffered() throws {
+        let j = try RunJournal(url)
+        try record(j, from: 0, close: true)
+        try j.removeRawRecords()
+        XCTAssertGreaterThan(try j.rawDataSize(), 0)
+        try j.deleteRawData()
+        XCTAssertEqual(try j.rawDataSize(), 0)
+    }
 }
 #endif
