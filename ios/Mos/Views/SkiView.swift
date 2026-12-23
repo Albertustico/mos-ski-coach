@@ -347,8 +347,8 @@ extension AppModel {
         case .beat: return beat.period.map { String(format:"Beat %.2f s",$0) } ?? "Five even turns to start"
         case .challenge:
             if countdown > 0 && challenge.start != nil { return "Starts in \(countdown)" }
-            if legacyGoal == "Fast Turns" { return "30 s, \(challenge.turnCount) turns, best \(fastBest)" }
-            if legacyGoal == "Edge Angle" { return "30 s, \(Show.int(challenge.peakAngle))°, best \(Show.int(peakBest))°" }
+            if legacyGoal == "Fast Turns" { return "30 s, \(challenge.turnCount) turns" }
+            if legacyGoal == "Edge Angle" { return "30 s, \(Show.int(challenge.peakAngle))°" }
             if let result = challenge.score { return "\(result) % even, best \(bestConsistency) %" }
             return "30 seconds, best \(bestConsistency) % even"
         }
