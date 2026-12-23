@@ -32,6 +32,8 @@ public struct SpeechGate: Sendable {
     public func held(_ now: Double) -> Bool {
         holds.contains { $0.key != .interruption || now - $0.value < Self.interruptionLimit }
     }
+    /// Tones without an announcement: the reward, the edge ping and the beat.
+    public func allowsTone(_ now: Double) -> Bool { !held(now) && phase != .uncertain }
     private func fits(_ item: Item) -> Bool {
         guard let phase, let phases = item.phases else { return true }
         return phase != .uncertain && phases.contains(phase)

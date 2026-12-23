@@ -41,7 +41,6 @@ public struct RideCoach: Sendable {
     public static let window = 6
     public static let pause = 20.0              // between any two announcements
     public static let firstGap = 45.0           // doubles while nothing changes
-    public static let maximumSpeed = 17.0       // m/s. Faster than that the skier needs the attention for the slope
     static let hintsPerRun = 2                  // the same topic, after that it rests until the next run
 
     private var recent: [TurnMetrics] = []
@@ -57,13 +56,14 @@ public struct RideCoach: Sendable {
     public mutating func runStarted() { self = RideCoach() }
 
     /// Call at the end of each turn. nil: silence, which is the normal case.
+    /// `speed`: the current speed in m/s, nil if it is unknown or out of date. Then the coach is silent.
     /// `personal`: how often the rider missed this drill in the past, 0...1.
-    public mutating func turn(_ m: TurnMetrics, now: Double, personal: (Drill) -> Double = { _ in 0.4 }) -> VoiceEvent? {
+    public mutating func turn(_ m: TurnMetrics, now: Double, speed: Double? = nil, personal: (Drill) -> Double = { _ in 0.4 }) -> VoiceEvent? {
         guard m.reliable == true, now - m.end < 1, m.end <= now + 0.1 else { return interrupt() }
         if let last = recent.last, m.start - last.end > 3 { recent = [] }      // stopped or lost turns in between
         recent = Array((recent + [m]).suffix(Self.window))
         if watching != nil { since = Array((since + [m]).suffix(Self.window)) }
-        guard now - lastSpoken >= Self.pause, m.speed <= Self.maximumSpeed, !difficult(m) else { return nil }
+        guard now - lastSpoken >= Self.pause, RideSafety.allowsSound(speed: speed, turn: m) else { return nil }
 
         if let topic = watching, let share = Self.missShare(topic, since) {
             if share <= 0.2 {
@@ -99,11 +99,6 @@ public struct RideCoach: Sendable {
         recent = []
         since = []
         return nil
-    }
-
-    private func difficult(_ m: TurnMetrics) -> Bool {
-        guard let p = m.prediction, (p.surfaceConfidence ?? 0) >= 55 else { return false }
-        return p.surface == .ice || p.chopped == true
     }
 
     /// Share of missed turns. nil: fewer than five turns with a known result or one side missing.
