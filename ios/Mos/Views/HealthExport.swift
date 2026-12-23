@@ -17,7 +17,7 @@ enum HealthExport {
 
     static func authorize() async throws -> Bool {
         guard available else { return false }
-        try await store.requestAuthorization(toShare:types,read:[])
+        try await store.requestAuthorization(toShare:types,read:types)
         return store.authorizationStatus(for:HKObjectType.workoutType()) == .sharingAuthorized
     }
 
@@ -97,12 +97,16 @@ enum HealthExport {
             guard newest[key] == revision else { return }
             var saved = stored != nil
             do {
+                // Without read access Health still returns the app's own entries, but it has to be asked for once.
+                try await store.requestAuthorization(toShare: types, read: types)
+                // looked up first: if this fails, nothing is written and no copy can appear
+                let old = try await entries(of: day, except: revision)
                 if !saved, !day.runs.isEmpty {
                     try await save(day, revision: revision)
                     saved = true
                     if newest[key] == revision { written[key] = revision }
                 }
-                try await removeOthers(day, keeping: revision)
+                try await remove(old)
                 // a newer answer for this day is still to be written
                 guard newest[key] == revision else { return }
                 waiting[key] = nil
@@ -116,21 +120,25 @@ enum HealthExport {
         }
     }
 
-    /// Deletes what the app wrote for this day, except the given revision. Entries of older versions carry no revision.
-    /// Health lets an app delete only its own objects, and only while it may write that type.
-    private static func removeOthers(_ day: SkiDay, keeping revision: String) async throws {
-        let range = HKQuery.predicateForSamples(withStart: day.start.addingTimeInterval(-1), end: day.end.addingTimeInterval(1), options: [.strictStartDate, .strictEndDate])
-        let unmarked = NSCompoundPredicate(notPredicateWithSubpredicate: HKQuery.predicateForObjects(withMetadataKey: revisionKey))
-        let other = HKQuery.predicateForObjects(withMetadataKey: revisionKey, operatorType: .notEqualTo, value: revision)
-        for part in [unmarked, other] {
-            let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [range, part])
-            for type in [HKObjectType.workoutType(), distance, energy] as [HKSampleType] {
-                // without permission for distance or energy the workout alone is still handled
-                guard type == HKObjectType.workoutType() || store.authorizationStatus(for: type) == .sharingAuthorized else { continue }
-                do { _ = try await store.deleteObjects(of: type, predicate: predicate) }
-                catch let error as HKError where error.code == .errorNoData { continue }
-            }
+    /// What the app wrote for this day, except the given revision. Entries of older versions carry no revision.
+    /// The query uses only the documented period predicate. Source and revision are compared here.
+    private static func entries(of day: SkiDay, except revision: String) async throws -> [HKSample] {
+        let period = HKQuery.predicateForSamples(withStart: day.start.addingTimeInterval(-1), end: day.end.addingTimeInterval(1), options: [.strictStartDate, .strictEndDate])
+        let own = HKSource.default().bundleIdentifier
+        var found = [HKSample]()
+        for type in [HKObjectType.workoutType(), distance, energy] as [HKSampleType] {
+            // Without permission for distance or energy nothing can be deleted there. The workout alone is still handled.
+            guard type == HKObjectType.workoutType() || store.authorizationStatus(for: type) == .sharingAuthorized else { continue }
+            let query = HKSampleQueryDescriptor(predicates: [.sample(type: type, predicate: period)], sortDescriptors: [])
+            found += try await query.result(for: store)
         }
+        return found.filter { $0.sourceRevision.source.bundleIdentifier == own && $0.metadata?[revisionKey] as? String != revision }
+    }
+
+    /// Deletes exactly these objects, all or none. Health lets an app delete only its own.
+    private static func remove(_ old: [HKSample]) async throws {
+        guard !old.isEmpty else { return }
+        try await store.delete(old)
     }
 
     private static func save(_ day: SkiDay, revision: String) async throws {
