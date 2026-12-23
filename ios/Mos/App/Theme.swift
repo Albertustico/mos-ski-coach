@@ -136,6 +136,8 @@ enum Show {
     static func speed(_ v: Double) -> String { v.isFinite && v >= 0 ? int(v * 3.6) + " km/h" : "--" }
     // Totals start at 0 and stay there if nothing was measured, so 0 is not a result.
     static func topSpeed(_ v: Double) -> String { v > 0 ? speed(v) : "--" }
+    static func turns(_ n: Int) -> String { n > 0 ? grouped(Double(n)) : "--" }
+    static func turnText(_ n: Int) -> String { n == 1 ? "1 turn" : turns(n) + " turns" }
     static func height(_ v: Double) -> String { v.isFinite && v > 0 ? grouped(v) + " m" : "--" }
     static func distance(_ v: Double) -> String { v.isFinite && v > 0 ? km(v) : "--" }
     static func day(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).day().month().locale(Locale(identifier: "en_GB"))) }

@@ -105,7 +105,7 @@ struct HomeTab: View {
                 }
                 HStack {
                     Stat(title: "Days", value: season.isEmpty ? "--" : String(days))
-                    Stat(title: "Turns", value: season.isEmpty ? "--" : Show.grouped(Double(season.reduce(0) { $0 + $1.turnCount })))
+                    Stat(title: "Turns", value: Show.turns(season.reduce(0) { $0 + $1.turnCount }))
                     Stat(title: "Vert", value: Show.height(season.reduce(0.0) { $0 + $1.descent }))
                     Stat(title: "Top speed", value: season.map(\.topSpeed).max().flatMap { $0 > 0 ? Show.decimal($0 * 3.6) + " km/h" : nil } ?? "--")
                 }.padding(.horizontal, 10)

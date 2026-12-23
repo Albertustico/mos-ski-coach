@@ -17,7 +17,7 @@ struct ReportView: View {
                 Card {
                     HStack {
                         Value(title: report.runs == 1 ? "Run" : "Runs", value: "\(report.runs)", size: 34, color: MosColor.text)
-                        Value(title: "Turns", value: "\(report.turns)", size: 34)
+                        Value(title: "Turns", value: Show.turns(report.turns), size: 34)
                     }
                     HStack {
                         Value(title: "Vertical", value: Show.height(report.descent))
