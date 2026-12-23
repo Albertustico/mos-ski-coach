@@ -101,6 +101,9 @@ struct CoachingTab: View {
         return best - start
     }
 
+    /// White is hard to read on the orange and on the grey without a score.
+    private static func seasonText(_ best: Int?) -> Color { (best ?? 0) >= 120 ? .white : Color(hex: 0x25262F) }
+
     private func seasonBest(_ report: SkillReport) -> some View {
         let best = report.best[discipline]
         return Button { leaders = true } label: {
@@ -108,8 +111,8 @@ struct CoachingTab: View {
                 ScoreTile(score: best)
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
-                    Caps("Season best", size: 14, color: .white)
-                    if let gain { Text("+\(gain) since season start").font(MosFont.of(12, .medium)).foregroundStyle(.white) }
+                    Caps("Season best", size: 14, color: Self.seasonText(best))
+                    if let gain { Text("+\(gain) since season start").font(MosFont.of(12, .medium)).foregroundStyle(Self.seasonText(best)) }
                 }.padding(.trailing, 12)
             }
             .padding(13).frame(height: 105)

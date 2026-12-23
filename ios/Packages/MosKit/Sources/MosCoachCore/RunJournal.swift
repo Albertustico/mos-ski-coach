@@ -1,6 +1,7 @@
 #if canImport(SQLite3)
 import Foundation
 import MosFusion
+import MosMapCore
 import SQLite3
 
 /// Single writer on the sensor queue. A commit record and its last samples share a transaction.
@@ -22,6 +23,13 @@ public final class RunJournal {
     public struct Entry: Codable {
         public let epoch: Date
         public let run: FinishedRun
+        /// nil in journals written before runs had one, and for runs rebuilt from single rows.
+        public var id: UUID?
+        public init(epoch: Date, run: FinishedRun, id: UUID? = nil) { self.epoch = epoch; self.run = run; self.id = id }
+        public var mark: RunMark {
+            RunMark(id: id, start: epoch.addingTimeInterval(run.summary.start), end: epoch.addingTimeInterval(run.summary.end))
+        }
+        public var cutOff: Bool { run.summary.interrupted == true }
     }
     /// Raw data waiting for free space, about half an hour of phone motion.
     private static let rawLimit = 16 << 20
@@ -158,9 +166,9 @@ public final class RunJournal {
     }
 
     /// If this throws, everything except the end mark is kept and written by a later call.
-    public func flush(run: FinishedRun? = nil, epoch: Date = Date(), end: Bool = false) throws {
+    public func flush(run: FinishedRun? = nil, epoch: Date = Date(), id: UUID? = nil, end: Bool = false) throws {
         try seal()
-        if let run { waiting.append(("run", try encoder.encode(Entry(epoch: epoch, run: run)))) }
+        if let run { waiting.append(("run", try encoder.encode(Entry(epoch: epoch, run: run, id: id)))) }
         try write(end: end)
     }
 
@@ -200,6 +208,18 @@ public final class RunJournal {
         waiting.removeAll(keepingCapacity: true)
         failedAt = nil
     }
+
+    // MARK: deleted runs
+
+    /// Notes that the rider has deleted a run, so that `recover()` never brings it back. Call it before the run leaves the database.
+    /// The recorded data stays. If this throws, nothing was noted and the run must not be deleted.
+    @discardableResult public func forget(_ run: RunMark) throws -> Int64 {
+        try insert("gone", encoder.encode(run))
+        return sqlite3_last_insert_rowid(db)
+    }
+
+    /// Takes a note of `forget` back, for a deletion that did not happen.
+    public func withdraw(_ note: Int64) throws { try sql("DELETE FROM log WHERE id=\(note) AND kind='gone'") }
 
     // MARK: deleting raw data
 
@@ -311,7 +331,7 @@ public final class RunJournal {
         }
         for r in records {
             switch r.kind {
-            case "raw": break
+            case "raw", "gone": break
             case "data": tail.append(r.id)
             case "cut": tail = []
             case "run":
@@ -326,10 +346,16 @@ public final class RunJournal {
         }
         try partial()
 
+        var gone = [Int64]()
+        try reading { try query("SELECT id FROM log WHERE kind='gone'") { gone.append(sqlite3_column_int64($0, 0)) } }
+        let deleted = try gone.compactMap { try read(RunMark.self, $0) }
+        entries.removeAll { e in deleted.contains { $0.covers(e.mark, cutOff: e.cutOff) } }
+
         if damaged {
             // the file cannot be continued: start a new one with what was readable
             try setAside()
             try open()
+            for d in deleted { waiting.append(("gone", try encoder.encode(d))) }
             for e in entries {
                 waiting.append(("boots", try encoder.encode([e.epoch])))
                 waiting.append(("run", try encoder.encode(e)))
@@ -366,20 +392,25 @@ extension FinishedRun {
         s.start = min(track.first?.t ?? .infinity, turns.first?.start ?? .infinity)
         s.end = max(track.last?.t ?? s.start, turns.last?.end ?? s.start)
 
-        // an unknown speed is negative, an unknown height is 0
-        var speeds = [Double](), lowest: Double?, old: LocationFix?
-        for p in track {
-            let fix = LocationFix(t: p.t, lat: p.lat, lon: p.lon, speed: p.speed, course: -1)
-            if let old { s.distance += Geo.distance(old, fix) }
-            old = fix
-            if p.speed >= 0 {
-                speeds = speeds.suffix(2) + [p.speed]
-                s.topSpeed = max(s.topSpeed, median(speeds))
-            }
-            if p.alt != 0 {
-                if let lowest, p.alt < lowest { s.descent += lowest - p.alt }
-                lowest = min(lowest ?? p.alt, p.alt)
-            }
+        // The same rules as for the replay of a stored run: unknown positions, gaps and GPS jumps add nothing.
+        let replay = TrackReplay(track)
+        if let range = replay.range { s.distance = TrackSection(replay, range).distance ?? 0 }
+        var speeds = [Double](), last: Double?
+        for fix in replay.fixes {
+            if let last, fix.t - last > TrackReplay.maxGap { speeds = [] }
+            last = fix.t
+            guard let v = fix.knownSpeed, v <= FusionConfig().maxPlausibleSpeed else { speeds = []; continue }
+            speeds = speeds.suffix(2) + [v]
+            s.topSpeed = max(s.topSpeed, median(speeds))
+        }
+        var lowest: Double?
+        last = nil
+        for p in replay.points {
+            guard let height = p.height else { continue }
+            if let last, p.t - last > TrackReplay.maxGap { lowest = nil }
+            last = p.t
+            if let lowest, height < lowest { s.descent += lowest - height }
+            lowest = min(lowest ?? height, height)
         }
         self.init(summary: s, turns: turns, jumps: [], track: track)
     }

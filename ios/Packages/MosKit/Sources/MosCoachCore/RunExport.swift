@@ -1,5 +1,6 @@
 import Foundation
 import MosFusion
+import MosMapCore
 
 public struct RunExport: Codable {
     public let version: Int
@@ -7,6 +8,37 @@ public struct RunExport: Codable {
     public let summary: RunSummary
     public var track: [TrackPoint]
     public var turns: [TurnMetrics]
+    /// Set on a file that does not hold the run as it was recorded. The summary and its score are never recalculated, so the file
+    /// has to say what they belong to.
+    public private(set) var scope: Scope?
+
+    public struct Scope: Codable, Equatable {
+        public enum Kind: String, Codable { case section, part, joined }
+        public var kind: Kind
+        /// What `summary` describes: "originalRun", or "firstRunOnly" for joined runs.
+        public var summaryCovers: String
+        /// What this file holds. Times are seconds on the clock of `track` and `turns`, nil if the file has neither.
+        public var from, to: Double?
+        public var turnCount: Int
+        public var pointCount: Int
+    }
+
+    private mutating func describe(_ kind: Scope.Kind) {
+        let joined = kind == .joined || scope?.summaryCovers == "firstRunOnly"
+        let times = track.map(\.t) + turns.flatMap { [$0.start, $0.end] }.filter { $0.isFinite }
+        scope = Scope(kind: joined ? .joined : kind, summaryCovers: joined ? "firstRunOnly" : "originalRun",
+                      from: times.min(), to: times.max(), turnCount: turns.count, pointCount: track.count)
+    }
+
+    /// The points and the whole turns between two times.
+    public func section(_ range: ClosedRange<Double>) -> Self {
+        var copy = self
+        copy.track = track.filter { range.contains($0.t) }
+        copy.turns = turns.filter { $0.start >= range.lowerBound && $0.end <= range.upperBound }
+        copy.describe(.section)
+        return copy
+    }
+
     public init(start: Date, summary: RunSummary, track: [TrackPoint], turns: [TurnMetrics]) {
         self.version = 2; self.start = start; self.summary = summary
         self.track = track; self.turns = turns
@@ -20,6 +52,7 @@ public struct RunExport: Codable {
         let unknown = TrackPoint(t: 0, lat: 0, lon: 0, speed: -1, alt: 0, edgeLeft: 0, edgeRight: 0, g: 0)
         track = try c.decode([JSONValue].self, forKey: .track).map { try StoredRun.filled($0, blank: unknown) }
         turns = try c.decode([JSONValue].self, forKey: .turns).map { try StoredRun.filled($0, blank: TurnMetrics()) }
+        scope = try c.decodeIfPresent(Scope.self, forKey: .scope)
     }
     public func split(at index: Int) -> [Self] {
         guard index > 0 && index < track.count else { return [self] }
@@ -27,12 +60,14 @@ public struct RunExport: Codable {
         var a = self, b = self
         a.track = Array(track.prefix(index)); b.track = Array(track.dropFirst(index))
         a.turns = turns.filter { $0.start < t }; b.turns = turns.filter { $0.start >= t }
+        a.describe(.part); b.describe(.part)
         return [a,b]
     }
     public func merged(with next: Self) -> Self {
         var copy = self
         copy.track += next.track
         copy.turns += next.turns
+        copy.describe(.joined)
         return copy
     }
     public func data(_ format: String) throws -> Data {
@@ -42,15 +77,24 @@ public struct RunExport: Codable {
         func date(_ t: Double) -> String { dates.string(from:start.addingTimeInterval(t-summary.start)) }
         switch format {
         case "gpx":
-            let points = track.filter { $0.lat.isFinite && $0.lon.isFinite }.map { p in
-                "<trkpt lat=\"\(p.lat)\" lon=\"\(p.lon)\">\(p.knownAltitude.map { "<ele>\($0)</ele>" } ?? "")<time>\(date(p.t))</time></trkpt>"
-            }.joined(separator:"\n")
-            return Data("<gpx version=\"1.1\" creator=\"Alto\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk>\(summary.countsInTotals ? "" : "<desc>\(summary.status)</desc>")<trkseg>\(points)</trkseg></trk></gpx>".utf8)
+            // one segment per stretch that was really recorded: no line over an unknown position, a gap or a GPS jump
+            var segments = [[String]](), last: TrackPoint?
+            for p in track {
+                guard p.hasPosition, p.t.isFinite else { last = nil; continue }
+                if let a = last, p.t - a.t >= 0, p.t - a.t < TrackReplay.maxGap,
+                   metres(a.lat, a.lon, p.lat, p.lon) <= TrackReplay.maxSpeed * max(p.t - a.t, 1) {} else { segments.append([]) }
+                segments[segments.count - 1].append(
+                    "<trkpt lat=\"\(p.lat)\" lon=\"\(p.lon)\">\(p.knownAltitude.map { "<ele>\($0)</ele>" } ?? "")<time>\(date(p.t))</time></trkpt>")
+                last = p
+            }
+            let body = segments.map { "<trkseg>\($0.joined(separator:"\n"))</trkseg>" }.joined()
+            return Data("<gpx version=\"1.1\" creator=\"Alto\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk>\(summary.countsInTotals ? "" : "<desc>\(summary.status)</desc>")\(body)</trk></gpx>".utf8)
         case "csv":
             var csv = "utc,type,latitude,longitude,alt_m,speed_m_s,left_deg,right_deg,g,duration_s,roll_rms_deg,sync_ms,valid,gps_accuracy_m,gps_fix_utc,run_status\n"
             for p in track {
                 let edges = p.knownEdges(summary)
-                let cells = [p.lat, p.lon, p.knownAltitude, p.knownSpeed, edges.left, edges.right, p.knownG]
+                let cells = [p.hasPosition ? p.lat : nil, p.hasPosition ? p.lon : nil, p.knownAltitude, p.knownSpeed,
+                             edges.left, edges.right, p.knownG]
                 csv += "\(date(p.t)),gps,\(cells.map(cell).joined(separator:",")),,,,,\(cell(p.accuracy)),\(p.fixTime.map(date) ?? ""),\(summary.status)\n"
             }
             for t in turns {
@@ -129,9 +173,13 @@ extension RunExport {
             if p.boots != nil, !summary.measured { o["boots"] = .null }      // as for the edge angles
             if p.knownSpeed == nil { o["speed"] = .null }
             if p.knownAltitude == nil { o["alt"] = .null }
+            if !p.hasPosition { o["lat"] = .null; o["lon"] = .null }
             return o
         }
-        return .object(["version": .int(version), "start": .string(ISO8601DateFormatter().string(from: start)),
-                        "summary": try summary.known(), "track": .array(points), "turns": .array(try turns.map { try $0.known() })])
+        var o: [String: JSONValue] = ["version": .int(version), "start": .string(ISO8601DateFormatter().string(from: start)),
+                                      "summary": try summary.known(), "track": .array(points),
+                                      "turns": .array(try turns.map { try $0.known() })]
+        if let scope { o["scope"] = try JSONValue(scope) }
+        return .object(o)
     }
 }

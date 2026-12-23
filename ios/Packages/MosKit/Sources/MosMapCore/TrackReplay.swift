@@ -35,8 +35,8 @@ public struct ReplayPosition: Equatable, Sendable {
 /// so most rows repeat an old position. Between two fixes the position is estimated, in a gap there is none.
 public struct TrackReplay: Sendable {
     public static let maxGap = 5.0          // seconds, same limit as on the map
-    static let maxSpeed = 55.0              // m/s, a faster step is a GPS jump
     static let maxFixError = 10.0           // m, the most that the error of one fix may add to a step
+    public static let maxSpeed = 55.0       // m/s, a faster step is a GPS jump
     static let valueAge = 0.3               // seconds, rows come every 0.1 s
 
     /// Rows in order of time. Unknown values are stored as `knownSpeed`, `height`, `edges()` and `knownG` expect them.
