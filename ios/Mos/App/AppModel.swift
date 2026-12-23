@@ -759,7 +759,7 @@ final class AppModel {
     }
     @ObservationIgnored private var closing: Session?
     private func finish(_ s: Session) {
-        let runs = s.runs, start = s.start
+        let runs = s.runs.filter { $0.summary.countsInTotals }, start = s.start
         let totals = (runs.count, runs.map(\.turnCount).reduce(0, +), runs.map(\.descent).reduce(0, +), runs.map(\.topSpeed).max() ?? 0)
         store.finish(s, at: Date())
         HealthExport.finish(s)
@@ -781,6 +781,15 @@ final class AppModel {
         store.add(f, number: 1, start: MosClock.date(f.summary.start), end: MosClock.date(f.summary.end), to: s)
         store.finish(s, at: Date())
         report = nil
+    }
+
+    /// The rider says whether a descent without recognised turns was a ski run, nil takes the answer back.
+    /// false: not saved, nothing has changed.
+    @discardableResult func setConfirmed(_ confirmed: Bool?, for run: Run) -> Bool {
+        guard store.setConfirmed(confirmed, for: run) else { return false }
+        updateCrew()
+        rebuildAwards((try? store.context.fetch(FetchDescriptor<Run>())) ?? [])
+        return true
     }
 
     func recalibrate() { ski.recalibrate() }
@@ -907,7 +916,8 @@ final class AppModel {
                 review = nil
                 pendingReviewID = nil
                 UserDefaults.standard.removeObject(forKey:"liftReview")
-                brief = "Run saved. Insufficient data for a reliable score."
+                brief = run.summary.needsConfirmation ? "Descent without recognised turns saved. Confirm under Activity that it was a ski run."
+                    : "Run saved. Insufficient data for a reliable score."
             }
             guard mode != .track else { updateCrew(); return }
             lastCue = brief
@@ -929,7 +939,7 @@ final class AppModel {
     // MARK: crew
 
     func updateCrew() {
-        let runs = (try? store.context.fetch(FetchDescriptor<Run>())) ?? []
+        let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.countsInTotals }
         let best = runs.compactMap { $0.summary.quality?.iq }.max() ?? 0
         let edge = runs.filter { $0.turnCount >= 8 }.map(\.medianEdge).max() ?? 0
         let moguls = runs.filter(\.rough).compactMap { $0.summary.quality?.iq }.max() ?? 0
@@ -965,7 +975,7 @@ final class AppModel {
 
 extension AppModel {
     private func answer(_ intent:Ask) {
-        let runs = (try? store.context.fetch(FetchDescriptor<Run>(sortBy:[SortDescriptor(\Run.start,order:.reverse)]))) ?? []
+        let runs = ((try? store.context.fetch(FetchDescriptor<Run>(sortBy:[SortDescriptor(\Run.start,order:.reverse)]))) ?? []).filter { $0.summary.countsInTotals }
         let cal = Calendar.current
         let today = runs.filter { cal.isDateInToday($0.start) }
         let vertical = Int(today.reduce(0.0){ $0+$1.descent })
@@ -1017,7 +1027,7 @@ extension AppModel {
         var best = 0, angle = 0, chain = 0
         var early = false
         var snow = Set<String>()
-        for r in runs {
+        for r in runs where r.summary.countsInTotals {
             days[cal.startOfDay(for:r.start),default:0] += r.descent
             if cal.component(.hour,from:r.start) < 9 && r.descent > 0 { early = true }
             let s = r.summary
