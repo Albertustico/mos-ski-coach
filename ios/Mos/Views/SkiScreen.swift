@@ -193,9 +193,9 @@ struct SkiScreen: View {
                     Button { begin() } label: {
                         HStack(spacing: 10) {
                             Circle().fill(.white.opacity(0.45)).frame(width: 17, height: 17).padding(3).overlay(Circle().stroke(.white, lineWidth: 1.5))
-                            Text("START")
+                            Text(RawDataCleaner.shared.working ? "DELETING RAW DATA" : "START")
                         }
-                    }.buttonStyle(MainPillStyle())
+                    }.buttonStyle(MainPillStyle()).disabled(RawDataCleaner.shared.working).opacity(RawDataCleaner.shared.working ? 0.5 : 1)
                 }
             }.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
         }
@@ -211,12 +211,13 @@ struct SkiScreen: View {
                 Stat(title: "Time", value: Show.time(clock.date.timeIntervalSince(model.started ?? clock.date)))
             }
             Stat(title: "Turns", value: String(model.live.turnsTotal))
-            Stat(title: "Vert", value: Show.grouped(model.live.descent) + " m")
-            Stat(title: "Speed", value: model.gpsOK ? Show.speed(model.live.speed) : "--")
+            Stat(title: "Vert", value: Show.height(model.live.descent))
+            Stat(title: "Speed", value: model.live.knownSpeed.map { Show.speed($0) } ?? "--")
         }.padding(.horizontal, 20).frame(minHeight: 62).background(MosColor.tile, in: Capsule())
     }
 
     private func begin() {
+        guard !RawDataCleaner.shared.working else { return }
         if !model.prefersPhone && SensorPair.connected(model) < 2 { withAnimation(.spring(duration: 0.35)) { missing = true } }
         else { model.toggleSession() }
     }
@@ -234,7 +235,7 @@ struct SkiScreen: View {
                     missing = false
                     model.prefersPhone = true
                     if !model.active { model.toggleSession() }
-                }.buttonStyle(MainPillStyle(outlined: true))
+                }.buttonStyle(MainPillStyle(outlined: true)).disabled(RawDataCleaner.shared.working)
             }.padding(26).frame(maxWidth: 405).instrumentCard(38).padding(.horizontal, 15).frame(maxHeight: .infinity)
         }.transition(.opacity)
     }

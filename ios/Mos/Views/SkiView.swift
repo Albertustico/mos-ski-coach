@@ -124,7 +124,7 @@ struct SkiView: View {
                 gauge(.right, l.signedRight)
             }.padding(16).instrumentCard()
             HStack {
-                Value(title: "km/h", value: model.gpsOK ? Show.int(l.speed * 3.6) : "--", size: 36)
+                Value(title: "km/h", value: l.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 36)
                 Button { inspect = true } label: { IQDial(score:model.latestTurn?.quality?.iq,size:86) }
                     .buttonStyle(.plain).accessibilityLabel("Open score details")
                 Value(title: "GPS", value: model.gpsOK ? "OK" : "--", size: 22)
@@ -142,8 +142,8 @@ struct SkiView: View {
                 }
                 .frame(height: 44)
                 Value(title: "Turns", value: "\(l.turnsTotal)", size: 20)
-                Value(title: "Vert m", value: Show.int(l.descent), size: 20)
-                Value(title: "Distance", value: Show.km(l.distance), size: 20)
+                Value(title: "Vert", value: Show.height(l.descent), size: 20)
+                Value(title: "Distance", value: Show.distance(l.distance), size: 20)
             }
         }
     }
@@ -153,7 +153,7 @@ struct SkiView: View {
         return VStack(spacing: 12) {
             HStack {
                 Value(title: "Lean (est.)", value: model.active ? "\(Show.int(abs(l.roll)))°" : "--", size: 44, color: MosColor.text)
-                Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
+                Value(title: "km/h", value: l.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 44)
                 Value(title: "Turns", value: "\(l.turnsTotal)", size: 44)
             }
             HStack {
@@ -162,8 +162,8 @@ struct SkiView: View {
                 }
                 .frame(height: 44)
                 Value(title: "G", value: model.active ? Show.decimal(l.g) : "--", size: 20)
-                Value(title: "Vert m", value: Show.int(l.descent), size: 20)
-                Value(title: "Distance", value: Show.km(l.distance), size: 20)
+                Value(title: "Vert", value: Show.height(l.descent), size: 20)
+                Value(title: "Distance", value: Show.distance(l.distance), size: 20)
             }
         }
     }
@@ -238,9 +238,9 @@ struct SkiView: View {
 
     private func startButton(compact: Bool) -> some View {
         Button {
-            if model.active { confirmStop = true } else { model.toggleSession() }
+            if model.active { confirmStop = true } else if !RawDataCleaner.shared.working { model.toggleSession() }
         } label: {
-            Text(model.active ? "STOP" : "START")
+            Text(model.active ? "STOP" : RawDataCleaner.shared.working ? "WAIT" : "START")
                 .font(MosFont.of(26, .bold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: compact ? .infinity : 120, minHeight: compact ? 76 : 120)
@@ -416,7 +416,7 @@ struct ProgramView: View {
                 }
                 Text(model.programDetail)
                 Text("98 % symmetry, best \(model.symBest) %")
-                Text("10 high-angle turns, streak \(model.angleChain), best \(model.angleBest)")
+                Text("10 controlled turns with a high edge angle, streak \(model.angleChain), best \(model.angleBest)")
                 Text("30 s Rhythm & Carve, best \(model.bestConsistency) %")
             }
             Picker("Music",selection:$model.music) {

@@ -20,8 +20,8 @@ struct ReportView: View {
                         Value(title: "Turns", value: "\(report.turns)", size: 34)
                     }
                     HStack {
-                        Value(title: "Vertical", value: Show.grouped(report.descent) + " m")
-                        Value(title: "Top speed", value: Show.speed(report.topSpeed))
+                        Value(title: "Vertical", value: Show.height(report.descent))
+                        Value(title: "Top speed", value: Show.topSpeed(report.topSpeed))
                     }
                 }
             }

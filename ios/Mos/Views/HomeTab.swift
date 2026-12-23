@@ -106,8 +106,8 @@ struct HomeTab: View {
                 HStack {
                     Stat(title: "Days", value: season.isEmpty ? "--" : String(days))
                     Stat(title: "Turns", value: season.isEmpty ? "--" : Show.grouped(Double(season.reduce(0) { $0 + $1.turnCount })))
-                    Stat(title: "Vert", value: season.isEmpty ? "--" : Show.grouped(season.reduce(0.0) { $0 + $1.descent }) + " m")
-                    Stat(title: "Top speed", value: season.map(\.topSpeed).max().map { Show.decimal($0 * 3.6) + " km/h" } ?? "--")
+                    Stat(title: "Vert", value: Show.height(season.reduce(0.0) { $0 + $1.descent }))
+                    Stat(title: "Top speed", value: season.map(\.topSpeed).max().flatMap { $0 > 0 ? Show.decimal($0 * 3.6) + " km/h" : nil } ?? "--")
                 }.padding(.horizontal, 10)
             }
             .padding(12).frame(minHeight: 158)
@@ -130,7 +130,7 @@ struct HomeTab: View {
             DayRoute(runs: day.runs).frame(width: 44, height: 34)
             VStack(alignment: .leading, spacing: 4) {
                 Caps(Show.shortDay(day.id), size: 11)
-                Text("\(day.runs.count) \(day.runs.count == 1 ? "run" : "runs") · \(Show.grouped(day.runs.reduce(0.0) { $0 + $1.descent })) m")
+                Text("\(day.runs.count) \(day.runs.count == 1 ? "run" : "runs") · \(Show.height(day.runs.reduce(0.0) { $0 + $1.descent }))")
                     .font(MosFont.of(15, .medium)).lineLimit(1)
             }
             Spacer(minLength: 4)

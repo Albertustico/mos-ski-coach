@@ -55,7 +55,7 @@ struct ActivityView: View {
         let summaries = runs.map(\.summary)
         let all = PersonalRecords(summaries)
         // edge and score fields of a run without boot measurement are unknown, not zero
-        let boots = PersonalRecords(summaries.filter { $0.measured })
+        let boots = PersonalRecords(summaries.filter { $0.rated })
         return VStack(alignment: .leading, spacing: 17) {
             Caps("Personal records", size: 12, color: MosColor.text)
             HStack {
@@ -69,7 +69,7 @@ struct ActivityView: View {
 
     private func total(_ day: Day) -> String {
         let turns = day.runs.reduce(0) { $0 + $1.turnCount }, height = day.runs.reduce(0.0) { $0 + $1.descent }
-        return "\(day.runs.count) \(day.runs.count == 1 ? "run" : "runs") · \(turns) turns · \(Show.grouped(height)) m"
+        return "\(day.runs.count) \(day.runs.count == 1 ? "run" : "runs") · \(turns) turns · \(Show.height(height))"
     }
 
     private func row(_ run: Run) -> some View {
@@ -77,11 +77,11 @@ struct ActivityView: View {
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)") · \(Show.clock(run.start))").font(MosFont.of(15, .medium))
-                Text("\(run.turnCount) turns · \(Show.grouped(run.descent)) m · \(Show.speed(run.topSpeed))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                Text("\(run.turnCount) turns · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             }
             Spacer()
             if summary.phone != nil { Image(systemName: "iphone").foregroundStyle(MosColor.secondary).accessibilityLabel("Recorded with the iPhone") }
-            else { ScoreText(score: summary.measured ? summary.quality?.iq : nil, size: 19) }
+            else { ScoreText(score: summary.rated ? summary.quality?.iq : nil, size: 19) }
             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
         }.padding(.horizontal, 22).frame(minHeight: 68).contentShape(Rectangle())
     }
@@ -114,7 +114,7 @@ struct RunDetailView: View {
                 }.padding(.horizontal, 6)
                 if summary.phone == nil {
                     if !summary.measured { notice("No reliable boot measurement. Edge angles and technique are unknown for this run.") }
-                    else if summary.hasGap == true { notice("Part of the sensor data is missing. Values come from the measured turns only.") }
+                    else if summary.hasGap == true { notice("The sensor data has a gap, so this run gets no technique values and no score.") }
                 }
                 if summary.interrupted == true { notice("Restored after an interruption. The run is incomplete.") }
                 if summary.phone == nil { score(a, summary) }
@@ -133,8 +133,8 @@ struct RunDetailView: View {
         .task {
             let step = max(1, (a.track.count + 499) / 500)
             altitude = a.track.indices.compactMap { i in
-                guard i % step == 0 || i == a.track.count - 1, a.track[i].alt.isFinite else { return nil }
-                return TracePoint(id: i, value: a.track[i].alt)
+                guard i % step == 0 || i == a.track.count - 1, let height = a.track[i].shownAltitude else { return nil }
+                return TracePoint(id: i, value: height)
             }
             shown = a.track.count
         }
@@ -250,15 +250,16 @@ struct RunDetailView: View {
                     .onTapGesture { point in seek(point.x / max(1, geo.size.width), track.count) }
                     .gesture(DragGesture(minimumDistance: 10).onChanged { seek($0.location.x / max(1, geo.size.width), track.count) })
             }.frame(height: 105)
-                .accessibilityElement().accessibilityLabel("Altitude profile").accessibilityValue("\(Show.int(p.alt)) metres")
+                .overlay { if altitude.count < 2 { Text("No altitude recorded").font(MosFont.of(13)).foregroundStyle(MosColor.secondary).allowsHitTesting(false) } }
+                .accessibilityElement().accessibilityLabel("Altitude profile").accessibilityValue(p.shownAltitude.map { Show.int($0) + " metres" } ?? "Not recorded")
                 .accessibilityAdjustableAction { direction in
                     playing = false
                     shown = min(track.count, max(1, shown + (direction == .increment ? 50 : -50)))
                 }
             HStack {
                 Stat(title: "Time", value: Show.time(p.t - (track.first?.t ?? p.t)))
-                Stat(title: "Altitude", value: p.alt.isFinite ? Show.grouped(p.alt) + " m" : "--")
-                Stat(title: "Speed", value: Show.speed(p.speed))
+                Stat(title: "Altitude", value: p.shownAltitude.map { Show.grouped($0) + " m" } ?? "--")
+                Stat(title: "Speed", value: p.shownSpeed.map { Show.speed($0) } ?? "--")
                 if a.technique { Stat(title: "Edge L / R", value: [p.edges().left, p.edges().right].map { $0.map { Show.int($0) + "°" } ?? "--" }.joined(separator: " / ")) }
             }
         }.padding(22).instrumentCard()
@@ -311,12 +312,12 @@ struct RunDetailView: View {
             }
             HStack {
                 Stat(title: "G median", value: known ? Show.decimal(s.gPeak) + " g" : "--")
-                Stat(title: "Top speed", value: Show.speed(s.topSpeed))
+                Stat(title: "Top speed", value: Show.topSpeed(s.topSpeed))
                 Stat(title: "Avg pitch", value: RunGeometry.grade(descent: s.descent, distance: s.distance).map { Show.decimal($0) + "°" } ?? "--")
             }
             HStack {
-                Stat(title: "Vertical", value: Show.grouped(s.descent) + " m")
-                Stat(title: "Distance", value: Show.km(s.distance))
+                Stat(title: "Vertical", value: Show.height(s.descent))
+                Stat(title: "Distance", value: Show.distance(s.distance))
                 Stat(title: "Time", value: Show.time(s.end - s.start))
             }
         }.padding(22).instrumentCard()
@@ -337,9 +338,9 @@ struct RunDetailView: View {
                 Stat(title: "Rhythm", value: p.rhythm.map { Show.int($0) + "%" } ?? "--")
             }
             HStack {
-                Stat(title: "Vertical", value: Show.grouped(s.descent) + " m")
-                Stat(title: "Distance", value: Show.km(s.distance))
-                Stat(title: "Top speed", value: Show.speed(s.topSpeed))
+                Stat(title: "Vertical", value: Show.height(s.descent))
+                Stat(title: "Distance", value: Show.distance(s.distance))
+                Stat(title: "Top speed", value: Show.topSpeed(s.topSpeed))
             }
             if p.manual == true { Text("Saved without a detected descent.").font(MosFont.of(14, .medium)) }
             Text("Measured with the iPhone in your pocket. Lean is estimated from speed and turning and is not an edge angle. Edges, balance and \(ScoreName.title) need the boot sensors.")

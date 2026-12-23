@@ -64,10 +64,11 @@ final class AppModel {
         return count
     }
     private func voicePhase(_ l: LiveState) -> VoicePhase {
-        switch l.state {
+        switch l.phase {
         case .run: return .ride
         case .lift: return .lift
-        case .pause: return l.speed < 1 ? .stopped : .uncertain
+        case .stopped: return .stopped
+        case .uncertain: return .uncertain
         }
     }
     private var history: [RunSummary] {
@@ -475,7 +476,7 @@ final class AppModel {
                 else if absent[side] == nil { absent[side] = now }
             }
         }
-        guard l.state == .lift || (l.state == .pause && l.speed < 1) else { return }
+        guard l.phase == .lift || l.phase == .stopped else { return }
         if !recordsWithPhone {
             for side in Side.allCases {
                 let name = side == .left ? "left" : "right"
@@ -825,7 +826,7 @@ final class AppModel {
         if assistant.armed && (pendingBrief != nil || voice.speaking) { assistant.finish(cancel:true) }
         feedback(l)
         let eligible = wakeEnabled && !muted && mode != .track && !voice.speaking && pendingBrief == nil &&
-            Wake.allowed(speed:l.speed,lift:l.state == .lift,wind:false)
+            Wake.allowed(speed:l.knownSpeed ?? -1,lift:l.state == .lift,wind:false)
         assistant.update(eligible) { [weak self] in self?.handlePhrase($0) }
         if !l.stale { rolls.append(l.roll) }
         if rolls.count > 120 { rolls.removeFirst(rolls.count - 120) }
@@ -908,7 +909,7 @@ final class AppModel {
                 pendingBrief = brief
                 if live.state != .run { feedback(live) }
             }
-            else if live.speed < 1 && Date().timeIntervalSince(lastBrief) >= 90 { announce(brief); lastBrief = Date() }
+            else if let speed = live.knownSpeed, speed < 1, Date().timeIntervalSince(lastBrief) >= 90 { announce(brief); lastBrief = Date() }
         }
         else if active, mode != .track, afterRun.isEmpty { afterRun = [.runSaved] }
         updateCrew()

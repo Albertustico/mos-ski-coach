@@ -189,31 +189,6 @@ struct LevelTiles: View {
     }
 }
 
-/// Route of a run or day without a map. Keeps the real proportions.
-struct RouteLine: Shape {
-    var points: [CGPoint]
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        guard points.count > 1 else { return p }
-        let xs = points.map(\.x), ys = points.map(\.y)
-        let x0 = xs.min() ?? 0, x1 = xs.max() ?? 1, y0 = ys.min() ?? 0, y1 = ys.max() ?? 1
-        let scale = min(rect.width / max(x1 - x0, 1e-9), rect.height / max(y1 - y0, 1e-9))
-        let dx = rect.midX - (x0 + x1) / 2 * scale, dy = rect.midY + (y0 + y1) / 2 * scale
-        for (i, q) in points.enumerated() {
-            // latitude grows upwards
-            let c = CGPoint(x: q.x * scale + dx, y: dy - q.y * scale)
-            if i == 0 || q.x.isNaN { p.move(to: c) } else { p.addLine(to: c) }
-        }
-        return p
-    }
-    static func points(_ track: [TrackPoint], limit: Int = 60) -> [CGPoint] {
-        let fixed = track.filter { $0.lat.isFinite && $0.lon.isFinite && ($0.lat != 0 || $0.lon != 0) }
-        guard let first = fixed.first else { return [] }
-        let step = max(1, fixed.count / limit), k = cos(first.lat * .pi / 180)
-        return stride(from: 0, to: fixed.count, by: step).map { CGPoint(x: (fixed[$0].lon - first.lon) * k, y: fixed[$0].lat - first.lat) }
-    }
-}
-
 /// Approved mark from ALTO_FINAL_BRAND, same vector points.
 struct AltoMark: Shape {
     func path(in rect: CGRect) -> Path {

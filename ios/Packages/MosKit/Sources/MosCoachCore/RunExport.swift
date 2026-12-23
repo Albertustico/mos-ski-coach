@@ -71,11 +71,10 @@ public struct RunExport: Codable {
 /// The app stores plain numbers, in which "not measured" is 0, a negative speed or no turn at all. A file that leaves the app
 /// must not show these as measurements: they become empty cells in CSV and null in JSON.
 extension TrackPoint {
-    var knownSpeed: Double? { speed >= 0 ? speed : nil }
     var knownAltitude: Double? { alt.isFinite && alt != 0 ? alt : nil }
     func knownEdges(_ s: RunSummary) -> (left: Double?, right: Double?) {
-        // a boot is never at exactly 0 degrees, except where nothing was measured
-        if s.phone != nil || (edgeLeft == 0 && edgeRight == 0) { return (nil, nil) }
+        // Without a reliable turn no angle of the run counts. A boot is never at exactly 0 degrees, except where nothing was measured.
+        guard s.measured, edgeLeft != 0 || edgeRight != 0 else { return (nil, nil) }
         func known(_ v: Double) -> Double? { v.isFinite && (v != 0 || s.hasGap != true) ? v : nil }
         return (known(edgeLeft), known(edgeRight))
     }
@@ -93,8 +92,9 @@ extension RunSummary {
         if medianEdgeRightTurns == 0 { o["medianEdgeRightTurns"] = .null }
         if !measured && (phone == nil || turnCount == 0) { o["gPeak"] = .null }
         // without a location there is no speed and no distance
-        if topSpeed == 0 && distance == 0 { o["topSpeed"] = .null; o["distance"] = .null }
-        if descent == 0 { o["descent"] = .null }
+        if topSpeed <= 0 { o["topSpeed"] = .null }
+        if distance <= 0 { o["distance"] = .null }
+        if descent <= 0 { o["descent"] = .null }
         if phone != nil, turnCount == 0 { o["phone", "inclination"] = .null; o["phone", "maxInclination"] = .null }
         return o
     }
@@ -103,10 +103,13 @@ extension RunSummary {
 extension TurnMetrics {
     func known() throws -> JSONValue {
         var o = try JSONValue(self)
-        if maxEdge == 0 {
+        // a rejected turn has numbers, but they are no measurements
+        if maxEdge == 0 || reliable == false {
             for k in ["maxEdge", "maxEdgeInside", "edgeDifference", "timeTo80", "earlyEdging", "edgeSimilarity", "parallelism",
                       "rollRate", "aFrame", "lean", "backseat", "forwardMove"] { o[k] = .null }
         }
+        if reliable == false { o["gPeak"] = .null; o["gIntegral"] = .null }
+        if speed <= 0 { o["speed"] = .null }        // nobody turns while standing still
         return o
     }
 }
