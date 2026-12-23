@@ -409,7 +409,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
 #if DEBUG
 extension SkiSession {
-    /// Only for .github/workflows/simulator.yml: the simulator has no motion sensors. Feeds a calculated run in real time.
+    /// Only for the simulator views in .github/workflows/ios.yml: the simulator has no motion sensors. Feeds a calculated run in real time.
     /// `still`: at home, only the leg turns left and right.
     func playDemo(still: Bool) {
         location.stopUpdatingLocation()

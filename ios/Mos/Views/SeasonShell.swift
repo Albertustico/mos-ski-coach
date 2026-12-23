@@ -158,7 +158,7 @@ struct RootView: View {
     private static let activityProbe = CMMotionActivityManager()
     private static let stepsProbe = CMPedometer()
 
-    /// Screens for .github/workflows/simulator.yml. Number 9 and up use made-up runs that exist only in debug builds.
+    /// Screens for the simulator views in .github/workflows/ios.yml. Number 9 and up use made-up runs that exist only in debug builds.
     private func review() {
         let d = UserDefaults.standard
         if d.bool(forKey: "checkMotion") {
