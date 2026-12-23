@@ -140,6 +140,7 @@ public final class SessionEngine {
     private var excludedUntil = -Double.infinity
     private var turns: [TurnMetrics] = [], jumps: [Jump] = [], track: [TrackPoint] = []
     private var run = RunSummary()
+    private var topBefore = 0.0         // top speed of the day before this run
     // the whole session with the phone, in case no descent is recognised
     private var all = RunSummary(), allTurns: [TurnMetrics] = [], allTrack: [TrackPoint] = []
     private var samples = 0, highest: Double?
@@ -534,6 +535,7 @@ public final class SessionEngine {
         if over { events += finishRun(at: max(run.start, min(max(lastEdge, sink.t), quietSince ?? t))) }
         if new == .run, run.start == 0 {
             run.start = t
+            topBefore = live.topSpeed
             runAltitude = altitude
             lowest = (t, 0)
         }
@@ -584,7 +586,13 @@ public final class SessionEngine {
         var s = usesPhone ? RunSummary.phone(turns: turns, config: cfg) : RunSummary(turns: turns, config: cfg)
         if !usesPhone && live.state == .pause { track.removeAll { $0.t > end } }
         if !usesPhone, gaps.contains(where: { $0.from < end }) || end - max(lastPair ?? 0, run.start) > cfg.bootGap { missingData = true }
-        if !usesPhone, turns.isEmpty { s.hasGap = true }       // the way down is known, the technique is not
+        if !usesPhone, turns.isEmpty {
+            // the way down is known, the technique is not, and nobody knows if it was on skis: see `countsInTotals`
+            s.hasGap = true
+            live.distance -= run.distance
+            live.descent -= run.descent
+            live.topSpeed = topBefore
+        }
         if enforceQuality && !usesPhone && (wrongSide || missingData || turns.count < 6 || turns.filter({ $0.reliable == true }).count*100 < turns.count*95) {
             s.quality = nil; s.msi = nil; s.hasGap = true
         }
