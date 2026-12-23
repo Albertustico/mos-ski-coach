@@ -19,6 +19,15 @@ public enum StoredRun {
         return (try? JSONEncoder().encode(v)) ?? Data()
     }
 
+    /// Stored summary with the rider's answer whether this was a ski run, nil takes the answer back. Every other value stays as it is,
+    /// also one that this version does not know. nil if the summary is damaged.
+    public static func summary(_ data: Data, confirmed: Bool?) -> Data? {
+        guard (try? JSONDecoder().decode(RunSummary.self, from: data)) != nil,
+              var o = try? JSONDecoder().decode(JSONValue.self, from: data) else { return nil }
+        o["confirmed"] = confirmed.map { .bool($0) }
+        return try? JSONEncoder().encode(o)
+    }
+
     /// Reads a value in which numbers can be null.
     static func filled<T: Codable>(_ v: JSONValue, blank: T) throws -> T {
         try JSONDecoder().decode(T.self, from: JSONEncoder().encode(repaired(v, JSONValue(blank)) ?? v))
