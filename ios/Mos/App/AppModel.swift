@@ -798,6 +798,7 @@ final class AppModel {
             if mode == .monitor || mode == .active { voice.stop() }
         }
         if l.state == .run && live.state != .run {
+            latestTurn = nil        // tips and the dial belong to the current run
             rideCoach.runStarted(); afterRun = []
             pendingBrief = nil; pendingReviewID = nil; offered = nil; focusTarget = FocusTarget(); flowCoach = ActiveCoach(); angleChain = 0
             if challenge.score != nil { challenge = Consistency() }
@@ -810,6 +811,7 @@ final class AppModel {
             let angle = recordsWithPhone ? "iPhone" : l.stale ? "L –  R –" : "L \(Show.int(l.edgeLeft))°  R \(Show.int(l.edgeRight))°"
             voice.media(title:"\(ScoreName.title) \(score)  ·  \(angle)", mode:mode.rawValue)
         }
+        if live.state == .lift && l.state != .lift { latestTurn = nil }
         let boarding = active && l.state == .lift && live.state != .lift
         live = l
         guard active else { return }
@@ -889,7 +891,7 @@ final class AppModel {
                 item.recordBefore = priorBest > 0 ? priorBest : nil
                 item.personalBest = priorBest > 0 && item.iq > priorBest
                 UserDefaults.standard.set(max(priorBest,item.iq),forKey:"spokenRunBest")
-                item.peakKPH = Int((run.summary.topSpeed*3.6).rounded())
+                item.peakKPH = run.summary.topSpeed > 0 ? Int((run.summary.topSpeed*3.6).rounded()) : nil
                 pendingReviewID = String(run.summary.start)
                 review = item
                 UserDefaults.standard.set(try? PropertyListEncoder().encode(item),forKey:"liftReview")
@@ -960,6 +962,8 @@ extension AppModel {
         let cal = Calendar.current
         let today = runs.filter { cal.isDateInToday($0.start) }
         let vertical = Int(today.reduce(0.0){ $0+$1.descent })
+        // a finished run always goes down, so 0 means that no height was measured
+        let heightKnown = today.isEmpty || vertical > 0
         func score(_ r:Run) -> Int? { let s = r.summary; return s.moIQ ?? s.quality?.iq }
         let missing = "I need more recorded turns for that."
         let reply:String
@@ -974,18 +978,18 @@ extension AppModel {
             if let now = today.compactMap(score).max(),let old = runs.filter({ cal.isDateInYesterday($0.start) }).compactMap(score).max() {
                 reply = "Your best today is \(now), compared with \(old) yesterday."
             } else { reply = "I need a score for both days." }
-        case .remaining: reply = "\(max(0,10000-vertical)) vertical meters to your ten thousand meter goal."
+        case .remaining: reply = heightKnown ? "\(max(0,10000-vertical)) vertical meters to your ten thousand meter goal." : missing
         case .edging: mode = .active; axis = .edging; liveAudio = true; reply = "Active Coach. Edging selected."
         case .beat: music = music%3+1; reply = "Beat \(music)."
         case .musicOff: music = 0; reply = "Music off."
-        case .vertical: reply = "\(vertical) vertical meters in completed runs today."
+        case .vertical: reply = heightKnown ? "\(vertical) vertical meters in completed runs today." : missing
         case .turns: reply = "\(today.reduce(0){$0+$1.turnCount}) turns in completed runs today."
         case .runs: reply = "\(today.count) completed runs today."
         case .streak: reply = "Longest Active Coach streak, \(longest)."
         case .best: reply = runs.compactMap(score).max().map { "Best \(ScoreName.title), \($0)." } ?? missing
-        case .speed: reply = runs.first.map { "Peak speed, \(Int($0.topSpeed*3.6)) kilometers per hour." } ?? missing
+        case .speed: reply = runs.first.flatMap { $0.topSpeed > 0 ? "Peak speed, \(Int(($0.topSpeed*3.6).rounded())) kilometers per hour." : nil } ?? missing
         case .duration: reply = runs.first.map { "Last run, \(Int($0.end.timeIntervalSince($0.start))) seconds." } ?? missing
-        case .angle: reply = runs.first.flatMap { $0.summary.measured ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing
+        case .angle: reply = runs.first.flatMap { $0.summary.measured && $0.summary.hasGap != true ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing
         case .tempo:
             if let r = runs.first, r.end > r.start {
                 reply = "\(Int(60*Double(r.turnCount)/r.end.timeIntervalSince(r.start))) turns per minute."
@@ -1022,14 +1026,14 @@ extension AppModel {
             }
         }
         awards = Trophy.wall(iq:best,angle:angle,chain:chain,vertical:Int(days.values.max() ?? 0),early:early,conditions:snow.count)
-        let keys = awards.filter(\.unlocked).map(\.name)
+        let unlocked = awards.filter(\.unlocked)
         let d = UserDefaults.standard
         let known = Set(d.stringArray(forKey:"awards29") ?? [])
-        let fresh = keys.filter { !known.contains($0) }
+        let fresh = unlocked.filter { !known.contains($0.name) }
         if !fresh.isEmpty {
-            awardMessage = fresh.joined(separator:" · ")
+            awardMessage = fresh.map(\.title).joined(separator:" · ")
             feedbackMotor.tap()
-            d.set(Array(known.union(keys)),forKey:"awards29")
+            d.set(Array(known.union(unlocked.map(\.name))),forKey:"awards29")
         }
     }
 }

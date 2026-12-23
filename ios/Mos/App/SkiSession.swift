@@ -102,6 +102,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var runOpen = false
     private var altitudeBase: Double?
     private var relativeAltitude: Double?
+    private var gpsHeight: (altitude: Double, accuracy: Double)?     // of the last position
     private var fix: LocationFix?
     private var lastLive = 0.0
     private var saidReady = false
@@ -173,6 +174,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             accuracy = nil
             begin = MosClock.now
             relativeAltitude = nil
+            gpsHeight = nil
             fix = nil
             saidReady = false
             // the mounting of the last hours is probably still right, an older one is not
@@ -331,7 +333,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         let l = engine.live
         if let fix, now-fix.t > 3 { main { $0.onGPS?(false) } }
         let point = fix.map {
-            TrackPoint(t: now, fix: $0, speed: l.speed, alt: (altitudeBase ?? 0) + (relativeAltitude ?? 0), live: l)
+            TrackPoint(t: now, fix: $0, speed: l.speed, alt: trackHeight(base: altitudeBase, relative: relativeAltitude, gps: gpsHeight?.altitude, gpsAccuracy: gpsHeight?.accuracy ?? -1), live: l)
         }
         let skew = engine.health.skew
         main { $0.onSkew?(skew); $0.onLive?(l, point) }
@@ -459,12 +461,15 @@ extension SkiSession: CLLocationManagerDelegate {
                     altitudeBase = l.altitude - r
                 }
                 fix = f
+                gpsHeight = (l.altitude, l.verticalAccuracy)
                 let lve = engine.live
-                if !CMAltimeter.isRelativeAltitudeAvailable(), l.verticalAccuracy >= 0, l.verticalAccuracy <= 20 {
+                if !CMAltimeter.isRelativeAltitudeAvailable(), l.verticalAccuracy > 0, l.verticalAccuracy <= 20 {
                     handle(engine.barometer(altitude:l.altitude,t:t))
                 }
                 if lve.state == .run {
-                    let point = TrackPoint(t:t,fix:f,speed:f.speed,alt:l.altitude,live:lve)
+                    // a negative speed means unknown, also in the journal
+                    let height = trackHeight(base:altitudeBase,relative:relativeAltitude,gps:l.altitude,gpsAccuracy:l.verticalAccuracy)
+                    let point = TrackPoint(t:t,fix:f,speed:f.speed,alt:height,live:lve)
                     persist { try $0.append(.init(point:point)) }
                 }
                 handle(engine.location(f))
