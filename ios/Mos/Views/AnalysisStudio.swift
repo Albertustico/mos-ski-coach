@@ -105,7 +105,7 @@ private struct PosePane: View {
                                     context.fill(Path(ellipseIn: CGRect(x:q.x-3,y:q.y-3,width:6,height:6)),with:.color(.white))
                                 }
                                 context.stroke(path,with:.color(.black.opacity(0.65)),lineWidth: 5)
-                                context.stroke(path,with:.color(i == 0 ? MosColor.text : MosColor.text),lineWidth: 2.5)
+                                context.stroke(path,with:.color(i == 0 ? MosColor.mint : .white),lineWidth: 2.5)
                             }
                         }
                     }
@@ -113,10 +113,10 @@ private struct PosePane: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16))
             if enabled {
                 if let pose {
-                    Text("Hüfte \(pose.hip)°\nSchultern \(pose.shoulders)°\nKnieachsen Δ \(pose.knees)°")
+                    Text("Hips \(pose.hip)°\nShoulders \(pose.shoulders)°\nKnee axes Δ \(pose.knees)°")
                         .font(MosFont.number(14)).foregroundStyle(MosColor.text)
                 } else {
-                    Text("Keine sichere Pose").font(MosFont.of(14))
+                    Text("No reliable pose").font(MosFont.of(14))
                 }
             }
         }
@@ -190,7 +190,7 @@ struct AnalysisStudio: View {
         return max(0,min(first.duration,(second?.duration ?? first.duration)-offset))
     }
     var body: some View {
-        Screen(title: "Videostudio") {
+        Screen(title: "Video studio") {
             if let first {
                 HStack(alignment: .top,spacing: 8) {
                     PosePane(clip: first,enabled: overlay).id(first.id)
@@ -198,20 +198,20 @@ struct AnalysisStudio: View {
                     if let second { PosePane(clip: second,enabled: overlay).id(second.id) }
                 }.frame(height: 350)
                 controls
-                Toggle("Referenzlinien zeichnen",isOn:$drawing).frame(minHeight:48)
+                Toggle("Draw reference lines",isOn:$drawing).frame(minHeight:48)
                     .onChange(of:drawing) { _,on in if on { pause() } }
                 if drawing {
-                    Text("Je drei Punkte setzen · der zweite ist der Scheitel.")
-                    Button("Linien löschen") { marks = [] }.buttonStyle(BigButtonStyle())
+                    Text("Set three points each. The second one is the corner.")
+                    Button("Delete lines") { marks = [] }.buttonStyle(BigButtonStyle())
                 }
                 if !markers.isEmpty {
                     if curve.count > 1 {
                         let stamp = Int(((time-sync)*1000).rounded())
-                        Text("Kantenwinkel · stärkere Seite").font(.headline)
-                        TraceChart(title:"Kante",points:curve,cursor:stamp).frame(height:90)
+                        Text("Edge angle, stronger side").font(.headline)
+                        TraceChart(title:"Edge",points:curve,cursor:stamp).frame(height:90)
                     }
-                    Text("Sensorversatz \(Show.decimal(sync)) s")
-                    Button("Erste Kurve auf dieses Bild setzen") { sync = time - (markers.first ?? 0) }.buttonStyle(BigButtonStyle())
+                    Text("Sensor offset \(Show.decimal(sync)) s")
+                    Button("Set the first turn to this frame") { sync = time - (markers.first ?? 0) }.buttonStyle(BigButtonStyle())
                     Slider(value:$sync,in:(-(markers.last ?? 1))...first.duration,step:0.05)
                     ScrollView(.horizontal) {
                         HStack {
@@ -224,31 +224,31 @@ struct AnalysisStudio: View {
                     }
                 }
                 if second != nil {
-                    Text("Versatz B · \(Show.decimal(offset)) s").font(MosFont.number(16))
+                    Text("Offset B: \(Show.decimal(offset)) s").font(MosFont.number(16))
                     Slider(value: $offset,in: (-min(5,first.duration*0.8))...min(5,(second?.duration ?? 1)*0.8),step: 0.05)
                         .onChange(of: offset) { _,_ in seek(time) }
-                    Button("Vergleich schließen") { pause(); second = nil; offset = 0 }.buttonStyle(BigButtonStyle())
+                    Button("Close comparison") { pause(); second = nil; offset = 0 }.buttonStyle(BigButtonStyle())
                 } else {
-                    Button("Zweite Abfahrt vergleichen") { compare = true; pause(); picking = true }.buttonStyle(BigButtonStyle())
+                    Button("Compare a second run") { compare = true; pause(); picking = true }.buttonStyle(BigButtonStyle())
                 }
-                ShareLink(item: first.url) { Label("Video sichern oder teilen",systemImage:"square.and.arrow.up") }
+                ShareLink(item: first.url) { Label("Save or share video",systemImage:"square.and.arrow.up") }
                     .buttonStyle(BigButtonStyle())
             } else {
                 Card {
                     Image(systemName: "figure.skiing.downhill").font(.system(size: 54)).foregroundStyle(MosColor.text)
-                    Text("Schwünge im Vergleich").font(MosFont.of(23,.bold))
-                    Text("Wähle ein lokales Video mit einer Person, die von den Schultern bis zu den Skischuhen sichtbar ist.")
+                    Text("Compare your turns").font(MosFont.of(23,.bold))
+                    Text("Choose a local video with one person visible from shoulders to ski boots.")
                 }
             }
             if loading { ProgressView() }
             if !message.isEmpty { Text(message).foregroundStyle(MosColor.warning) }
             HStack {
-                Button(first == nil ? "Importieren" : "Ersetzen") { compare = false; pause(); picking = true }
+                Button(first == nil ? "Import" : "Replace") { compare = false; pause(); picking = true }
                     .buttonStyle(BigButtonStyle(filled: true))
-                Button("Filmen") { compare = false; pause(); filming = true }.buttonStyle(BigButtonStyle())
+                Button("Film") { compare = false; pause(); filming = true }.buttonStyle(BigButtonStyle())
                     .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
             }.disabled(loading)
-            Text("Vision misst sichtbare Winkel im zweidimensionalen Bild. Die Perspektive beeinflusst das Ergebnis. Neue Aufnahmen vor dem Verlassen sichern.")
+            Text("Angles are measured in the flat picture, so perspective changes the result. Save new recordings before you leave.")
                 .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
         }
         .task {
@@ -277,13 +277,13 @@ struct AnalysisStudio: View {
 
     private var controls: some View {
         VStack(spacing: 10) {
-            Toggle("Körperlinien",isOn: $overlay).frame(minHeight: 52)
+            Toggle("Body lines",isOn: $overlay).frame(minHeight: 52)
             Slider(value: Binding(get: { time },set: { seek($0) }),in: max(0,-offset)...max(0.01,limit))
             HStack(spacing: 6) {
                 Button { playing ? pause() : play() } label: { Image(systemName: playing ? "pause.fill" : "play.fill") }
                     .buttonStyle(BigButtonStyle(filled: true))
                 ForEach(RunGeometry.playbackRates,id: \.self) { r in
-                    Button(r == 1 ? "1×" : r == 0.5 ? "0,5×" : "0,25×") {
+                    Button(r == 1 ? "1×" : r == 0.5 ? "0.5×" : "0.25×") {
                         rate = r
                         if playing { play() }
                     }.buttonStyle(BigButtonStyle(filled: rate == r))
@@ -306,7 +306,7 @@ struct AnalysisStudio: View {
         playing = true
     }
     private func load(_ url: URL?) {
-        guard let url else { message = "Kein lokales Video übernommen."; return }
+        guard let url else { message = "No local video was imported."; return }
         loading = true
         let isB = compare
         Task {
@@ -314,7 +314,7 @@ struct AnalysisStudio: View {
             let asset = AVURLAsset(url: url)
             guard let duration = try? await asset.load(.duration), duration.seconds.isFinite,
                   duration.seconds > 0.1, let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty else {
-                message = "Video konnte nicht gelesen werden."; return
+                message = "The video could not be read."; return
             }
             let clip = Clip(url,duration: duration.seconds)
             if isB { second = clip }

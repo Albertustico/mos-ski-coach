@@ -58,7 +58,7 @@ enum HealthExport {
                 }
                 try await builder.endCollection(at:end)
                 _ = try await builder.finishWorkout()
-                defaults.set("Letzter Skitag gesichert",forKey:"healthResult")
+                defaults.set("Last ski day saved",forKey:"healthResult")
             } catch {
                 builder.discardWorkout()
                 defaults.set(error.localizedDescription,forKey:"healthResult")
@@ -74,17 +74,17 @@ struct HealthSettings: View {
     var body: some View {
         if HealthExport.available {
             Card {
-                Toggle("Skitage in Apple Health",isOn:Binding(get:{enabled},set:{ on in
+                Toggle("Ski days in Apple Health",isOn:Binding(get:{enabled},set:{ on in
                     guard on else { enabled=false; return }
                     Task {
                         do {
                             enabled = try await HealthExport.authorize()
-                            result = enabled ? "Automatischer Export aktiv" : "Keine Schreibberechtigung"
+                            result = enabled ? "Automatic export is on" : "No permission to write"
                         } catch { result=error.localizedDescription }
                     }
                 }))
-                Stepper(kg == 0 ? "Ohne Kalorienschätzung" : "\(kg) kg",value:$kg,in:0...250)
-                Text("Optionales Körpergewicht für eine grobe Schätzung bei leichter Belastung (4,3 MET), nur während der Abfahrten.")
+                Stepper(kg == 0 ? "No calorie estimate" : "\(kg) kg",value:$kg,in:0...250)
+                Text("Optional body weight for a rough estimate at light effort (4.3 MET), only while skiing down.")
                 Text(result).font(.footnote)
             }
         }

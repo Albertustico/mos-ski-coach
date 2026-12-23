@@ -342,3 +342,26 @@ extension Exercise {
         }
     }
 }
+
+extension SkiState {
+    var label: String {
+        switch self {
+        case .pause: return "Pause"
+        case .run: return "Run"
+        case .lift: return "Lift"
+        }
+    }
+}
+
+extension CoachingFocus {
+    var label: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .angle: return "Edge angle"
+        case .symmetry: return "Symmetry"
+        case .parallel: return "Parallel skis"
+        case .transition: return "Edge change"
+        case .rhythm: return "Rhythm"
+        }
+    }
+}
