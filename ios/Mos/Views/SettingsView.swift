@@ -175,50 +175,56 @@ struct SettingsView: View {
     }
 }
 
+/// Deletes raw data in the background. Shared, because no recording may start before it has finished, on any screen.
+@MainActor @Observable final class RawDataCleaner {
+    static let shared = RawDataCleaner()
+    private(set) var working = false
+    private(set) var size: Int?
+    private(set) var error = ""
+
+    func measure() async {
+        do { size = try await Task.detached { try RunJournal().rawDataSize() }.value } catch { size = nil; self.error = error.localizedDescription }
+    }
+    func delete() async {
+        guard !working else { return }
+        working = true
+        defer { working = false }
+        error = ""
+        var failure = ""
+        do { try await Task.detached { try RunJournal().deleteRawData() }.value } catch { failure = error.localizedDescription }
+        await measure()
+        if !failure.isEmpty { error = failure }
+    }
+}
+
 /// Space used by the raw sensor data. Runs and statistics are stored separately and stay.
 private struct RawDataCard: View {
     @Environment(AppModel.self) private var model
     /// Older offline copies are deleted together with the raw data.
     let deleted: () -> Void
-    @State private var size: Int?
-    @State private var working = false
     @State private var confirm = false
-    @State private var error = ""
+    private var cleaner: RawDataCleaner { .shared }
 
     var body: some View {
         Card {
             HStack {
                 Text("Raw sensor data").font(MosFont.of(18, .semibold))
                 Spacer()
-                if working { ProgressView() } else { Text(size.map { $0.formatted(.byteCount(style: .file)) } ?? "--").monospacedDigit() }
+                if cleaner.working { ProgressView() } else { Text(cleaner.size.map { $0.formatted(.byteCount(style: .file)) } ?? "--").monospacedDigit() }
             }
             Text("Only finished recordings can be deleted. Your runs, turns, scores and statistics stay. The raw data itself cannot be restored.")
                 .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
             Button("Delete raw data", role: .destructive) { confirm = true }.buttonStyle(BigButtonStyle())
-                .disabled(model.active || working || (size ?? 0) == 0)
+                .disabled(model.active || cleaner.working || (cleaner.size ?? 0) == 0)
             if model.active { Text("Not possible while recording.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary) }
-            if !error.isEmpty { Text(error).font(MosFont.of(13)).foregroundStyle(MosColor.warning) }
+            if cleaner.working { Text("Recording can start again when this is done.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary) }
+            if !cleaner.error.isEmpty { Text(cleaner.error).font(MosFont.of(13)).foregroundStyle(MosColor.warning) }
         }
-        .task(id: model.active) { if !model.active { await measure() } }
+        .task(id: model.active) { if !model.active && !cleaner.working { await cleaner.measure() } }
         .confirmationDialog("Delete the raw sensor data for good? Runs and statistics stay. Offline copies made here are deleted too.",
                             isPresented: $confirm, titleVisibility: .visible) {
-            Button("Delete raw data", role: .destructive) { Task { await delete() } }
+            Button("Delete raw data", role: .destructive) { if !model.active { Task { await cleaner.delete(); deleted() } } }
         }
-    }
-
-    private func measure() async {
-        do { size = try await Task.detached { try RunJournal().rawDataSize() }.value } catch { size = nil; self.error = error.localizedDescription }
-    }
-    private func delete() async {
-        guard !model.active, !working else { return }
-        working = true
-        error = ""
-        var failure = ""
-        do { try await Task.detached { try RunJournal().deleteRawData() }.value } catch { failure = error.localizedDescription }
-        deleted()
-        await measure()
-        if !failure.isEmpty { error = failure }
-        working = false
     }
 }
 
