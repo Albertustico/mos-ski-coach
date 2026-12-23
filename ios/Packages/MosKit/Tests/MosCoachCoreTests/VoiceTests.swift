@@ -215,7 +215,7 @@ final class RideCoachTests: XCTestCase {
     private func ride(_ turns: Range<Int>, _ c: inout RideCoach, _ change: (inout TurnMetrics) -> Void = { _ in }) -> [(Int, VoiceEvent)] {
         turns.compactMap { i in
             let m = turn(i, change)
-            return c.turn(m, now: m.end + 0.1).map { (i, $0) }
+            return c.turn(m, now: m.end + 0.1, speed: m.speed).map { (i, $0) }
         }
     }
 
@@ -240,7 +240,7 @@ final class RideCoachTests: XCTestCase {
         // every fourth turn doubtful: never five in a row
         XCTAssertTrue(ride(0..<60, &c) { $0.backseat = true; $0.reliable = Int($0.start / 2) % 4 != 0 }.isEmpty)
         let late = turn(100) { $0.backseat = true }
-        XCTAssertNil(c.turn(late, now: late.end + 5))
+        XCTAssertNil(c.turn(late, now: late.end + 5, speed: 11))
         XCTAssertNil(RideCoach.missShare(.transition, (0..<6).map { turn($0) { $0.transitionMS = nil } }), "unknown is not a miss")
     }
 
@@ -288,7 +288,7 @@ final class RideCoachTests: XCTestCase {
         for (i, d) in [1.5, 3, 1.5, 1.5, 3, 1.5, 1.5].enumerated() {
             let m = turn(i) { $0.start = t; $0.duration = d }
             t += d
-            if let e = c.turn(m, now: m.end) { spoken.append(e) }
+            if let e = c.turn(m, now: m.end, speed: m.speed) { spoken.append(e) }
         }
         XCTAssertEqual(spoken, [.rideRhythm])
     }
@@ -298,7 +298,7 @@ final class RideCoachTests: XCTestCase {
             var c = RideCoach()
             for i in 0..<5 {
                 let m = turn(i) { $0.backseat = true; $0.syncMS = 200 }
-                if let e = c.turn(m, now: m.end, personal: { $0 == drill ? 0.8 : 0.2 }) { return e }
+                if let e = c.turn(m, now: m.end, speed: m.speed, personal: { $0 == drill ? 0.8 : 0.2 }) { return e }
             }
             return nil
         }

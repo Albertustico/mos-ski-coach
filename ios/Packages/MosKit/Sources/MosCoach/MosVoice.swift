@@ -112,14 +112,18 @@ public final class MosVoice: NSObject {
 
     public func music(_ index: Int) { stop(); mix.setMusic(index) }
     public func ping(angle: Double) {
-        guard !muted, !speaking, !gate.held(now) else { return }
+        guard !muted, !speaking, gate.allowsTone(now) else { return }
         mix.ping(angle)
     }
 
     // MARK: what to say
 
     /// Tell the coach where the skier is. Until the first call nothing is filtered and no event is announced.
-    public func enter(_ phase: VoicePhase) { perform(gate.enter(phase, now: now)) }
+    /// `uncertain` silences everything at once, also the reward tone and a beat that is already scheduled.
+    public func enter(_ phase: VoicePhase) {
+        perform(gate.enter(phase, now: now))
+        if phase == .uncertain { mix.cancelPing(); stopBeat() }
+    }
 
     /// Announces an event with a recording that fits and was not heard for the longest time.
     /// false: silence, because of the phase, a cooldown, a missing pack or a more important announcement.
@@ -170,7 +174,7 @@ public final class MosVoice: NSObject {
 
     /// The player clock schedules one target ahead. A missing turn never creates an endless click.
     public func beat(after seconds: Double) {
-        guard !muted, seconds > 0, !speaking, !gate.held(now) else { return }
+        guard !muted, seconds > 0, !speaking, gate.allowsTone(now) else { return }
         let audio = AVAudioSession.sharedInstance()
         guard let format = AVAudioFormat(standardFormatWithSampleRate:44100,channels:1),
               let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2500) else { return }

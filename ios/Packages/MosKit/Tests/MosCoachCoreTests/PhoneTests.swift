@@ -174,7 +174,11 @@ final class PhoneTests: XCTestCase {
         }
         let s = RunSummary.phone(turns: turns, config: FusionConfig())
         let cues = c.runFinished(FinishedRun(summary: s, turns: turns, jumps: [], track: []))
-        XCTAssertEqual(cues, [Cue("phone_summary", [1, 20, 0, 30]), Cue("phone_asym", side: .left)])
+        XCTAssertEqual(cues, [Cue("phone_asym", side: .left)], "the speed is unknown, not 0")
+        var timed = s
+        timed.topSpeed = 10
+        XCTAssertEqual(c.runFinished(FinishedRun(summary: timed, turns: turns, jumps: [], track: [])),
+                       [Cue("phone_summary", [2, 20, 36, 30]), Cue("phone_asym", side: .left)])
         // what was learned with the boot sensors stays as it is
         XCTAssertEqual(c.memory, memory)
 

@@ -41,8 +41,9 @@ public enum Wake {
         guard let i = words.indices.last(where:{ $0+1 < words.count && ["hey","hei","hi"].contains(words[$0]) && words[$0+1]=="coach" }) else { return nil }
         return words.dropFirst(i+2).joined(separator:" ")
     }
-    public static func allowed(speed:Double,lift:Bool,wind:Bool)->Bool {
-        !wind && speed.isFinite && speed >= 0 && (lift || speed < 2)
+    /// An unknown speed is not standing still, so then only the lift allows questions.
+    public static func allowed(speed:Double?,lift:Bool,wind:Bool)->Bool {
+        !wind && (lift || RideSafety.known(speed).map { $0 < 2 } == true)
     }
 }
 

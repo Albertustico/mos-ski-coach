@@ -281,8 +281,10 @@ public struct Coach: Sendable {
     }
 
     private func phoneRunFinished(_ s: RunSummary) -> [Cue] {
-        guard let p = s.phone, s.turnCount > 0 else { return [Cue("phone_glide", [runNumber, Int((s.topSpeed * 3.6).rounded())])] }
-        var cues = [Cue("phone_summary", [runNumber, s.turnCount, Int((s.topSpeed * 3.6).rounded()), Int(p.maxInclination.rounded())])]
+        // both sentences name the top speed, so without one they are left out
+        let speed = s.measuredTopSpeed.map { Int(($0 * 3.6).rounded()) }
+        guard let p = s.phone, s.turnCount > 0 else { return speed.map { [Cue("phone_glide", [runNumber, $0])] } ?? [] }
+        var cues = speed.map { [Cue("phone_summary", [runNumber, s.turnCount, $0, Int(p.maxInclination.rounded())])] } ?? []
         if s.turnCount >= 10, let l = p.leftSeconds, let r = p.rightSeconds, abs(l - r) > 0.25 * max(l, r) {
             cues.append(Cue("phone_asym", side: l < r ? .left : .right))
         }
@@ -353,12 +355,13 @@ public enum CoachChat {
             return "Parallel skis: \(i(last.parallelism))%. Edge similarity: \(i(last.edgeSimilarity)) out of 100. \(advice(.parallel))"
         }
         if has("schnell", "geschwindigkeit", "tempo", "km", "fast", "speed") {
-            return "Top speed today: \(i((runs.map(\.topSpeed).max() ?? 0) * 3.6)) km/h."
+            guard let top = runs.compactMap(\.measuredTopSpeed).max() else { return "I have no speed reading for today." }
+            return "Top speed today: \(i(top * 3.6)) km/h."
         }
         let scores = runs.compactMap { $0.moIQ ?? $0.quality?.iq }     // the score the app shows
         let turns = runs.map(\.turnCount).reduce(0, +)
-        let height = runs.map(\.descent).reduce(0, +)
-        var text = "Today: \(count(runs.count, "run")), \(count(turns, "turn")), \(i(height)) vertical meters."
+        let heights = runs.compactMap(\.measuredDescent)
+        var text = "Today: \(count(runs.count, "run")), \(count(turns, "turn")), \(vertical(heights, of: runs.count))."
         if let best = scores.max(), let now = scores.last {
             text += " Best \(ScoreName.title) \(best), most recent \(now)."
         } else {
@@ -375,7 +378,8 @@ public enum CoachChat {
                "edge", "edging", "backseat", "leaning back", "sitting back", "wedge", "inside ski") {
             return "I can't measure that with the iPhone in your pocket. I need the sensors on both boots for that."
         }
-        var text = "Last run: \(count(s.turnCount, "turn")), \(i(s.descent)) vertical meters, top speed \(i(s.topSpeed * 3.6)) km/h."
+        var text = "Last run: \(count(s.turnCount, "turn")), \(vertical(s.measuredDescent.map { [$0] } ?? [], of: 1)), "
+            + (s.measuredTopSpeed.map { "top speed \(i($0 * 3.6)) km/h." } ?? "top speed unknown.")
         if s.turnCount > 0 { text += " Estimated lean up to \(i(p.maxInclination)) degrees." }
         if let r = p.rhythm { text += " Rhythm \(i(r)) out of 100. \(advice(.rhythm))" } else { text += " I need at least 8 turns in a row to judge your rhythm." }
         return text
@@ -391,5 +395,10 @@ public enum CoachChat {
     }
 
     private static func i(_ v: Double) -> Int { Int(v.rounded()) }
+    /// A sum is a lower limit as soon as the height of one run is missing.
+    private static func vertical(_ known: [Double], of runs: Int) -> String {
+        guard !known.isEmpty else { return "vertical meters unknown" }
+        return (known.count < runs ? "at least " : "") + "\(i(known.reduce(0, +))) vertical meters"
+    }
     private static func count(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
 }
