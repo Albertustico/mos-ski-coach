@@ -1,6 +1,6 @@
 # ALTO-Sensorpaar · Entwurf 3
 
-Nicht zur Bestellung freigegeben. Bis dahin gilt weiter der Satz in [../README.md](../README.md).
+**Stand 23.12.2026:** Moritz hat die vertiefte ALTO-Gravur und die Fuge von 0,4 mm als Entwurf freigegeben. Keine Bestellung, keine Freigabe zur Produktion. Passform, USB, Taste, Dichtung und Clip müssen zuerst [an den realen Sensoren geprüft](#offene-prüfungen-an-den-realen-sensoren) werden. Bis dahin gilt weiter der Satz in [../README.md](../README.md).
 
 ![Sensorpaar](ansichten/paar.png)
 
@@ -33,7 +33,7 @@ PA12-Clip an einem 2-mm-Stift, dazu ein verschraubter Haken aus 316L. Geschlosse
 
 |Art|Wand|Dicke mit Clip|Einschätzung|
 |---|---:|---:|---|
-|Vertieft 0,8 mm (gewählt)|2,2 mm|38,1 mm|nichts steht vor, erfüllt das Mindestmaß|
+|Vertieft 0,8 mm (als Entwurf freigegeben)|2,2 mm|38,1 mm|nichts steht vor, erfüllt das Mindestmaß|
 |Erhaben 0,8 mm|3,0 mm|38,9 mm|druckbar, steht aber vor und kann anstoßen und abreiben|
 
 Mindestmaß 0,8 mm Breite und Tiefe laut [JLC3DP für MJF](https://jlc3dp.com/3d-printing/multi-jet-fusion/), abgerufen im Dezember 2026. Der schmalste Steg im Zeichen misst 0,84 mm. Laser oder Bedrucken sind nicht geprüft.
@@ -46,7 +46,34 @@ Mindestmaß 0,8 mm Breite und Tiefe laut [JLC3DP für MJF](https://jlc3dp.com/3d
 - Am Fanghaken und an den Scharnieraugen bleibt die alte Kante stehen, damit beide ihren vollen Fuß behalten.
 - Bei ±0,3 mm Fertigungstoleranz kann an der Fuge ein kleiner Versatz fühlbar sein. Ganz unsichtbar wird sie nur durch Nacharbeit.
 
-## Prüfung
+## Offene Prüfungen an den realen Sensoren
+
+Alle Punkte sind offen. Sollwerte sind aus dem CAD, beide PLUS2 einzeln messen.
+
+Am PLUS2 allein, ohne Druckteil:
+
+|Nr.|Prüfen|Soll im CAD|Ergebnis|
+|---:|---|---|---|
+|1|Passform: Länge, Breite, Dicke|höchstens 48 × 25 × 13,5 mm|offen|
+|2|USB-C: Mitte der Buchse|mittig in der Breite, 9,9 mm über der Geräterückseite|offen|
+|3|USB-C: Stecker des Ladekabels|passt durch 13 × 7,6 mm und reicht 12 mm tief (10 mm Wand, 2 mm Schaum)|offen|
+|4|Seitliche Taste: Mitte|rechts bei Blick aufs Display mit USB oben, 8 mm unter der USB-Kante, 6,5 mm über der Rückseite|offen|
+
+Erst mit einem Probedruck möglich, zunächst ohne Elektronik:
+
+|Nr.|Prüfen|Soll|Ergebnis|
+|---:|---|---|---|
+|5|Passform: PLUS2 mit 2 mm EPDM einlegen|sitzt ohne Druck und ohne Spiel|offen|
+|6|Fuge ringsum|0,4 mm, die Teile liegen innen auf, nicht an der sichtbaren Kante|offen|
+|7|Taste durch die 1 mm dünne Membran|löst sicher aus, bleibt nicht gedrückt|offen|
+|8|USB-Klappe|schließt ganz, lässt sich öffnen, Kabel lädt|offen|
+|9|Dichtung: leeres, verschlossenes Gehäuse in Wasser|innen trocken, auch an Taste, Lichtleiter und Schrauben|offen|
+|10|Clip: Haken rastet 0,35 mm hinter der Kante ein und löst sich wieder|ohne Gewalt, auch nach wiederholtem Öffnen und bei −20 °C ohne Risse|offen|
+|11|Clip: Halt am 45-mm-Band des eigenen Skischuhs|rutscht nicht, Stift bleibt fest|offen|
+
+Weicht 1 bis 4 ab, wird zuerst das CAD angepasst. Ein Probedruck ist eine Bestellung und braucht eine eigene Freigabe.
+
+## Prüfung am Rechner
 
     python build_alto.py
 
