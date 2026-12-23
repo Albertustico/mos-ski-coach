@@ -71,12 +71,14 @@ public struct CoachSettings: Equatable, Sendable {
         axis = option("axis")
         focusMetric = option("focusMetric").flatMap { Metric.focusable.contains($0) ? $0 : nil }
         metric = choice("metric", metric)
-        targetStyle = choice("targetStyle", targetStyle)
+        // a target for something that is only shown, for example edge angle, falls back to plain readings
+        let targeted = Metric.targets.contains(metric)
+        targetStyle = targeted ? choice("targetStyle", targetStyle) : .monitor
         if let key = stored["card"] as? String { card = PathSkill(key: key) }
         else if let old: SkiSkill = option("skill") { card = .card(old, discipline) }       // saved before the path existed
-        if card?.measured == false { card = nil }
+        if card?.leveled == false { card = nil }
         if let level = stored["skillLevel"] as? Int, (1...30).contains(level) { skillLevel = level }
-        if let goal = stored["fixedGoal"] as? Double, goal >= 1, goal <= (metric == .angle ? 90 : 100) { fixedGoal = goal }
+        if let goal = stored["fixedGoal"] as? Double, targeted, goal >= 1, goal <= 100 { fixedGoal = goal }
         for (key, path) in Self.switches { if let on = stored[key] as? Bool { self[keyPath: path] = on } }
         for (key, on) in stored["liveChoice"] as? [String: Bool] ?? [:] { if let mode = SkiMode(rawValue: key) { liveChoice[mode] = on } }
         // these two modes never speak by themselves during a run

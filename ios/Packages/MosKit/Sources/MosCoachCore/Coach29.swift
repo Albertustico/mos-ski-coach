@@ -66,9 +66,10 @@ public struct Trophy:Identifiable,Equatable {
     public var id:String { name }
     public var unlocked:Bool { value >= goal }
     public var progress:Double { min(1,max(0,Double(value)/Double(goal))) }
-    public static func wall(iq:Int,angle:Int,chain:Int,vertical:Int,early:Bool,conditions:Int)->[Trophy] {
+    /// No trophy asks for edge angle, force or speed. "awards29" may still hold older names, they are kept but not shown.
+    public static func wall(iq:Int,even:Int,chain:Int,vertical:Int,early:Bool,conditions:Int)->[Trophy] {
         var list = stride(from:100,through:150,by:10).map { Trophy(name:"Ski:IQ \($0) Club",goal:$0,value:iq) }
-        list += [40,45,50,55].map { Trophy(name:"Edge Angle \($0)° Master",goal:$0,value:angle) }
+        list += [10,20,30,50].map { Trophy(name:"\($0) Even Edge Turns",goal:$0,value:even) }
         list += [10,20,30,50].map { Trophy(name:"\($0) Clean Turn Streak",goal:$0,value:chain) }
         list += [5,10,15].map { Trophy(name:"Vertical \($0)k Day",goal:$0*1000,value:vertical) }
         list.append(Trophy(name:"Early Bird First Chair",goal:1,value:early ? 1:0))

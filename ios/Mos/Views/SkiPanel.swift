@@ -332,7 +332,7 @@ struct ModePicker: View {
         start("Skiing to the Beat", "Match the rhythm of your last five turns.", "metronome") { model.mode = .beat; model.rhythmIntro() }
         start("Season Restart", "Balance and parallel skis on an easy slope.", "snowflake") { model.mode = .restart }
         Caps("Challenges, 30 seconds each, on an easy open slope").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
-        ForEach(["Edge Angle", "Fast Turns", "Rhythm"], id: \.self) { goal in
+        ForEach(["Rhythm", "Even Edges"], id: \.self) { goal in
             start(goal, best(goal), "timer") {
                 model.mode = .challenge
                 model.legacyGoal = goal
@@ -341,11 +341,10 @@ struct ModePicker: View {
             }
         }
     }
-    /// Only evenness shows a best value. A record for edge angle or fast turns would push for more speed.
+    /// Both ask for evenness. A challenge for edge angle or fast turns would push for more speed.
     private func best(_ goal: String) -> String {
         switch goal {
-        case "Edge Angle": return "Clean, even edges at your own pace."
-        case "Fast Turns": return "Tidy short turns at an easy speed."
+        case "Even Edges": return "Tip both boots by the same amount, at your own pace."
         default: return "Keep every turn the same length." + (model.bestConsistency > 0 ? " Best: \(model.bestConsistency) % even" : "")
         }
     }
@@ -367,7 +366,7 @@ struct FocusPicker: View {
             ForEach([Discipline.short, .moguls, .powder, .carving, .parallel], id: \.self) { d in
                 Button {
                     let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: d)
-                    if let card = report.recommendedCard ?? d.cards.first(where: \.measured) {
+                    if let card = report.recommendedCard ?? d.cards.first(where: \.leveled) {
                         model.train(card, level: model.levels.next(card, report) ?? 1)
                     }
                     dismiss()
@@ -389,7 +388,7 @@ struct SkillPicker: View {
                     model.train(card, level: min(30, (level ?? 0) + 1))
                     dismiss()
                 } label: {
-                    PickCard(title: card.title, text: card.measured ? level.map { "Earned level \($0)" } ?? "No earned level yet" : "Drill without a level", on: model.card == card) { ModeIcon(mode: .pro) }
+                    PickCard(title: card.title, text: card.leveled ? level.map { "Earned level \($0)" } ?? "No earned level yet" : "Drill without a level", on: model.card == card) { ModeIcon(mode: .pro) }
                 }
             }
         }
@@ -470,7 +469,6 @@ struct MetricPicker: View {
 }
 
 struct FeedbackOptions: View {
-    private let targets:[Metric] = [.angle,.parallel,.similarity,.early,.shape,.rhythm]
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var settings = model
@@ -488,18 +486,17 @@ struct FeedbackOptions: View {
                         ForEach(TargetStyle.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented)
                     .onChange(of:model.targetStyle) { _, style in
-                        if style != .monitor && !targets.contains(model.metric) { model.metric = .angle }
+                        if style != .monitor && !Metric.targets.contains(model.metric) { model.metric = Metric.targets[0] }
                     }
                     Picker("Focus metric",selection:$settings.metric) {
-                        ForEach(model.targetStyle == .monitor ? Metric.allCases : targets,id:\.self) { Text($0.label).tag($0) }
+                        ForEach(model.targetStyle == .monitor ? Metric.allCases : Metric.targets,id:\.self) { Text($0.label).tag($0) }
                     }
                 }
             }
             if model.mode == .monitor && !model.monitorIQ && model.targetStyle == .fixed {
                 LabeledContent("Fixed target",value:Show.int(model.fixedGoal)+model.metric.unit)
-                Slider(value:$settings.fixedGoal,in:1...(model.metric == .angle ? 90.0 : 100.0),step:1)
+                Slider(value:$settings.fixedGoal,in:1...100,step:1)
                     .accessibilityLabel("Fixed target")
-                    .task(id:model.metric) { if model.metric == .angle && model.fixedGoal > 90 { model.fixedGoal = 90 } }
             }
             if model.mode == .active || (model.mode == .monitor && !model.monitorIQ && model.targetStyle != .monitor) {
                 Toggle("Streak announcement",isOn:$settings.streakSpeech)

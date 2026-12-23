@@ -55,8 +55,8 @@ struct ActivityView: View {
     private var records: some View {
         let summaries = runs.map(\.summary).filter(\.countsInTotals)
         let all = PersonalRecords(summaries)
-        // edge and score fields of a run without boot measurement are unknown, not zero
-        let boots = PersonalRecords(summaries.filter { $0.rated })
+        // a best value for edge angle would ask for more of it, so the evenness of both boots stands here
+        let even = summaries.filter { $0.rated && $0.turnCount >= 8 && $0.phone?.manual != true }.map(\.edgeSimilarity).max()
         // Alto:IQ records only compare runs of the same group as the latest scored run
         let scored = runs.filter { $0.summary.countsInTotals && $0.summary.altoIQ != nil }
         let latest = scored.max { $0.start < $1.start }?.summary
@@ -68,7 +68,7 @@ struct ActivityView: View {
             }
             HStack {
                 record(ScoreName.title, best.map(String.init), holder { $0.scoreGroup == latest?.scoreGroup ? $0.altoIQ.map(Double.init) : nil }) { .figure($0, nil, .iq) }
-                record("Edge", boots.edge > 0 ? Show.int(boots.edge) + "°" : nil, holder { $0.rated ? $0.maxEdge : nil }) { .metric($0, nil, .angle) }
+                record("Even", even.map { Show.int($0) + " %" }, holder { $0.rated && $0.turnCount >= 8 ? $0.edgeSimilarity : nil }) { .metric($0, nil, .similarity) }
                 record("Speed", all.speed > 0 ? Show.speed(all.speed) : nil, holder { $0.topSpeed }) { .trace($0, nil, .speed) }
                 record("Vert", all.descent > 0 ? Show.grouped(all.descent) + " m" : nil, holder { $0.descent }) { .trace($0, nil, .altitude) }
             }

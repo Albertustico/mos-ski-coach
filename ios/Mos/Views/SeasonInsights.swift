@@ -172,9 +172,9 @@ struct SkillGoal {
 
     /// Edge angle and G-force get no goal, because nobody should ski for a higher number there.
     static func of(_ skill: SkiSkill?, average: Double?, trained: Int?) -> SkillGoal? {
-        guard let skill, skill != .angle, skill != .force, let average, average.isFinite else { return nil }
+        guard let skill, skill.leveled, let average, average.isFinite else { return nil }
         let level = trained ?? min(30, skill.level(average) + 1)
-        return SkillGoal(level: level, value: skill.target(level), text: skill.text(skill.target(level)))
+        return skill.target(level).map { SkillGoal(level: level, value: $0, text: skill.text($0)) }
     }
 }
 

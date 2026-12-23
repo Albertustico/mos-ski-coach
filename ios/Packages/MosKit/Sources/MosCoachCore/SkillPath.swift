@@ -28,6 +28,8 @@ public struct PathSkill: Hashable, Identifiable, Sendable {
     }
     public var id: String { key }
     public var measured: Bool { source != .none }
+    /// Only these cards have levels and targets. Edge angle and G-force are measured, but more of them is no goal.
+    public var leveled: Bool { measured && rewardable }
     /// The older skill behind the card, if there is one.
     public var skill: SkiSkill? { if case .skill(let s) = source { return s } else { return nil } }
     public var unit: String {
@@ -64,7 +66,7 @@ public struct PathSkill: Hashable, Identifiable, Sendable {
         }
         return value.flatMap { $0.isFinite ? $0 : nil }
     }
-    /// nil without a measurement: such a card has no target either.
+    /// nil for a card without levels.
     public func target(_ level: Int) -> Double? {
         switch source {
         case .none: return nil
@@ -77,9 +79,9 @@ public struct PathSkill: Hashable, Identifiable, Sendable {
     public func reaches(_ value: Double, level: Int) -> Bool {
         target(level).map { lowerIsBetter ? value <= $0 : value >= $0 } ?? false
     }
-    /// nil without a measurement, 0 below level 1.
+    /// nil without a reading or for a card without levels, 0 below level 1.
     public func level(_ value: Double?) -> Int? {
-        guard measured, let value, value.isFinite else { return nil }
+        guard leveled, let value, value.isFinite else { return nil }
         return (1...30).last { reaches(value, level: $0) } ?? 0
     }
 }
@@ -94,8 +96,8 @@ extension SkiSkill {
         case .grip: return "Measured: how early the boot reaches its edge angle. Grip on the snow is not measured."
         case .dynamic: return "Estimated from how the edge angle builds up at the boots."
         case .linking: return "Measured: how evenly your turns follow each other."
-        case .angle: return "Measured: the tilt of the boot, not of the ski on the snow."
-        case .force: return "Measured: the peak acceleration at the boots. Not pressure."
+        case .angle: return "Measured: the tilt of the boot, not of the ski on the snow. Shown without a level, because more angle is no goal."
+        case .force: return "Measured: the peak acceleration at the boots. Not pressure. Shown without a level, because more force is no goal."
         }
     }
 }
@@ -164,7 +166,7 @@ public struct SkillLevels: Equatable, Sendable {
     public init(_ saved: [String: Int] = [:]) { self.saved = saved }
 
     /// Reached in training, 16 of 20 turns. nil: not yet.
-    public func earned(_ skill: PathSkill) -> Int? { skill.measured ? saved[skill.key].map { min(SkillTraining.top, $0) } : nil }
+    public func earned(_ skill: PathSkill) -> Int? { skill.leveled ? saved[skill.key].map { min(SkillTraining.top, $0) } : nil }
     /// What the best segments suggest. Never an earned level. nil: no reading, or too few segments have one.
     public func estimate(_ skill: PathSkill, _ report: SkillReport) -> Int? {
         report.support(skill) >= SkillReport.neededSupport ? skill.level(report.average(skill)) : nil
@@ -173,17 +175,17 @@ public struct SkillLevels: Equatable, Sendable {
     public func completed(_ skill: PathSkill) -> Bool { earned(skill) == SkillTraining.top }
     /// The level the next training starts with. nil: this card has no levels.
     public func next(_ skill: PathSkill, _ report: SkillReport) -> Int? {
-        guard skill.measured else { return nil }
+        guard skill.leveled else { return nil }
         return min(SkillTraining.top, max(earned(skill) ?? 0, estimate(skill, report) ?? 0) + 1)
     }
     /// The higher of the earned level and the level of the season average. nil: nothing known, or no level for this card.
     /// It mixes both, so do not call it earned. Prefer `earned` and `estimate`.
     public func level(_ skill: PathSkill, average: Double?) -> Int? {
-        guard skill.measured else { return nil }
+        guard skill.leveled else { return nil }
         return [saved[skill.key], skill.level(average)].compactMap { $0 }.max()
     }
     public mutating func earn(_ level: Int, _ skill: PathSkill) {
-        guard skill.measured else { return }
+        guard skill.leveled else { return }
         saved[skill.key] = max(saved[skill.key] ?? 0, min(SkillTraining.top, max(1, level)))
     }
 }

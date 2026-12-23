@@ -34,8 +34,24 @@ final class CoachSettingsTests: XCTestCase {
         var expected = CoachSettings()
         expected.discipline = .moguls; expected.liftOnly = true
         XCTAssertEqual(s, expected)
-        XCTAssertEqual(CoachSettings(stored: ["metric": Metric.angle.rawValue, "fixedGoal": 95.0]).fixedGoal, 40, "no edge angle above 90 degrees")
+        XCTAssertEqual(CoachSettings(stored: ["metric": Metric.parallel.rawValue, "fixedGoal": 101.0]).fixedGoal, 40)
         XCTAssertEqual(CoachSettings(stored: ["fixedGoal": Double.nan]).fixedGoal, 40)
+    }
+
+    func testRemovedTargetsFallBackToReadings() {
+        for metric in Metric.allCases {
+            for style in TargetStyle.allCases {
+                let s = CoachSettings(stored: ["mode": SkiMode.monitor.rawValue, "metric": metric.rawValue, "targetStyle": style.rawValue, "fixedGoal": 55.0])
+                let allowed = Metric.targets.contains(metric)
+                XCTAssertEqual(s.metric, metric, "the reading itself stays")
+                XCTAssertEqual(s.targetStyle, allowed ? style : .monitor)
+                XCTAssertEqual(s.fixedGoal, allowed ? 55 : 40)
+            }
+        }
+        for skill in [SkiSkill.angle, .force] {
+            XCTAssertNil(CoachSettings(stored: ["discipline": Discipline.carving.rawValue, "skill": skill.rawValue]).card)
+            XCTAssertNil(CoachSettings(stored: ["card": PathSkill.card(skill, .carving).key]).card)
+        }
     }
 
     func testSkillOfAnOlderVersionAndSilentModes() {

@@ -383,8 +383,10 @@ final class CoachQuestionTests: XCTestCase {
     }
 
     func testTrophyKeysStay() {
-        let wall = Trophy.wall(iq: 100, angle: 0, chain: 0, vertical: 0, early: false, conditions: 0)
+        let wall = Trophy.wall(iq: 100, even: 20, chain: 0, vertical: 0, early: false, conditions: 0)
         XCTAssertEqual(wall[0].name, "Ski:IQ 100 Club")
+        XCTAssertEqual(wall.filter { $0.name.hasSuffix("Even Edge Turns") }.map(\.unlocked), [true, true, false, false])
+        XCTAssertFalse(wall.contains { $0.name.contains("Angle") || $0.name.contains("Speed") })
         XCTAssertEqual(wall[0].title, ScoreName.title + " 100 Club")
     }
 }
