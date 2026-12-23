@@ -260,6 +260,62 @@ final class SensorRegressionTests: XCTestCase {
         XCTAssertTrue(new.live.stale)
     }
 
+    // MARK: speed
+
+    private func fix(_ t: Double, _ speed: Double) -> LocationFix { LocationFix(t: t, lat: 47, lon: 12, speed: speed, course: 0) }
+
+    func testSpeedIsKnownOnlyWhileItIsCurrent() {
+        let e = SessionEngine()
+        XCTAssertNil(e.live.knownSpeed)
+        XCTAssertEqual(e.live.phase, .uncertain, "no position yet")
+        _ = e.location(fix(0, 0))
+        XCTAssertEqual(e.live.knownSpeed, 0)
+        XCTAssertEqual(e.live.phase, .stopped)
+        _ = e.barometer(altitude: 2000, t: 2.9)
+        XCTAssertEqual(e.live.phase, .stopped)
+        _ = e.barometer(altitude: 2000, t: 3.1)
+        XCTAssertNil(e.live.knownSpeed)
+        XCTAssertEqual(e.live.phase, .uncertain)
+        _ = e.location(fix(10, 5))
+        XCTAssertEqual(e.live.knownSpeed, 5, "the 0 from before the gap does not count")
+        XCTAssertEqual(e.live.phase, .uncertain, "moving, but no run")
+        _ = e.location(fix(11, -1))
+        XCTAssertNil(e.live.knownSpeed, "invalid")
+        _ = e.location(fix(12, 0))
+        XCTAssertEqual(e.live.phase, .stopped)
+        // each input alone lets it expire
+        _ = e.process(t: 15.5, BodySample(), BodySample())
+        XCTAssertNil(e.live.knownSpeed)
+        _ = e.location(fix(16, 0))
+        _ = e.sensor([SensorSample(t: 20, q: Quat(), acc: Vec3(0, 0, 9.81), gyro: Vec3())], side: .left)
+        XCTAssertNil(e.live.knownSpeed)
+        // a position that arrives too late, and one wrong time stamp
+        _ = e.location(fix(16.5, 0))
+        _ = e.barometer(altitude: 2000, t: 20.1)
+        XCTAssertNil(e.live.knownSpeed)
+        _ = e.barometer(altitude: 2000, t: 9_000)
+        _ = e.location(fix(21, 4))
+        XCTAssertEqual(e.live.knownSpeed, 4)
+    }
+
+    func testUnknownSpeedIsNoStandstill() {
+        var a = LiftDetector(), b = LiftDetector()
+        for i in 0..<30 {       // both ski
+            _ = a.step(altitude: 2000 - 3 * Double(i), speed: 8, rollVariance: 200, edgeChanges: 6)
+            _ = b.step(altitude: 2000 - 3 * Double(i), speed: 8, rollVariance: 200, edgeChanges: 6)
+        }
+        for _ in 0..<60 {
+            _ = a.step(altitude: 1910, speed: 0)
+            _ = b.step(altitude: 1910, speed: nil)
+        }
+        XCTAssertEqual(a.state, .pause)
+        XCTAssertEqual(b.state, .run)
+        // walking down the stairs without GPS is no run
+        var c = LiftDetector()
+        for i in 0..<60 { _ = c.step(altitude: 2000 - 0.5 * Double(i), speed: nil, rollVariance: 200, edgeChanges: 8) }
+        XCTAssertEqual(c.state, .pause)
+    }
+
     func testClockSetBackDoesNotStopTheEngine() {
         let e = SessionEngine()
         _ = e.process(t: 50_000, BodySample(), BodySample())

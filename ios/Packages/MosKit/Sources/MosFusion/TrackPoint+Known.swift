@@ -32,3 +32,14 @@ public extension TrackPoint {
     /// nil if the load was not measured.
     var knownG: Double? { g.isFinite && g > 0 ? g : nil }
 }
+
+/// An unknown speed is stored as a negative number, like in Core Location. The files stay readable for older versions.
+public extension TrackPoint {
+    /// m/s, nil if it was not measured or too old at this point.
+    var knownSpeed: Double? { speed >= 0 ? speed : nil }
+}
+
+public extension TurnMetrics {
+    /// m/s, nil if unknown. Turns saved by older versions have 0 without GPS, and nobody turns at 0.
+    var knownSpeed: Double? { speed > 0 ? speed : nil }
+}
