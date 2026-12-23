@@ -26,9 +26,10 @@ public struct LiftDetector: Sendable {
     public init(config: FusionConfig = FusionConfig()) { cfg = config }
 
     /// `speed` nil: unknown. It is neither standing nor moving then.
+    /// `quiet`: other sensors have shown for long enough that the run is over.
     public mutating func step(altitude alt: Double?, speed: Double? = 0, rollVariance: Double = 0,
                               edgeChanges: Int = 0, onLiftLine: Bool = false, dt: Double = 1,
-                              quickLift: Bool = false) -> SkiState {
+                              quickLift: Bool = false, quiet: Bool = false) -> SkiState {
         var rising = false
         if let alt {
             if let old = altitude {
@@ -55,7 +56,7 @@ public struct LiftDetector: Sendable {
             want = .lift
         } else if descending {
             want = .run
-        } else if stop > cfg.pauseSeconds && climbRate <= cfg.liftClimb {
+        } else if quiet || (stop > cfg.pauseSeconds && climbRate <= cfg.liftClimb) {
             want = .pause
         }
         if want != state && since >= cfg.stateHold {

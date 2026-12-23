@@ -74,13 +74,19 @@ public struct FusionConfig: Sendable {
     // Without a known speed only a clear descent with turns is a run. Stairs and walking stay below 1 m/s.
     public var blindSink = -1.0           // m/s
     public var blindEdgeChanges = 3       // in 10 s
+    /// s in which boots and barometer show no movement at all end a run without a known speed. A traverse without
+    /// a turn lasts less, and it still sinks.
+    public var quietSeconds = 60.0
+    public var quietClimb = 0.2           // m/s, up or down
+
+    public var bootGap = 1.0              // s without boot data that make a run incomplete
+    public var minDescent = 30.0          // m, a run without turns must be at least this high
+    public var glideSeconds = 10.0        // s of fast sinking start a run even without turns
 
     // iPhone in the thigh pocket
     public var phoneLowPass = 1.0         // Hz
     public var phoneSpeedAge = 10.0       // s, an older GPS speed does not count any more
-    public var phoneGlide = 10.0          // s of fast sinking start a run even without turns
     public var phoneSwing = 20.0          // deg/s, rotation that counts as a swing in the sensor check
-    public var phoneMinDescent = 30.0     // m, a run without turns must be at least this high
 
     public init() {}
 }

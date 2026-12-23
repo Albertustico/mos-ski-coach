@@ -96,7 +96,7 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var lean = 0.0               // mean pitch offset in the steering phase, deg
     public var backseat = false
     public var forwardMove = false
-    public var speed = 0.0              // m/s
+    public var speed = 0.0              // m/s, 0 or negative if unknown, see `knownSpeed`
     /// Largest estimated inclination of the body, only with the phone in the pocket. Then all edge values are 0.
     public var inclination: Double?
     public var prediction: SwingPrediction?
