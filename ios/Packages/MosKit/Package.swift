@@ -14,7 +14,7 @@ var targets: [Target] = [
     .target(name: "MosFusion"),
     .target(name: "MosCoachCore", dependencies: ["MosFusion"]),
     .target(name: "MosBLE", dependencies: ["MosFusion"]),
-    .target(name: "MosMapCore"),
+    .target(name: "MosMapCore", dependencies: ["MosFusion"]),
     .testTarget(name: "MosFusionTests", dependencies: ["MosFusion", "MosBLE"]),
     .testTarget(name: "MosCoachCoreTests", dependencies: ["MosCoachCore", "MosFusion", "MosMapCore"]),
 ]
@@ -34,7 +34,7 @@ targets += [
         "MosMapCore",
         .product(name: "MapLibre", package: "maplibre-gl-native-distribution", condition: .when(platforms: [.iOS])),
     ]),
-    .target(name: "MosVideo", dependencies: ["MosFusion"]),
+    .target(name: "MosVideo", dependencies: ["MosFusion", "MosMapCore"]),
     .target(name: "MosStore", dependencies: ["MosFusion", "MosCoachCore"]),
 ]
 #endif
