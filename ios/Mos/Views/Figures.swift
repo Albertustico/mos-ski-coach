@@ -6,12 +6,15 @@ import SwiftUI
 
 /// Values per turn that are not one of the coaching metrics.
 enum TurnFigure: Hashable {
-    case iq, pillar(Int), peakG, pitch, surface, lean
+    case iq, pillar(Int), skill(SkiSkill), tempo, release, peakG, pitch, surface, lean
 
     var title: String {
         switch self {
         case .iq: return ScoreName.title
         case .pillar(let i): return Metric.pillars[i]
+        case .skill(let s): return s.rawValue
+        case .tempo: return "Tempo"
+        case .release: return "Weight release (estimate)"
         case .peakG: return "Peak G"
         case .pitch: return "Pitch"
         case .surface: return "Snow surface"
@@ -22,6 +25,9 @@ enum TurnFigure: Hashable {
         switch self {
         case .iq: return "Score of each turn from balance, edging, rotary and rhythm, 0 to 160. An estimate from boot motion."
         case .pillar(let i): return "How well \(Metric.pillars[i].lowercased()) scored in each turn, 0 to 100. The parts are " + Metric.groups[i].map(\.label).joined(separator: ", ") + "."
+        case .skill(let s): return "The value of each turn that the level of this skill comes from. " + s.source
+        case .tempo: return "Turns per minute at the pace of each turn. 30 tpm is one turn every two seconds."
+        case .release: return "How much the boot acceleration drops before the next turn. An estimate from motion, not a pressure reading."
         case .peakG: return "Highest acceleration at the boots during the turn, 1 g is standing still. Not a pressure reading."
         case .pitch: return "Estimated steepness of the slope during the turn."
         case .surface: return "Snow type estimated from vibration. The bar shows how sure the estimate is."
@@ -31,17 +37,23 @@ enum TurnFigure: Hashable {
     var missing: String {
         switch self {
         case .iq, .pillar: return "No turn of this run could be scored. That needs both boot sensors without a data gap."
+        case .skill, .tempo: return "No turn has a reliable value. That needs both boot sensors without a data gap."
+        case .release: return "Not measured. This needs reliable turns and enough acceleration samples between them."
         case .peakG: return "No turn has reliable acceleration data."
         case .pitch: return "The pitch could not be estimated. That needs boot sensors and a known descent."
         case .surface: return "No snow type could be told apart in these turns."
         case .lean: return "The lean is unknown because the speed was not measured."
         }
     }
-    func reading(_ m: TurnMetrics) -> Double? {
+    /// The track is only needed for the weight release.
+    func reading(_ m: TurnMetrics, _ track: [TrackPoint] = []) -> Double? {
         let value: Double?
         switch self {
         case .iq: value = m.reliable == true ? m.quality.map { Double($0.iq) } : nil
         case .pillar(let i): value = m.reliable == true ? m.quality.map { [$0.balance, $0.edging, $0.rotary, $0.rhythm][i] } : nil
+        case .skill(let s): value = s.measurement(m)
+        case .tempo: value = m.reliable == true && m.duration > 0 ? 60 / m.duration : nil
+        case .release: value = releaseEstimate(turns: [m], samples: track)
         case .peakG: value = m.reliable == true ? m.gPeak : nil
         case .pitch: value = m.prediction?.grade
         case .surface: value = m.prediction?.terrainLabel == nil ? nil : m.prediction?.surfaceConfidence.map(Double.init)
@@ -52,20 +64,40 @@ enum TurnFigure: Hashable {
     func text(_ v: Double) -> String {
         switch self {
         case .iq, .pillar: return Show.int(v)
+        case .skill(let s): return s.text(v)
+        case .tempo: return Show.int(v) + " tpm"
         case .peakG: return Show.decimal(v) + " g"
         case .pitch, .lean: return Show.int(v) + "°"
-        case .surface: return Show.int(v) + " %"
+        case .surface, .release: return Show.int(v) + " %"
         }
     }
-    func series(_ rows: [TurnMetrics]) -> TurnSeries {
+    func series(_ rows: [TurnMetrics], _ track: [TrackPoint]) -> TurnSeries {
         var top: Double?
         switch self {
         case .iq: top = 160
-        case .pillar, .surface: top = 100
+        case .pillar, .surface, .release: top = 100
+        case .skill(let s): top = s.unit == "%" ? 100 : nil
         default: break
         }
-        return TurnSeries(title: title, values: rows.map(reading), top: top, missing: missing) { i, v in
+        return TurnSeries(title: title, values: rows.map { reading($0, track) }, top: top, missing: missing) { i, v in
             self == .surface ? "\(rows[i].prediction?.terrainLabel ?? "--")" : text(v)
+        }
+    }
+}
+
+extension SkiSkill {
+    /// Same source as `measurement`.
+    var source: String {
+        switch self {
+        case .parallel: return Metric.parallel.definition
+        case .balance: return "It is the balance part of the score."
+        case .absorption: return "It falls the more the forward and backward lean of your boots varies. A stand-in, because the bend of your knees is not measured."
+        case .control: return "It is the rotary part of the score. Skidding itself is not measured."
+        case .grip: return Metric.early.definition
+        case .dynamic: return "It is the edging part of the score."
+        case .linking: return "It is the rhythm part of the score."
+        case .angle: return Metric.angle.definition
+        case .force: return "It is the highest acceleration at the boots. Not a pressure reading."
         }
     }
 }
@@ -146,7 +178,8 @@ struct FigureView: View {
     var body: some View {
         let a = RunAnalysis.of(run)
         let part = a.turns(segment)
-        let values = part.compactMap(figure.reading)
+        let track = figure == .release ? a.track : []
+        let values = part.compactMap { figure.reading($0, track) }
         ScrollView {
             VStack(spacing: 13) {
                 VStack(alignment: .leading, spacing: 13) {
@@ -168,7 +201,7 @@ struct FigureView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
                 VStack(alignment: .leading, spacing: 10) {
                     Caps("Turn-by-turn analysis", color: MosColor.text)
-                    TurnBars(rows: a.rows, scored: a.technique ? a.range(segment) : nil, series: figure == .lean ? figure.series(a.rows) : figure.series(a.rows).because(run), pick: $pick)
+                    TurnBars(rows: a.rows, scored: a.technique ? a.range(segment) : nil, series: figure == .lean ? figure.series(a.rows, track) : figure.series(a.rows, track).because(run), pick: $pick)
                     if !values.isEmpty { TurnPick(run: run, rows: a.rows, pick: pick) }
                 }.padding(21).instrumentCard()
             }
@@ -318,6 +351,138 @@ struct StatLink: View {
     }
 }
 
+// MARK: One season
+
+enum SeasonValue: String, CaseIterable, Hashable {
+    case runs = "Runs", turns = "Turns", vertical = "Vertical", distance = "Distance", speed = "Top speed", segments = "Segments"
+
+    @MainActor func total(_ runs: [Run]) -> Double {
+        switch self {
+        case .runs: return Double(runs.count)
+        case .turns: return Double(runs.reduce(0) { $0 + $1.turnCount })
+        case .vertical: return runs.reduce(0) { $0 + $1.descent }
+        case .distance: return runs.reduce(0) { $0 + $1.distance }
+        case .speed: return runs.map(\.topSpeed).max() ?? 0
+        case .segments: return Double(runs.reduce(0) { $0 + RunAnalysis.of($1).segments.count })
+        }
+    }
+    func text(_ v: Double) -> String {
+        switch self {
+        case .runs, .segments: return Show.int(v)
+        case .turns: return Show.turns(Int(v))
+        case .vertical: return Show.height(v)
+        case .distance: return Show.distance(v)
+        case .speed: return Show.topSpeed(v)
+        }
+    }
+}
+
+/// One total of the season, split into its ski days. Each bar opens its day.
+struct SeasonView: View {
+    let year: Int
+    @State var value: SeasonValue
+    let runs: [Run]
+    private struct Day: Identifiable { let id: Date; let value: Double }
+
+    var body: some View {
+        let season = runs.filter { SeasonIndex.year(of: $0.start) == year }
+        let counted = season.counted
+        let days = Dictionary(grouping: counted) { Calendar.current.startOfDay(for: $0.start) }
+            .map { Day(id: $0.key, value: value.total($0.value)) }.sorted { $0.id > $1.id }
+        let top = days.map(\.value).max() ?? 0
+        let open = season.filter { $0.summary.needsConfirmation }
+        ScrollView {
+            VStack(spacing: 14) {
+                Menu {
+                    Picker("Value", selection: $value) { ForEach(SeasonValue.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                } label: {
+                    HStack {
+                        Text("\(value.rawValue) (\(counted.isEmpty ? "--" : value.text(value.total(counted))))").font(MosFont.of(14, .medium))
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 14))
+                    }.padding(.horizontal, 21).frame(minHeight: 58).background(MosColor.card, in: Capsule())
+                }
+                if days.isEmpty {
+                    VStack(spacing: 18) {
+                        Text("No runs in this season.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                        OpenSkiButton()
+                    }.padding(24).frame(maxWidth: .infinity).instrumentCard()
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(days) { day in
+                            if day.id != days.first?.id { Rectangle().fill(MosColor.line).frame(height: 1) }
+                            NavigationLink(value: Route.day(day.id)) { row(day, top) }.accessibilityHint("Opens the day")
+                        }
+                    }.padding(.horizontal, 22).padding(.vertical, 6).instrumentCard()
+                }
+                ForEach(open) { run in
+                    NavigationLink(value: Route.run(run.persistentModelID)) {
+                        RowLabel(title: "Not counted yet: run \(run.number), \(Show.shortDay(run.start))", symbol: "questionmark.circle").instrumentCard()
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }
+        .background(MosColor.background).foregroundStyle(MosColor.text)
+        .navigationTitle(SeasonIndex.name(year)).navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ day: Day, _ top: Double) -> some View {
+        HStack(spacing: 15) {
+            VStack(spacing: 10) {
+                HStack {
+                    Text(Show.shortDay(day.id))
+                    Spacer()
+                    Text(value.text(day.value)).monospacedDigit()
+                }.font(MosFont.of(14, .medium))
+                // no bar for an unknown value, an empty one looks like 0
+                if day.value > 0 && top > 0 {
+                    GeometryReader { geo in
+                        Capsule().fill(MosColor.tile)
+                        Capsule().fill(MosColor.teal).frame(width: max(8, geo.size.width * CGFloat(day.value / top)))
+                    }.frame(height: 8)
+                }
+            }
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+        }.frame(minHeight: 66).contentShape(Rectangle()).accessibilityElement(children: .combine)
+    }
+}
+
+private struct OpenSkiKey: EnvironmentKey { static let defaultValue: () -> Void = {} }
+extension EnvironmentValues {
+    /// Set by RootView. Leads from any screen to the ski screen.
+    var openSki: () -> Void {
+        get { self[OpenSkiKey.self] }
+        set { self[OpenSkiKey.self] = newValue }
+    }
+}
+
+/// Next step on an empty screen.
+struct OpenSkiButton: View {
+    @Environment(\.openSki) private var openSki
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        Button("OPEN SKI") { dismiss(); openSki() }.buttonStyle(MainPillStyle(outlined: true))
+    }
+}
+
+/// A route on top of a screen that has no navigation of its own.
+struct RouteSheet: Identifiable {
+    let route: Route
+    var id: Route { route }
+}
+struct RouteSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    let route: Route
+    var body: some View {
+        NavigationStack {
+            RouteScreen(route: route)
+                .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        }.foregroundStyle(MosColor.text).buttonStyle(.plain).presentationDragIndicator(.visible)
+    }
+}
+
 // MARK: One style
 
 /// Scores of segments as bars. Each bar opens its segment.
@@ -362,8 +527,11 @@ struct StyleView: View {
                         }.padding(.trailing, 16)
                     }.padding(12).background(MosColor.coaching, in: RoundedRectangle(cornerRadius: 37, style: .continuous))
                     if entries.isEmpty {
-                        Text("No segment in this style yet. A segment needs three turns in a row with both boot sensors.")
-                            .font(MosFont.of(14)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center).padding(28).frame(maxWidth: .infinity).instrumentCard()
+                        VStack(spacing: 18) {
+                            Text("No segment in this style yet. A segment needs three turns in a row with both boot sensors.")
+                                .font(MosFont.of(14)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                            OpenSkiButton()
+                        }.padding(28).frame(maxWidth: .infinity).instrumentCard()
                     } else {
                         VStack(alignment: .leading, spacing: 17) {
                             Caps("Last \(min(20, entries.count)) segments", size: 12, color: MosColor.text)

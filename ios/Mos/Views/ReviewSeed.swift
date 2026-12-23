@@ -163,18 +163,18 @@ import SwiftData
                 try? await Task.sleep(for: .milliseconds(5))
             }
             var buffer: CVPixelBuffer?
-            guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer else { return nil }
-            CVPixelBufferLockBaseAddress(buffer, [])
-            if let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
-                                       bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
+            guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let made = buffer else { return nil }
+            CVPixelBufferLockBaseAddress(made, [])
+            if let context = CGContext(data: CVPixelBufferGetBaseAddress(made), width: width, height: height, bitsPerComponent: 8,
+                                       bytesPerRow: CVPixelBufferGetBytesPerRow(made), space: CGColorSpaceCreateDeviceRGB(),
                                        bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue) {
                 context.setFillColor(red: 0.86, green: 0.91, blue: 0.95, alpha: 1)
                 context.fill(CGRect(x: 0, y: 0, width: width, height: height))
                 context.setFillColor(red: 0.1, green: 0.16, blue: 0.29, alpha: 1)
                 context.fillEllipse(in: CGRect(x: 160 + 90 * sin(Double(i) / 9), y: 300, width: 40, height: 40))
             }
-            CVPixelBufferUnlockBaseAddress(buffer, [])
-            guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(i), timescale: 15)) else { return nil }
+            CVPixelBufferUnlockBaseAddress(made, [])
+            guard adaptor.append(made, withPresentationTime: CMTime(value: Int64(i), timescale: 15)) else { return nil }
         }
         input.markAsFinished()
         await writer.finishWriting()

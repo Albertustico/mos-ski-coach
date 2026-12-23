@@ -7,7 +7,16 @@ import SwiftUI
 
 /// Style segments of all runs with their day, newest first.
 struct SeasonIndex {
-    struct Entry { let day: Date; let segment: SkillSegment }
+    struct Entry {
+        let day: Date
+        let run: PersistentIdentifier
+        /// Number of the run on its day.
+        let number: Int
+        /// Position of the segment in its run.
+        let part: Int
+        let segment: SkillSegment
+        var route: Route { .segment(run, part) }
+    }
     var entries: [Entry] = []
 
     static func start(of year: Int) -> Date {
@@ -20,11 +29,31 @@ struct SeasonIndex {
     }
     static func name(_ year: Int) -> String { String(format: "Season %02d | %02d", year % 100, (year + 1) % 100) }
 
-    func segments(_ year: Int) -> [SkillSegment] { entries.filter { Self.year(of: $0.day) == year }.map(\.segment) }
-    func best(on day: Date) -> Int? {
-        entries.filter { Calendar.current.isDate($0.day, inSameDayAs: day) }.map(\.segment.iq).max()
+    /// Segments of the given runs in their order, the last segment of a run first.
+    @MainActor static func load(_ runs: [Run]) async -> [Entry] {
+        var result = [Entry]()
+        for run in runs where run.summary.rated {
+            if Task.isCancelled { return result }
+            let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
+            let parts = SkillSegment.split(turns.sorted { $0.start < $1.start })
+            for i in parts.indices.reversed() {
+                result.append(Entry(day: run.start, run: run.persistentModelID, number: run.number, part: i, segment: parts[i]))
+            }
+            await Task.yield()
+        }
+        return result
     }
-    var best: SkillSegment? { entries.map(\.segment).max { $0.iq < $1.iq } }
+
+    func entries(_ year: Int) -> [Entry] { entries.filter { Self.year(of: $0.day) == year } }
+    func segments(_ year: Int) -> [SkillSegment] { entries(year).map(\.segment) }
+    func best(on day: Date) -> Int? {
+        top(on: day)?.segment.iq
+    }
+    func top(on day: Date) -> Entry? {
+        entries.filter { Calendar.current.isDate($0.day, inSameDayAs: day) }.max { $0.segment.iq < $1.segment.iq }
+    }
+    var top: Entry? { entries.max { $0.segment.iq < $1.segment.iq } }
+    var best: SkillSegment? { top?.segment }
 }
 
 enum MainTab: Int, CaseIterable {
@@ -56,7 +85,7 @@ struct RootView: View {
             switch tab {
             case .home: HomeTab(runs: runs, index: index, path: $path)
             case .coaching:
-                CoachingTab(segments: index.segments(SeasonIndex.year(of: Date())), lesson: $lesson) { tab = .ski }
+                CoachingTab(entries: index.entries(SeasonIndex.year(of: Date())), lesson: $lesson) { tab = .ski }
             case .ski:
                 SkiScreen(index: index, start: skiStart) { page in
                     skiStart = .none
@@ -70,6 +99,7 @@ struct RootView: View {
         .background(MosColor.background.ignoresSafeArea())
         .font(MosFont.of(15)).foregroundStyle(MosColor.text).tint(MosColor.iceBlue)
         .buttonStyle(.plain)
+        .environment(\.openSki) { path = []; more = []; tab = .ski }
         .task(id: runs.map { RunKey(id: $0.persistentModelID, counts: $0.summary.countsInTotals) }) { await rebuild() }
         .task {
             // from the sessions, not the runs: a day whose last run was deleted may still have to leave Health
@@ -111,15 +141,8 @@ struct RootView: View {
     private struct RunKey: Equatable { let id: PersistentIdentifier; let counts: Bool }
 
     private func rebuild() async {
-        var result = [SeasonIndex.Entry]()
-        for run in runs where run.summary.rated {
-            if Task.isCancelled { return }
-            let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
-            for segment in SkillSegment.split(turns.sorted { $0.start < $1.start }).reversed() {
-                result.append(.init(day: run.start, segment: segment))
-            }
-            await Task.yield()
-        }
+        let result = await SeasonIndex.load(runs)
+        if Task.isCancelled { return }
         index.entries = result
         model.rebuildAwards(runs)
     }
