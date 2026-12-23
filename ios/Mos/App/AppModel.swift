@@ -463,7 +463,7 @@ final class AppModel {
             pendingBrief = nil
             if let id = pendingReviewID, let review {
                 offered = scoreOnly ? nil : review.focus?.drill
-                var cues = scoreOnly ? [Cue.speech("Ski IQ \(review.iq)")] : liftBuilder.build(review,runID:id,stopped:true,enabled:!muted)
+                var cues = scoreOnly ? [Cue.speech("\(ScoreName.title) \(review.iq)")] : liftBuilder.build(review,runID:id,stopped:true,enabled:!muted)
                 if !reportIQ && !scoreOnly && !cues.isEmpty { cues.removeFirst() }
                 if reportFocus,let value = review.focusReading { cues.append(.speech(value)) }
                 if reportTerrain,let kind = review.terrain { cues.append(.speech("Mostly " + kind)) }
@@ -750,7 +750,7 @@ final class AppModel {
             lastMedia = l.t
             let score = l.quality.map { String($0.iq) } ?? "–"
             let angle = recordsWithPhone ? "iPhone" : "L \(Show.int(l.edgeLeft))°  R \(Show.int(l.edgeRight))°"
-            voice.media(title:"Ski:IQ \(score)  ·  \(angle)", mode:mode.rawValue)
+            voice.media(title:"\(ScoreName.title) \(score)  ·  \(angle)", mode:mode.rawValue)
         }
         live = l
         guard active else { return }
@@ -916,7 +916,7 @@ extension AppModel {
         case .turns: reply = "\(today.reduce(0){$0+$1.turnCount}) turns in completed runs today."
         case .runs: reply = "\(today.count) completed runs today."
         case .streak: reply = "Longest Active Coach streak, \(longest)."
-        case .best: reply = runs.compactMap(score).max().map { "Best ski IQ, \($0)." } ?? missing
+        case .best: reply = runs.compactMap(score).max().map { "Best \(ScoreName.title), \($0)." } ?? missing
         case .speed: reply = runs.first.map { "Peak speed, \(Int($0.topSpeed*3.6)) kilometers per hour." } ?? missing
         case .duration: reply = runs.first.map { "Last run, \(Int($0.end.timeIntervalSince($0.start))) seconds." } ?? missing
         case .angle: reply = runs.first.flatMap { $0.summary.phone == nil ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing

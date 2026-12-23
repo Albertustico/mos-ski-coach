@@ -469,11 +469,11 @@ extension SkiSession: CLLocationManagerDelegate {
     private func warnAboutAccuracy() {
         let s = location.authorizationStatus
         guard wantsLocation, s == .authorizedWhenInUse || s == .authorizedAlways, location.accuracyAuthorization == .reducedAccuracy else { return }
-        main { $0.onProblem?("„Genauer Standort“ ist aus. Einstellungen → Datenschutz → Ortungsdienste → Mo's einschalten.") }
+        main { $0.onProblem?("„Genauer Standort“ ist aus. Einstellungen → Datenschutz → Ortungsdienste → Alto einschalten.") }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard (error as? CLError)?.code == .denied else { return }
-        main { $0.onProblem?("Der Standort ist für Mo's nicht erlaubt. Einstellungen → Datenschutz → Ortungsdienste.") }
+        main { $0.onProblem?("Der Standort ist für Alto nicht erlaubt. Einstellungen → Datenschutz → Ortungsdienste.") }
     }
 }
