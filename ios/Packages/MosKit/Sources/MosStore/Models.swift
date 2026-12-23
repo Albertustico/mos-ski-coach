@@ -167,6 +167,18 @@ public final class MosStore {
         }
     }
 
+    /// Keeps the rider's answer whether this was a ski run: true counts, false does not, nil is undecided again.
+    /// `RunSummary.countsInTotals` follows it. If this returns false, nothing has changed.
+    @discardableResult public func setConfirmed(_ confirmed: Bool?, for run: Run) -> Bool {
+        let before = run.summaryData
+        guard !isTemporary, let data = StoredRun.summary(before, confirmed: confirmed) else { return false }
+        run.summaryData = data
+        do { try context.save(); return true } catch {
+            run.summaryData = before
+            return false
+        }
+    }
+
     /// Closes the session. A session without runs is removed again.
     public func finish(_ s: Session, at date: Date) {
         if s.runs.isEmpty { context.delete(s) } else { s.end = date }
