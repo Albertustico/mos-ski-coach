@@ -202,12 +202,15 @@ public struct Coach: Sendable {
         if usesPhone { return phoneRunFinished(s) }
         memory.runsTotal += 1
         guard s.measured else { return batteryCues(battery) }
-        if memory.runsTotal == 1, let msi = s.msi { memory.targets = CoachTargets(msi: msi) }
+        // the first rated run sets the targets, even if an unusable run came before it
+        if Self.teaches(run), memory.targets == CoachTargets(), let msi = s.msi { memory.targets = CoachTargets(msi: msi) }
         let inZone = turns.filter { memory.targets.edgeInZone($0) }.count
         let findings = self.findings(run)
 
-        memory.plan.record(hitRate: focusHitRate(run), sub: s.sub)
-        memory.targets.record(turns)
+        if Self.teaches(run) {
+            memory.plan.record(hitRate: focusHitRate(run), sub: s.sub)
+            memory.targets.record(turns)
+        }
 
         // without 8 turns in a row there is no index, so the short version leaves it out
         let numbers = [runNumber, s.turnCount, inZone, Int(s.maxEdge.rounded())]
@@ -226,10 +229,16 @@ public struct Coach: Sendable {
         return cues
     }
 
+    /// Enough reliable turns, and no gap or swapped boots, to judge technique and progress. A few good turns between
+    /// rejected ones do not represent the run.
+    static func teaches(_ run: FinishedRun) -> Bool {
+        run.summary.measured && run.summary.hasGap != true && run.measuredTurns.count >= 6
+    }
+
     /// Full-sentence analysis, most important first.
     public func findings(_ run: FinishedRun) -> [Cue] {
         let turns = run.measuredTurns, s = run.summary
-        guard s.measured, !turns.isEmpty else { return [] }
+        guard Self.teaches(run) else { return [] }
         var out: [(Focus, Cue)] = []
         if s.parallelism < 70 && s.medianEdge < 20 { out.append((.parallel, Cue("wedge"))) }
         let noForward = zip(turns.indices, turns).contains { i, _ in
@@ -328,9 +337,9 @@ public enum CoachChat {
         if has("fokus", "üben", "ueben", "tipp", "verbesser", "focus", "practice", "work on", "tip", "improve") {
             return "Your focus: \(focus.title). \(advice(focus))"
         }
-        if !last.measured, has("kante", "kantenwinkel", "aufkant", "edge", "edging", "rücklage", "ruecklage", "balance", "vorlage", "backseat",
-                              "leaning back", "sitting back", "parallel", "pflug", "innenski", "wedge", "inside ski") {
-            return "The sensor data from your last run is not good enough to judge your technique."
+        if !last.measured, has("kante", "kantenwinkel", "aufkant", "edge", "edging", "rücklage", "ruecklage", "balance", "vorlage",
+                               "backseat", "leaning back", "sitting back", "parallel", "pflug", "innenski", "wedge", "inside ski") {
+            return "The sensor data from your last run isn't good enough to judge your technique."
         }
         if has("kante", "kantenwinkel", "aufkant", "edge", "edging") {
             return "Edge angle on your last run: median \(i(last.medianEdge)) degrees, peak \(i(last.maxEdge)) degrees. "

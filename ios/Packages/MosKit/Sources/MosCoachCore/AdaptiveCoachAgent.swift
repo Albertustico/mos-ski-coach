@@ -90,6 +90,11 @@ public struct AdaptiveCoachAgent: Sendable {
     }
 
     public mutating func observe(_ m: TurnMetrics, afternoon: Bool) -> DrillProgress? {
+        guard m.reliable != false else {        // nothing is learned from it, and no comparison reaches across it
+            last = nil
+            previousSide.removeAll()
+            return progress
+        }
         var contexts = ["all",afternoon ? "pm" : "am"]
         if let grade = m.prediction?.grade { contexts.append(grade >= 18 ? "steep" : "flat") }
         var checks: [Drill:Bool] = [
@@ -151,8 +156,8 @@ public struct PersonalRecords: Equatable, Sendable {
     public var speed = 0.0, edge = 0.0, descent = 0.0
     public init(_ runs: [RunSummary]) {
         for r in runs where r.phone?.manual != true {
-            if let value = r.quality?.iq { iq = max(iq ?? 0,value) }
-            edge = max(edge,r.maxEdge)
+            if let value = r.moIQ ?? r.quality?.iq { iq = max(iq ?? 0,value) }
+            if r.measured && r.hasGap != true { edge = max(edge,r.maxEdge) }
             speed = max(speed,r.topSpeed)
             descent = max(descent,r.descent)
         }

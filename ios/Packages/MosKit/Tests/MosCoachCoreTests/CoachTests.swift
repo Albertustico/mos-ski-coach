@@ -81,6 +81,9 @@ final class CoachTests: XCTestCase {
         XCTAssertEqual(c.memory.plan, plan)
         XCTAssertNil(Coach.liftCue(bad))
         XCTAssertFalse(CoachChat.answer("Wie war mein Kantenwinkel?", runs: [bad.summary], memory: c.memory).contains("0 degrees"))
+        for q in ["How good are my edges?", "Am I in the backseat?", "Are my skis parallel?"] {
+            XCTAssertTrue(CoachChat.answer(q, runs: [bad.summary], memory: c.memory).contains("isn't good enough"), q)
+        }
         _ = c.runStarted(t: 0)
         for t in 20..<60 { XCTAssertNil(c.turn(turn(t) { $0.reliable = false }, t: Double(t))) }
 
@@ -88,6 +91,46 @@ final class CoachTests: XCTestCase {
         let mixed = run((0..<12).map { i in turn(i) { if i == 3 { $0.reliable = false; $0.maxEdge = 89 } } })
         XCTAssertTrue(mixed.summary.measured)
         XCTAssertEqual(mixed.summary.maxEdge, 40)
+
+        // a few good turns, or a run with a gap, do not decide focus, targets or findings
+        let wedge: (inout TurnMetrics) -> Void = { $0.parallelism = 40; $0.maxEdge = 12 }
+        let few = run((0..<12).map { i in turn(i) { wedge(&$0); $0.reliable = i < 3 } })
+        var gap = run((0..<12).map { turn($0, wedge) })
+        XCTAssertFalse(c.findings(gap).isEmpty)
+        gap.summary.hasGap = true
+        for r in [few, gap] {
+            XCTAssertTrue(r.summary.measured)
+            XCTAssertEqual(c.findings(r), [])
+            _ = c.runFinished(r)
+            XCTAssertEqual(c.memory.plan, plan)
+            XCTAssertEqual(c.memory.targets, targets)
+        }
+
+        // the first rated run still sets the targets
+        let good = run((0..<12).map { turn($0) })
+        let msi = try! XCTUnwrap(good.summary.msi)
+        var expected = CoachTargets(msi: msi)
+        expected.record(good.turns)
+        _ = c.runFinished(good)
+        XCTAssertEqual(c.memory.targets, expected)
+    }
+
+    func testRecordsAndDrillsSkipRejectedData() {
+        var ok = RunSummary(turns: (0..<12).map { turn($0) }), gap = ok
+        ok.moIQ = 101
+        gap.maxEdge = 80; gap.hasGap = true
+        let best = PersonalRecords([ok, gap])
+        XCTAssertEqual(best.edge, 40)
+        XCTAssertEqual(best.iq, 101)
+
+        var a = AdaptiveCoachAgent()
+        _ = a.start(steep: false, afternoon: false, challenge: false, focus: .rhythm)
+        _ = a.observe(turn(0), afternoon: false)
+        let before = a.profile.risk(.rhythm, steep: false, afternoon: false)
+        XCTAssertEqual(a.observe(turn(1) { $0.reliable = false; $0.duration = 5 }, afternoon: false)?.attempts, 0)
+        XCTAssertEqual(a.observe(turn(2) { $0.duration = 3 }, afternoon: false)?.attempts, 0, "nothing to compare with")
+        XCTAssertEqual(a.profile.risk(.rhythm, steep: false, afternoon: false), before)
+        XCTAssertEqual(a.observe(turn(3) { $0.duration = 3 }, afternoon: false)?.hits, 1)
     }
 
     func testBackseatCueAndCooldown() {
