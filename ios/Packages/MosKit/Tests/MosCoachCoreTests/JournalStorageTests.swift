@@ -101,6 +101,27 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertNil(s.phone)
     }
 
+    /// The boots fell silent, then the app crashed: the way stays, its angles are unknown.
+    func testInterruptedRunKeepsTheTrackWithoutBootData() throws {
+        let j = try RunJournal(url)
+        try j.begin(epoch: day, phone: false)
+        var live = LiveState()
+        live.edgeLeft = 41; live.edgeRight = 43; live.g = 1.4
+        for i in 0..<20 {
+            live.stale = i >= 10
+            let fix = LocationFix(t: Double(i), lat: 47.4 - Double(i) * 1e-4, lon: 12.2, speed: 11, course: 180, accuracy: 5)
+            try j.append(.init(point: TrackPoint(t: fix.t, fix: fix, speed: 11, alt: 1500 - Double(i), live: live)))
+        }
+        for i in 0..<5 { try j.append(.init(turn: turn(i))) }
+        try j.flush()
+        let run = try XCTUnwrap(RunJournal(url).recover().first?.run)
+        XCTAssertEqual(run.track.count, 20)
+        XCTAssertEqual(run.summary.distance, 19 * 11.1, accuracy: 2)
+        XCTAssertEqual(run.track.map { $0.strongestEdge() }, (0..<20).map { $0 < 10 ? 43 : nil })
+        XCTAssertEqual(run.track.map(\.knownG), (0..<20).map { $0 < 10 ? 1.4 : nil })
+        XCTAssertEqual(run.track.last?.accuracy, 5)
+    }
+
     /// Edges of rejected turns are not measurements, also after a crash.
     func testInterruptedRunWithoutRatedTurnsIsNotMeasured() throws {
         for rated in [false, true] {

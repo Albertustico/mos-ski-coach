@@ -164,7 +164,7 @@ private enum HUDLayer {
                        ("EDGE RIGHT", iceBlue, { angle($0.point?.edges(measured: data.measured).right) })]
         }
         values += [("KM/H", .white, { measured($0.point?.speed) { "\(Int(($0 * 3.6).rounded()))" } }),
-                   ("G", .white, { measured($0.point?.g) { String(format: "%.1f", $0) } })]
+                   ("G", .white, { measured($0.point?.knownG) { String(format: "%.1f", $0) } })]
         if data.scores.isEmpty {
             if let run = data.msi { values.append(("Run \(ScoreName.title)", .white, { _ in "\(run)" })) }
         } else {

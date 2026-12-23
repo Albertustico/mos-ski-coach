@@ -1,0 +1,26 @@
+/// A track point has plain numbers only. Where the boots sent nothing current, both angles and g are 0, so that the
+/// position is kept and nobody takes an old angle for a measurement.
+public extension TrackPoint {
+    /// The position together with the live values that are current at this moment.
+    init(t: Double, fix: LocationFix, speed: Double, alt: Double, live: LiveState) {
+        self.init(t: t, lat: fix.lat, lon: fix.lon, speed: speed, alt: alt,
+                  edgeLeft: live.stale ? 0 : live.edgeLeft, edgeRight: live.stale ? 0 : live.edgeRight,
+                  g: live.stale ? 0 : live.g, fixTime: fix.t, accuracy: fix.accuracy)
+    }
+
+    /// Edge angles, nil if they were not measured. Pass `RunSummary.measured`: without a reliable turn no angle of the
+    /// run may be shown. Exactly 0 for both boots means that nothing was known, for example with the phone alone.
+    func edges(measured: Bool = true) -> (left: Double?, right: Double?) {
+        guard measured, edgeLeft != 0 || edgeRight != 0 else { return (nil, nil) }
+        func known(_ v: Double) -> Double? { v.isFinite ? abs(v) : nil }
+        return (known(edgeLeft), known(edgeRight))
+    }
+
+    func strongestEdge(measured: Bool = true) -> Double? {
+        let e = edges(measured: measured)
+        return [e.left, e.right].compactMap { $0 }.max()
+    }
+
+    /// nil if the load was not measured.
+    var knownG: Double? { g.isFinite && g > 0 ? g : nil }
+}

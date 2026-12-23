@@ -259,7 +259,7 @@ struct RunDetailView: View {
                 Stat(title: "Time", value: Show.time(p.t - (track.first?.t ?? p.t)))
                 Stat(title: "Altitude", value: p.alt.isFinite ? Show.grouped(p.alt) + " m" : "--")
                 Stat(title: "Speed", value: Show.speed(p.speed))
-                if a.technique { Stat(title: "Edge L / R", value: "\(Show.int(abs(p.edgeLeft)))° / \(Show.int(abs(p.edgeRight)))°") }
+                if a.technique { Stat(title: "Edge L / R", value: [p.edges().left, p.edges().right].map { $0.map { Show.int($0) + "°" } ?? "--" }.joined(separator: " / ")) }
             }
         }.padding(22).instrumentCard()
     }
@@ -293,8 +293,8 @@ struct RunDetailView: View {
 
     @ViewBuilder private func edges(_ a: RunAnalysis) -> some View {
         if let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo {
-            AngleCanvas(left: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edgeLeft) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
-                        right: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edgeRight) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
+            AngleCanvas(left: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().left ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
+                        right: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().right ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
                         rangeT: lo...hi, summary: "Edge angle of both boots over the run")
         }
     }

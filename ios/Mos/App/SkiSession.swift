@@ -330,10 +330,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
         lastLive = now
         let l = engine.live
         if let fix, now-fix.t > 3 { main { $0.onGPS?(false) } }
-        // without current boot data the edge angles are unknown, and a point cannot say so
-        let point = l.stale ? nil : fix.map {
-            TrackPoint(t: now, lat: $0.lat, lon: $0.lon, speed: l.speed, alt: (altitudeBase ?? 0) + (relativeAltitude ?? 0),
-                       edgeLeft: l.edgeLeft, edgeRight: l.edgeRight, g: l.g)
+        let point = fix.map {
+            TrackPoint(t: now, fix: $0, speed: l.speed, alt: (altitudeBase ?? 0) + (relativeAltitude ?? 0), live: l)
         }
         let skew = engine.health.skew
         main { $0.onSkew?(skew); $0.onLive?(l, point) }
@@ -455,7 +453,7 @@ extension SkiSession: CLLocationManagerDelegate {
             main { $0.onGPS?(gps) }
             for l in locations where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 && abs(l.timestamp.timeIntervalSinceNow) <= 3 {
                 let t = now + l.timestamp.timeIntervalSinceNow
-                let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, course: l.course)
+                let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, course: l.course, accuracy: l.horizontalAccuracy)
                 if altitudeBase == nil, let r = relativeAltitude, l.verticalAccuracy > 0, l.verticalAccuracy < 20 || now - begin > 20 {
                     // without a base there is no height and no descent, so after 20 s a rough one has to do
                     altitudeBase = l.altitude - r
@@ -465,8 +463,8 @@ extension SkiSession: CLLocationManagerDelegate {
                 if !CMAltimeter.isRelativeAltitudeAvailable(), l.verticalAccuracy >= 0, l.verticalAccuracy <= 20 {
                     handle(engine.barometer(altitude:l.altitude,t:t))
                 }
-                if lve.state == .run, !lve.stale {
-                    let point = TrackPoint(t:t,lat:f.lat,lon:f.lon,speed:f.speed,alt:l.altitude,edgeLeft:lve.edgeLeft,edgeRight:lve.edgeRight,g:lve.g)
+                if lve.state == .run {
+                    let point = TrackPoint(t:t,fix:f,speed:f.speed,alt:l.altitude,live:lve)
                     persist { try $0.append(.init(point:point)) }
                 }
                 handle(engine.location(f))

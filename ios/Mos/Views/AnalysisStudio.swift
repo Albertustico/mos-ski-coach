@@ -253,7 +253,7 @@ struct AnalysisStudio: View {
         }
         .task {
             curve = telemetry.compactMap { p in
-                TracePoint(id:Int(((p.t-origin)*1000).rounded()),value:max(p.edgeLeft,p.edgeRight))
+                p.strongestEdge().map { TracePoint(id:Int(((p.t-origin)*1000).rounded()),value:$0) }
             }
             if !curve.contains(where:{ $0.value>0 }) { curve = [] }
         }

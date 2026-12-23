@@ -2,19 +2,6 @@ import Foundation
 import MosFusion
 
 public extension TrackPoint {
-    /// Edge angles, nil if they were not measured. Pass `RunSummary.measured`: without a reliable turn no angle of the
-    /// run may be shown. Exactly 0 for both boots means that nothing was known, for example with the phone alone.
-    func edges(measured: Bool = true) -> (left: Double?, right: Double?) {
-        guard measured, edgeLeft != 0 || edgeRight != 0 else { return (nil, nil) }
-        func known(_ v: Double) -> Double? { v.isFinite ? abs(v) : nil }
-        return (known(edgeLeft), known(edgeRight))
-    }
-
-    func strongestEdge(measured: Bool = true) -> Double? {
-        let e = edges(measured: measured)
-        return [e.left, e.right].compactMap { $0 }.max()
-    }
-
     var hasPosition: Bool {
         lat.isFinite && lon.isFinite && abs(lat) <= 90 && abs(lon) <= 180 && !(lat == 0 && lon == 0)
     }

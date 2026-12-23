@@ -203,6 +203,37 @@ final class SensorRegressionTests: XCTestCase {
         XCTAssertTrue(e.live.stale)
     }
 
+    /// The way is recorded on, but nobody may read an old angle or 0 degrees from it.
+    func testTrackGoesOnWithoutBootData() {
+        let e = SessionEngine()
+        func fix(_ t: Double) {
+            _ = e.barometer(altitude: 2000 - 3 * t, t: t)
+            _ = e.location(LocationFix(t: t, lat: 47 - t * 1e-4, lon: 12, speed: 11, course: 180, accuracy: 4))
+        }
+        var track: [TrackPoint] = []
+        for i in 0..<(30 * 104) {
+            let t = Double(i) / 104
+            _ = e.process(t: t, BodySample(roll: 40 * sin(.pi * t)), BodySample(roll: 40 * sin(.pi * t)))
+            if i % 104 == 0 { fix(t) }
+        }
+        XCTAssertEqual(e.live.state, .run)
+        for t in 32..<40 { fix(Double(t)) }
+        XCTAssertTrue(e.live.stale)
+        for case .runFinished(let run) in e.finish() { track = run.track }
+        XCTAssertEqual(track.map(\.t), track.map(\.t).sorted())
+        let without = track.filter { $0.t > 31 }
+        XCTAssertEqual(without.count, 8)
+        for p in without {
+            XCTAssertNil(p.edges().left)
+            XCTAssertNil(p.edges().right)
+            XCTAssertNil(p.strongestEdge())
+            XCTAssertNil(p.knownG)
+            XCTAssertEqual(p.fixTime, p.t)
+            XCTAssertEqual(p.accuracy, 4)
+        }
+        XCTAssertTrue(track.contains { $0.t < 30 && $0.strongestEdge() != nil && $0.knownG != nil })
+    }
+
     /// Without GPS and barometer only the other boot can tell that one of them has gone silent.
     func testOldAnglesAreMarkedByTheOtherBoot() {
         let e = SessionEngine()

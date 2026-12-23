@@ -708,8 +708,7 @@ struct AverageTurnPath: View {
             while i < points.count && points[i].t < t.end {
                 let p = points[i]
                 let bin = min(Self.bins - 1, Int(Double(Self.bins) * (p.t - t.start) / t.duration))
-                sums[bin] += abs(right ? p.edgeLeft : p.edgeRight)
-                counts[bin] += 1
+                if let edge = right ? p.edges().left : p.edges().right { sums[bin] += edge; counts[bin] += 1 }
                 i += 1
             }
         }

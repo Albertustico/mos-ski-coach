@@ -97,7 +97,7 @@ struct TrackReplayView: View {
                     Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "–", size: 22)
                     Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "–", size: 22)
                 }
-                Value(title: "G", value: row.map { Show.decimal($0.g) } ?? "–", size: 22)
+                Value(title: "G", value: row?.knownG.map { Show.decimal($0) } ?? "–", size: 22)
             }
         }
     }

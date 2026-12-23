@@ -235,7 +235,12 @@ public final class SessionEngine {
             live.topSpeed = max(live.topSpeed, v)
         }
         slopeNow = slope.update(p, altitude: altitude)
-        return tick(p.t)
+        let events = tick(p.t)
+        // the boots add the points as long as they send. Without them the way is still known.
+        if live.stale, live.state == .run, p.t > track.last?.t ?? -.infinity {
+            track.append(TrackPoint(t: p.t, fix: p, speed: live.speed, alt: altitude ?? 0, live: live))
+        }
+        return events
     }
 
     public func barometer(altitude a: Double, t: Double) -> [Event] {

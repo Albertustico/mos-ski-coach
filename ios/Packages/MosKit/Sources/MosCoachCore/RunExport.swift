@@ -50,7 +50,7 @@ public struct RunExport: Codable {
             var csv = "utc,type,latitude,longitude,alt_m,speed_m_s,left_deg,right_deg,g,duration_s,roll_rms_deg,sync_ms,valid,gps_accuracy_m,gps_fix_utc\n"
             for p in track {
                 let edges = p.knownEdges(summary)
-                let cells = [p.lat, p.lon, p.knownAltitude, p.knownSpeed, edges.left, edges.right, p.g]
+                let cells = [p.lat, p.lon, p.knownAltitude, p.knownSpeed, edges.left, edges.right, p.knownG]
                 csv += "\(date(p.t)),gps,\(cells.map(cell).joined(separator:",")),,,,,\(cell(p.accuracy)),\(p.fixTime.map(date) ?? "")\n"
             }
             for t in turns {
@@ -118,6 +118,7 @@ extension RunExport {
             let edges = p.knownEdges(summary)
             if edges.left == nil { o["edgeLeft"] = .null }
             if edges.right == nil { o["edgeRight"] = .null }
+            if p.knownG == nil { o["g"] = .null }
             if p.knownSpeed == nil { o["speed"] = .null }
             if p.knownAltitude == nil { o["alt"] = .null }
             return o
