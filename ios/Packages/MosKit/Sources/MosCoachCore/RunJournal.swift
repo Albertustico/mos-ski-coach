@@ -11,8 +11,12 @@ public final class RunJournal {
         public var side: Side?
         public var packet: Data?
         public var phone: [Double]?
-        public init(point: TrackPoint? = nil, turn: TurnMetrics? = nil, side: Side? = nil, packet: Data? = nil, phone: [Double]? = nil) {
+        /// When the packet reached the phone, in seconds on the session clock. nil in journals written before it was recorded.
+        public var arrival: Double?
+        public init(point: TrackPoint? = nil, turn: TurnMetrics? = nil, side: Side? = nil, packet: Data? = nil, phone: [Double]? = nil,
+                    arrival: Double? = nil) {
             self.point = point; self.turn = turn; self.side = side; self.packet = packet; self.phone = phone
+            self.arrival = arrival
         }
     }
     public struct Entry: Codable {
@@ -24,7 +28,7 @@ public final class RunJournal {
     private var last = ProcessInfo.processInfo.systemUptime
     private let encode = PropertyListEncoder()
     public static var url: URL {
-        URL.applicationSupportDirectory.appendingPathComponent("Piste-v1.sqlite")
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Piste-v1.sqlite")
     }
     public init(_ url: URL = RunJournal.url) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),withIntermediateDirectories:true)
