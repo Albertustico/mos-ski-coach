@@ -143,7 +143,7 @@ public enum CoachCommand: Equatable, Sendable {
     }
     public static func report(_ s: RunSummary) -> String {
         let speed = s.measuredTopSpeed.map { "top speed \(Int(($0*3.6).rounded())) kilometers per hour" } ?? "top speed unknown"
-        guard let q = s.quality else { return "Last run: \(s.turnCount) turns, \(speed). No \(ScoreName.title) available." }
+        guard let q = s.quality else { return "Last run: \(s.turnCount == 0 ? "no turns recognized" : s.turnCount == 1 ? "1 turn" : "\(s.turnCount) turns"), \(speed). No \(ScoreName.title) available." }
         let values = [q.balance,q.edging,q.rotary,q.rhythm]
         let i = values.indices.min { values[$0] < values[$1] } ?? 0
         let tip = [Drill.center,.early,.parallel,.rhythm][i]
