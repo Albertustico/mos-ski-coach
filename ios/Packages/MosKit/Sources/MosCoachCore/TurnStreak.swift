@@ -118,10 +118,10 @@ public extension Metric {
 }
 
 public extension PathSkill {
-    /// Same rule for the skills. Levels for edge angle and force can still be shown, but nothing sounds for them.
+    /// Same rule for the skills: no level, target, tone or streak for edge angle and force.
     var rewardable: Bool {
         switch source {
-        case .skill(let s): return s != .angle && s != .force
+        case .skill(let s): return s.leveled
         case .metric(let m): return m.rewardable
         case .none: return false
         }

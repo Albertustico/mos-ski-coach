@@ -96,16 +96,16 @@ public enum SkiSkill: String, CaseIterable, Sendable {
         case .force: return t.gPeak
         }
     }
-    public func target(_ level: Int) -> Double {
+    /// Edge angle and G-force are only shown. Nobody should ski for a higher number there, so they have no level.
+    public var leveled: Bool { self != .angle && self != .force }
+    /// nil for a skill without levels.
+    public func target(_ level: Int) -> Double? {
+        guard leveled else { return nil }
         let factor = Double(min(30,max(1,level))-1)/29
-        switch self {
-        case .force: return 1.05+factor*1.45
-        case .angle: return 10+factor*65
-        default: return 25+factor*70
-        }
+        return 25+factor*70
     }
     public func level(_ value: Double) -> Int {
-        (1...30).last { target($0) <= value } ?? 0
+        (1...30).last { n in target(n).map { $0 <= value } ?? false } ?? 0
     }
 
     public var tip: String {
@@ -237,7 +237,7 @@ public struct SkillReport: Sendable {
         discipline.path.compactMap { card in card.level(average(card)).map { (card,$0) } }.min { $0.1 < $1.1 }?.0
     }
     public var recommended: SkiSkill? {
-        discipline.skills.filter { averages[$0] != nil }.min { $0.level(averages[$0] ?? 0) < $1.level(averages[$1] ?? 0) }
+        discipline.skills.filter { $0.leveled && averages[$0] != nil }.min { $0.level(averages[$0] ?? 0) < $1.level(averages[$1] ?? 0) }
     }
 }
 

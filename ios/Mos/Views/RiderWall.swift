@@ -12,8 +12,6 @@ struct RiderWall: View {
     @AppStorage("riderLevel") private var level = 0
     @AppStorage("skiStyle") private var ski = 0
     @AppStorage("bootFlex") private var flex = 100
-    @State private var edges = [Double]()
-    @State private var edgeRun: PersistentIdentifier?
     private struct Ranked: Identifiable { let id: PersistentIdentifier; let score: Int; let day: Date }
     private var ranking: [Ranked] {
         runs.compactMap { run in
@@ -40,9 +38,10 @@ struct RiderWall: View {
                     Stepper("Boot flex \(flex)",value:$flex,in:40...170,step:5)
                 }
                 Section("Personal bests") {
+                    let evenest = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.max { $0.summary.edgeSimilarity < $1.summary.edgeSimilarity }
                     let today = runs.counted.filter { Calendar.current.isDateInToday($0.start) }.reduce(0.0) { $0 + $1.descent }
                     link("\(ScoreName.title), best run",ranking.first.map { String($0.score) },ranking.first.map { .run($0.id) })
-                    link("Max edge L / R",edges.isEmpty ? nil : edges.map { "\(Int($0.rounded()))°" }.joined(separator:" / "),edgeRun.map { .metric($0,nil,.angle) })
+                    link("Edge similarity, best run",evenest.map { Show.int($0.summary.edgeSimilarity) + " %" },evenest.map { .metric($0.persistentModelID,nil,.similarity) })
                     LabeledContent("Active Coach streak",value:model.longest > 0 || runs.contains { $0.summary.rated } ? "\(model.longest)" : "--")
                     link("Vertical today",today > 0 ? Show.height(today) : nil,.day(Calendar.current.startOfDay(for:Date())))
                 }
@@ -72,7 +71,7 @@ struct RiderWall: View {
                     badge("10,000 vertical metres",season.reduce(0.0) { $0 + $1.descent } >= 10000)
                     badge("\(ScoreName.title) Club, 120",season.contains { ($0.summary.altoIQ ?? 0) >= 120 })
                     badge("98 % symmetry",model.symBest >= 98)
-                    badge("10 controlled turns in a row, high edge angle",model.angleBest >= 10)
+                    badge("10 controlled turns in a row, even edges",model.evenBest >= 10)
                     badge("30 s Rhythm & Carve",model.bestConsistency > 0)
                 }
                 Section("Your ten best runs, \(ScoreName.title)") {
@@ -86,19 +85,6 @@ struct RiderWall: View {
             .pageTitle("Rider", root: true)
             .toolbar { Button("Save") { complete = true; dismiss() } }
             .navigationDestination(for:Route.self) { RouteScreen(route:$0) }
-            .task {
-                var left = 0.0, right = 0.0
-                for run in runs where run.summary.rated {
-                    for row in run.turns {
-                        guard let m = try? JSONDecoder().decode(TurnMetrics.self,from:row.metricsData), m.reliable == true else { continue }
-                        if m.maxEdge > max(left,right) { edgeRun = run.persistentModelID }
-                        left = max(left,m.isRight ? m.maxEdge : m.maxEdgeInside)
-                        right = max(right,m.isRight ? m.maxEdgeInside : m.maxEdge)
-                    }
-                    await Task.yield()
-                }
-                if max(left,right) > 0 { edges = [left,right] }
-            }
         }
     }
 

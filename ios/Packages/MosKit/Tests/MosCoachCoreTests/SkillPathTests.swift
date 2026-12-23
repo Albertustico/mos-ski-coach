@@ -113,7 +113,7 @@ final class SkillPathTests: XCTestCase {
     }
 
     func testTargetsGetHarderAndLevelsMatchThem() {
-        for card in Discipline.allCases.flatMap(\.path) where card.measured {
+        for card in Discipline.allCases.flatMap(\.path) where card.leveled {
             for level in 1...30 {
                 let target = card.target(level)!
                 XCTAssertTrue(card.reaches(target, level: level))

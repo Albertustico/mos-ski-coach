@@ -62,15 +62,15 @@ final class ResourceTests: XCTestCase {
     }
 
     func testSeasonSkillsTopFiveOfLastFifty() {
-        let segments = (1...51).map { SkillSegment(discipline:.carving,iq:$0,metrics:[.angle:Double($0)]) }
+        let segments = (1...51).map { SkillSegment(discipline:.carving,iq:$0,metrics:[.angle:Double($0),.grip:Double($0)]) }
         let report = SkillReport(newestFirst:segments,discipline:.carving)
         XCTAssertEqual(report.included,5)
         XCTAssertEqual(report.best[.carving],51)
         XCTAssertEqual(report.averages[.angle],48)
-        XCTAssertEqual(report.recommended,.angle)
+        XCTAssertEqual(report.recommended,.grip,"never the edge angle")
         XCTAssertNil(SkillReport(newestFirst:segments,discipline:.moguls).recommended)
-        for skill in SkiSkill.allCases {
-            for level in 1...30 { XCTAssertEqual(skill.level(skill.target(level)),level) }
+        for skill in SkiSkill.allCases where skill.leveled {
+            for level in 1...30 { XCTAssertEqual(skill.target(level).map(skill.level),level) }
         }
         for d in Discipline.allCases { XCTAssertEqual(d.weights.reduce(0,+),1,accuracy:0.00001) }
     }

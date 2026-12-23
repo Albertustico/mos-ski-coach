@@ -145,13 +145,14 @@ struct CoachingTab: View {
                     Text(item.title).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
                 }
                 Spacer()
-                if item.measured { LevelBadge(level: level) }
+                if item.leveled { LevelBadge(level: level) }
             }
-            // a card without a measurement has no level and says why
-            if item.measured {
+            // a card without a level says why and still shows its reading
+            if item.leveled {
                 LevelTiles(level: level)
                 Text(model.levelNote(item, report)).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading)
             } else {
+                if let average = report.average(item) { Text("Your average: \(item.text(average))").font(MosFont.of(13, .medium)) }
                 Text(item.basis).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading)
             }
         }
@@ -254,8 +255,8 @@ struct SkillLesson: View {
                     Text(card.basis).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(24).instrumentCard()
                 VStack(spacing: 16) {
-                    Caps(card.measured ? "How to level up" : "How to practise", size: 12, color: MosColor.text).frame(maxWidth: .infinity, alignment: .leading)
-                    if card.measured {
+                    Caps(card.leveled ? "How to level up" : "How to practise", size: 12, color: MosColor.text).frame(maxWidth: .infinity, alignment: .leading)
+                    if card.leveled {
                         HStack(spacing: 14) {
                             LevelBadge(level: current, width: 62)
                             if !model.levels.completed(card) {
@@ -264,22 +265,23 @@ struct SkillLesson: View {
                             }
                         }
                     }
-                    if card.measured {
+                    if card.leveled {
                         Text(model.levels.completed(card) ? "All 30 levels earned. Free practice from here." : model.levelNote(card, report))
                             .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
                     }
+                    if !card.leveled, let average { Text("Your average: \(card.text(average))").font(MosFont.of(14, .medium)) }
                     if model.card == card && !model.training.hits.isEmpty {
                         Caps("Your last \(model.training.hits.count) turns", size: 10)
                         HitDots(hits: model.training.hits)
                     }
                     LessonStory(card: card)
                     VStack(spacing: 10) {
-                        if card.measured { goals(next) }
+                        if card.leveled { goals(next) }
                         // a chosen mute stays
                         Button {
                             model.train(card, level: next)
                             openSki()
-                        } label: { HStack(spacing: 12) { Text(card.measured ? "TRAIN NOW" : "PRACTICE NOW"); Image(systemName: "chevron.right") } }
+                        } label: { HStack(spacing: 12) { Text(card.leveled ? "TRAIN NOW" : "PRACTICE NOW"); Image(systemName: "chevron.right") } }
                             .buttonStyle(MainPillStyle(outlined: true))
                     }
                 }.padding(.horizontal, 16).padding(.vertical, 22).instrumentCard()

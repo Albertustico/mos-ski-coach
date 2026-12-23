@@ -237,6 +237,36 @@ final class PracticeTests: XCTestCase {
         XCTAssertFalse(PathSkill.card(.force, .carving).rewardable)
         XCTAssertTrue(PathSkill.card(.grip, .carving).rewardable)
         XCTAssertTrue(PathSkill.all.filter { !$0.measured }.allSatisfy { !$0.rewardable })
+        XCTAssertTrue(Metric.targets.allSatisfy { $0.rewardable && $0.unit == "%" })
+    }
+
+    func testEdgeAngleAndForceAreShownWithoutALevel() {
+        for skill in [SkiSkill.angle, .force] {
+            let card = PathSkill.card(skill, .carving)
+            let report = SkillReport(newestFirst: (0..<5).map { _ in SkillSegment(discipline: .carving, iq: 100, metrics: [skill: 40]) }, discipline: .carving)
+            XCTAssertEqual(report.average(card), 40, "the reading stays visible")
+            XCTAssertNil(card.level(40)); XCTAssertNil(card.target(1)); XCTAssertFalse(card.reaches(1000, level: 1))
+            XCTAssertNil(report.recommendedCard); XCTAssertNil(report.recommended)
+            var levels = SkillLevels([card.key: 12])
+            XCTAssertNil(levels.earned(card)); XCTAssertNil(levels.estimate(card, report)); XCTAssertNil(levels.next(card, report))
+            XCTAssertNil(levels.level(card, average: 40))
+            levels.earn(20, card)
+            XCTAssertEqual(levels.saved, [card.key: 12], "an old level is kept, not shown")
+        }
+    }
+
+    func testEvenEdgesDoNotDependOnTheAngle() {
+        for angle in [15.0, 65] {
+            var t = turn(0); t.maxEdge = angle; t.edgeSimilarity = 90
+            XCTAssertTrue(t.evenEdges)
+            t.edgeSimilarity = 89.9; XCTAssertFalse(t.evenEdges)
+            t.edgeSimilarity = 95; t.reliable = false; XCTAssertFalse(t.evenEdges)
+        }
+        var c = Consistency(); c.begin(0)
+        XCTAssertNil(c.edgeMatch)
+        for i in 4...9 { _ = c.tick(Double(i), duration: 1, similarity: i.isMultiple(of: 2) ? 80 : 100) }
+        XCTAssertEqual(c.edgeMatch, 90)
+        c.begin(50); XCTAssertNil(c.edgeMatch)
     }
 
     // MARK: earned and estimated levels (A27)

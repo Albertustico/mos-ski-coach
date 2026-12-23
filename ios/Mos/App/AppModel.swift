@@ -142,8 +142,6 @@ final class AppModel {
     var window = LevelWindow()
     var beat = BeatSession()
     var challenge = Consistency()
-    var fastBest = UserDefaults.standard.integer(forKey:"fastBest")
-    var peakBest = UserDefaults.standard.double(forKey:"peakBest")
     var legacyGoal = "Rhythm"
     var bestConsistency = UserDefaults.standard.integer(forKey:"consistent30")
     var gpsOK = false
@@ -291,7 +289,7 @@ final class AppModel {
         mode = .pro
         exercise = next.exercise
         discipline = next.discipline
-        card = next.measured ? next : nil       // without a measurement there is only the exercise
+        card = next.leveled ? next : nil       // without a level there is only the exercise
         training = SkillTraining(level:level,finished:levels.completed(next))
         streak.interrupt()
     }
@@ -302,8 +300,8 @@ final class AppModel {
     var monitorIQ = false
     var offered: Exercise?
     var music = 0 { didSet { voice.music(mode == .track ? 0 : music) } }
-    var angleChain = 0
-    var angleBest = UserDefaults.standard.integer(forKey:"angleChain")
+    var evenChain = 0
+    var evenBest = UserDefaults.standard.integer(forKey:"evenChain")
     var symBest = UserDefaults.standard.integer(forKey:"symBest")
     var longest = UserDefaults.standard.integer(forKey:"longest")
     var review = UserDefaults.standard.data(forKey:"liftReview").flatMap { try? PropertyListDecoder().decode(LiftReview.self,from:$0) }
@@ -316,7 +314,7 @@ final class AppModel {
                 // focus, card and level stay, only what was going on in the run ends
                 streak.interrupt()
                 beat = BeatSession(); challenge = Consistency()
-                focusTarget.restart(); flowCoach.restart(); offered = nil; pendingBrief = nil; angleChain = 0
+                focusTarget.restart(); flowCoach.restart(); offered = nil; pendingBrief = nil; evenChain = 0
                 voice.music(mode == .track ? 0 : music)
                 changingMode = true
                 liveAudio = settings.live(in:mode)
@@ -482,7 +480,7 @@ final class AppModel {
         guard active && !recordsWithPhone && live.state == .run else { return }
         let now = MosClock.now
         guard m.reliable == true, m.justEnded(at:now) else {
-            streak.interrupt(); focusTarget.restart(); flowCoach.interrupt(); rideCoach.interrupt(); angleChain = 0
+            streak.interrupt(); focusTarget.restart(); flowCoach.interrupt(); rideCoach.interrupt(); evenChain = 0
             beat.pause(); voice.stopBeat()
             if mode == .challenge { challenge = Consistency(); countdown = -1 }
             return
@@ -586,17 +584,13 @@ final class AppModel {
             }
         case .challenge:
             let clean = (m.edgeReversal ?? 100) < 5 && m.parallelism >= 90 && m.prediction?.kind != .drift
-            angleChain = clean && m.maxEdge >= 45 ? angleChain+1 : 0
-            if angleChain > angleBest { angleBest = angleChain; UserDefaults.standard.set(angleBest,forKey:"angleChain") }
+            evenChain = clean && m.evenEdges ? evenChain+1 : 0
+            if evenChain > evenBest { evenBest = evenChain; UserDefaults.standard.set(evenBest,forKey:"evenChain") }
             let similarity = Int(m.edgeSimilarity.rounded(.down))
             if similarity > symBest { symBest = similarity; UserDefaults.standard.set(similarity,forKey:"symBest") }
             guard clean else { challenge = Consistency(); countdown = -1; return }
             if challenge.start == nil { challenge.begin(now); countdown = -1 }
-            let before = challenge.turnCount
-            _ = challenge.tick(now,duration:m.duration)
-            if challenge.turnCount > before {
-                challenge.peakAngle = max(challenge.peakAngle,m.maxEdge)
-            }
+            _ = challenge.tick(now,duration:m.duration,similarity:m.edgeSimilarity)
         }
     }
 
@@ -615,16 +609,6 @@ final class AppModel {
             if let start = challenge.start, challenge.score == nil, liveAudio, !assistant.listening {
                 if (15..<16).contains(now-start) { voice.play(.challengeHalfway) }
                 if (20..<21).contains(now-start) { voice.play(.challengeTenSeconds) }
-            }
-            if challenge.score != nil {
-                if challenge.turnCount > fastBest {
-                    fastBest = challenge.turnCount
-                    UserDefaults.standard.set(fastBest,forKey:"fastBest")
-                }
-                if challenge.peakAngle > peakBest {
-                    peakBest = challenge.peakAngle
-                    UserDefaults.standard.set(peakBest,forKey:"peakBest")
-                }
             }
             if let result = challenge.score, result > bestConsistency {
                 bestConsistency = result
@@ -1054,7 +1038,7 @@ final class AppModel {
 
     private func show(_ l: LiveState, _ p: TrackPoint?) {
         if live.state == .run && l.state != .run {
-            angleChain = 0
+            evenChain = 0
             flowCoach.interrupt(); streak.interrupt()
             if mode == .monitor || mode == .active { voice.stop() }
         }
@@ -1062,7 +1046,7 @@ final class AppModel {
             latestTurn = nil        // tips and the dial belong to the current run
             rideCoach.runStarted(); afterRun = []
             runIndex += 1; streak.interrupt(); context = TrainingContext()
-            pendingBrief = nil; pendingReviewID = nil; offered = nil; focusTarget.restart(); flowCoach.restart(); angleChain = 0
+            pendingBrief = nil; pendingReviewID = nil; offered = nil; focusTarget.restart(); flowCoach.restart(); evenChain = 0
             if challenge.score != nil { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
         }
@@ -1287,7 +1271,7 @@ extension AppModel {
     func rebuildAwards(_ runs:[Run]) {
         let cal = Calendar.current
         var days = [Date:Double]()
-        var rated = [RunSummary](), angle = 0, chain = 0
+        var rated = [RunSummary](), even = 0, chain = 0
         var early = false
         var snow = Set<String>()
         for r in runs where r.summary.countsInTotals {
@@ -1296,25 +1280,26 @@ extension AppModel {
             let s = r.summary
             guard s.phone == nil, s.hasGap != true else { continue }
             rated.append(s)
-            var streak = 0
+            var streak = 0, evenStreak = 0
             var end:Double?
             for rec in r.turns.sorted(by:{$0.start < $1.start}) {
-                guard let m = try? JSONDecoder().decode(TurnMetrics.self,from:rec.metricsData), m.reliable == true else { streak = 0; continue }
-                if let end, m.start-end > 2 { streak = 0 }
+                guard let m = try? JSONDecoder().decode(TurnMetrics.self,from:rec.metricsData), m.reliable == true else { streak = 0; evenStreak = 0; continue }
+                if let end, m.start-end > 2 { streak = 0; evenStreak = 0 }
                 end = m.end
-                angle = max(angle,Int(m.maxEdge))
                 let clean = m.parallelism >= 90 && (m.edgeReversal ?? 100) < 5 && m.prediction != nil && m.prediction?.kind != .drift
                 streak = clean ? streak+1 : 0
                 chain = max(chain,streak)
+                evenStreak = clean && m.evenEdges ? evenStreak+1 : 0
+                even = max(even,evenStreak)
                 if clean,let p = m.prediction,(p.surfaceConfidence ?? 0) >= 55, let surface = p.surface {
                     snow.insert(p.chopped == true ? "bumps" : surface == .ice ? "ice" : surface == .soft ? "soft" : "groomed")
                 }
             }
         }
         // a new score version does not take a trophy back
-        let kept = (UserDefaults.standard.stringArray(forKey:"awards29") ?? []).compactMap { name in Trophy.wall(iq:0,angle:0,chain:0,vertical:0,early:false,conditions:0).first { $0.name == name && name.hasPrefix("Ski:IQ") }?.goal }
+        let kept = (UserDefaults.standard.stringArray(forKey:"awards29") ?? []).compactMap { name in Trophy.wall(iq:0,even:0,chain:0,vertical:0,early:false,conditions:0).first { $0.name == name && name.hasPrefix("Ski:IQ") }?.goal }
         let best = max(rated.comparableScores.max() ?? 0,kept.max() ?? 0)
-        awards = Trophy.wall(iq:best,angle:angle,chain:chain,vertical:Int(days.values.max() ?? 0),early:early,conditions:snow.count)
+        awards = Trophy.wall(iq:best,even:even,chain:chain,vertical:Int(days.values.max() ?? 0),early:early,conditions:snow.count)
         let unlocked = awards.filter(\.unlocked)
         let d = UserDefaults.standard
         let known = Set(d.stringArray(forKey:"awards29") ?? [])

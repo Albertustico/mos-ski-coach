@@ -8,6 +8,8 @@ public enum Metric: String, CaseIterable, Sendable {
     case duration = "Turn Duration", transition = "Transition Speed", rhythm = "Tempo Consistency"
     case sync = "Edge Sync", rotation = "Boot Rotation"
     public static let pillars = ["Balance", "Edging", "Rotary", "Rhythm"]
+    /// What Adaptive and Fixed may ask for, the first one is the default. Edge angle, force and pace are only shown.
+    public static let targets: [Metric] = [.similarity,.parallel,.early,.shape,.rhythm]
     public static let groups: [[Metric]] = [[.centered,.stability,.pressure],[.angle,.early,.similarity],
         [.parallel,.shape,.separation],[.duration,.transition,.rhythm]]
     public var unit: String {
@@ -132,19 +134,29 @@ public struct BeatSession: Sendable {
     }
 }
 
+public extension TurnMetrics {
+    /// Both boots reached nearly the same edge angle, whatever that angle is. 90 % is an assumption, not checked on snow.
+    var evenEdges: Bool { reliable == true && edgeSimilarity.isFinite && edgeSimilarity >= 90 }
+}
+
 public struct Consistency: Sendable {
     public private(set) var start: Double?
     public private(set) var score: Int?
     private var samples = [Double]()
     public var turnCount:Int { samples.count }
-    public var peakAngle:Double = 0
+    private var matches = [Double]()
+    /// Mean similarity of the two edge angles over the counted turns, in percent.
+    public var edgeMatch:Int? { matches.isEmpty ? nil : Int((matches.reduce(0,+)/Double(matches.count)).rounded(.down)) }
     public init() {}
     public mutating func begin(_ now: Double) { self = Self(); start = now+3 }
-    public mutating func tick(_ now: Double, duration: Double? = nil) -> Int? {
+    public mutating func tick(_ now: Double, duration: Double? = nil, similarity: Double? = nil) -> Int? {
         guard let start, score == nil else { return nil }
         if now < start { return Int(ceil(start-now)) }
         if now < start+30 {
-            if let d = duration, now-d >= start { samples.append(d) }
+            if let d = duration, now-d >= start {
+                samples.append(d)
+                if let similarity, similarity.isFinite { matches.append(similarity) }
+            }
             return 0
         }
         let m = middle(samples)
