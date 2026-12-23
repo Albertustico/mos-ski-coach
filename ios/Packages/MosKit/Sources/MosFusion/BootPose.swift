@@ -10,7 +10,7 @@ public struct BootPose: Codable, Equatable, Sendable {
         /// Received, but the mounting, the side, the clock or the radio link is in doubt. Not for display as a measurement.
         case doubtful
     }
-    /// Against gravity, positive leaning to the skier's right. The edge angle is `roll - BootPoses.crossSlope`.
+    /// Against gravity, positive leaning to the skier's right. The edge angle with its side is `BootPoses.edge`.
     public var roll: Double
     /// Against gravity, 0 as while standing during the calibration, positive with the shaft further forward.
     public var pitch: Double
@@ -43,6 +43,9 @@ public struct BootPoses: Codable, Equatable, Sendable {
         self.left = left; self.right = right; self.crossSlope = crossSlope
     }
     public subscript(side: Side) -> BootPose? { side == .left ? left : right }
+    /// Edge angle with its side, positive on the edge to the skier's right. Each boot has its own sign: at the start of a turn the
+    /// inside boot may still be on the old edge.
+    public func edge(_ side: Side) -> Double? { self[side].map { $0.roll - crossSlope } }
 }
 
 public extension TrackPoint {
@@ -50,6 +53,11 @@ public extension TrackPoint {
     func pose(_ side: Side, measured: Bool = true) -> BootPose? {
         guard measured, let p = boots?[side], p.quality != .doubtful else { return nil }
         return p
+    }
+
+    /// Like `edges`, with the side: positive on the edge to the skier's right. nil also for runs saved before the side was stored.
+    func signedEdge(_ side: Side, measured: Bool = true) -> Double? {
+        pose(side, measured: measured) == nil ? nil : boots?.edge(side)
     }
 }
 
