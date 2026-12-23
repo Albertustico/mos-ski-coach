@@ -30,6 +30,7 @@ public final class MosVoice: NSObject {
 
     private let folder: URL
     private var gate = SpeechGate()
+    private var watcher: Task<Void, Never>?
     private var rest: [Cue] = []            // of the active announcement
     private var player: AVAudioPlayer?
     private let synthesizer = AVSpeechSynthesizer()
@@ -122,7 +123,38 @@ public final class MosVoice: NSObject {
     /// `uncertain` silences everything at once, also the reward tone and a beat that is already scheduled.
     public func enter(_ phase: VoicePhase) {
         perform(gate.enter(phase, now: now))
-        if phase == .uncertain { mix.cancelPing(); stopBeat() }
+        quietIfUncertain()
+    }
+
+    /// The same from a new measurement. Call it with every live state of a recording: if none arrives for a moment,
+    /// nobody knows any more whether the rider moves, and everything stops by itself.
+    public func follow(_ moment: RideMoment) {
+        perform(gate.follow(moment, now: now))
+        quietIfUncertain()
+        guard watcher == nil, gate.needsCheck else { return }
+        watcher = Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self else { return }
+                self.perform(self.gate.check(self.now))
+                self.quietIfUncertain()
+                guard self.gate.needsCheck else { self.watcher = nil; return }
+            }
+        }
+    }
+
+    private func quietIfUncertain() {
+        guard gate.phase == .uncertain else { return }
+        mix.cancelPing()
+        stopBeat()
+    }
+
+    /// Only for the button "Test voice". It also speaks at an unknown speed, see `RideMoment.allowsVoiceTest`.
+    /// false: silent, because of a run, a lift ride, movement, the mute button, a call or missing headphones.
+    @discardableResult public func test() -> Bool {
+        guard !muted else { return false }
+        perform(gate.test(now: now))
+        return gate.active?.isTest == true
     }
 
     /// Announces an event with a recording that fits and was not heard for the longest time.

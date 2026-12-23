@@ -66,6 +66,89 @@ final class RideSafetyTests: XCTestCase {
         XCTAssertTrue(g.allowsTone(3))
     }
 
+    private func live(_ state: SkiState, _ speed: Double?) -> RideMoment {
+        var l = LiveState()
+        l.state = state; l.knownSpeed = speed
+        return RideMoment(l, turn: nil)
+    }
+
+    /// Boots, GPS and barometer fail together: no new state arrives, so the gate has to notice it by the time alone.
+    func testSilenceWhenNothingIsMeasuredAnyMore() {
+        for (state, speed, phases) in [(.run, 12, [.ride]), (.lift, nil, [.lift, .stopped]), (.pause, 0, [.lift, .stopped])]
+            as [(SkiState, Double?, Set<VoicePhase>)] {
+            var g = SpeechGate()
+            _ = g.follow(live(state, speed), now: 100)
+            let limit = SpeechGate.trust(g.phase!)
+            XCTAssertNotNil(g.submit([.speech("a")], priority: .system, phases: phases, patience: 60, now: 100).start)
+            _ = g.submit([.speech("b")], priority: .system, phases: phases, patience: 60, now: 100)
+            XCTAssertEqual(g.check(100 + limit), .nothing)
+            _ = g.follow(live(state, speed), now: 101)
+            XCTAssertEqual(g.check(101 + limit), .nothing, "every measurement starts the time again")
+            // between two checks nothing new may begin either
+            XCTAssertFalse(g.allowsTone(101.1 + limit))
+            XCTAssertEqual(g.submit([.speech("c")], priority: .answer, phases: phases, patience: 60, now: 101.1 + limit), .nothing)
+            let step = g.check(101.1 + limit)
+            XCTAssertTrue(step.stop)
+            XCTAssertNil(step.start)
+            XCTAssertEqual(g.phase, .uncertain)
+            XCTAssertFalse(g.needsCheck)
+            XCTAssertTrue(g.waiting.isEmpty)
+            _ = g.follow(live(state, speed), now: 200)
+            XCTAssertTrue(g.allowsTone(200), "the next measurement ends the silence")
+        }
+    }
+
+    func testAFinishedAnnouncementDoesNotStartTheNextWithoutData() {
+        var g = SpeechGate()
+        _ = g.follow(live(.lift, nil), now: 0)
+        let first = g.submit([.speech("a")], priority: .system, phases: [.lift], patience: 60, now: 0).start
+        _ = g.submit([.speech("b")], priority: .system, phases: [.lift], patience: 60, now: 0)
+        XCTAssertNil(g.finished(first!.ticket, now: 5).start)
+    }
+
+    /// Before the start and after the end no sensor confirms anything, and nothing has to.
+    func testAPhaseSetByTheAppDoesNotExpire() {
+        var g = SpeechGate()
+        _ = g.follow(live(.run, 10), now: 0)
+        _ = g.enter(.stopped, now: 1)
+        XCTAssertFalse(g.needsCheck)
+        XCTAssertEqual(g.check(1000), .nothing)
+        XCTAssertNotNil(g.submit([.speech("a")], priority: .system, phases: [.stopped], patience: 60, now: 1000).start)
+    }
+
+    func testVoiceTestByHand() {
+        func test(_ l: RideMoment?, later: Double = 0) -> SpeechGate.Item? {
+            var g = SpeechGate()
+            _ = l.map { g.follow($0, now: 0) } ?? g.enter(.stopped, now: 0)
+            _ = g.check(later)
+            return g.test(now: later).start
+        }
+        XCTAssertNotNil(test(nil), "no recording")
+        XCTAssertNotNil(test(live(.pause, nil)), "indoors without GPS")
+        XCTAssertNotNil(test(live(.pause, nil), later: 60))
+        XCTAssertNotNil(test(live(.pause, 0)))
+        for l in [live(.run, 5), live(.run, nil), live(.run, 25), live(.lift, nil), live(.pause, 1), live(.pause, 20)] {
+            XCTAssertNil(test(l))
+            XCTAssertNil(test(l, later: 60), "a run whose data stopped is still a run")
+        }
+        // everything automatic stays silent at an unknown speed
+        var g = SpeechGate()
+        _ = g.follow(live(.pause, nil), now: 0)
+        XCTAssertEqual(g.submit([Cue("sys_010")], priority: .answer, phases: [.lift, .stopped], patience: 60, now: 0), .nothing)
+        XCTAssertEqual(g.submit([SpeechGate.testCue], priority: .answer, patience: 60, now: 0), .nothing, "not even the same sentence")
+        // it ends at once with a run, a lift ride or a measured movement, and nothing follows it
+        for l in [live(.run, nil), live(.run, 5), live(.lift, nil), live(.pause, 1)] {
+            g = SpeechGate()
+            _ = g.follow(live(.pause, nil), now: 0)
+            XCTAssertEqual(g.test(now: 0).start?.cues, [SpeechGate.testCue])
+            XCTAssertEqual(g.follow(live(.pause, nil), now: 1), .nothing)
+            XCTAssertEqual(g.check(60), .nothing, "it goes on without data as long as nothing moved")
+            let step = g.follow(l, now: 61)
+            XCTAssertTrue(step.stop)
+            XCTAssertNil(step.start)
+        }
+    }
+
     func testRideCoachIsSilentWithoutSpeed() {
         for speed in [nil, 18, .nan, 11] as [Double?] {
             var c = RideCoach()
