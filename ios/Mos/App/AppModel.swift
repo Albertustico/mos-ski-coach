@@ -63,14 +63,8 @@ final class AppModel {
         voicePacks = voice.packs
         return count
     }
-    private func voicePhase(_ l: LiveState) -> VoicePhase {
-        switch l.phase {
-        case .run: return .ride
-        case .lift: return .lift
-        case .stopped: return .stopped
-        case .uncertain: return .uncertain
-        }
-    }
+    /// Silence for every mode at an unknown or high speed and on difficult snow.
+    private func voicePhase(_ l: LiveState) -> VoicePhase { VoicePhase(l, turn: latestTurn) }
     private var history: [RunSummary] {
         let request = FetchDescriptor<Run>()
         return ((try? store.context.fetch(request)) ?? []).sorted { $0.start > $1.start }.map(\.summary)
@@ -335,6 +329,7 @@ final class AppModel {
             return
         }
         latestTurn = m
+        voice.enter(voicePhase(live))       // the snow of this turn already counts for what is said about it
         let pm = Calendar.current.component(.hour,from: Date()) >= 13
         if mode == .pro && progress == nil {
             progress = agent.start(steep:(m.prediction?.grade ?? 0) >= 18,afternoon:pm,challenge:false,focus:coaching)
@@ -346,7 +341,7 @@ final class AppModel {
         case .flow:
             let steep = (m.prediction?.grade ?? 0) >= 18
             if liveAudio, !assistant.listening,
-               let event = rideCoach.turn(m, now: now, personal: { agent.profile.risk($0, steep: steep, afternoon: pm) }) {
+               let event = rideCoach.turn(m, now: now, speed: live.knownSpeed, personal: { agent.profile.risk($0, steep: steep, afternoon: pm) }) {
                 voice.play(event)
             }
         case .active:
@@ -476,7 +471,8 @@ final class AppModel {
                 else if absent[side] == nil { absent[side] = now }
             }
         }
-        guard l.phase == .lift || l.phase == .stopped else { return }
+        let phase = voicePhase(l)
+        guard phase.resting else { return }
         if !recordsWithPhone {
             for side in Side.allCases {
                 let name = side == .left ? "left" : "right"
@@ -507,8 +503,8 @@ final class AppModel {
                 if reportAngles, let left = review.left, let right = review.right {
                     cues.append(.speech("Left \(Int(left.rounded())), right \(Int(right.rounded())) degrees."))
                 }
-                if reportSpeed, let peak = review.peakKPH {
-                    cues.append(.speech("Top speed \(peak) kilometers per hour."))
+                if reportSpeed, let text = TopSpeed.sentence(review.peakKPH.map { Double($0) / 3.6 }, phase: phase) {
+                    cues.append(.speech(text))
                 }
                 if !scoreOnly, let record = review.recordBefore {
                     let delta = record-review.iq
@@ -694,9 +690,10 @@ final class AppModel {
         if mode != .track {
             let hour = Calendar.current.component(.hour,from: Date())
             // the morning lines talk about setting up the boots
-            if hour >= 14 { voice.play(.greetingAfternoon) }
-            else if hour >= 11 { voice.play(.greetingMidday) }
-            else if !usesPhone { voice.play(.greetingMorning) }
+            // it waits for the first measured standstill, because until then nobody knows whether the rider moves
+            if hour >= 14 { afterRun = [.greetingAfternoon] }
+            else if hour >= 11 { afterRun = [.greetingMidday] }
+            else if !usesPhone { afterRun = [.greetingMorning] }
         }
         progress = nil
         sideResult = ""
@@ -826,7 +823,7 @@ final class AppModel {
         if assistant.armed && (pendingBrief != nil || voice.speaking) { assistant.finish(cancel:true) }
         feedback(l)
         let eligible = wakeEnabled && !muted && mode != .track && !voice.speaking && pendingBrief == nil &&
-            Wake.allowed(speed:l.knownSpeed ?? -1,lift:l.state == .lift,wind:false)
+            l.knownSpeed != nil && Wake.allowed(speed:l.knownSpeed,lift:l.state == .lift,wind:false)
         assistant.update(eligible) { [weak self] in self?.handlePhrase($0) }
         if !l.stale { rolls.append(l.roll) }
         if rolls.count > 120 { rolls.removeFirst(rolls.count - 120) }
@@ -892,7 +889,7 @@ final class AppModel {
                 item.recordBefore = priorBest > 0 ? priorBest : nil
                 item.personalBest = priorBest > 0 && item.iq > priorBest
                 UserDefaults.standard.set(max(priorBest,item.iq),forKey:"spokenRunBest")
-                item.peakKPH = run.summary.topSpeed > 0 ? Int((run.summary.topSpeed*3.6).rounded()) : nil
+                item.peakKPH = run.summary.measuredTopSpeed.map { Int(($0*3.6).rounded()) }
                 pendingReviewID = String(run.summary.start)
                 review = item
                 UserDefaults.standard.set(try? PropertyListEncoder().encode(item),forKey:"liftReview")
@@ -988,7 +985,10 @@ extension AppModel {
         case .runs: reply = "\(today.count) completed runs today."
         case .streak: reply = "Longest Active Coach streak, \(longest)."
         case .best: reply = runs.compactMap(score).max().map { "Best \(ScoreName.title), \($0)." } ?? missing
-        case .speed: reply = runs.first.flatMap { $0.topSpeed > 0 ? "Peak speed, \(Int(($0.topSpeed*3.6).rounded())) kilometers per hour." : nil } ?? missing
+        case .speed:
+            let phase = voicePhase(live)
+            guard phase.resting else { return }
+            reply = TopSpeed.sentence(runs.first?.topSpeed, phase: phase) ?? missing
         case .duration: reply = runs.first.map { "Last run, \(Int($0.end.timeIntervalSince($0.start))) seconds." } ?? missing
         case .angle: reply = runs.first.flatMap { $0.summary.measured && $0.summary.hasGap != true ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing
         case .tempo:
