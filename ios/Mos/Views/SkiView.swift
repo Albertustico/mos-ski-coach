@@ -31,9 +31,9 @@ struct SkiView: View {
                     if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
                     if let p = model.live.prediction, !model.usesPhone, !model.live.stale {
                         HStack {
-                            Value(title: "Turn, confidence",value: "\(p.kind.title) · \(p.confidence) %",size: 17)
-                            if p.surface != nil, let confidence = p.surfaceConfidence {
-                                Value(title: "Snow",value: "\(p.terrainLabel ?? "--") · \(confidence) %",size: 17)
+                            Value(title: "Turn",value: p.style?.title ?? "--",size: 17)
+                            if let snow = p.terrainLabel {
+                                Value(title: "Snow",value: snow,size: 17)
                             }
                         }
                     }
@@ -136,7 +136,13 @@ struct SkiView: View {
             }.padding(16).instrumentCard()
             HStack {
                 Value(title: "km/h", value: l.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 36)
-                Button { inspect = true } label: { IQDial(score:model.latestTurn?.quality?.iq,size:86) }
+                Button { inspect = true } label: {
+                    VStack(spacing: 2) {
+                        IQDial(score:l.score?.value,size:86)
+                        // the score of a run needs 8 reliable turns in a row
+                        if l.score == nil && !model.usesPhone { Text("\(l.scoreTurns) of 8 turns").font(MosFont.of(10)).foregroundStyle(MosColor.secondary) }
+                    }
+                }
                     .buttonStyle(.plain).accessibilityLabel("Open score details")
                 Value(title: "GPS", value: model.gpsOK ? "OK" : "--", size: 22)
             }

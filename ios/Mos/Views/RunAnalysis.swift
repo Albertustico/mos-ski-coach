@@ -120,7 +120,7 @@ enum Route: Hashable {
     case trace(PersistentIdentifier, Int?, TraceKind)
     case style(Discipline)
     case season(Int, SeasonValue)
-    case kind(Period, SwingKind)
+    case kind(Period, TurnStyle)
     case trend(Int, TrendValue)
     case recap(Int)
 }
@@ -571,7 +571,7 @@ struct SegmentView: View {
                 SurfaceGauge(share: best?.confidence.map { Double($0) / 100 }).frame(width: 38, height: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(best?.name ?? "--").font(MosFont.of(15, .medium))
-                    Text(best == nil ? "Not detected" : best?.confidence.map { "Estimate · \($0) %" } ?? "Estimate").font(MosFont.of(10)).foregroundStyle(MosColor.secondary)
+                    Text(best == nil ? "Not detected" : "Estimate").font(MosFont.of(10)).foregroundStyle(MosColor.secondary)
                 }
             }
         }
@@ -716,7 +716,7 @@ struct MetricsView: View {
                 } else {
                     NavigationLink(value: Route.figure(run.persistentModelID, nil, .iq)) {
                         HStack {
-                            ScoreText(score: a.technique ? run.summary.quality?.iq : nil, size: 20)
+                            ScoreText(score: a.technique ? run.summary.altoIQ : nil, size: 20)
                             Spacer()
                             Caps("Entire run")
                         }.padding(.horizontal, 21).frame(minHeight: 68).background(MosColor.card, in: Capsule())

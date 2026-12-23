@@ -198,6 +198,7 @@ struct SkillLesson: View {
     let openSki: () -> Void
     @State private var targets = false
     @State private var drill: Exercise?
+    @State private var lesson: TeachingCard?
 
     private var skill: SkiSkill { route.skill }
     /// The drill of this skill first, then the others that fit the style.
@@ -245,11 +246,22 @@ struct SkillLesson: View {
                     HStack(spacing: 15) { ForEach(drills, id: \.self) { item in Button { drill = item } label: { drillCard(item) } } }.scrollTargetLayout()
                 }
                 .scrollTargetBehavior(.viewAligned).safeAreaPadding(.horizontal, 26).padding(.horizontal, -15)
+                Caps("Technique cards", size: 12, color: MosColor.text).padding(.horizontal, 8).padding(.top, 8)
+                ForEach(TeachingCard.cards(for: skill, in: route.discipline), id: \.self) { card in
+                    Button { lesson = card } label: {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(card.rawValue).font(MosFont.of(15, .medium)).padding(.horizontal, 26).frame(minHeight: 60)
+                            TeachingDrawing(card: card, height: 180).allowsHitTesting(false)
+                        }.frame(maxWidth: .infinity, alignment: .leading).background(MosColor.card)
+                            .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
+                    }.accessibilityHint("Shows the steps")
+                }
             }.padding(.horizontal, 15).padding(.vertical, 10).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background).foregroundStyle(MosColor.text)
         .pageTitle(route.discipline.rawValue)
         .sheet(item: Binding(get: { drill.map(DrillPick.init) }, set: { drill = $0?.exercise })) { DrillDetail(exercise: $0.exercise, skill: skill) }
+        .sheet(item: Binding(get: { lesson.map(CardPick.init) }, set: { lesson = $0?.card })) { TeachingSheet(card: $0.card) }
     }
 
     private func goals(_ next: Int) -> some View {
@@ -290,6 +302,11 @@ struct SkillLesson: View {
     }
 }
 
+private struct CardPick: Identifiable {
+    let card: TeachingCard
+    var id: String { card.rawValue }
+}
+
 private struct DrillPick: Identifiable {
     let exercise: Exercise
     var id: String { exercise.rawValue }
@@ -299,10 +316,18 @@ struct DrillDetail: View {
     @Environment(\.dismiss) private var dismiss
     let exercise: Exercise
     let skill: SkiSkill
+    /// Different drills show different movements. Without an own drawing it stays the turn path.
+    @ViewBuilder private var story: some View {
+        if let card = TeachingCard.card(for: exercise) {
+            TeachingDrawing(card: card, height: 500)
+        } else {
+            TurnStory(skill: skill, height: 500, radius: 0)
+        }
+    }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                TurnStory(skill: skill, height: 500, radius: 0).overlay(alignment: .bottomLeading) {
+                story.overlay(alignment: .bottomLeading) {
                     Text(exercise.rawValue).font(MosFont.of(18, .medium)).foregroundStyle(.white)
                         .padding(.horizontal, 15).padding(.bottom, 40).frame(maxWidth: .infinity, minHeight: 130, alignment: .bottomLeading)
                         .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))

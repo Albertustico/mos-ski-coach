@@ -84,7 +84,7 @@ struct TelemetryCamera: View {
             CameraFeed(session:camera.session).ignoresSafeArea()
             VStack {
                 HStack {
-                    IQDial(score:model.live.stale ? nil : model.live.quality?.iq,size:72)
+                    IQDial(score:model.live.stale ? nil : model.live.score?.value,size:72)
                     if !model.usesPhone {
                         Value(title:"L / R",value:degrees(now.edges().left)+" "+degrees(now.edges().right),size:18)
                     }
@@ -130,7 +130,7 @@ struct TelemetryCamera: View {
     }
     private func sample() {
         points.append(now)
-        scores.append(model.live.stale ? nil : model.live.quality?.iq)
+        scores.append(model.live.stale ? nil : model.live.score?.value)
     }
     private func finish() {
         sample(); processing=true; recording=false; message="Saving video"; camera.stop()

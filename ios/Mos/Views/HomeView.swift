@@ -16,8 +16,8 @@ struct HomeView: View {
 
     private struct Point: Identifiable { var id: Int; var score: Int; var run: Run }
     private var points: [Point] {
-        let scored = runs.filter { $0.summary.rated && $0.summary.quality != nil }.prefix(20).reversed()
-        return scored.enumerated().compactMap { i, run in run.summary.quality.map { Point(id: i, score: $0.iq, run: run) } }
+        let scored = runs.filter { $0.summary.altoIQ != nil }.prefix(20).reversed()
+        return scored.enumerated().compactMap { i, run in run.summary.altoIQ.map { Point(id: i, score: $0, run: run) } }
     }
     private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == SeasonIndex.year(of: Date()) }.counted }
 
@@ -37,7 +37,7 @@ struct HomeView: View {
             .toolbar { Button("Done") { dismiss() } }
             .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }
-        .sheet(item: $detail) { run in IQDetail(title: "Run \(run.number), \(Show.shortDay(run.start))", quality: run.summary.quality, rows: RunAnalysis.of(run).rows, run: run) }
+        .sheet(item: $detail) { run in IQDetail(title: "Run \(run.number), \(Show.shortDay(run.start))", quality: run.summary.scoredQuality, rows: RunAnalysis.of(run).rows, run: run) }
     }
 
     private func history(_ points: [Point]) -> some View {
@@ -100,5 +100,5 @@ struct HomeView: View {
             }
         }
     }
-    private func value(_ run: Run) -> Int? { run.summary.moIQ ?? run.summary.quality?.iq }
+    private func value(_ run: Run) -> Int? { run.summary.altoIQ }
 }

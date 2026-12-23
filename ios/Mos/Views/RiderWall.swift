@@ -18,7 +18,7 @@ struct RiderWall: View {
     private var ranking: [Ranked] {
         runs.compactMap { run in
             let s = run.summary
-            guard s.rated, let score = s.moIQ ?? s.quality?.iq else { return nil }
+            guard let score = s.altoIQ else { return nil }
             return Ranked(id: run.persistentModelID, score: score, day: run.start)
         }.sorted { $0.score > $1.score }
     }
@@ -64,7 +64,7 @@ struct RiderWall: View {
                     let start = Calendar.current.date(from:DateComponents(year:startYear,month:7,day:1)) ?? now
                     let season = runs.counted.filter { $0.start >= start }
                     badge("10,000 vertical metres",season.reduce(0.0) { $0 + $1.descent } >= 10000)
-                    badge("\(ScoreName.title) Club, 120",season.contains { $0.summary.rated && ($0.summary.moIQ ?? $0.summary.quality?.iq ?? 0) >= 120 })
+                    badge("\(ScoreName.title) Club, 120",season.contains { ($0.summary.altoIQ ?? 0) >= 120 })
                     badge("98 % symmetry",model.symBest >= 98)
                     badge("10 controlled turns in a row, high edge angle",model.angleBest >= 10)
                     badge("30 s Rhythm & Carve",model.bestConsistency > 0)

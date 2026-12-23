@@ -224,7 +224,7 @@ struct RootView: View {
                 if sheet == .turn, let turn = a.rows.first {
                     IQDetail(title: "Turn 1", quality: turn.quality, rows: [turn], single: true, run: run, turn: 0)
                 } else {
-                    IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: a.technique ? run.summary.quality : nil, rows: a.technique ? a.rows : [], run: run,
+                    IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: a.technique ? run.summary.scoredQuality : nil, rows: a.technique ? a.rows : [], run: run,
                              reason: run.summary.unratedReason)
                 }
             }
@@ -328,7 +328,7 @@ struct RootView: View {
         case 64: reviewVideo = reviewRun(nil)
         case 65: path = [.recap(SeasonIndex.year(of: Date()))]
         case 66: path = [.trend(SeasonIndex.year(of: Date()), .figure(.iq))]
-        case 67: path = [.kind(.season(SeasonIndex.year(of: Date())), .medium)]
+        case 67: path = [.kind(.season(SeasonIndex.year(of: Date())), .long)]
         case 68: reviewMotion = reviewRun(.long)
         case 69: reviewSheet = .dayNote
         default: break
