@@ -5,6 +5,17 @@ public extension TrackPoint {
     var hasPosition: Bool {
         lat.isFinite && lon.isFinite && abs(lat) <= 90 && abs(lon) <= 180 && !(lat == 0 && lon == 0)
     }
+
+    /// Height in m. The track stores 0 where neither the barometer nor GPS gave one.
+    var height: Double? { alt.isFinite && alt != 0 ? alt : nil }
+}
+
+private extension TrackPoint {
+    /// Speed of a raw row. Where the last speed was repeated after GPS was lost it is too old, with the same limit as live.
+    var currentSpeed: Double? {
+        if let fixTime, fixTime.isFinite, t - fixTime > FusionConfig().speedAge { return nil }
+        return speed.isFinite ? knownSpeed : nil
+    }
 }
 
 /// Metres between two coordinates. Flat approximation, fine for the length of a run.
@@ -31,15 +42,22 @@ public struct TrackReplay: Sendable {
     static let maxSpeed = 55.0              // m/s, a faster step is a GPS jump
     static let valueAge = 0.3               // seconds, rows come every 0.1 s
 
+    /// Rows in order of time. Unknown values are stored as `knownSpeed`, `height`, `edges()` and `knownG` expect them.
     public let points: [TrackPoint]
-    /// `RunSummary.measured`
-    public let measured: Bool
+    /// Measured with both boots and without a gap in the sensor data. If false, `points` has no angles.
+    public let rated: Bool
     /// The first row of every new position. Its `t` is the time of the fix, in older tracks without it the time of the row.
     public let fixes: [TrackPoint]
 
-    public init(_ track: [TrackPoint], measured: Bool = true) {
+    public init(_ track: [TrackPoint], rated: Bool = true) {
+        // Older versions stored 0 for an unknown speed. Nobody skis a whole run at exactly 0.
+        let noSpeed = track.allSatisfy { $0.fixTime == nil && $0.speed == 0 }
         var rows: [TrackPoint] = [], fixes: [TrackPoint] = []
-        for p in track where p.t.isFinite && p.t > (rows.last?.t ?? -.infinity) {
+        for raw in track where raw.t.isFinite && raw.t > (rows.last?.t ?? -.infinity) {
+            var p = raw
+            p.speed = noSpeed ? -1 : raw.currentSpeed ?? -1
+            p.alt = raw.height ?? 0
+            if !rated { p.edgeLeft = 0; p.edgeRight = 0 }
             let before = rows.last?.t ?? -.infinity
             rows.append(p)
             guard p.hasPosition else { continue }
@@ -59,7 +77,7 @@ public struct TrackReplay: Sendable {
         }
         points = rows
         self.fixes = fixes
-        self.measured = measured
+        self.rated = rated
     }
 
     public var range: ClosedRange<Double>? {
@@ -101,12 +119,12 @@ public struct TrackReplay: Sendable {
             // after the last fix only the distance covered since then is known
             let age = t - a.t
             return age < Self.maxGap
-                ? ReplayPosition(lat: a.lat, lon: a.lon, spread: max(fastest(a.t, t), speed(a)) * age, accuracy: known, isFix: false) : nil
+                ? ReplayPosition(lat: a.lat, lon: a.lon, spread: fastest(a, nil, until: t) * age, accuracy: known, isFix: false) : nil
         }
         let b = fixes[n]
         guard connected(a, b) else { return nil }
         let dt = b.t - a.t, f = (t - a.t) / dt
-        let d = metres(a.lat, a.lon, b.lat, b.lon), s = max(max(fastest(a.t, b.t), speed(a), speed(b)) * dt, d)
+        let d = metres(a.lat, a.lon, b.lat, b.lon), s = max(fastest(a, b, until: b.t) * dt, d)
         // The skier was at most s·f away from the first fix and s·(1-f) from the second. The farthest point of that
         // overlap is one of its two ends on the line between the fixes or the corner where both circles meet.
         let x = f * d, r1 = s * f, r2 = s * (1 - f)
@@ -120,16 +138,16 @@ public struct TrackReplay: Sendable {
     }
 
     private static func accuracy(_ p: TrackPoint) -> Double? { p.accuracy.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }
-    private func speed(_ p: TrackPoint) -> Double { p.speed.isFinite ? min(p.speed, Self.maxSpeed) : 0 }
 
-    /// Highest recorded speed between two times.
-    private func fastest(_ from: Double, _ to: Double) -> Double {
-        var i = max(after(from, in: points) - 1, 0), top = 0.0
-        while i < points.count, points[i].t <= to {
-            if points[i].speed.isFinite { top = max(top, points[i].speed) }
+    /// Highest known speed from a fix to a time. If none is known, anything a skier can do is possible.
+    private func fastest(_ a: TrackPoint, _ b: TrackPoint?, until end: Double) -> Double {
+        var i = max(after(a.t, in: points) - 1, 0)
+        var top = [a.knownSpeed, b?.knownSpeed].compactMap { $0 }.max()
+        while i < points.count, points[i].t <= end {
+            if let v = points[i].knownSpeed { top = max(top ?? 0, v) }
             i += 1
         }
-        return min(top, Self.maxSpeed)
+        return min(top ?? Self.maxSpeed, Self.maxSpeed)
     }
 
     /// Steps between neighbouring fixes that lie completely inside `range`. Gaps and GPS jumps are left out.
@@ -174,11 +192,10 @@ public struct TrackSection: Equatable, Sendable {
         distance = steps.isEmpty ? nil : steps.reduce(0) { $0 + metres($1.from.lat, $1.from.lon, $1.to.lat, $1.to.lon) }
         coverage = duration > 0 ? min(steps.reduce(0) { $0 + $1.to.t - $1.from.t } / duration, 1) : 0
         let rows = replay.points.filter { range.contains($0.t) }
-        topSpeed = rows.map(\.speed).filter(\.isFinite).max()
-        // height 0 for the whole track means that there was no barometer and no GPS height
-        let heights = rows.map(\.alt).filter(\.isFinite)
-        if let first = heights.first, let last = heights.last, heights.contains(where: { $0 != 0 }) { descent = first - last } else { descent = nil }
-        let edges = rows.compactMap { $0.strongestEdge(measured: replay.measured) }
+        topSpeed = rows.compactMap(\.knownSpeed).max()
+        let heights = rows.compactMap(\.height)
+        if heights.count > 1 { descent = heights[0] - heights[heights.count - 1] } else { descent = nil }
+        let edges = rows.compactMap { $0.strongestEdge() }
         medianEdge = edges.isEmpty ? nil : median(edges)
     }
 }

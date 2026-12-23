@@ -106,7 +106,7 @@ public struct VideoTelemetry: Sendable {
     public struct Row: Equatable, Sendable {
         public var point: TrackPoint?       // nil: nothing measured at this moment
         public var index: Int?              // row in the track
-        public var distance = 0.0           // m since the first picture
+        public var distance: Double?        // m since the first picture, nil as long as no speed was known
         public var turns = 0                // finished turns since the first picture
     }
     public let rows: [Row]
@@ -116,7 +116,7 @@ public struct VideoTelemetry: Sendable {
         let ends = turnEnds.sorted()
         var out: [Row] = []
         out.reserveCapacity(frames.count)
-        var i = 0, sum = 0.0, done = 0
+        var i = 0, sum: Double?, done = 0
         var last: (index: Int, point: TrackPoint)?
         let first = frames.first.map(sync.trackTime) ?? 0
         let before = ends.filter { $0 <= first }.count
@@ -130,9 +130,10 @@ public struct VideoTelemetry: Sendable {
                     for k in l.index + 1...i {
                         let dt = track[k].t - track[k - 1].t
                         // no metres for a time without measurements
-                        if dt > 0, dt < 1, track[k].speed.isFinite { sum += min(max(track[k].speed, 0), 45) * dt }
+                        if dt > 0, dt < 1, let v = track[k].knownSpeed { sum = (sum ?? 0) + min(v, 45) * dt }
                     }
                 }
+                if sum == nil, track[i].knownSpeed != nil { sum = 0 }
                 last = (i, track[i])
                 row.point = track[i]
                 row.index = i

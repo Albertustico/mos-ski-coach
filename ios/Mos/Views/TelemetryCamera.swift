@@ -125,7 +125,7 @@ struct TelemetryCamera: View {
     /// The camera needs no place, so the position stays empty. Old boot values are left out, the speed comes from GPS.
     private var now: TrackPoint {
         let l = model.live
-        return TrackPoint(t:Date().timeIntervalSince(started),lat:0,lon:0,speed:l.knownSpeed ?? .nan,alt:0,
+        return TrackPoint(t:Date().timeIntervalSince(started),lat:0,lon:0,speed:l.knownSpeed ?? -1,alt:0,
                           edgeLeft:l.stale ? .nan : l.edgeLeft,edgeRight:l.stale ? .nan : l.edgeRight,g:l.stale ? .nan : l.g)
     }
     private func sample() {
@@ -138,7 +138,7 @@ struct TelemetryCamera: View {
     private func burn(_ url:URL) async {
         processing=true
         defer { processing=false }
-        var hud = HUDData(track:points,turnEnds:ends,msi:nil,focus:model.mode.rawValue,focusProgress:0)
+        var hud = HUDData(track:points,turnEnds:ends,msi:nil,focus:model.mode.rawValue,focusProgress:nil)
         hud.scores=scores
         do {
             let duration = try await AVURLAsset(url:url).load(.duration).seconds

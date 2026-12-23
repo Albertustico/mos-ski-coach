@@ -13,11 +13,9 @@ public struct HUDData: Sendable {
     public var scores: [Int?] = []
     /// Score of the whole run. Shown under its own name and only if there are no scores of single turns.
     public var msi: Int?
-    /// `RunSummary.measured`. If false, the edge angles are unknown and left out.
-    public var measured = true
     public var focus: String
-    public var focusProgress: Double    // 0...1
-    public init(track: [TrackPoint], turnEnds: [Double], msi: Int?, focus: String, focusProgress: Double) {
+    public var focusProgress: Double?   // 0...1, nil if it was not measured
+    public init(track: [TrackPoint], turnEnds: [Double], msi: Int?, focus: String, focusProgress: Double?) {
         self.track = track; self.turnEnds = turnEnds
         self.msi = msi; self.focus = focus; self.focusProgress = focusProgress
     }
@@ -142,7 +140,8 @@ private enum HUDLayer {
         root.addSublayer(box(bubble, radius: 40 * u))
         root.addSublayer(still("FOCUS", 26 * u, iceBlue, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 26 * u, width: 300 * u, height: 36 * u)))
         root.addSublayer(still(data.focus.uppercased(), 46 * u, .white, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 66 * u, width: 310 * u, height: 60 * u)))
-        for (end, color) in [(1.0, UIColor.white.withAlphaComponent(0.15)), (min(max(data.focusProgress, 0), 1), iceBlue)] {
+        let rings = data.focusProgress.map { [(1.0, UIColor.white.withAlphaComponent(0.15)), (min(max($0, 0), 1), iceBlue)] } ?? []
+        for (end, color) in rings {
             let ring = CAShapeLayer()
             ring.frame = up(CGRect(x: bubble.minX + 30 * u, y: bubble.minY + 30 * u, width: 90 * u, height: 90 * u))
             ring.path = UIBezierPath(arcCenter: CGPoint(x: 45 * u, y: 45 * u), radius: 38 * u, startAngle: .pi / 2, endAngle: -1.5 * .pi, clockwise: false).cgPath
@@ -158,12 +157,12 @@ private enum HUDLayer {
         func angle(_ v: Double?) -> String { v.map { "\(Int($0.rounded()))°" } ?? none }
         func measured(_ v: Double?, _ text: (Double) -> String) -> String { v.flatMap { $0.isFinite ? text($0) : nil } ?? none }
         var values: [(title: String, color: UIColor, text: (VideoTelemetry.Row) -> String)] = []
-        // phone only or no reliable turn: there are no edge angles at all
-        if data.track.contains(where: { $0.strongestEdge(measured: data.measured) != nil }) {
-            values += [("EDGE LEFT", iceBlue, { angle($0.point?.edges(measured: data.measured).left) }),
-                       ("EDGE RIGHT", iceBlue, { angle($0.point?.edges(measured: data.measured).right) })]
+        // phone only, no reliable turn or a gap in the data: there are no edge angles at all
+        if data.track.contains(where: { $0.strongestEdge() != nil }) {
+            values += [("EDGE LEFT", iceBlue, { angle($0.point?.edges().left) }),
+                       ("EDGE RIGHT", iceBlue, { angle($0.point?.edges().right) })]
         }
-        values += [("KM/H", .white, { measured($0.point?.speed) { "\(Int(($0 * 3.6).rounded()))" } }),
+        values += [("KM/H", .white, { measured($0.point?.knownSpeed) { "\(Int(($0 * 3.6).rounded()))" } }),
                    ("G", .white, { measured($0.point?.knownG) { String(format: "%.1f", $0) } })]
         if data.scores.isEmpty {
             if let run = data.msi { values.append(("Run \(ScoreName.title)", .white, { _ in "\(run)" })) }
@@ -172,7 +171,7 @@ private enum HUDLayer {
                 row.index.flatMap { data.scores.indices.contains($0) ? data.scores[$0] : nil }.map(String.init) ?? none
             }))
         }
-        values += [("TURNS", .white, { "\($0.turns)" }), ("DISTANCE M", .white, { "\(Int($0.distance / 10) * 10)" })]
+        values += [("TURNS", .white, { "\($0.turns)" }), ("DISTANCE M", .white, { measured($0.distance) { "\(Int($0 / 10) * 10)" } })]
         let columns = 4, w = (size.width - 96 * u) / CGFloat(columns), h = 150 * u
         let area = CGRect(x: 48 * u, y: size.height - 48 * u - 2 * h, width: size.width - 96 * u, height: 2 * h)
         root.addSublayer(box(area, radius: 40 * u))

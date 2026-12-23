@@ -18,7 +18,7 @@ struct TrackReplayView: View {
     @State private var bySpeed = false
 
     private var bounds: ClosedRange<Double> { replay.range ?? 0...1 }
-    private var showsSpeed: Bool { phone || !replay.measured || bySpeed }
+    private var showsSpeed: Bool { phone || !replay.rated || bySpeed }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -27,7 +27,7 @@ struct TrackReplayView: View {
                 Button("3D track") { relief = true }.buttonStyle(BigButtonStyle(filled: relief))
             }
             track.frame(height: 340).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            if !phone, replay.measured {
+            if !phone, replay.rated {
                 Picker("Colour of the track", selection: $bySpeed) {
                     Text("Edge angle").tag(false)
                     Text("Speed").tag(true)
@@ -88,11 +88,11 @@ struct TrackReplayView: View {
     }
 
     private var values: some View {
-        let row = replay.row(at: cursor), edges = row?.edges(measured: replay.measured)
+        let row = replay.row(at: cursor), edges = row?.edges()
         return Card {
             HStack {
                 Value(title: "Time", value: Show.time(cursor - bounds.lowerBound), size: 22)
-                Value(title: "km/h", value: row?.shownSpeed.map { Show.int($0 * 3.6) } ?? "–", size: 22)
+                Value(title: "km/h", value: row?.knownSpeed.map { Show.int($0 * 3.6) } ?? "–", size: 22)
                 if !phone {
                     Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "–", size: 22)
                     Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "–", size: 22)

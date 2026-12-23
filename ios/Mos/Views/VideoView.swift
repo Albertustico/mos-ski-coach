@@ -50,6 +50,8 @@ struct VideoView: View {
         return recorded.map { .success(VideoSync(recorded: $0, start: run.start, t0: run.summary.start, shift: shift)) }
     }
     private var match: VideoSync? { try? sync?.get() }
+    /// Without angles if the run is not rated.
+    private var replay: TrackReplay { TrackReplay(track, rated: run.summary.rated) }
 
     var body: some View {
         Screen(title: "Video overlay") {
@@ -101,8 +103,8 @@ struct VideoView: View {
 
     private func preview(_ clock: FrameClock) -> some View {
         let t = clock.times[picture]
-        let row = match.flatMap { TrackReplay(track, measured: run.summary.measured).row(at: $0.trackTime(t)) }
-        let edges = row?.edges(measured: run.summary.measured)
+        let row = match.flatMap { replay.row(at: $0.trackTime(t)) }
+        let edges = row?.edges()
         return Card {
             Picture(player: player).frame(height: 260).background(.black).clipShape(RoundedRectangle(cornerRadius: 16))
             HStack {
@@ -115,11 +117,15 @@ struct VideoView: View {
             }
             HStack {
                 Value(title: "Video", value: String(format: "%.2f s", t), size: 18)
-                Value(title: "km/h", value: row?.shownSpeed.map { Show.int($0 * 3.6) } ?? "–", size: 18)
+                Value(title: "km/h", value: row?.knownSpeed.map { Show.int($0 * 3.6) } ?? "–", size: 18)
                 if run.summary.phone == nil {
                     Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "–", size: 18)
                     Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "–", size: 18)
                 }
+            }
+            if run.summary.phone == nil, !run.summary.rated {
+                Text("This run has no reliable boot data or a gap in it. The video gets no angles and no score.")
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
         }
     }
@@ -218,15 +224,15 @@ struct VideoView: View {
         progress = 0
         let summary = run.summary
         let focus = summary.phone == nil ? model.focus : .rhythm
-        var data = HUDData(track: track, turnEnds: turns.map(\.end), msi: summary.measured ? summary.quality?.iq : nil, focus: focus.title,
-                           focusProgress: share(focus, summary.sub))
-        data.measured = summary.measured
-        if turns.contains(where: { $0.quality != nil }) {
+        let points = replay.points, phoneRhythm = summary.phone.flatMap { $0.rhythm == nil ? nil : share(.rhythm, summary.sub) }
+        var data = HUDData(track: points, turnEnds: turns.map(\.end), msi: summary.rated ? summary.quality?.iq : nil, focus: focus.title,
+                           focusProgress: summary.rated ? share(focus, summary.sub) : phoneRhythm)
+        if summary.rated, turns.contains(where: { $0.quality != nil }) {
             var i = 0
-            data.scores = track.map { p -> Int? in
+            data.scores = points.map { p -> Int? in
                 while i < turns.count && turns[i].end < p.t { i += 1 }
                 guard i < turns.count, turns[i].start <= p.t else { return nil }
-                return turns[i].quality?.iq
+                return turns[i].reliable == false ? nil : turns[i].quality?.iq
             }
         }
         do {
