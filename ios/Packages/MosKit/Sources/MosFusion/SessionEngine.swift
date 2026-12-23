@@ -149,6 +149,10 @@ public final class SessionEngine {
     private var all = RunSummary(), allTurns: [TurnMetrics] = [], allTrack: [TrackPoint] = []
     private var samples = 0, highest: Double?
 
+    /// The rider has paused the recording. Inputs are ignored until `resume()`.
+    public private(set) var isPaused = false
+    private var skipped = 0.0, skippedFrom: Double?      // paused time of the phone recording
+
     public init(index: PisteIndex? = nil, config: FusionConfig = FusionConfig(), phone: Bool = false) {
         cfg = config
         usesPhone = phone
@@ -187,6 +191,7 @@ public final class SessionEngine {
     // MARK: inputs
 
     public func sensor(_ samples: [SensorSample], side: Side) -> [Event] {
+        guard !isPaused else { return [] }
         var events: [Event] = []
         if let t = samples.last?.t { advance(t) }
         let speed = live.knownSpeed, accelerating = startedFromStop && speed != nil
@@ -219,6 +224,8 @@ public final class SessionEngine {
 
     /// Motion of the iPhone, only with `phone: true`.
     public func phone(_ s: PhoneSample) -> [Event] {
+        guard !isPaused else { return [] }
+        if let from = skippedFrom { skipped += max(0, s.t - from); skippedFrom = nil }
         let b = motion.push(s, speed: phoneSpeed(at: s.t) ?? 0)
         if samples == 0 { all.start = s.t }
         samples += 1
@@ -234,7 +241,7 @@ public final class SessionEngine {
     /// What the phone has measured since the start. Location and barometer are known only to the app.
     public var phoneCheck: PhoneCheck {
         var c = PhoneCheck()
-        c.seconds = all.end - all.start; c.samples = samples; c.swings = motion.swings
+        c.seconds = all.end - all.start - skipped; c.samples = samples; c.swings = motion.swings
         return c
     }
 
@@ -249,6 +256,7 @@ public final class SessionEngine {
     }
 
     public func location(_ p: LocationFix) -> [Event] {
+        guard !isPaused else { return [] }
         guard p.speed >= 0, p.speed <= cfg.maxPlausibleSpeed else {
             speeds = []
             live.knownSpeed = nil
@@ -287,6 +295,7 @@ public final class SessionEngine {
     }
 
     public func barometer(altitude a: Double, t: Double) -> [Event] {
+        guard !isPaused else { return [] }
         altitude = a
         altitudeTime = t
         if live.knownSpeed == nil, let s = stopped {
@@ -315,10 +324,53 @@ public final class SessionEngine {
         return events
     }
 
+    // MARK: manual pause
+
+    /// Closes the open run like STOP does, at its last movement. What happens until `resume()` is neither recorded nor a gap.
+    /// The totals of the day and the calibration stay.
+    public func pause() -> [Event] {
+        guard !isPaused else { return [] }
+        var events = finish()
+        isPaused = true
+        if samples > 0, skippedFrom == nil { skippedFrom = all.end }
+        let old = live.state
+        live.state = .pause
+        live.knownSpeed = nil; live.speed = 0
+        live.prediction = nil; live.quality = nil
+        live.stale = true
+        if old != .pause { events.append(.state(.pause, previous: old)) }
+        return events
+    }
+
+    /// Starts again as if the session had just begun: nothing from before the pause is compared with what comes now.
+    public func resume() {
+        guard isPaused else { return }
+        isPaused = false
+        live.motion = MotionAnalyzer()
+        health = LinkHealth()
+        apex = ApexDetector()
+        pairer = SamplePairer()
+        segmenter = TurnSegmenter(config: cfg)
+        jumper = JumpDetector(config: cfg)
+        lift = LiftDetector(config: cfg)
+        slope = SlopeEstimator(index: index, config: cfg)
+        slopeNow = SlopeEstimator.Result()
+        buffer = []; edgeTimes = []; rolls = []; torso = []; speeds = []; stops = []; gaps = []
+        gl = nil; gr = nil; fix = nil; stopped = nil; pausedAt = nil
+        altitude = nil; runAltitude = nil; highest = nil; levelSince = nil; quietSince = nil
+        lastPair = nil; lastTick = nil
+        now = -.infinity; altitudeTime = -.infinity; lastEdge = -.infinity; lastMove = -.infinity
+        sink = (.infinity, -.infinity)
+        lowest = (0, 0)
+        glide = 0
+        startedFromStop = false; missingData = false
+    }
+
     // MARK: processing
 
     /// Entry point for calibrated samples, also used by the tests.
     public func process(t: Double, _ left: BodySample, _ right: BodySample, measured: Bool = true) -> [Event] {
+        guard !isPaused else { return [] }
         if let last = buffer.last?.t, t <= last {
             guard last - t > 0.25 else { return [] }        // jitter
             // the clock was set back: nothing measured before belongs to this time
