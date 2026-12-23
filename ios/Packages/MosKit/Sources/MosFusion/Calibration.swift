@@ -69,6 +69,14 @@ public struct MountCalibration: Codable, Equatable, Sendable {
     public var rBS: Mat3
     public var theta0: Double
     public init(rBS: Mat3, theta0: Double) { self.rBS = rBS; self.theta0 = theta0 }
+    /// A right-handed rotation with a possible lean. Anything else is damaged and gives plausible but wrong angles.
+    /// The factory default (identity) is a rotation too: `MosProtocol.decodeCalibration` treats it as not calibrated.
+    public var isValid: Bool {
+        let (x, y, z) = (rBS.r0, rBS.r1, rBS.r2)
+        guard rBS.array.allSatisfy(\.isFinite), theta0.isFinite, abs(theta0) <= 45 else { return false }
+        return [x, y, z].allSatisfy { abs($0.norm - 1) < 0.01 }
+            && [x.dot(y), y.dot(z), z.dot(x)].allSatisfy { abs($0) < 0.01 } && x.cross(y).dot(z) > 0
+    }
     static func matrix(x: Vec3, z: Vec3) -> Mat3 {
         let zn = z.unit
         let xn = (x - zn * x.dot(zn)).unit
@@ -117,8 +125,9 @@ public struct Calibrator: Sendable {
 
     public init(config: FusionConfig = FusionConfig()) { cfg = config }
 
-    /// Start with a mounting stored on the sensor.
+    /// Start with a mounting stored on the sensor. A damaged one is not used: the sensor has to be calibrated again.
     public mutating func restore(_ m: MountCalibration) {
+        guard m.isValid else { restart(); return }
         mount = m
         z = m.rBS.r2
         referenceZ = z

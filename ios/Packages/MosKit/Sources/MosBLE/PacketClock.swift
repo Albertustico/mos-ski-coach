@@ -44,8 +44,6 @@ struct PacketClock {
 
         let raw = arrival - end.t
         needsSync = raw < -0.005 || raw > 1
-        if !needsSync { roundTrip = min(roundTrip ?? .infinity, max(raw, 0)) }
-
         var known = false
         if let old, old.lowRate != first.lowRate {
             // The rate changes at an unknown moment, but the clock goes on. Only a sync at the same time would hide.
@@ -60,7 +58,7 @@ struct PacketClock {
                 shift -= step
                 self.syncedAt = nil
                 known = true
-            } else if step > 0, step < 0.5 {
+            } else if step > 0, step < 0.5, abs(first.t - old.raw - elapsed) < 0.1 {
                 known = true            // the sensor paused, its clock went on
             }
         }
@@ -74,8 +72,15 @@ struct PacketClock {
             offset = raw
             applied = raw
             began = arrival
+            roundTrip = nil             // the delay of the old clock says nothing about the new one
         }
-        let settled = arrival - began >= Self.settleSeconds && abs(offset - applied) < 0.002
+        if needsSync {
+            roundTrip = nil
+            began = arrival             // after the sync the clock has to prove itself again
+        } else {
+            roundTrip = min(roundTrip ?? .infinity, max(raw, 0))
+        }
+        let settled = !needsSync && arrival - began >= Self.settleSeconds && abs(offset - applied) < 0.002
         return shifted(packet, uncertain: !settled || (roundTrip ?? .infinity) > Self.maxRoundTrip)
     }
 

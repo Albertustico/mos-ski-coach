@@ -36,6 +36,7 @@ public struct ReplayPosition: Equatable, Sendable {
 public struct TrackReplay: Sendable {
     public static let maxGap = 5.0          // seconds, same limit as on the map
     static let maxSpeed = 55.0              // m/s, a faster step is a GPS jump
+    static let maxFixError = 10.0           // m, the most that the error of one fix may add to a step
     static let valueAge = 0.3               // seconds, rows come every 0.1 s
 
     /// Rows in order of time. Unknown values are stored as `knownSpeed`, `height`, `edges()` and `knownG` expect them.
@@ -84,7 +85,9 @@ public struct TrackReplay: Sendable {
     /// True if the path between two neighbouring fixes may be drawn.
     func connected(_ a: TrackPoint, _ b: TrackPoint) -> Bool {
         let dt = b.t - a.t
-        return dt < Self.maxGap && metres(a.lat, a.lon, b.lat, b.lon) <= Self.maxSpeed * max(dt, 1)
+        // Fixes in quick succession are further apart than the skier went, but only by their own error.
+        let error = [a, b].reduce(0) { $0 + min(Self.accuracy($1) ?? 5, Self.maxFixError) }
+        return dt > 0 && dt < Self.maxGap && metres(a.lat, a.lon, b.lat, b.lon) <= Self.maxSpeed * dt + error
     }
 
     /// Index of the first row that is later than `t`.

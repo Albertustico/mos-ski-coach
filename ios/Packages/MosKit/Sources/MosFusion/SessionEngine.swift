@@ -220,7 +220,7 @@ public final class SessionEngine {
             bl.roll += edgeOffset
             br.roll += edgeOffset
             let t = (l.t + r.t) / 2
-            if live.state == .run && !l.reconstructed && !r.reconstructed {
+            if live.state == .run && !l.reconstructed && !r.reconstructed && !l.clockUncertain && !r.clockUncertain {
                 live.motion.sample(t, (bl.roll + br.roll) / 2 - slopeNow.beta, l.vibration, r.vibration, sensitivity: iceSensitivity)
             }
             events += process(t: t, bl, br, measured: !l.reconstructed && !r.reconstructed)
