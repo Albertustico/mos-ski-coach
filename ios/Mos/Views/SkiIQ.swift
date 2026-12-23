@@ -69,7 +69,7 @@ struct IQDetail: View {
             if let quality {
                 Card {
                     HStack(spacing:20) {
-                        IQDial(score:quality.iq,size:115)
+                        IQDial(score:single ? quality.iq : run?.summary.altoIQ ?? quality.iq,size:115)
                         VStack(alignment:.leading,spacing:6) {
                             Text("PRIMARY FOCUS").font(.caption.bold()).tracking(1)
                             Text(Metric.pillars[quality.focusIndex]).font(.title2.bold())
@@ -81,7 +81,7 @@ struct IQDetail: View {
             } else {
                 Card {
                     Text("Not scored").font(.title3.bold())
-                    Text(reason ?? "There is no reliable \(ScoreName.title) for this measurement.")
+                    Text(reason ?? "\(ScoreName.title) needs 8 reliable turns in a row.")
                 }
             }
             Picker("Grouping", selection: $cil) {
@@ -123,10 +123,10 @@ struct IQDetail: View {
                     maxima = zip(maxima,scores(q)).map { max($0.0,$0.1) }
                     if q.iq > (top ?? -1) { top=q.iq; winning=[t] }
                 }
-            } else if let q = run.summary.quality {
+            } else if let q = run.summary.scoredQuality, let iq = run.summary.altoIQ {
                 maxima = zip(maxima,scores(q)).map { max($0.0,$0.1) }
-                if q.iq > (top ?? -1) {
-                    top=q.iq
+                if iq > (top ?? -1) {
+                    top=iq
                     winning=run.turns.compactMap { try? decoder.decode(TurnMetrics.self,from:$0.metricsData) }
                 }
             }

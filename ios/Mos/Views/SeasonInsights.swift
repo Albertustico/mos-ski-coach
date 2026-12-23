@@ -70,23 +70,24 @@ enum SkiTime {
 /// Share of each turn type. Only reliable turns have one, all others are counted as unknown.
 struct TurnTypes {
     struct Share: Identifiable {
-        let kind: SwingKind
+        let kind: TurnStyle
         let count: Int
         /// Turns per minute.
         let tempo: Double?
-        var id: SwingKind { kind }
+        var id: TurnStyle { kind }
     }
     let shares: [Share]
     let total: Int
     var unknown: Int { total - shares.reduce(0) { $0 + $1.count } }
 
-    static func kind(_ turn: TurnMetrics) -> SwingKind? { turn.reliable == true ? turn.prediction?.kind : nil }
+    /// A turn between two styles has none.
+    static func kind(_ turn: TurnMetrics) -> TurnStyle? { turn.reliable == true ? turn.prediction?.style : nil }
 
     /// `total` also counts turns of runs without technique, whose rows are not in `rows`.
     init(_ rows: [TurnMetrics], total: Int? = nil) {
         self.total = max(total ?? 0, rows.count)
         let groups = Dictionary(grouping: rows.filter { Self.kind($0) != nil }) { Self.kind($0) }
-        shares = SwingKind.allCases.compactMap { kind in
+        shares = TurnStyle.allCases.compactMap { kind in
             guard let turns = groups[kind], !turns.isEmpty else { return nil }
             return Share(kind: kind, count: turns.count, tempo: RunAnalysis.tempo(turns))
         }
@@ -330,7 +331,7 @@ struct DaySummary: View {
 /// Runs that contain one turn type.
 struct KindView: View {
     let period: Period
-    let kind: SwingKind
+    let kind: TurnStyle
     let runs: [Run]
     @State private var rows: [Row]?
     private struct Row: Identifiable { let run: Run; let count: Int; let total: Int; var id: PersistentIdentifier { run.persistentModelID } }

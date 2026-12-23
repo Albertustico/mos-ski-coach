@@ -132,7 +132,7 @@ struct VideoCoach: View {
                 IQDetail(title: "Turn \(pick.id + 1)", quality: turn.reliable == true ? turn.quality : nil, rows: [turn], single: true,
                          run: run, turn: pick.id, reason: run.summary.unratedReason)
             } else {
-                IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: run.summary.rated ? run.summary.quality : nil,
+                IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: run.summary.scoredQuality,
                          rows: run.summary.rated ? turns : [], run: run, reason: run.summary.unratedReason)
             } }.preferredColorScheme(.light)
         }
@@ -260,7 +260,7 @@ struct VideoCoach: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(ScoreName.title)
-                    Text((run.summary.rated ? run.summary.quality?.iq : nil).map { String($0) } ?? "--").fontWeight(.semibold).monospacedDigit()
+                    Text(run.summary.altoIQ.map { String($0) } ?? "--").fontWeight(.semibold).monospacedDigit()
                 }
                 .font(MosFont.of(15)).foregroundStyle(MosColor.navy).padding(.horizontal, 14).frame(height: 42)
                 .background(.white.opacity(0.92), in: Capsule())

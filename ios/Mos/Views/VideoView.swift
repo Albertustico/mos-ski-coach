@@ -258,7 +258,7 @@ struct VideoView: View {
         let summary = run.summary
         let focus = summary.phone == nil ? model.focus : .rhythm
         let points = replay.points, phoneRhythm = summary.phone.flatMap { $0.rhythm == nil ? nil : share(.rhythm, summary.sub) }
-        var data = HUDData(track: points, turnEnds: turns.map(\.end), msi: summary.rated ? summary.quality?.iq : nil, focus: focus.title,
+        var data = HUDData(track: points, turnEnds: turns.map(\.end), msi: summary.altoIQ, focus: focus.title,
                            focusProgress: summary.rated ? share(focus, summary.sub) : phoneRhythm)
         if summary.rated, turns.contains(where: { $0.quality != nil }) {
             var i = 0

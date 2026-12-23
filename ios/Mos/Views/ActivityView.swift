@@ -60,7 +60,7 @@ struct ActivityView: View {
         return VStack(alignment: .leading, spacing: 17) {
             Caps("Personal records, one run", size: 12, color: MosColor.text)
             HStack {
-                record(ScoreName.title, boots.iq.map(String.init), holder { $0.rated ? ($0.moIQ ?? $0.quality?.iq).map(Double.init) : nil }) { .figure($0, nil, .iq) }
+                record(ScoreName.title, boots.iq.map(String.init), holder { $0.altoIQ.map(Double.init) }) { .figure($0, nil, .iq) }
                 record("Edge", boots.edge > 0 ? Show.int(boots.edge) + "°" : nil, holder { $0.rated ? $0.maxEdge : nil }) { .metric($0, nil, .angle) }
                 record("Speed", all.speed > 0 ? Show.speed(all.speed) : nil, holder { $0.topSpeed }) { .trace($0, nil, .speed) }
                 record("Vert", all.descent > 0 ? Show.grouped(all.descent) + " m" : nil, holder { $0.descent }) { .trace($0, nil, .altitude) }
@@ -99,7 +99,7 @@ struct ActivityView: View {
             }
             Spacer()
             if summary.phone != nil { Image(systemName: "iphone").foregroundStyle(MosColor.secondary).accessibilityLabel("Recorded with the iPhone") }
-            else { ScoreText(score: summary.rated ? summary.quality?.iq : nil, size: 19) }
+            else { ScoreText(score: summary.altoIQ, size: 19) }
             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
         }.padding(.horizontal, 22).frame(minHeight: 68).contentShape(Rectangle())
     }
@@ -183,7 +183,7 @@ struct RunDetailView: View {
                 IQDetail(title: "Turn \(pick.id + 1)", quality: a.rows[pick.id].reliable == true ? a.rows[pick.id].quality : nil, rows: [a.rows[pick.id]], single: true,
                          run: run, turn: pick.id, reason: summary.unratedReason)
             } else {
-                IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: a.technique ? summary.quality : nil, rows: a.technique ? a.rows : [], run: run,
+                IQDetail(title: "\(ScoreName.title), run \(run.number)", quality: a.technique ? summary.scoredQuality : nil, rows: a.technique ? a.rows : [], run: run,
                          reason: summary.unratedReason)
             }
         }
@@ -219,15 +219,15 @@ struct RunDetailView: View {
     }
 
     private func score(_ a: RunAnalysis, _ summary: RunSummary) -> some View {
-        let quality = a.technique ? summary.quality : nil
+        let quality = a.technique ? summary.scoredQuality : nil
         return VStack(spacing: 0) {
             Button { selection = Pick(id: -1) } label: {
                 HStack(spacing: 18) {
-                    ScoreText(score: quality?.iq, size: 28)
+                    ScoreText(score: a.technique ? summary.altoIQ : nil, size: 28)
                     VStack(alignment: .leading, spacing: 4) {
                         Caps("Primary focus", size: 10)
                         Text(quality.map { Metric.pillars[$0.focusIndex] } ?? "Not scored").font(MosFont.of(16, .medium))
-                        if let iq = summary.moIQ, let base = summary.baselineIQ {
+                        if let iq = summary.altoIQ, let base = summary.baselineIQ {
                             Text("\(iq - base >= 0 ? "+" : "")\(iq - base) to your baseline of \(base)").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                         }
                     }

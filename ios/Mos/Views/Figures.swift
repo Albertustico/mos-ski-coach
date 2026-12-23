@@ -31,7 +31,7 @@ enum TurnFigure: Hashable {
         case .release: return "How much the boot acceleration drops before the next turn. An estimate from motion, not a pressure reading."
         case .peakG: return "Highest acceleration at the boots during the turn, 1 g is standing still. Not a pressure reading."
         case .pitch: return "Estimated steepness of the slope during the turn."
-        case .surface: return "Snow type estimated from vibration. The bar shows how sure the estimate is."
+        case .surface: return "Snow type estimated from vibration. The bar is the value of the model from 0 to 100. It is not the chance of being right."
         case .lean: return "Lean of your body, estimated from speed and turning. Measured with the iPhone in your pocket, not an edge angle."
         case .smoothness: return "How evenly your outside boot tilts in and out during the turn. Extra corrections lower it. An estimate of Alto that has no part in any score. A high value does not prove that there were no corrections."
         }
@@ -72,7 +72,8 @@ enum TurnFigure: Hashable {
         case .tempo: return Show.int(v) + " tpm"
         case .peakG: return Show.decimal(v) + " g"
         case .pitch, .lean: return Show.int(v) + "°"
-        case .surface, .release, .smoothness: return Show.int(v) + " %"
+        case .surface: return Show.int(v)
+        case .release, .smoothness: return Show.int(v) + " %"
         }
     }
     func series(_ rows: [TurnMetrics], _ track: [TrackPoint]) -> TurnSeries {
@@ -206,7 +207,7 @@ struct FigureView: View {
                     HStack {
                         if figure == .surface {
                             Stat(title: "Most common", value: a.terrain(segment)?.name ?? "--")
-                            Stat(title: "Certainty", value: a.terrain(segment)?.confidence.map { "\($0) %" } ?? "--")
+                            Stat(title: "Model value", value: a.terrain(segment)?.confidence.map { "\($0)" } ?? "--")
                         } else if figure == .smoothness {
                             // the same median as in the list, only known from six turns on
                             let all = EdgingSmoothness.of(part)
