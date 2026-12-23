@@ -627,7 +627,12 @@ final class AppModel {
         ski.onFocus = { [weak self] f in self?.focus = f }
         ski.onProblem = { [weak self] p in self?.problem = p }
         ski.onEnd = { [weak self] c, r in self?.ended = (c, r) }
-        ski.onSensorProblem = { [weak self] p in self?.sensorProblem = p }
+        ski.onSensorProblem = { [weak self] p in
+            #if DEBUG
+            if self?.staged == true { return }      // the simulator has no Bluetooth
+            #endif
+            self?.sensorProblem = p
+        }
         ski.onInfo = { [weak self] side, info in self?.update(side, info) }
         // Snapshot all three values before any observable setter can write defaults.
         let savedSensitivity = d.object(forKey: "iceSensitivity") as? Double ?? 1
@@ -725,6 +730,63 @@ final class AppModel {
     }
 
     #if DEBUG
+    /// States of a recording with boot sensors, only for the numbered review screens.
+    enum StagedRecording {
+        case measured, stale, crooked, sensorLost, noSpeed, lift
+    }
+    @ObservationIgnored private var staged = false
+
+    /// Shows a recording that stands still. Nothing is recorded, saved or spoken. The values come from a stored review run,
+    /// without one everything stays unknown. Call it on the main actor instead of `toggleSession()`.
+    func stage(_ state: StagedRecording, from run: Run?) {
+        guard !active else { return }
+        staged = true
+        problem = nil; sensorProblem = nil; report = nil
+        for side in Side.allCases {
+            var info = SensorInfo()
+            info.connected = state != .sensorLost || side == .left
+            info.battery = side == .left ? 82 : 76
+            sensors[side] = info
+        }
+        let turns = (run?.turns ?? []).sorted { $0.start < $1.start }.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
+        let last = turns.last { $0.reliable == true }
+        let points = run?.track ?? []
+        var l = LiveState()
+        l.t = max(1, points.last?.t ?? 1)
+        l.state = state == .lift ? .lift : .run
+        l.stale = state == .stale || state == .sensorLost || last == nil
+        l.mountDoubt = state == .crooked
+        l.knownSpeed = state == .noSpeed ? nil : state == .lift ? 4 : last?.knownSpeed
+        l.speed = l.knownSpeed ?? 0
+        if let last {
+            let sign = last.isRight ? 1.0 : -1.0
+            l.edgeLeft = last.isRight ? last.maxEdge : last.maxEdgeInside
+            l.edgeRight = last.isRight ? last.maxEdgeInside : last.maxEdge
+            l.signedLeft = sign * l.edgeLeft
+            l.signedRight = sign * l.edgeRight
+            l.roll = (l.signedLeft + l.signedRight) / 2
+            l.g = last.gPeak
+            // crooked sensors are not rated until they are calibrated again
+            l.quality = state == .crooked ? nil : last.quality
+            l.prediction = last.prediction
+        }
+        if let s = run?.summary {
+            l.turns = turns.count; l.turnsTotal = turns.count
+            l.msi = state == .crooked ? nil : s.msi
+            l.topSpeed = s.topSpeed; l.distance = s.distance; l.descent = s.descent
+        }
+        rolls = turns.suffix(6).flatMap { turn in
+            (0..<20).map { (turn.isRight ? 1 : -1) * turn.maxEdge * sin(Double.pi * Double($0) / 20) }
+        }
+        track = points.filter { $0.lat.isFinite && $0.lon.isFinite }
+        latestTurn = state == .lift ? nil : last
+        gpsOK = state != .noSpeed
+        recordsWithPhone = false
+        started = Date().addingTimeInterval(-l.t.truncatingRemainder(dividingBy: 3600))
+        live = l
+        active = true
+    }
+
     /// Screenshots of the simulator workflow: a calculated run that ends by itself.
     private func playDemo(still: Bool, seconds: Double) {
         ski.playDemo(still: still)
