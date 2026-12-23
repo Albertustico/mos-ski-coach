@@ -100,7 +100,7 @@ enum MotionAngle: String, CaseIterable {
 
     private func aim() {
         let target = mode == .skier ? Vec3(0, 0.75, -0.4) : Vec3(0, 0.2, 0)
-        let distance = (mode == .skier ? 5.6 : 1.9) / zoom
+        let distance = (mode == .skier ? 5.6 : 2.4) / zoom
         let a = azimuth * .pi / 180, e = elevation * .pi / 180
         let eye = target + Vec3(cos(e) * sin(a), sin(e), cos(e) * cos(a)) * distance
         camera.position = SCNVector3(eye)
