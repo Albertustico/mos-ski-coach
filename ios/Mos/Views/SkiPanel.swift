@@ -94,10 +94,10 @@ struct SkiPanel: View {
         .fullScreenCover(isPresented: $skills) { SkillPicker() }
         .sheet(item: $detail) { RouteSheetView(route: $0.route) }
         .sheet(isPresented: $lesson) {
-            if let skill = model.skill {
+            if let card = model.card {
                 let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline)
                 NavigationStack {
-                    SkillLesson(route: SkillRoute(skill: skill, discipline: model.discipline), average: report.averages[skill]) { lesson = false }
+                    SkillLesson(route: SkillRoute(card: card), average: report.average(card)) { lesson = false }
                         .environment(\.pageRoot, true)
                         .toolbar { Button("Done") { lesson = false } }
                 }.buttonStyle(.plain)
@@ -144,24 +144,24 @@ struct SkiPanel: View {
 
     private var training: some View {
         let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline)
-        let skill = model.skill
-        let best = skill.flatMap { model.earnedLevel($0, discipline: model.discipline, average: report.averages[$0]) }
+        let card = model.card
+        let best = card.flatMap { model.level($0, average: report.average($0)) }
         return VStack(spacing: 14) {
             Button { skills = true } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Caps(skill.map { s in "Skill \((model.discipline.skills.firstIndex(of: s) ?? 0) + 1)" + (report.recommended == s ? " (recommended)" : "") } ?? model.mode.menuTitle, size: 9)
-                        Text(skill?.rawValue ?? "Choose a skill to train").font(MosFont.of(13, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                        Caps(card.map { c in "Skill \((model.discipline.cards.firstIndex(of: c) ?? 0) + 1)" + (report.recommendedCard == c ? " (recommended)" : "") } ?? model.mode.menuTitle, size: 9)
+                        Text(card?.title ?? "Choose a skill to train").font(MosFont.of(13, .medium)).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 14))
                 }.padding(.horizontal, 20).frame(minHeight: 53).background(MosColor.card, in: Capsule())
             }
-            if skill != nil {
+            if card != nil {
                 Button { lesson = true } label: {
                     HStack(spacing: 0) {
                         VStack(spacing: 11) {
-                            ShieldBand(level: model.active ? model.skillLevel : nil)
+                            ShieldBand(level: model.active ? model.training.level : nil)
                             Caps(model.active ? "Training" : "Start skiing", size: 9)
                         }.frame(maxWidth: .infinity)
                         Rectangle().fill(MosColor.line).frame(width: 1, height: 66)
@@ -175,9 +175,9 @@ struct SkiPanel: View {
                     }.contentShape(Rectangle())
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Training level \(model.skillLevel). " + (best.map { "Best ever level \($0)" } ?? "No level yet"))
+                .accessibilityLabel("Training level \(model.training.level). " + (best.map { "Best ever level \($0)" } ?? "No level yet"))
                 .accessibilityAddTraits(.isButton).accessibilityHint("Opens the lesson of this skill")
-                if model.active { HitDots(hits: model.skillHits) }
+                if model.active { HitDots(hits: model.training.hits) }
             }
             if model.active { note(model.programDetail) }
         }.padding(14).padding(.bottom, 2).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
@@ -319,9 +319,9 @@ struct ModePicker: View {
         model.muted = false
         model.liveAudio = mode != .flow && mode != .track
         model.scoreOnly = false
-        if mode == .pro, let suggested = report.recommended {
-            let level = model.earnedLevel(suggested, discipline: model.discipline, average: report.averages[suggested]) ?? 0
-            model.train(suggested, discipline: model.discipline, level: min(30, level + 1))
+        if mode == .pro, let suggested = report.recommendedCard {
+            let level = model.level(suggested, average: report.average(suggested)) ?? 0
+            model.train(suggested, level: min(30, level + 1))
         }
         dismiss()
     }
@@ -329,7 +329,7 @@ struct ModePicker: View {
     @ViewBuilder private var old: some View {
         Button { withAnimation(.spring(duration: 0.3)) { legacy = false } } label: { Label("All modes", systemImage: "chevron.left").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
         Caps("Training").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
-        start("Carving Training", "Build grip early in the turn.", "figure.skiing.downhill") { model.train(.grip, discipline: .carving, level: 1) }
+        start("Carving Training", "Build grip early in the turn.", "figure.skiing.downhill") { model.train(PathSkill(.grip, .carving), level: 1) }
         start("Skiing to the Beat", "Match the rhythm of your last five turns.", "metronome") { model.mode = .beat; model.rhythmIntro() }
         start("Season Restart", "Balance and parallel skis on an easy slope.", "snowflake") { model.mode = .restart }
         Caps("Challenges, 30 seconds each, on an easy open slope").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
@@ -369,8 +369,9 @@ struct FocusPicker: View {
             ForEach([Discipline.short, .moguls, .powder, .carving, .parallel], id: \.self) { d in
                 Button {
                     let report = SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: d)
-                    let skill = report.recommended ?? d.skills[0]
-                    model.train(skill, discipline: d, level: min(30, (model.earnedLevel(skill, discipline: d, average: report.averages[skill]) ?? 0) + 1))
+                    if let card = report.recommendedCard ?? d.cards.first(where: \.measured) {
+                        model.train(card, level: min(30, (model.level(card, average: report.average(card)) ?? 0) + 1))
+                    }
                     dismiss()
                 } label: { PickCard(title: d.rawValue, on: model.discipline == d, height: 74, size: 14.5) { DisciplineIcon(discipline: d, size: 28) } }
             }
@@ -384,13 +385,13 @@ struct SkillPicker: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         PickPage(title: "Select Skill") {
-            ForEach(model.discipline.skills, id: \.self) { skill in
-                let level = model.earnedLevel(skill, discipline: model.discipline, average: nil)
+            ForEach(model.discipline.cards) { card in
+                let level = model.level(card, average: nil)
                 Button {
-                    model.train(skill, discipline: model.discipline, level: min(30, (level ?? 0) + 1))
+                    model.train(card, level: min(30, (level ?? 0) + 1))
                     dismiss()
                 } label: {
-                    PickCard(title: skill.rawValue, text: level.map { "Best level \($0)" } ?? "No level yet", on: model.skill == skill) { ModeIcon(mode: .pro) }
+                    PickCard(title: card.title, text: card.measured ? level.map { "Best level \($0)" } ?? "No level yet" : "Drill without a level", on: model.card == card) { ModeIcon(mode: .pro) }
                 }
             }
         }
@@ -413,8 +414,21 @@ struct MetricPicker: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 13) {
                     if model.mode == .active {
-                        group("", [option("Recommended", "Alto picks the area with the most room to improve.", model.axis == nil) { model.axis = nil }])
-                        group("I'll choose", SkillAxis.allCases.map { axis in option(axis.rawValue.capitalized, "", model.axis == axis) { model.axis = axis } })
+                        if let name = model.flowCoach.focusName, let target = model.flowCoach.targetText {
+                            Text("Now: \(name), \(target)").font(MosFont.of(13)).foregroundStyle(MosColor.secondary).padding(.leading, 6)
+                        }
+                        group("", [option("Recommended", "Alto picks the area with the most room to improve.", model.axis == nil && model.focusMetric == nil) {
+                            model.focusMetric = nil; model.axis = nil
+                        }])
+                        group("I'll choose an area", SkillAxis.allCases.map { axis in
+                            option(axis.rawValue.capitalized, "", model.focusMetric == nil && model.axis == axis) { model.focusMetric = nil; model.axis = axis }
+                        })
+                        // one group per area: edge angle, G-force and turn time are left out on purpose
+                        ForEach(Metric.focusGroups, id: \.axis) { area in
+                            group("One value: \(area.axis.rawValue)", area.metrics.map { metric in
+                                option(metric.label, "", model.focusMetric == metric) { model.axis = nil; model.focusMetric = metric }
+                            })
+                        }
                     } else {
                         group("", [option(ScoreName.title, "Hear the score of each turn.", model.monitorIQ) { model.monitorIQ = true }])
                         ForEach([2, 1, 0, 3], id: \.self) { i in group(Metric.pillars[i], Metric.groups[i].map(single)) }

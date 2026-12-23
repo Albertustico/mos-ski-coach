@@ -3,8 +3,22 @@ import MosFusion
 import SwiftUI
 
 struct SkillRoute: Hashable {
-    var skill: SkiSkill
-    var discipline: Discipline
+    var card: PathSkill
+}
+
+extension Discipline {
+    /// The documented cards of the style and then the own skills that have no counterpart there.
+    var cards: [PathSkill] { path + extras }
+}
+
+extension PathSkill {
+    func text(_ value: Double) -> String {
+        switch source {
+        case .skill(let s): return s.text(value)
+        case .metric(let m): return m.text(value)
+        case .none: return "--"
+        }
+    }
 }
 
 struct CoachingTab: View {
@@ -26,8 +40,8 @@ struct CoachingTab: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         seasonBest(report)
-                        ForEach(Array(discipline.skills.enumerated()), id: \.element) { i, skill in
-                            Button { lesson = SkillRoute(skill: skill, discipline: discipline) } label: { card(i, skill, report) }
+                        ForEach(Array(discipline.cards.enumerated()), id: \.element) { i, item in
+                            Button { lesson = SkillRoute(card: item) } label: { card(i, item, report) }
                         }
                         Text(report.included == 0 ? "Ski three turns in a row in this style to get your first levels."
                              : "Based on your best \(report.included) of the last 50 segments. Estimated from boot motion.")
@@ -46,13 +60,13 @@ struct CoachingTab: View {
                 }
             }
             .navigationDestination(item: $lesson) { route in
-                SkillLesson(route: route, average: SkillReport(newestFirst: segments, discipline: route.discipline).averages[route.skill], openSki: openSki)
+                SkillLesson(route: route, average: SkillReport(newestFirst: segments, discipline: route.card.discipline).average(route.card), openSki: openSki)
             }
         }
         .sheet(isPresented: $tips) { TipJournal() }
         .sheet(isPresented: $leaders) { performance(report) }
         .onAppear {
-            discipline = lesson?.discipline ?? model.discipline
+            discipline = lesson?.card.discipline ?? model.discipline
             #if DEBUG
             if UserDefaults.standard.string(forKey: "review") == "42" { leaders = true }
             #endif
@@ -121,19 +135,22 @@ struct CoachingTab: View {
         }.padding(.horizontal, 15).accessibilityHint("Shows your recent scores")
     }
 
-    private func card(_ i: Int, _ skill: SkiSkill, _ report: SkillReport) -> some View {
-        let level = model.earnedLevel(skill, discipline: discipline, average: report.averages[skill])
-        let recommended = report.recommended == skill
+    private func card(_ i: Int, _ item: PathSkill, _ report: SkillReport) -> some View {
+        let level = model.level(item, average: report.average(item))
+        let recommended = report.recommendedCard == item
         return VStack(alignment: .leading, spacing: 17) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 8) {
                     Caps("Skill \(i + 1)" + (recommended ? " (recommended)" : ""), size: 11)
-                    Text(skill.rawValue).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
+                    Text(item.title).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
                 }
                 Spacer()
-                LevelBadge(level: level)
+                if item.measured { LevelBadge(level: level) }
             }
-            LevelTiles(level: level)
+            // a card without a measurement has no level and says why
+            if item.measured { LevelTiles(level: level) } else {
+                Text(item.basis).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading)
+            }
         }
         .padding(.horizontal, 26).padding(.vertical, 20).frame(minHeight: 143)
         .background {
@@ -165,14 +182,14 @@ struct CoachingTab: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(22).instrumentCard()
                     VStack(alignment: .leading, spacing: 4) {
                         Caps("Average per skill", size: 12, color: MosColor.text)
-                        ForEach(discipline.skills, id: \.self) { skill in
+                        ForEach(discipline.cards.filter(\.measured)) { item in
                             NavigationLink {
-                                SkillLesson(route: SkillRoute(skill: skill, discipline: discipline), average: report.averages[skill]) { leaders = false; openSki() }
+                                SkillLesson(route: SkillRoute(card: item), average: report.average(item)) { leaders = false; openSki() }
                             } label: {
                                 HStack {
-                                    Text(skill.rawValue).multilineTextAlignment(.leading)
+                                    Text(item.title).multilineTextAlignment(.leading)
                                     Spacer()
-                                    Text(report.averages[skill].map { skill.text($0) } ?? "--").monospacedDigit()
+                                    Text(report.average(item).map { item.text($0) } ?? "--").monospacedDigit()
                                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
                                 }.font(MosFont.of(14)).frame(minHeight: 44).contentShape(Rectangle())
                             }.accessibilityHint("Opens the lesson")
@@ -200,45 +217,48 @@ struct SkillLesson: View {
     @State private var drill: Exercise?
     @State private var lesson: TeachingCard?
 
-    private var skill: SkiSkill { route.skill }
+    private var card: PathSkill { route.card }
     /// The drill of this skill first, then the others that fit the style.
     private var drills: [Exercise] {
-        var list = [skill.exercise]
-        for e in route.discipline.skills.map(\.exercise) where !list.contains(e) { list.append(e) }
+        var list = [card.exercise]
+        for e in card.discipline.cards.map(\.exercise) where !list.contains(e) { list.append(e) }
         return list
     }
 
     var body: some View {
-        let current = model.earnedLevel(skill, discipline: route.discipline, average: average)
+        let current = model.level(card, average: average)
         let next = min(30, (current ?? 0) + 1)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Caps("Skill \((route.discipline.skills.firstIndex(of: skill) ?? 0) + 1)", size: 11)
-                    Text(skill.rawValue).font(MosFont.of(15, .medium))
-                    Text(skill.tip).font(MosFont.of(14)).foregroundStyle(MosColor.secondary).lineSpacing(3)
+                    Caps("Skill \((card.discipline.cards.firstIndex(of: card) ?? 0) + 1)", size: 11)
+                    Text(card.title).font(MosFont.of(15, .medium))
+                    Text(card.tip).font(MosFont.of(14)).foregroundStyle(MosColor.secondary).lineSpacing(3)
+                    Text(card.basis).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(24).instrumentCard()
                 VStack(spacing: 16) {
-                    Caps("How to level up", size: 12, color: MosColor.text).frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 14) {
-                        LevelBadge(level: current, width: 62)
-                        if current != 30 {
-                            Image(systemName: "arrow.right").font(.system(size: 18))
-                            LevelBadge(level: next, reached: false, width: 62)
+                    Caps(card.measured ? "How to level up" : "How to practise", size: 12, color: MosColor.text).frame(maxWidth: .infinity, alignment: .leading)
+                    if card.measured {
+                        HStack(spacing: 14) {
+                            LevelBadge(level: current, width: 62)
+                            if current != 30 {
+                                Image(systemName: "arrow.right").font(.system(size: 18))
+                                LevelBadge(level: next, reached: false, width: 62)
+                            }
                         }
                     }
-                    if model.skill == skill && model.discipline == route.discipline && !model.skillHits.isEmpty {
-                        Caps("Your last \(model.skillHits.count) turns", size: 10)
-                        HitDots(hits: model.skillHits)
+                    if model.card == card && !model.training.hits.isEmpty {
+                        Caps("Your last \(model.training.hits.count) turns", size: 10)
+                        HitDots(hits: model.training.hits)
                     }
-                    LessonStory(skill: skill)
+                    LessonStory(card: card)
                     VStack(spacing: 10) {
-                        goals(next)
+                        if card.measured { goals(next) }
+                        // a chosen mute stays
                         Button {
-                            model.train(skill, discipline: route.discipline, level: next)
-                            model.muted = false
+                            model.train(card, level: next)
                             openSki()
-                        } label: { HStack(spacing: 12) { Text("TRAIN NOW"); Image(systemName: "chevron.right") } }
+                        } label: { HStack(spacing: 12) { Text(card.measured ? "TRAIN NOW" : "PRACTICE NOW"); Image(systemName: "chevron.right") } }
                             .buttonStyle(MainPillStyle(outlined: true))
                     }
                 }.padding(.horizontal, 16).padding(.vertical, 22).instrumentCard()
@@ -247,11 +267,11 @@ struct SkillLesson: View {
                 }
                 .scrollTargetBehavior(.viewAligned).safeAreaPadding(.horizontal, 26).padding(.horizontal, -15)
                 Caps("Technique cards", size: 12, color: MosColor.text).padding(.horizontal, 8).padding(.top, 8)
-                ForEach(TeachingCard.cards(for: skill, in: route.discipline), id: \.self) { card in
-                    Button { lesson = card } label: {
+                ForEach(TeachingCard.cards(for: card), id: \.self) { teaching in
+                    Button { lesson = teaching } label: {
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(card.rawValue).font(MosFont.of(15, .medium)).padding(.horizontal, 26).frame(minHeight: 60)
-                            TeachingDrawing(card: card, height: 180).allowsHitTesting(false)
+                            Text(teaching.rawValue).font(MosFont.of(15, .medium)).padding(.horizontal, 26).frame(minHeight: 60)
+                            TeachingDrawing(card: teaching, height: 180).allowsHitTesting(false)
                         }.frame(maxWidth: .infinity, alignment: .leading).background(MosColor.card)
                             .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
                     }.accessibilityHint("Shows the steps")
@@ -259,8 +279,8 @@ struct SkillLesson: View {
             }.padding(.horizontal, 15).padding(.vertical, 10).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background).foregroundStyle(MosColor.text)
-        .pageTitle(route.discipline.rawValue)
-        .sheet(item: Binding(get: { drill.map(DrillPick.init) }, set: { drill = $0?.exercise })) { DrillDetail(exercise: $0.exercise, skill: skill) }
+        .pageTitle(card.discipline.rawValue)
+        .sheet(item: Binding(get: { drill.map(DrillPick.init) }, set: { drill = $0?.exercise })) { DrillDetail(exercise: $0.exercise, narrow: card.skill == .linking) }
         .sheet(item: Binding(get: { lesson.map(CardPick.init) }, set: { lesson = $0?.card })) { TeachingSheet(card: $0.card) }
     }
 
@@ -275,10 +295,10 @@ struct SkillLesson: View {
             }.accessibilityValue(targets ? "Expanded" : "Collapsed")
             if targets {
                 VStack(spacing: 10) {
-                    Text("16 of your last 20 turns in \(route.discipline.rawValue) with:").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                    Text("16 of your last 20 turns in \(card.discipline.rawValue) with\(card.lowerIsBetter ? " at most" : ""):").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                         .multilineTextAlignment(.center).padding(.top, 4).padding(.bottom, 8)
-                    goal(skill.rawValue, skill.text(skill.target(next)))
-                    if let average { goal("You now", skill.text(average)) }
+                    if let target = card.target(next) { goal(card.title, card.text(target)) }
+                    if let average { goal("You now", card.text(average)) }
                 }.padding([.horizontal, .bottom], 13)
             }
         }.background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous)).clipped()
@@ -295,7 +315,7 @@ struct SkillLesson: View {
                 Caps("Drill", size: 11)
                 Text(item.rawValue).font(MosFont.of(15, .medium)).lineLimit(1)
             }.padding(.horizontal, 26).padding(.top, 4).frame(height: 67)
-            TurnStory(skill: skill, height: 378, radius: 0).allowsHitTesting(false).overlay {
+            TurnStory(narrow: card.skill == .linking, height: 378, radius: 0).allowsHitTesting(false).overlay {
                 Image(systemName: "play.fill").font(.system(size: 24)).foregroundStyle(MosColor.navy)
             }
         }.frame(width: 292).background(MosColor.card).clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
@@ -315,13 +335,13 @@ private struct DrillPick: Identifiable {
 struct DrillDetail: View {
     @Environment(\.dismiss) private var dismiss
     let exercise: Exercise
-    let skill: SkiSkill
+    var narrow = false
     /// Different drills show different movements. Without an own drawing it stays the turn path.
     @ViewBuilder private var story: some View {
         if let card = TeachingCard.card(for: exercise) {
             TeachingDrawing(card: card, height: 500)
         } else {
-            TurnStory(skill: skill, height: 500, radius: 0)
+            TurnStory(narrow: narrow, height: 500, radius: 0)
         }
     }
     var body: some View {
@@ -363,13 +383,13 @@ private struct StoryBar: View {
 
 /// Example of the skill with its instructions one after the other. A tap goes on to the next one.
 private struct LessonStory: View {
-    let skill: SkiSkill
+    let card: PathSkill
     @State private var shown = 0
     @Environment(\.accessibilityReduceMotion) private var reduce
     var body: some View {
-        let steps = skill.exercise.steps
+        let steps = card.exercise.steps
         Button { withAnimation(.easeInOut(duration: 0.25)) { shown = (shown + 1) % steps.count } } label: {
-            TurnStory(skill: skill, height: 427, radius: 38)
+            TurnStory(narrow: card.skill == .linking, height: 427, radius: 38)
                 .overlay(alignment: .bottom) {
                     VStack(spacing: 24) {
                         Text(steps[shown]).font(MosFont.of(14, .medium)).lineSpacing(3).multilineTextAlignment(.leading)
@@ -393,7 +413,7 @@ private struct LessonStory: View {
 }
 
 struct TurnStory: View {
-    let skill:SkiSkill
+    var narrow = false
     var height:CGFloat = 235
     var radius:CGFloat = 32
     static func phase(_ date:Date,_ still:Bool) -> Double {
@@ -404,7 +424,7 @@ struct TurnStory: View {
         TimelineView(.animation(minimumInterval:1/30,paused:reduce)) { clock in
             Canvas { context,size in
                 let t = Self.phase(clock.date,reduce)
-                let amplitude = Double(size.width) * (skill == .linking ? 0.22 : 0.30)
+                let amplitude = Double(size.width) * (narrow ? 0.22 : 0.30)
                 for side in [-1.0,1.0] {
                     var path = Path()
                     for i in 0...100 {

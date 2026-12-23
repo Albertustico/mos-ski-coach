@@ -36,6 +36,23 @@ public enum TeachingCard: String, CaseIterable, Sendable {
     }
 
     /// Cards for a skill in a style. The one for the skill comes first.
+    public static func cards(for card: PathSkill) -> [TeachingCard] {
+        if let skill = card.skill { return cards(for: skill, in: card.discipline) }
+        var list = [TeachingCard.card(for: card.exercise)].compactMap { $0 }
+        list += style(card.discipline).filter { !list.contains($0) }
+        return list
+    }
+
+    private static func style(_ discipline: Discipline) -> [TeachingCard] {
+        switch discipline {
+        case .parallel: return [.edgeChange]
+        case .carving: return [.progressiveEdging, .edgeChange]
+        case .short: return [.shortRhythm, .edgeChange]
+        case .moguls: return [.bumps, .shortRhythm]
+        case .powder: return [.shortRhythm]
+        }
+    }
+
     public static func cards(for skill: SkiSkill, in discipline: Discipline) -> [TeachingCard] {
         var list: [TeachingCard]
         switch skill {
@@ -44,15 +61,7 @@ public enum TeachingCard: String, CaseIterable, Sendable {
         case .linking: list = [.shortRhythm]
         case .absorption: list = [.bumps]
         }
-        let style: [TeachingCard]
-        switch discipline {
-        case .parallel: style = [.edgeChange]
-        case .carving: style = [.progressiveEdging, .edgeChange]
-        case .short: style = [.shortRhythm, .edgeChange]
-        case .moguls: style = [.bumps, .shortRhythm]
-        case .powder: style = [.shortRhythm]
-        }
-        list += style.filter { !list.contains($0) }
+        list += style(discipline).filter { !list.contains($0) }
         return list
     }
 

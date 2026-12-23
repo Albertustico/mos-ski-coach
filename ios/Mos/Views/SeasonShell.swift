@@ -273,7 +273,7 @@ struct RootView: View {
         case 8: tab = .more; more = [.audio]
         case 9: open { [.day($0.start)] }
         case 11: tab = .coaching
-        case 12: tab = .coaching; lesson = SkillRoute(skill: .grip, discipline: .carving)
+        case 12: tab = .coaching; lesson = SkillRoute(card: PathSkill(.grip, .carving))
         case 13: open { [.segment($0.persistentModelID, 0)] }
         case 14: path = [.profile]
         case 15: tab = .ski; skiStart = .coaching
@@ -318,7 +318,7 @@ struct RootView: View {
         case 54: reviewSheet = .friends
         case 55: reviewMotion = reviewRun(nil)
         case 56: reviewMotion = reviewRun(.gap)
-        case 57: model.train(.grip, discipline: .carving, level: 5); stage(.measured)
+        case 57: model.train(PathSkill(.grip, .carving), level: 5); stage(.measured)
         case 58: stage(.measured, .cockpit)
         case 59: stage(.stale, .cockpit)
         case 60: stage(.crooked)
@@ -331,7 +331,7 @@ struct RootView: View {
         case 67: path = [.kind(.season(SeasonIndex.year(of: Date())), .long)]
         case 68: reviewMotion = reviewRun(.long)
         case 69: reviewSheet = .dayNote
-        case 70: tab = .coaching; lesson = SkillRoute(skill: .absorption, discipline: .moguls) // teaching cards at the end
+        case 70: tab = .coaching; lesson = SkillRoute(card: PathSkill(.absorption, .moguls)) // teaching cards at the end
         default: break
         }
     }

@@ -365,7 +365,7 @@ extension AppModel {
             let value = targetStyle == .fixed ? fixedGoal : focusTarget.target
             return metric.label + ", " + (value.map { "target " + metric.text($0) } ?? "calibrating") + ", streak \(focusTarget.streak)"
         case .pro:
-            if let skill { return "Skill level \(skillLevel) of 30: \(skillHits.filter { $0 }.count) hits in \(skillHits.count) turns, 16 of 20 needed" }
+            if card != nil { return "Skill level \(training.level) of 30: \(training.hitCount) hits in \(training.hits.count) turns, 16 of 20 needed" }
             return "\(exercise.rawValue), drill level \(window.level) of 20: \(window.hits) hits in \(window.window.count) turns"
         case .beat: return beat.period.map { String(format:"Beat %.2f s",$0) } ?? "Five even turns to start"
         case .challenge:
@@ -418,7 +418,7 @@ struct ProgramView: View {
                             }
                         }
                         ForEach(Exercise.allCases,id:\.self) { item in
-                            Button(item.rawValue) { model.skill = nil; model.exercise = item }.buttonStyle(BigButtonStyle(filled:model.exercise == item))
+                            Button(item.rawValue) { model.card = nil; model.exercise = item }.buttonStyle(BigButtonStyle(filled:model.exercise == item))
                         }.padding(.leading,16)
                         ForEach(model.exercise.steps,id:\.self) { Text($0) }
                         if let drill = model.progress {

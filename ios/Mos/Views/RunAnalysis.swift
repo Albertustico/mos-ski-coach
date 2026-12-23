@@ -584,7 +584,7 @@ struct SegmentView: View {
 
     private func highlights(_ segment: SkillSegment, _ id: PersistentIdentifier) -> some View {
         let known = segment.discipline.skills.filter { segment.metrics[$0] != nil }
-        let trained = model.discipline == segment.discipline ? model.skill : nil
+        let trained = model.discipline == segment.discipline ? model.card?.skill : nil
         let weakest = known.min { $0.level(segment.metrics[$0] ?? 0) < $1.level(segment.metrics[$1] ?? 0) }
         // one skill as in the reference, all others are behind "All metrics"
         let shown = [trained, weakest].compactMap { $0 }.first { known.contains($0) }

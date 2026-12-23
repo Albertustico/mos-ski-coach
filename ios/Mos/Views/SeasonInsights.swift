@@ -190,7 +190,7 @@ extension Metric {
 }
 extension AppModel {
     func goal(_ skill: SkiSkill?, average: Double?) -> SkillGoal? {
-        .of(skill, average: average, trained: skill != nil && skill == self.skill ? skillLevel : nil)
+        .of(skill, average: average, trained: skill != nil && skill == card?.skill ? training.level : nil)
     }
 }
 

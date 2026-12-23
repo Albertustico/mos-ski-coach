@@ -28,4 +28,14 @@ final class TeachingCardTests: XCTestCase {
         XCTAssertEqual(TeachingCard.cards(for: .absorption, in: .moguls).first, .bumps)
         XCTAssertEqual(TeachingCard.cards(for: .grip, in: .carving).first, .progressiveEdging)
     }
+
+    func testEveryCardOfThePathHasTeachingCards() {
+        for discipline in Discipline.allCases {
+            for card in discipline.path + discipline.extras {
+                let cards = TeachingCard.cards(for: card)
+                XCTAssertFalse(cards.isEmpty, card.title)
+                XCTAssertEqual(Set(cards).count, cards.count)
+            }
+        }
+    }
 }
