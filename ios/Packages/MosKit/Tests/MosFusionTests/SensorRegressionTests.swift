@@ -465,6 +465,31 @@ final class SensorRegressionTests: XCTestCase {
         }
     }
 
+    /// GPS and the boots go silent at the moment of stopping. The barometer alone ends the run, without STOP: its
+    /// filter needs 30 s to show the level, and then the 60 s begin. Moving boots would get 180 s.
+    func testSilentBootsOnTheLevelEndTheRun() throws {
+        let e = rated()
+        let before = go(e, 0..<60, from: 2000) + go(e, 60..<120, .stand, from: 1820, boots: false, gps: nil)
+        XCTAssertTrue(runs(before).isEmpty)
+        let run = try XCTUnwrap(runs(go(e, 120..<155, .stand, from: 1820, boots: false, gps: nil)).first)
+        XCTAssertEqual(run.summary.end, 60, accuracy: 3)
+    }
+
+    /// The boots go silent after a minute of steps on the level. The 60 s begin with the silence, although the last
+    /// steps are still in the 10 s window of the detector.
+    func testTheQuietMinuteBeginsWithTheSilence() {
+        let e = rated()
+        var events = go(e, 0..<60, from: 2000)
+        for i in 6000..<12000 {
+            let t = Double(i) / 100, b = BodySample(roll: 15 * sin(.pi * t))
+            events += e.process(t: t, b, b)
+            if i % 100 == 0 { events += e.barometer(altitude: 1820, t: t) }
+        }
+        events += go(e, 120..<175, .stand, from: 1820, boots: false, gps: nil)
+        XCTAssertTrue(runs(events).isEmpty)
+        XCTAssertEqual(runs(go(e, 175..<185, .stand, from: 1820, boots: false, gps: nil)).count, 1)
+    }
+
     /// GPS is lost at the moment of stopping, and then the rider walks: 1 s steps with 15 degrees of roll.
     func testStepsOnTheLevelEndTheRun() throws {
         let e = rated()
