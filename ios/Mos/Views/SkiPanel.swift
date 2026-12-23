@@ -316,7 +316,6 @@ struct ModePicker: View {
     private func select(_ mode: SkiMode) {
         model.mode = mode
         if mode == .monitor { model.targetStyle = .monitor }
-        model.muted = false
         model.liveAudio = mode != .flow && mode != .track
         model.scoreOnly = false
         if mode == .pro, let suggested = report.recommendedCard {
@@ -353,7 +352,6 @@ struct ModePicker: View {
     private func start(_ title: String, _ text: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
         Button {
             action()
-            model.muted = false
             model.liveAudio = true
             dismiss()
         } label: { PickCard(title: title, text: text) { Image(systemName: symbol).font(.system(size: 19)) } }
