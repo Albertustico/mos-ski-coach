@@ -105,6 +105,14 @@ final class CoachTests: XCTestCase {
         var gap = run((0..<12).map { turn($0, wedge) })
         XCTAssertFalse(c.findings(gap).isEmpty)
         gap.summary.hasGap = true
+        // one reliable turn is no basis for an answer about the whole run; the session marks such a run with a gap
+        var one = run((0..<12).map { i in turn(i) { $0.backseat = true; $0.reliable = i == 0 } })
+        one.summary.hasGap = true
+        XCTAssertTrue(one.summary.measured)
+        for q in ["How good are my edges?", "Am I in the backseat?", "Are my skis parallel?"] {
+            XCTAssertTrue(CoachChat.answer(q, runs: [one.summary], memory: c.memory).contains("isn't good enough"), q)
+            XCTAssertFalse(CoachChat.answer(q, runs: [mixed.summary], memory: c.memory).contains("isn't good enough"), q)
+        }
         for r in [few, gap] {
             XCTAssertTrue(r.summary.measured)
             XCTAssertEqual(c.findings(r), [])

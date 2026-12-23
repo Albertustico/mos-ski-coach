@@ -337,7 +337,7 @@ public enum CoachChat {
         if has("fokus", "üben", "ueben", "tipp", "verbesser", "focus", "practice", "work on", "tip", "improve") {
             return "Your focus: \(focus.title). \(advice(focus))"
         }
-        if !last.measured, has("kante", "kantenwinkel", "aufkant", "edge", "edging", "rücklage", "ruecklage", "balance", "vorlage",
+        if !last.measured || last.hasGap == true, has("kante", "kantenwinkel", "aufkant", "edge", "edging", "rücklage", "ruecklage", "balance", "vorlage",
                                "backseat", "leaning back", "sitting back", "parallel", "pflug", "innenski", "wedge", "inside ski") {
             return "The sensor data from your last run isn't good enough to judge your technique."
         }
