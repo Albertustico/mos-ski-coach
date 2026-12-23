@@ -116,7 +116,12 @@ struct PacketRecovery {
             return packet.samples
         }
         let distance = packet.seq &- old.seq
-        guard distance > 0, distance < 32768 else { return [] }
+        guard distance > 0, distance < 32768 else {
+            // A late or repeated packet is older. A lower number with a newer time is a sensor that started again.
+            guard b.t > a.t + 0.5 else { return [] }
+            previous = packet
+            return packet.samples
+        }
         previous = packet
         let dt = b.t - a.t
         guard distance == 2, !a.lowRate, !b.lowRate,
