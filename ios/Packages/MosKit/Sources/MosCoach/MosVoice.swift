@@ -133,8 +133,7 @@ public final class MosVoice: NSObject {
     /// One tone for a confirmed hit. Without the private recording it is the built-in one.
     public func reward(_ tone: RewardTone) {
         guard !muted, !speaking, gate.allowsTone(now) else { return }
-        let id = tone.audible.rawValue
-        if let url = files[id], mix.play(url, volume: catalog.clips[id]?.volume ?? 1) { return }
+        if let id = tone.clip(in: files), let url = files[id], mix.play(url, volume: catalog.clips[id]?.volume ?? 1) { return }
         mix.ping()
     }
     /// The optional marker at the apex. It says when, not how well, so it always sounds the same.
