@@ -385,7 +385,7 @@ struct CommunityTab: View {
                 }.font(MosFont.of(15, .medium))
             }
             if let place = ranking.firstIndex(where: { model.isMe($0) }), ranking.count > 1 {
-                (Text("You're ranked ") + Text("\(place + 1)").foregroundStyle(MosColor.teal).bold() + Text(" out of \(ranking.count) friends."))
+                (Text("You're ranked ") + Text("\(place + 1)").foregroundStyle(MosColor.teal).bold() + Text(" out of \(ranking.count)."))
                     .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(22).instrumentCard(37)
