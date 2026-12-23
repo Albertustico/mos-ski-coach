@@ -33,6 +33,8 @@ public struct SensorInfo: Equatable, Sendable {
 public final class SensorManager: NSObject, @unchecked Sendable {
     public let queue: DispatchQueue
     public var onPacket: ((Side, Data) -> Void)?
+    /// `MosClock` time at which the packet of the current `onPacket` call arrived. Needed to replay the clock alignment.
+    public private(set) var packetArrival = 0.0
     public var onSamples: (([SensorSample], Side) -> Void)?
     public var onInfo: ((Side, SensorInfo) -> Void)?
     public var onCalibration: ((Side, MountCalibration) -> Void)?
@@ -256,6 +258,7 @@ extension SensorManager: CBPeripheralDelegate {
             let samples = link.recovery.accept(link.clock.align(p, arrival: now))
             // a write without response can get lost, do not wait for the next regular one
             if link.clock.needsSync, now - link.syncedAt > 2 { syncTime(side) }
+            packetArrival = now
             if !samples.isEmpty { onPacket?(side, data) }
             if !samples.isEmpty { onSamples?(samples, side) }
         case Self.status:
