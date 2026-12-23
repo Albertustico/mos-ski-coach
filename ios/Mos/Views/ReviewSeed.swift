@@ -145,7 +145,7 @@ import SwiftData
 
     /// Short test film with a moving mark for the video studio. nil outside of its picture.
     static func clip() async -> URL? {
-        guard UserDefaults.standard.string(forKey: "review") == "24" else { return nil }
+        guard ["24", "64"].contains(UserDefaults.standard.string(forKey: "review") ?? "") else { return nil }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("review_clip.mp4")
         try? FileManager.default.removeItem(at: url)
         let width = 360, height = 640

@@ -9,19 +9,23 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-private final class PictureLayer: UIView {
+final class FilmLayer: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var picture: AVPlayerLayer { layer as! AVPlayerLayer }
 }
-private struct Picture: UIViewRepresentable {
+struct FilmPicture: UIViewRepresentable {
     let player: AVPlayer
-    func makeUIView(context: Context) -> PictureLayer {
-        let v = PictureLayer()
-        v.picture.videoGravity = .resizeAspect
+    var fills = false
+    func makeUIView(context: Context) -> FilmLayer {
+        let v = FilmLayer()
+        v.picture.videoGravity = fills ? .resizeAspectFill : .resizeAspect
         v.picture.player = player
         return v
     }
-    func updateUIView(_ v: PictureLayer, context: Context) { v.picture.player = player }
+    func updateUIView(_ v: FilmLayer, context: Context) {
+        v.picture.videoGravity = fills ? .resizeAspectFill : .resizeAspect
+        v.picture.player = player
+    }
 }
 
 /// Choose a video, match it with turns of the run, render the HUD, save to Photos.
@@ -43,6 +47,10 @@ struct VideoView: View {
     @State private var anchors: [VideoSync.Anchor] = []
     @State private var progress: Double?
     @State private var message: String?
+    @State private var full = false
+    @State private var shared: SharedFile?
+    @State private var rendered: URL?
+    private struct SharedFile: Identifiable { let id = UUID(); let url: URL }
 
     /// nil as long as nothing says when the video was recorded. It is never assumed to start with the run.
     private var sync: Result<VideoSync, Error>? {
@@ -73,8 +81,11 @@ struct VideoView: View {
                 }
             }
             if let message { Text(message).font(MosFont.of(16, .medium)) }
+            if let clock, match != nil {
+                Button("Open Video Coach") { show(0, clock); full = true }.buttonStyle(BigButtonStyle(filled: true)).disabled(progress != nil)
+            }
             Button("Create and save to Photos") { Task { await export() } }
-                .buttonStyle(BigButtonStyle(filled: true))
+                .buttonStyle(BigButtonStyle())
                 .disabled(clock == nil || match == nil || progress != nil)
             Button("Close") { dismiss() }.buttonStyle(BigButtonStyle()).disabled(progress != nil)
         }
@@ -84,6 +95,24 @@ struct VideoView: View {
         .onAppear {
             turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
         }
+        .fullScreenCover(isPresented: $full) {
+            if let clock, let match {
+                VideoCoach(run: run, turns: turns, clock: clock, player: player, line: ScoreLine(turns: turns, rated: run.summary.rated, sync: match),
+                           progress: progress, message: message) { Task { await export(sharing: true) } }
+                    .sheet(item: $shared, onDismiss: removeShared) { ShareFile(url: $0.url) }
+            }
+        }
+        #if DEBUG
+        .task {
+            guard video == nil, let film = await ReviewSeed.clip() else { return }
+            picked(film, nil)
+            for _ in 0..<100 where clock == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            // The test film shows no skiing. Its start is set to a turn so that the line has values to draw.
+            guard clock != nil, turns.count > 6 else { return }
+            anchors = [VideoSync.Anchor(video: 1, track: turns[4].start)]
+            full = true
+        }
+        #endif
         .fileImporter(isPresented: $fromFiles, allowedContentTypes: [.movie]) { result in
             do {
                 let source = try result.get()
@@ -106,7 +135,8 @@ struct VideoView: View {
         let row = match.flatMap { replay.row(at: $0.trackTime(t)) }
         let edges = row?.edges()
         return Card {
-            Picture(player: player).frame(height: 260).background(.black).clipShape(RoundedRectangle(cornerRadius: 16))
+            // A player shows its picture in one layer only.
+            Group { if full { Color.black } else { FilmPicture(player: player) } }.frame(height: 260).background(.black).clipShape(RoundedRectangle(cornerRadius: 16))
             HStack {
                 Button { show(picture - 1) } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(BigButtonStyle()).frame(width: 64).accessibilityLabel("Previous picture")
@@ -117,10 +147,10 @@ struct VideoView: View {
             }
             HStack {
                 Value(title: "Video", value: String(format: "%.2f s", t), size: 18)
-                Value(title: "km/h", value: row?.knownSpeed.map { Show.int($0 * 3.6) } ?? "–", size: 18)
+                Value(title: "km/h", value: row?.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 18)
                 if run.summary.phone == nil {
-                    Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "–", size: 18)
-                    Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "–", size: 18)
+                    Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "--", size: 18)
+                    Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "--", size: 18)
                 }
             }
             if run.summary.phone == nil, !run.summary.rated {
@@ -132,6 +162,9 @@ struct VideoView: View {
 
     private func show(_ i: Int) {
         guard let clock else { return }
+        show(i, clock)
+    }
+    private func show(_ i: Int, _ clock: FrameClock) {
         picture = min(max(i, 0), clock.times.count - 1)
         player.seek(to: CMTime(seconds: clock.middle(of: picture), preferredTimescale: 90_000), toleranceBefore: .zero, toleranceAfter: .zero)
     }
@@ -218,8 +251,8 @@ struct VideoView: View {
         }
     }
 
-    private func export() async {
-        guard let video, let match else { return }
+    private func export(sharing: Bool = false) async {
+        guard let video, let match, progress == nil else { return }
         message = nil
         progress = 0
         let summary = run.summary
@@ -237,13 +270,29 @@ struct VideoView: View {
         }
         do {
             let out = try await VideoOverlay.render(video: video, sync: match, data: data) { p in progress = p }
-            defer { try? FileManager.default.removeItem(at: out) }
-            try await VideoOverlay.saveToPhotos(out)
-            message = "Done. The video is in Photos."
+            if sharing {
+                rendered = out
+                if full {
+                    shared = SharedFile(url: out)
+                } else {
+                    removeShared()
+                    message = "The video was not shared because Video Coach was closed. You can save it to Photos here."
+                }
+            } else {
+                defer { try? FileManager.default.removeItem(at: out) }
+                try await VideoOverlay.saveToPhotos(out)
+                message = "Done. The video is in Photos."
+            }
         } catch {
             message = error.localizedDescription
         }
         progress = nil
+    }
+
+    /// The rendered copy is only needed while the share sheet is open.
+    private func removeShared() {
+        if let rendered { try? FileManager.default.removeItem(at: rendered) }
+        rendered = nil
     }
 
     private func share(_ f: Focus, _ s: SkiIndex.SubScores) -> Double {

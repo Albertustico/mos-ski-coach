@@ -79,6 +79,7 @@ struct RootView: View {
     @State private var reviewTimeline: Run?
     @State private var reviewStudio: Run?
     @State private var reviewMotion: Run?
+    @State private var reviewVideo: Run?
     #endif
 
     var body: some View {
@@ -125,6 +126,7 @@ struct RootView: View {
         .sheet(item: $reviewSheet) { reviewContent($0) }
         .sheet(item: $reviewTimeline) { run in NavigationStack { RevisionView(run: run) } }
         .fullScreenCover(item: $reviewMotion) { run in NavigationStack { MotionView(run: run, turn: RunAnalysis.of(run).rows.count / 2) } }
+        .sheet(item: $reviewVideo) { run in VideoView(run: run, track: RunAnalysis.of(run).track) }
         .sheet(item: $reviewStudio) { run in
             let a = RunAnalysis.of(run)
             NavigationStack { AnalysisStudio(markers: a.rows.map { $0.start - run.summary.start }, telemetry: a.track, origin: run.summary.start) }
@@ -247,7 +249,7 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...63).contains(id) else { return }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...64).contains(id) else { return }
         if (49...54).contains(id) { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
         if id >= 22 { model.mode = .flow }
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
@@ -321,6 +323,7 @@ struct RootView: View {
         case 61: stage(.sensorLost, .cockpit)
         case 62: stage(.noSpeed, .cockpit)
         case 63: stage(.lift)
+        case 64: reviewVideo = reviewRun(nil)
         default: break
         }
     }

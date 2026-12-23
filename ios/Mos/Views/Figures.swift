@@ -486,19 +486,38 @@ struct RouteSheetView: View {
 
 // MARK: One style
 
-/// Scores of segments as bars. Each bar opens its segment.
+/// Scores of segments as bars above an axis that starts at 0. Each bar opens its segment.
 struct SegmentBars: View {
     let entries: [SeasonIndex.Entry]
+    private static let unit: CGFloat = 0.9
     var body: some View {
+        if !entries.isEmpty {
+            bars.padding(.leading, 30).background(alignment: .bottom) { axis }
+        }
+    }
+
+    private var axis: some View {
+        ZStack(alignment: .bottom) {
+            ForEach([0, 40, 80, 120, 160], id: \.self) { v in
+                HStack(spacing: 6) {
+                    Text(String(v)).font(MosFont.of(10)).monospacedDigit().foregroundStyle(MosColor.secondary).frame(width: 24, alignment: .trailing)
+                    Rectangle().fill(MosColor.line).frame(height: 1)
+                }
+                .frame(height: 12).offset(y: 6 - CGFloat(v) * Self.unit)
+            }
+        }.accessibilityHidden(true)
+    }
+
+    private var bars: some View {
         let top = entries.map(\.segment.iq).max()
-        HStack(alignment: .bottom, spacing: entries.count > 8 ? 4 : 12) {
+        return HStack(alignment: .bottom, spacing: entries.count > 8 ? 4 : 12) {
             ForEach(entries.indices, id: \.self) { i in
                 let entry = entries[i]
                 NavigationLink(value: entry.route) {
                     VStack(spacing: 6) {
                         Text(String(entry.segment.iq)).font(MosFont.of(entries.count > 8 ? 9 : 14, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                         RoundedRectangle(cornerRadius: 5).fill(entry.segment.iq == top ? MosColor.teal : MosColor.grey)
-                            .frame(height: max(4, CGFloat(min(160, entry.segment.iq)) * 0.9))
+                            .frame(height: max(4, CGFloat(min(160, entry.segment.iq)) * Self.unit))
                     }.frame(maxWidth: 46, minHeight: 44, alignment: .bottom).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
