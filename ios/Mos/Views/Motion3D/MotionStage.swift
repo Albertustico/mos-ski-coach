@@ -3,8 +3,7 @@ import MosMapCore
 import SceneKit
 import SwiftUI
 
-/// The dark stage with the 3D scene. One finger to the side turns it, up and down still scrolls the page,
-/// two fingers tilt and pinch zooms.
+/// The dark stage with the 3D scene, moved with `OrbitGestures`.
 struct MotionStage: UIViewRepresentable {
     let replay: MotionReplay
     let player: MotionPlayer
@@ -21,16 +20,7 @@ struct MotionStage: UIViewRepresentable {
     func makeUIView(context: Context) -> SCNView {
         let c = context.coordinator
         let view = MotionStage.view(c.stage)
-        let turn = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.turn))
-        turn.maximumNumberOfTouches = 1
-        turn.delegate = c
-        let tilt = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.turn))
-        tilt.minimumNumberOfTouches = 2
-        tilt.delegate = c
-        let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch))
-        pinch.delegate = c
-        for g in [turn, tilt, pinch, UITapGestureRecognizer(target: c, action: #selector(Coordinator.tap))] { view.addGestureRecognizer(g) }
-        c.sideways = turn
+        c.attach(to: view)
         return view
     }
 
@@ -72,11 +62,11 @@ struct MotionStage: UIViewRepresentable {
         return view
     }
 
-    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    @MainActor final class Coordinator {
         let stage = MotionScene()
+        private let gestures = OrbitGestures()
         var replay: MotionReplay?
         weak var player: MotionPlayer?
-        weak var sideways: UIPanGestureRecognizer?
         var onPick: (Double) -> Void = { _ in }
         var angle = MotionAngle.front
         var resets = 0
@@ -87,34 +77,18 @@ struct MotionStage: UIViewRepresentable {
             stage.apply(replay.pose(at: t), trail: replay.trail(until: t, seconds: MotionScene.trailSeconds), still: still)
         }
 
-        @objc func turn(_ g: UIPanGestureRecognizer) {
-            let d = g.translation(in: g.view)
-            stage.orbit(Double(d.x), g === sideways ? 0 : Double(d.y))
-            g.setTranslation(.zero, in: g.view)
+        func attach(to view: SCNView) {
+            gestures.onTurn = { [weak self] in self?.stage.orbit($0, $1) }
+            gestures.onZoom = { [weak self] in self?.stage.scale(by: $0) }
+            gestures.onTap = { [weak self, weak view] p in if let view { self?.tap(p, in: view) } }
+            gestures.attach(to: view)
         }
 
-        @objc func pinch(_ g: UIPinchGestureRecognizer) {
-            stage.scale(by: Double(g.scale))
-            g.scale = 1
-        }
-
-        @objc func tap(_ g: UITapGestureRecognizer) {
-            guard let view = g.view as? SCNView else { return }
-            let p = g.location(in: view)
+        private func tap(_ p: CGPoint, in view: SCNView) {
             let a = view.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 0)), b = view.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 1))
             guard a.y > 0, b.y < 0 else { return }          // above the horizon
             let f = a.y / (a.y - b.y)
             if let t = stage.time(nearX: Double(a.x + (b.x - a.x) * f), z: Double(a.z + (b.z - a.z) * f)) { onPick(t) }
-        }
-
-        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard g === sideways, let v = sideways?.velocity(in: g.view) else { return true }
-            return abs(v.x) > abs(v.y)
-        }
-
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            // tilt and zoom together, but never together with the page
-            g.view === other.view
         }
     }
 }
