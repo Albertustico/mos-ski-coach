@@ -416,9 +416,12 @@ struct TipList: View {
             Button { model.repeatTip(tip.text) } label: {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 9) {
-                        Image(systemName: "speaker.wave.2").font(.system(size: 10)).foregroundStyle(MosColor.navy)
-                            .frame(width: 22, height: 22).background(Color(hex: 0xC3D2DE), in: Circle())
-                        Caps(Show.clock(tip.time), size: 10.5, color: MosColor.text)
+                        if let style = tip.discipline {
+                            DisciplineIcon(discipline: style, size: 22)
+                            Caps(style.rawValue, size: 10.5, color: MosColor.text)
+                            Spacer(minLength: 0)
+                        }
+                        Text(Show.clock(tip.time)).font(MosFont.of(10.5)).foregroundStyle(MosColor.secondary)
                     }
                     Text(tip.text).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).lineSpacing(3).multilineTextAlignment(.leading)
                 }.frame(maxWidth: .infinity, minHeight: 111, alignment: .leading).padding(.horizontal, 24)
