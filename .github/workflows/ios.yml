@@ -174,7 +174,7 @@ jobs:
             -only-testing:MotionTests/MotionTests -derivedDataPath build/dd -resultBundlePath build/motion.xcresult test-without-building 2>&1 | tee build/motion.log || true
           grep 'Motion authorization verified' build/motion.log
           grep 'TEST EXECUTE SUCCEEDED' build/motion.log
-      - name: Capture 55 views on the iPhone
+      - name: Capture 64 views on the iPhone
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
         timeout-minutes: 30
         run: |
@@ -183,11 +183,11 @@ jobs:
           # capture.sh <simulator> <file prefix>: one picture of every review screen
           failed=""
           mkdir -p build/crashes
-          # ascending order, because the screens from 49 on delete the review data
-          for i in {0..54}; do
+          # ascending order, because 49 to 54 delete the review data and 55 creates it again
+          for i in {0..63}; do
             xcrun simctl launch --terminate-running-process "$1" com.mos.skicoach -review "$i" || failed="$failed $i"
             case "$i" in
-              6|9|13|19|23|24|29|3[0-4]|36|47|48) sleep 13 ;;   # maps, 3D and calculated recordings
+              6|9|13|17|19|23|24|29|3[0-6]|47|48|55|57|58|60|63) sleep 13 ;;   # maps, 3D and calculated recordings
               *) sleep 5 ;;
             esac
             xcrun simctl spawn "$1" launchctl list | grep com.mos.skicoach || failed="$failed $i"
@@ -212,7 +212,7 @@ jobs:
           xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO \
             -only-testing:MotionTests/FlowTests -derivedDataPath build/dd -resultBundlePath build/flow.xcresult \
             test-without-building 2>&1 | tee build/flow.log | grep -E "Test Case|error:|TEST EXECUTE" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Capture 55 views on an iPad
+      - name: Capture 64 views on an iPad
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
         timeout-minutes: 35
         run: |
