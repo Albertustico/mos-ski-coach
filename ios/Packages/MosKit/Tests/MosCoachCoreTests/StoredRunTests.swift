@@ -29,7 +29,7 @@ final class StoredRunTests: XCTestCase {
         XCTAssertEqual(s.msi, 112)
         XCTAssertEqual(s.sub.rhythm, 75)
         XCTAssertNil(s.hasGap)
-        XCTAssertTrue(s.hasTechnique)
+        XCTAssertTrue(s.measured)
 
         let turn = """
         {"start":10,"duration":1.8,"isRight":true,"maxEdge":44,"maxEdgeInside":38,"edgeDifference":6,"timeTo80":0.5,"earlyEdging":0.6,

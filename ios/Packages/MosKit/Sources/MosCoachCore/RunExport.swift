@@ -82,19 +82,16 @@ extension TrackPoint {
 }
 
 extension RunSummary {
-    /// Without a single rated boot turn all technique values are only the initial zeros.
-    public var hasTechnique: Bool { phone == nil && maxEdge > 0 }
-
     /// For export: values that were not measured are null.
     public func known() throws -> JSONValue {
         var o = try JSONValue(self)
-        if !hasTechnique {
+        if !measured {
             for k in ["medianEdge", "maxEdge", "medianEdgeLeftTurns", "medianEdgeRightTurns", "earlyEdging", "edgeSimilarity",
                       "parallelism", "rollRate", "backseatShare", "forwardShare", "rough", "sub"] { o[k] = .null }
         }
         if medianEdgeLeftTurns == 0 { o["medianEdgeLeftTurns"] = .null }
         if medianEdgeRightTurns == 0 { o["medianEdgeRightTurns"] = .null }
-        if !hasTechnique && (phone == nil || turnCount == 0) { o["gPeak"] = .null }
+        if !measured && (phone == nil || turnCount == 0) { o["gPeak"] = .null }
         // without a location there is no speed and no distance
         if topSpeed == 0 && distance == 0 { o["topSpeed"] = .null; o["distance"] = .null }
         if descent == 0 { o["descent"] = .null }

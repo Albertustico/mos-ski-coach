@@ -101,6 +101,27 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertNil(s.phone)
     }
 
+    /// Edges of rejected turns are not measurements, also after a crash.
+    func testInterruptedRunWithoutRatedTurnsIsNotMeasured() throws {
+        for rated in [false, true] {
+            let file = folder.appendingPathComponent("rated-\(rated)")
+            let j = try RunJournal(file)
+            try j.begin(epoch: day, phone: false)
+            for i in 0..<8 {
+                var m = turn(i)
+                m.reliable = rated && i == 0
+                try j.append(.init(turn: m))
+            }
+            try j.flush()
+            let s = try XCTUnwrap(RunJournal(file).recover().first?.run.summary)
+            XCTAssertEqual(s.measured, rated)
+            XCTAssertEqual(s.turnCount, 8)
+            XCTAssertEqual(try s.known()["maxEdge"], rated ? .int(40) : .null)
+            let stored = try JSONDecoder().decode(RunSummary.self, from: StoredRun.data(s))
+            XCTAssertEqual(stored.measured, rated)
+        }
+    }
+
     func testInterruptedPhoneRunStaysAPhoneRun() throws {
         let j = try RunJournal(url)
         try j.begin(epoch: day, phone: true)
@@ -113,6 +134,7 @@ final class JournalStorageTests: XCTestCase {
         let s = try XCTUnwrap(RunJournal(url).recover().first?.run.summary)
         XCTAssertEqual(s.phone?.inclination, 20)
         XCTAssertEqual(s.phone?.leftSeconds, 2)
+        XCTAssertFalse(s.measured)
         XCTAssertEqual(s.interrupted, true)
     }
 
