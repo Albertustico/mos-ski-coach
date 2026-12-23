@@ -1,0 +1,68 @@
+import MosFusion
+import MosStore
+import SwiftUI
+
+extension RunSummary {
+    /// The rider was asked about this run, or still has to be.
+    var hasQuestion: Bool { needsConfirmation || confirmed != nil }
+    /// Label for a run that is not part of the totals.
+    var openLabel: String? { countsInTotals ? nil : confirmed == false ? "Not counted" : "Unconfirmed" }
+}
+
+extension Collection where Element == Run {
+    /// Runs that belong in totals, records and season values.
+    var counted: [Run] { filter { $0.summary.countsInTotals } }
+
+    /// "3 runs, 1 unconfirmed"
+    var countText: String {
+        let summaries = map(\.summary)
+        let sure = summaries.filter(\.countsInTotals).count, open = summaries.filter(\.needsConfirmation).count
+        let text = "\(sure) \(sure == 1 ? "run" : "runs")"
+        return open == 0 ? text : sure == 0 ? "\(open) unconfirmed" : text + ", \(open) unconfirmed"
+    }
+}
+
+/// Without detected turns the way down may have been a gondola or a bus, so the rider decides. The answer can be changed later.
+struct RunDecision: View {
+    @Environment(AppModel.self) private var model
+    let run: Run
+    @State private var failed = false
+
+    var body: some View {
+        let answer = run.summary.confirmed
+        VStack(alignment: .leading, spacing: 13) {
+            Label(title(answer), systemImage: answer == nil ? "questionmark.circle" : answer == true ? "checkmark.circle" : "minus.circle")
+                .font(MosFont.of(15, .medium))
+            Text(answer == nil
+                 ? "No turns were detected, so this may have been a gondola or a bus. It stays out of totals, records and trophies until you decide."
+                 : "You can change this at any time. The recording is kept either way.")
+                .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+            HStack(spacing: 10) {
+                choice("Count as ski run", true, answer)
+                choice("Don't count", false, answer)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(18).instrumentCard(26)
+        .alert("Your answer could not be saved. Nothing was changed.", isPresented: $failed) { Button("OK") {} }
+    }
+
+    private func title(_ answer: Bool?) -> String {
+        answer == nil ? "Was this a ski run?" : answer == true ? "Counted as a ski run" : "Not counted"
+    }
+
+    private func choice(_ text: String, _ value: Bool, _ answer: Bool?) -> some View {
+        let on = answer == value
+        return Button {
+            guard !on else { return }
+            if model.setConfirmed(value, for: run) {
+                if let session = run.session { HealthExport.decided(session, counts: value) }
+            } else { failed = true }
+        } label: {
+            Text(text).font(MosFont.of(14, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(on ? .white : MosColor.text)
+                .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
+                .background(on ? MosColor.navy : MosColor.tile, in: Capsule()).contentShape(Capsule())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}

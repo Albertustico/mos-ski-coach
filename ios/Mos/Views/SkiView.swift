@@ -434,7 +434,8 @@ struct ProgramView: View {
                 Text("Live").tag(1)
                 Text("Off").tag(2)
             }.pickerStyle(.segmented)
-            Button("Test voice and music ducking") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
+            Button("Test voice and music ducking") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.voiceTestBlock != nil)
+            if let block = model.voiceTestBlock { Text(block).font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
             Toggle("Mute",isOn:$model.muted).frame(minHeight:48)
             Text("\(ScoreName.title) is experimental. All angles are estimates from boot motion. There is no pressure sensor.")
             Button("Hear a summary of the last run") { model.respond(to:.lastRun) }.buttonStyle(BigButtonStyle())

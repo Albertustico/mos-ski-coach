@@ -80,7 +80,7 @@ struct MoreTab: View {
                         link("Audio coaching", "waveform", .audio)
                     }
                     RowGroup(title: "Skiing") {
-                        link("All runs and records", "list.bullet", .history, runs.isEmpty ? "" : String(runs.count))
+                        link("All runs and records", "list.bullet", .history, runs.isEmpty ? "" : String(runs.counted.count))
                         link("Training and challenges", "medal", .programs)
                         Button { rider = true } label: { RowLabel(title: "Trophies and rider data", symbol: "trophy") }
                         link("Video studio", "video", .video)
@@ -228,19 +228,30 @@ struct AudioPage: View {
     }
 }
 
+extension AppModel {
+    /// Why the voice test cannot play right now, nil if it can.
+    var voiceTestBlock: String? {
+        if muted { return "The coach is off." }
+        if canTestVoice { return nil }
+        return mode == .track ? "The voice is off in Track mode." : "While recording, the test only plays when you stand still or ride the lift."
+    }
+}
+
 struct VoicesPage: View {
     @Environment(AppModel.self) private var model
     @AppStorage("voiceID") private var voice = ""
+    private func sample() { if model.voiceTestBlock == nil { model.testVoice() } }
+    private func mark(_ on: Bool) -> String { on ? "checkmark" : model.voiceTestBlock == nil ? "play" : "circle" }
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
                 RowGroup(title: "Coach voice, recommended") {
-                    Button { voice = ""; model.testVoice() } label: { RowLabel(title: "Studio recordings", symbol: "waveform", trailing: voice.isEmpty ? "checkmark" : "play") }
+                    Button { voice = ""; sample() } label: { RowLabel(title: "Studio recordings", symbol: "waveform", trailing: mark(voice.isEmpty)) }
                 }
                 RowGroup(title: "iOS voices") {
                     ForEach(AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-US" }, id: \.identifier) { v in
-                        Button { voice = v.identifier; model.testVoice() } label: {
-                            RowLabel(title: v.name, symbol: "speaker.wave.1", trailing: voice == v.identifier ? "checkmark" : "play")
+                        Button { voice = v.identifier; sample() } label: {
+                            RowLabel(title: v.name, symbol: "speaker.wave.1", trailing: mark(voice == v.identifier))
                         }
                     }
                 }
@@ -248,7 +259,8 @@ struct VoicesPage: View {
                     Caps("Private recordings").padding(.leading, 20)
                     PrivateRecordings().padding(20).instrumentCard()
                 }
-                Text("Choosing a voice plays a sample, except in Track mode and when the coach is off.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                Text(model.voiceTestBlock.map { "You can choose a voice, but no sample plays now. " + $0 } ?? "Choosing a voice plays a sample.")
+                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.background)

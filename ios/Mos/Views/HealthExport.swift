@@ -1,4 +1,5 @@
 import HealthKit
+import MosFusion
 import MosStore
 import SwiftUI
 
@@ -20,49 +21,122 @@ enum HealthExport {
         return store.authorizationStatus(for:HKObjectType.workoutType()) == .sharingAuthorized
     }
 
+    /// What Health should hold for one ski day, copied before the asynchronous work starts.
+    private struct SkiDay {
+        struct Descent { let start: Date, end: Date, distance: Double }
+        let start: Date, end: Date, height: Double, runs: [Descent]
+        @MainActor init?(_ session: Session) {
+            guard let end = session.end, end > session.start else { return nil }
+            // a manual phone recording is no descent unless the rider says so
+            let counted = session.runs.filter {
+                let s = $0.summary
+                return $0.end > $0.start && s.countsInTotals && (s.phone?.manual != true || s.confirmed == true)
+            }
+            start = session.start
+            self.end = end
+            height = counted.reduce(0) { $0 + $1.descent }
+            runs = counted.map { Descent(start: $0.start, end: $0.end, distance: $0.distance) }
+        }
+    }
+
+    // Ski days handed to Health, and those whose last write is not confirmed. The value says if it corrects an older entry.
+    private static let daysKey = "healthDays", openKey = "healthOpenDays"
+    private static func name(_ session: Session) -> String { String(Int((session.start.timeIntervalSinceReferenceDate * 1000).rounded())) }
+    private static var days: [String] { UserDefaults.standard.stringArray(forKey: daysKey) ?? [] }
+    private static var waiting: [String: Bool] {
+        get { UserDefaults.standard.dictionary(forKey: openKey) as? [String: Bool] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: openKey) }
+    }
+    private static var enabled: Bool { UserDefaults.standard.bool(forKey: "exportSkiHealth") }
+    private static var last: Task<Void, Never>?
+
+    /// Writes the finished ski day. Unconfirmed runs stay out until the rider counts them.
     static func finish(_ session: Session) {
-        let defaults = UserDefaults.standard
-        guard available,defaults.bool(forKey:"exportSkiHealth") else { return }
-        let start = session.start, end = session.end ?? Date()
-        let runs = session.runs.filter { $0.end > $0.start && $0.summary.phone?.manual != true }
-        guard !runs.isEmpty, end > start else { return }
-        let kg = defaults.double(forKey:"skiWeight")
+        guard available, enabled else { return }
+        let key = name(session)
+        if !days.contains(key) { UserDefaults.standard.set(days + [key], forKey: daysKey) }
+        write(session, correction: false)
+    }
+
+    /// The rider counted or rejected a run. Only days that went through the export are touched.
+    static func decided(_ session: Session, counts: Bool) {
+        guard available, days.contains(name(session)), enabled || !counts else { return }
+        write(session, correction: true)
+    }
+
+    /// Repeats writes that failed or were cut off by closing the app.
+    static func resume(_ sessions: [Session]) {
+        guard available, !waiting.isEmpty else { return }
+        var seen = Set<String>()
+        for session in sessions where seen.insert(name(session)).inserted {
+            if let correction = waiting[name(session)], correction || enabled { write(session, correction: correction) }
+        }
+    }
+
+    /// Removes the app's own entry of the day and writes it again, so a day never appears twice.
+    private static func write(_ session: Session, correction: Bool) {
+        guard let day = SkiDay(session) else { return }
+        let key = name(session), before = last
+        waiting[key] = correction || waiting[key] == true
+        last = Task {
+            await before?.value
+            do {
+                try await remove(day)
+                if !day.runs.isEmpty { try await save(day) }
+                waiting[key] = nil
+                UserDefaults.standard.set(correction ? "Ski day corrected" : day.runs.isEmpty ? "No confirmed run to save yet" : "Last ski day saved", forKey: "healthResult")
+            } catch {
+                UserDefaults.standard.set((correction ? "The ski day could not be corrected in Health. " : "") + error.localizedDescription, forKey: "healthResult")
+            }
+        }
+    }
+
+    /// Health lets an app delete only what it wrote itself, and only while it may write that type.
+    private static func remove(_ day: SkiDay) async throws {
+        let range = HKQuery.predicateForSamples(withStart: day.start.addingTimeInterval(-1), end: day.end.addingTimeInterval(1), options: [.strictStartDate, .strictEndDate])
+        for type in [HKObjectType.workoutType(), distance, energy] as [HKSampleType] {
+            // without permission for distance or energy the workout alone is still handled
+            guard type == HKObjectType.workoutType() || store.authorizationStatus(for: type) == .sharingAuthorized else { continue }
+            do { _ = try await store.deleteObjects(of: type, predicate: range) }
+            catch let error as HKError where error.code == .errorNoData { continue }
+        }
+    }
+
+    private static func save(_ day: SkiDay) async throws {
+        let kg = UserDefaults.standard.double(forKey: "skiWeight")
         let config = HKWorkoutConfiguration()
         config.activityType = .downhillSkiing
         config.locationType = .outdoor
-        let builder = HKWorkoutBuilder(healthStore:store,configuration:config,device:.local())
-        let descent = runs.reduce(0.0) { $0 + $1.descent }
+        let builder = HKWorkoutBuilder(healthStore: store, configuration: config, device: .local())
         var samples = [HKSample]()
-        for run in runs {
-            if run.distance > 0, store.authorizationStatus(for:distance) == .sharingAuthorized {
-                samples.append(HKQuantitySample(type:distance,quantity:HKQuantity(unit:.meter(),doubleValue:run.distance),start:run.start,end:run.end))
+        for run in day.runs {
+            if run.distance > 0, store.authorizationStatus(for: distance) == .sharingAuthorized {
+                samples.append(HKQuantitySample(type: distance, quantity: HKQuantity(unit: .meter(), doubleValue: run.distance), start: run.start, end: run.end))
             }
-            if kg > 0, store.authorizationStatus(for:energy) == .sharingAuthorized {
+            if kg > 0, store.authorizationStatus(for: energy) == .sharingAuthorized {
                 // Compendium 19150, active minutes only, less resting metabolic rate.
                 let kcal = 3.3 * kg * run.end.timeIntervalSince(run.start) / 3600
-                samples.append(HKQuantitySample(type:energy,quantity:HKQuantity(unit:.kilocalorie(),doubleValue:kcal),start:run.start,end:run.end))
+                samples.append(HKQuantitySample(type: energy, quantity: HKQuantity(unit: .kilocalorie(), doubleValue: kcal), start: run.start, end: run.end))
             }
         }
-        Task {
-            do {
-                try await builder.beginCollection(at:start)
-                try await builder.addMetadata([HKMetadataKeyElevationDescended:HKQuantity(unit:.meter(),doubleValue:descent)])
-                if !samples.isEmpty {
-                    try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
-                        builder.add(samples) { success,error in
-                            if let error { result.resume(throwing:error) }
-                            else if success { result.resume() }
-                            else { result.resume(throwing:CocoaError(.fileWriteUnknown)) }
-                        }
+        do {
+            try await builder.beginCollection(at: day.start)
+            // 0 means the height is unknown
+            if day.height > 0 { try await builder.addMetadata([HKMetadataKeyElevationDescended: HKQuantity(unit: .meter(), doubleValue: day.height)]) }
+            if !samples.isEmpty {
+                try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
+                    builder.add(samples) { success, error in
+                        if let error { result.resume(throwing: error) }
+                        else if success { result.resume() }
+                        else { result.resume(throwing: CocoaError(.fileWriteUnknown)) }
                     }
                 }
-                try await builder.endCollection(at:end)
-                _ = try await builder.finishWorkout()
-                defaults.set("Last ski day saved",forKey:"healthResult")
-            } catch {
-                builder.discardWorkout()
-                defaults.set(error.localizedDescription,forKey:"healthResult")
             }
+            try await builder.endCollection(at: day.end)
+            _ = try await builder.finishWorkout()
+        } catch {
+            builder.discardWorkout()
+            throw error
         }
     }
 }

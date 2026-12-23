@@ -90,7 +90,8 @@ struct HomeTab: View {
 
     private var hero: some View {
         let best = index.segments(year).max { $0.iq < $1.iq }
-        let days = Set(season.map { Calendar.current.startOfDay(for: $0.start) }).count
+        let counted = season.counted
+        let days = Set(counted.map { Calendar.current.startOfDay(for: $0.start) }).count
         return Button { records = true } label: {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 12) {
@@ -104,10 +105,10 @@ struct HomeTab: View {
                         .padding(.trailing, 10).accessibilityHidden(true)
                 }
                 HStack {
-                    Stat(title: "Days", value: season.isEmpty ? "--" : String(days))
-                    Stat(title: "Turns", value: Show.turns(season.reduce(0) { $0 + $1.turnCount }))
-                    Stat(title: "Vert", value: Show.height(season.reduce(0.0) { $0 + $1.descent }))
-                    Stat(title: "Top speed", value: season.map(\.topSpeed).max().flatMap { $0 > 0 ? Show.decimal($0 * 3.6) + " km/h" : nil } ?? "--")
+                    Stat(title: "Days", value: counted.isEmpty ? "--" : String(days))
+                    Stat(title: "Turns", value: Show.turns(counted.reduce(0) { $0 + $1.turnCount }))
+                    Stat(title: "Vert", value: Show.height(counted.reduce(0.0) { $0 + $1.descent }))
+                    Stat(title: "Top speed", value: counted.map(\.topSpeed).max().flatMap { $0 > 0 ? Show.decimal($0 * 3.6) + " km/h" : nil } ?? "--")
                 }.padding(.horizontal, 10)
             }
             .padding(12).frame(minHeight: 158)
@@ -130,7 +131,7 @@ struct HomeTab: View {
             DayRoute(runs: day.runs).frame(width: 44, height: 34)
             VStack(alignment: .leading, spacing: 4) {
                 Caps(Show.shortDay(day.id), size: 11)
-                Text("\(day.runs.count) \(day.runs.count == 1 ? "run" : "runs") · \(Show.height(day.runs.reduce(0.0) { $0 + $1.descent }))")
+                Text(day.runs.counted.isEmpty ? day.runs.countText : "\(day.runs.countText) · \(Show.height(day.runs.counted.reduce(0.0) { $0 + $1.descent }))")
                     .font(MosFont.of(15, .medium)).lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -229,7 +230,7 @@ struct ProfileView: View {
                 }.accessibilityLabel("Change picture or name")
                 VStack(spacing: 5) {
                     Text(model.riderName).font(MosFont.of(18, .medium))
-                    Caps("\(runs.count) runs in total", size: 11)
+                    Caps("\(runs.counted.count) runs in total", size: 11)
                 }
                 bestEver
                 VStack(spacing: 20) {

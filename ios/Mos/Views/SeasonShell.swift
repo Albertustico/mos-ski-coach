@@ -67,7 +67,8 @@ struct RootView: View {
         .background(MosColor.background.ignoresSafeArea())
         .font(MosFont.of(15)).foregroundStyle(MosColor.text).tint(MosColor.iceBlue)
         .buttonStyle(.plain)
-        .task(id: runs.map(\.persistentModelID)) { await rebuild() }
+        .task(id: runs.map { RunKey(id: $0.persistentModelID, counts: $0.summary.countsInTotals) }) { await rebuild() }
+        .task { HealthExport.resume(runs.compactMap(\.session)) }
         .onChange(of: phase) { _, state in if state == .background { model.assistant.finish(cancel: true) } }
         .onChange(of: model.active) { _, active in if active { tab = .ski } }
         .onAppear {
@@ -91,6 +92,9 @@ struct RootView: View {
         }
         #endif
     }
+
+    /// An answer to "Was this a ski run?" changes the season without changing the number of runs.
+    private struct RunKey: Equatable { let id: PersistentIdentifier; let counts: Bool }
 
     private func rebuild() async {
         var result = [SeasonIndex.Entry]()
