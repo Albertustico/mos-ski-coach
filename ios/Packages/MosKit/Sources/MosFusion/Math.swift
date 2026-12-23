@@ -48,6 +48,8 @@ public struct Quat: Equatable, Codable, Sendable {
             Vec3(2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)),
             Vec3(2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)))
     }
+    /// A sensor that lost its orientation sends zeros or full scale. `matrix` would turn that into a plausible attitude.
+    public var isUnit: Bool { abs((w * w + x * x + y * y + z * z).squareRoot() - 1) < 0.02 }
     /// Inverse of `matrix`, used by tests and simulation.
     public init(matrix m: Mat3) {
         let t = m.r0.x + m.r1.y + m.r2.z

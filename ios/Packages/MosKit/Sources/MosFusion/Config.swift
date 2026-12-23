@@ -15,11 +15,18 @@ public struct FusionConfig: Sendable {
     public var axisMinSpeed = 3.0         // m/s
     public var refineAlpha = 0.02
     public var slipAngle = 10.0           // deg
+    public var slipTurns = 3              // consecutive turns that must agree before the mounting is dropped
+
+    public var mountDoubtAngle = 8.0      // deg, constant difference between the boots in turns to both sides
+    public var mountDoubtTurns = 3        // turns to each side before that is judged
 
     // Turn segmentation
     public var hysteresis = 5.0           // deg
     public var minTurn = 0.6              // s
     public var maxTurn = 6.0
+    public var edgeDwell = 0.06           // s beyond the hysteresis before an edge change counts
+    public var maxRoll = 90.0             // deg, beyond this the boot lies on its side or upside down: a fall
+    public var maxPitch = 75.0            // deg, near 90 the roll angle is undefined
 
     // Metrics
     public var aFrameDiff = 8.0           // deg
@@ -61,13 +68,25 @@ public struct FusionConfig: Sendable {
     public var pauseSeconds = 20.0
     public var stateHold = 10.0           // s
     public var maxPlausibleSpeed = 150 / 3.6
+    /// s after the measurement. GPS measures once a second, so this allows two missing values. In 3 s a skier can brake
+    /// from 60 km/h to a stop or get that fast. The app also refuses positions that are older than 3 s.
+    public var speedAge = 3.0
+    // Without a known speed only a clear descent with turns is a run. Stairs and walking stay below 1 m/s.
+    public var blindSink = -1.0           // m/s
+    public var blindEdgeChanges = 3       // in 10 s
+    /// s in which boots and barometer show no movement at all end a run without a known speed. A traverse without
+    /// a turn lasts less, and it still sinks.
+    public var quietSeconds = 60.0
+    public var quietClimb = 0.2           // m/s, up or down
+
+    public var bootGap = 1.0              // s without boot data that make a run incomplete
+    public var minDescent = 30.0          // m, a run without turns must be at least this high
+    public var glideSeconds = 10.0        // s of fast sinking start a run even without turns
 
     // iPhone in the thigh pocket
     public var phoneLowPass = 1.0         // Hz
     public var phoneSpeedAge = 10.0       // s, an older GPS speed does not count any more
-    public var phoneGlide = 10.0          // s of fast sinking start a run even without turns
     public var phoneSwing = 20.0          // deg/s, rotation that counts as a swing in the sensor check
-    public var phoneMinDescent = 30.0     // m, a run without turns must be at least this high
 
     public init() {}
 }

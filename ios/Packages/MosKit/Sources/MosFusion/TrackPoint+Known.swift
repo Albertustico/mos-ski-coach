@@ -1,0 +1,45 @@
+/// Height above sea level for a track point, 0 if unknown. The barometer alone knows only changes, so it needs a base.
+/// Without a barometer the height of the location counts, but only if it is accurate enough.
+public func trackHeight(base: Double?, relative: Double?, gps: Double? = nil, gpsAccuracy: Double = -1) -> Double {
+    if let base, let relative { return base + relative }
+    if relative == nil, let gps, gps.isFinite, gpsAccuracy > 0, gpsAccuracy <= 20 { return gps }
+    return 0
+}
+
+/// A track point has plain numbers only. Where the boots sent nothing current, both angles and g are 0, so that the
+/// position is kept and nobody takes an old angle for a measurement.
+public extension TrackPoint {
+    /// The position together with the live values that are current at this moment.
+    init(t: Double, fix: LocationFix, speed: Double, alt: Double, live: LiveState) {
+        self.init(t: t, lat: fix.lat, lon: fix.lon, speed: speed, alt: alt,
+                  edgeLeft: live.stale ? 0 : live.edgeLeft, edgeRight: live.stale ? 0 : live.edgeRight,
+                  g: live.stale ? 0 : live.g, fixTime: fix.t, accuracy: fix.accuracy)
+    }
+
+    /// Edge angles, nil if they were not measured. Pass `RunSummary.measured`: without a reliable turn no angle of the
+    /// run may be shown. Exactly 0 for both boots means that nothing was known, for example with the phone alone.
+    func edges(measured: Bool = true) -> (left: Double?, right: Double?) {
+        guard measured, edgeLeft != 0 || edgeRight != 0 else { return (nil, nil) }
+        func known(_ v: Double) -> Double? { v.isFinite ? abs(v) : nil }
+        return (known(edgeLeft), known(edgeRight))
+    }
+
+    func strongestEdge(measured: Bool = true) -> Double? {
+        let e = edges(measured: measured)
+        return [e.left, e.right].compactMap { $0 }.max()
+    }
+
+    /// nil if the load was not measured.
+    var knownG: Double? { g.isFinite && g > 0 ? g : nil }
+}
+
+/// An unknown speed is stored as a negative number, like in Core Location. The files stay readable for older versions.
+public extension TrackPoint {
+    /// m/s, nil if it was not measured or too old at this point.
+    var knownSpeed: Double? { speed >= 0 ? speed : nil }
+}
+
+public extension TurnMetrics {
+    /// m/s, nil if unknown. Turns saved by older versions have 0 without GPS, and nobody turns at 0.
+    var knownSpeed: Double? { speed > 0 ? speed : nil }
+}
