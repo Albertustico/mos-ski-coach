@@ -34,6 +34,9 @@ struct IQDetail: View {
     /// Why there is no score.
     var reason: String? = nil
     @State private var open: Metric?
+    @State private var openItem: TechniqueLayout.Item?
+    /// Control, Intensity and Line (true) or the four parts of the score.
+    @AppStorage("techniqueCIL") private var cil = true
     @Environment(\.dismiss) private var dismiss
     @Query private var runs: [Run]
     @State private var best: [Double] = []
@@ -81,8 +84,21 @@ struct IQDetail: View {
                     Text(reason ?? "There is no reliable \(ScoreName.title) for this measurement.")
                 }
             }
-            ForEach(Metric.groups.indices,id:\.self) { i in
-                pillar(i)
+            Picker("Grouping", selection: $cil) {
+                Text("Control, Intensity, Line").tag(true)
+                Text("Score parts").tag(false)
+            }.pickerStyle(.segmented)
+            if cil {
+                let kind = TechniqueLayout.discipline(of: rows)
+                Text(kind.map { "Parts for \($0.rawValue.lowercased()) turns" } ?? "No single kind of turn recognised, parts for carved turns")
+                    .font(.footnote).foregroundStyle(MosColor.secondary)
+                ForEach(TechniqueLayout.groups(for: kind), id: \.category) { group($0) }
+                Text("Grouping by Alto. It changes no score and has no score of its own.")
+                    .font(.footnote).foregroundStyle(MosColor.secondary)
+            } else {
+                ForEach(Metric.groups.indices,id:\.self) { i in
+                    pillar(i)
+                }
             }
             Text("Local estimate from motion data. Each line is compared with your best measurement of the same kind. Load share comes from acceleration, turn shape from edge movement. Separation needs the iPhone fixed to your chest. Missing values show --.")
                 .font(.footnote).foregroundStyle(MosColor.secondary)
@@ -156,14 +172,67 @@ struct IQDetail: View {
             if let v { ProgressView(value:min(100,max(0,v)),total:100).tint(MosColor.navy) }
         }.frame(minHeight:44).contentShape(Rectangle())
     }
+    private func group(_ group: TechniqueLayout.Group) -> some View {
+        Card {
+            Text(group.category.rawValue).font(.title3.bold())
+            ForEach(group.items, id: \.self) { item($0) }
+        }
+    }
+    @ViewBuilder private func item(_ item: TechniqueLayout.Item) -> some View {
+        switch item {
+        case .metric(let metric):
+            if let id = run?.persistentModelID {
+                NavigationLink(value: Route.metric(id, nil, metric, turn: turn)) { line(metric, "chevron.right") }.accessibilityHint("Opens the chart")
+            } else {
+                Button { withAnimation(.spring(duration: 0.3)) { open = open == metric ? nil : metric } } label: {
+                    line(metric, open == metric ? "chevron.up" : "chevron.down")
+                }.accessibilityHint("Shows what the value means")
+                if open == metric {
+                    Text(metric.definition + (metric.meanValue(rows) == nil ? " " + (reason ?? metric.missing) : ""))
+                        .font(.footnote).foregroundStyle(MosColor.secondary)
+                }
+            }
+        case .smoothness: figureItem(item, .smoothness)
+        case .peakG: figureItem(item, .peakG)
+        case .notMeasured(let name, let why):
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(name).font(.subheadline)
+                    Spacer()
+                    Text("--").monospacedDigit()
+                }
+                Text(why).font(.caption).foregroundStyle(MosColor.secondary)
+            }.frame(minHeight: 44).accessibilityElement(children: .combine)
+        }
+    }
+    @ViewBuilder private func figureItem(_ item: TechniqueLayout.Item, _ figure: TurnFigure) -> some View {
+        let value = item.value(rows).map(figure.text) ?? "--"
+        if let id = run?.persistentModelID {
+            NavigationLink(value: Route.figure(id, nil, figure, turn: turn)) { row(figure.title, value, nil, "chevron.right") }
+                .accessibilityHint("Opens the chart")
+        } else {
+            Button { withAnimation(.spring(duration: 0.3)) { openItem = openItem == item ? nil : item } } label: {
+                row(figure.title, value, nil, openItem == item ? "chevron.up" : "chevron.down")
+            }.accessibilityHint("Shows what the value means")
+            if openItem == item {
+                Text(figure.definition + (value == "--" ? " " + (reason ?? figure.missing) : ""))
+                    .font(.footnote).foregroundStyle(MosColor.secondary)
+            }
+        }
+    }
     private func line(_ metric: Metric,_ symbol: String) -> some View {
+        // Edge angle and turn time are no records, they would reward speed and risk.
+        let record = recordMetrics.isEmpty || metric == .angle || metric == .duration ? nil : display(metric,recordMetrics)
+        return row(metric.label, display(metric,rows), record, symbol)
+    }
+    private func row(_ label: String, _ value: String, _ record: String?, _ symbol: String) -> some View {
         HStack {
-            Text(metric.label).font(.subheadline)
+            Text(label).font(.subheadline)
             Spacer()
             VStack(alignment:.trailing) {
-                Text(display(metric,rows)).monospacedDigit()
-                if !recordMetrics.isEmpty {
-                    Text("Best: "+display(metric,recordMetrics)).font(.caption2).foregroundStyle(MosColor.secondary)
+                Text(value).monospacedDigit()
+                if let record {
+                    Text("Best: "+record).font(.caption2).foregroundStyle(MosColor.secondary)
                 }
             }
             Image(systemName:symbol).font(.system(size:12,weight:.semibold)).frame(width:14)
