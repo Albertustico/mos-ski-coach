@@ -203,6 +203,23 @@ final class SensorRegressionTests: XCTestCase {
         XCTAssertTrue(e.live.stale)
     }
 
+    /// Without GPS and barometer only the other boot can tell that one of them has gone silent.
+    func testOldAnglesAreMarkedByTheOtherBoot() {
+        let e = SessionEngine()
+        _ = ride(e, turns: 1) { _ in 0 }
+        func left(_ t: Double) { _ = e.sensor([SensorSample(t: t, q: Quat(), acc: Vec3(0, 0, 1), gyro: Vec3())], side: .left) }
+        left(1.5)
+        XCTAssertFalse(e.live.stale)
+        left(4)
+        XCTAssertTrue(e.live.stale)
+        _ = e.process(t: 4.1, BodySample(), BodySample())
+        XCTAssertFalse(e.live.stale)
+
+        let new = SessionEngine()
+        _ = new.sensor([SensorSample(t: 1, q: Quat(), acc: Vec3(0, 0, 1), gyro: Vec3())], side: .left)
+        XCTAssertTrue(new.live.stale)
+    }
+
     func testClockSetBackDoesNotStopTheEngine() {
         let e = SessionEngine()
         _ = e.process(t: 50_000, BodySample(), BodySample())
