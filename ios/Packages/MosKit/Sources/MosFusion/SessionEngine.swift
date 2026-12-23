@@ -5,6 +5,13 @@ public struct CalibrationStatus: Equatable, Sendable {
     public var progress = 0.0
 }
 
+/// What the rider is doing, as far as it is measured.
+public enum RidePhase: String, Sendable {
+    /// `uncertain`: moving outside a run, or nobody knows whether the rider moves. Treat it like riding: no long speech,
+    /// no questions, no microphone.
+    case run, lift, stopped, uncertain
+}
+
 /// Live values for the UI.
 public struct LiveState: Sendable {
     public var prediction: SwingPrediction?
@@ -13,6 +20,7 @@ public struct LiveState: Sendable {
     public var t = 0.0
     public var signedLeft = 0.0, signedRight = 0.0
     public var edgeLeft = 0.0, edgeRight = 0.0, roll = 0.0, g = 1.0
+    /// The last measured speed, 0 before the first one. It may be old: use `knownSpeed` for everything that is shown or decided.
     public var speed = 0.0, topSpeed = 0.0, distance = 0.0, descent = 0.0   // day totals
     public var state = SkiState.pause
     public var turns = 0        // current run
@@ -24,6 +32,17 @@ public struct LiveState: Sendable {
     /// One boot is tilted against the other in turns to both sides. That is a crooked sensor rather than technique,
     /// so turns are not rated until it is calibrated again.
     public var mountDoubt = false
+    /// Speed in m/s. nil: never measured, not measured for more than `FusionConfig.speedAge`, or GPS reported it as invalid.
+    /// nil does not mean standing still.
+    public var knownSpeed: Double?
+    /// Standing needs a current speed below 1 m/s. Everything else outside a run or lift is uncertain.
+    public var phase: RidePhase {
+        switch state {
+        case .run: return .run
+        case .lift: return .lift
+        case .pause: return knownSpeed.map { $0 < 1 } == true ? .stopped : .uncertain
+        }
+    }
     public init() {}
 }
 
@@ -105,6 +124,7 @@ public final class SessionEngine {
 
     private var fix: LocationFix?
     private var speeds: [Double] = []
+    private var now = -Double.infinity      // latest time of any input
     private var startedFromStop = false
     private var altitude: Double?
     private var runAltitude: Double?
@@ -158,14 +178,15 @@ public final class SessionEngine {
 
     public func sensor(_ samples: [SensorSample], side: Side) -> [Event] {
         var events: [Event] = []
-        let speed = fix?.speed ?? 0
+        if let t = samples.last?.t { advance(t) }
+        let speed = live.knownSpeed, accelerating = startedFromStop && speed != nil
         for s in samples {
             let e: Calibrator.Event?, m: MountCalibration?
             if side == .left {
-                e = calLeft.process(s, speed: speed, accelerating: startedFromStop)
+                e = calLeft.process(s, speed: speed, accelerating: accelerating)
                 m = calLeft.mount
             } else {
-                e = calRight.process(s, speed: speed, accelerating: startedFromStop)
+                e = calRight.process(s, speed: speed, accelerating: accelerating)
                 m = calRight.mount
             }
             if e == .calibrated, let m { forgetMountDoubt(); events.append(.calibrated(side, m)) }
@@ -214,7 +235,12 @@ public final class SessionEngine {
     }
 
     public func location(_ p: LocationFix) -> [Event] {
-        guard p.speed >= 0, p.speed <= cfg.maxPlausibleSpeed else { return tick(p.t) }
+        guard p.speed >= 0, p.speed <= cfg.maxPlausibleSpeed else {
+            speeds = []
+            live.knownSpeed = nil
+            return tick(p.t)
+        }
+        if let old = fix, p.t - old.t > cfg.speedAge { speeds = [] }     // no median with speeds from before the gap
         if let old = fix {
             if live.state == .run {
                 let d = Geo.distance(old, p)
@@ -229,6 +255,8 @@ public final class SessionEngine {
         if speeds.count > 3 { speeds.removeFirst() }
         let v = median(speeds)
         live.speed = v
+        live.knownSpeed = v
+        advance(p.t)
         all.topSpeed = max(all.topSpeed, v)
         if live.state == .run {
             run.topSpeed = max(run.topSpeed, v)
@@ -280,6 +308,7 @@ public final class SessionEngine {
             lastTrack = min(lastTrack, t - 0.1)
             if live.state == .run && !usesPhone { missingData = true }
         }
+        advance(t)
         var l = left, r = right
         var events: [Event] = []
         if let j = jumper.push(t: t, gLeft: l.g, gRight: r.g) {
@@ -437,7 +466,15 @@ public final class SessionEngine {
         live.mountDoubt = false
     }
 
+    /// Forgets the speed when it is too old. Every input calls this, because any of them can be the only one left.
+    private func advance(_ t: Double) {
+        // inputs arrive a little out of order, but one wrong time in the future must not stop this clock
+        if t > now || now - t > 1 { now = t }
+        if let fix, abs(now - fix.t) > cfg.speedAge { live.knownSpeed = nil }
+    }
+
     private func tick(_ t: Double) -> [Event] {
+        advance(t)
         if !usesPhone, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
         guard let last = lastTick else { lastTick = t; return [] }
         guard t - last >= 1 else { return [] }
@@ -446,20 +483,20 @@ public final class SessionEngine {
         rolls.removeAll { t - $0.t > 10 }
         let sd = standardDeviation(rolls.map(\.phi))
         var onLift = false
-        if let f = fix, let index { onLift = index.isOnLift(f, distance: cfg.liftLineDistance, course: cfg.liftCourse) }
+        if live.knownSpeed != nil, let f = fix, let index { onLift = index.isOnLift(f, distance: cfg.liftLineDistance, course: cfg.liftCourse) }
         let old = lift.state
         var changes = edgeTimes.count, variance = sd * sd
         if usesPhone {
             // a leg moves on the chair as well, but nobody skis uphill for half a minute
             if lift.climbRate > cfg.liftClimb { changes = 0; variance = 0 }
             // straight gliding is a run too, riding a lift down is not
-            let sinking = lift.climbRate < cfg.runSink && live.speed > cfg.runSpeed && !onLift
+            let sinking = lift.climbRate < cfg.runSink && (live.knownSpeed ?? 0) > cfg.runSpeed && !onLift
             glide = sinking ? glide + min(t - last, 5) : 0
             if glide >= cfg.phoneGlide { changes = max(changes, 2) }
         }
         // Reject low-speed approaches on foot without suppressing a moving chair.
-        let walking = onFoot && live.speed < 3 && live.state == .pause
-        let new = lift.step(altitude: walking ? nil : altitude, speed: walking ? 0 : live.speed, rollVariance: variance,
+        let walking = onFoot && (live.knownSpeed ?? 0) < 3 && live.state == .pause
+        let new = lift.step(altitude: walking ? nil : altitude, speed: walking ? 0 : live.knownSpeed, rollVariance: variance,
                             edgeChanges: walking ? 0 : changes, onLiftLine: !walking && onLift, dt: min(t - last, 5), quickLift: !usesPhone)
         if new == .pause, !usesPhone, run.start > 0 {
             if pausedAt == nil { pausedAt = t }

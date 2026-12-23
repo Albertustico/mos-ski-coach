@@ -134,7 +134,8 @@ public struct Calibrator: Sendable {
     /// The turn direction comes from the gyro rate about the world vertical, which does not depend on the mounting.
     /// GPS course is about 1 s late and sampled at 1 Hz: with short turns it is in antiphase and flips the axis.
     /// accelerating: true while the speed rises from below 1 to above 3 m/s.
-    public mutating func process(_ s: SensorSample, speed: Double, accelerating: Bool = false) -> Event? {
+    /// speed: nil if unknown. That is no proof of standing, so the gyro offset is not learned from it.
+    public mutating func process(_ s: SensorSample, speed: Double?, accelerating: Bool = false) -> Event? {
         guard s.q.isUnit else { clearWindow(); return nil }
         let gap = s.t - (lastT ?? s.t)
         let discontinuity = gap <= 0 || gap > (s.lowRate ? 0.16 : 0.065)
@@ -142,7 +143,8 @@ public struct Calibrator: Sendable {
         let dt = discontinuity ? 0 : clamp(gap, 0, s.lowRate ? 0.11 : 0.02)
         lastT = s.t
         if s.reconstructed { clearWindow(); return nil }
-        updateStill(s, dt, allowAlignment: speed < 1.5 || (speed < 12 && !accelerating), standing: speed < 1.5)
+        updateStill(s, dt, allowAlignment: speed.map { $0 < 1.5 || ($0 < 12 && !accelerating) } ?? !accelerating,
+                    standing: speed.map { $0 < 1.5 } ?? false)
         let w = s.gyro - gyroBias
         switch phase {
         case .stand:
@@ -152,7 +154,7 @@ public struct Calibrator: Sendable {
                 let gravity = s.q.matrix.transposed * Vec3(0, 0, cfg.g)
                 startImpulse = startImpulse + (s.acc - gravity) * dt
             }
-            guard speed > cfg.axisMinSpeed else { return nil }
+            guard let speed, speed > cfg.axisMinSpeed else { return nil }
             axis?.add(w)
             let yaw = (s.q.matrix * w).z * deg
             leanRows.append(LeanRow(q: s.q, right: -yaw))

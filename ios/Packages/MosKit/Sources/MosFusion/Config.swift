@@ -68,6 +68,12 @@ public struct FusionConfig: Sendable {
     public var pauseSeconds = 20.0
     public var stateHold = 10.0           // s
     public var maxPlausibleSpeed = 150 / 3.6
+    /// s after the measurement. GPS measures once a second, so this allows two missing values. In 3 s a skier can brake
+    /// from 60 km/h to a stop or get that fast. The app also refuses positions that are older than 3 s.
+    public var speedAge = 3.0
+    // Without a known speed only a clear descent with turns is a run. Stairs and walking stay below 1 m/s.
+    public var blindSink = -1.0           // m/s
+    public var blindEdgeChanges = 3       // in 10 s
 
     // iPhone in the thigh pocket
     public var phoneLowPass = 1.0         // Hz
