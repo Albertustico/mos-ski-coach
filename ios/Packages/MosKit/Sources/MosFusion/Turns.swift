@@ -114,6 +114,8 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var lateralJerk: Double?
     public var wedge: Bool?
     public var drift: Bool?
+    /// Only for display, nil for turns saved before it existed, for rejected ones and with little edge.
+    public var edgingSmoothness: EdgingSmoothness?
     public init() {}
     public var end: Double { start + duration }
 }
@@ -144,6 +146,7 @@ public enum TurnAnalyzer {
         for i in 1..<outside.count { travel += abs(outside[i] - outside[i-1]) }
         let smoothTravel = 2 * top - outside[0] - outside[outside.count-1]
         m.edgeReversal = max(0, travel - smoothTravel)
+        m.edgingSmoothness = EdgingSmoothness.evaluate(s.map { toward * (right ? $0.left.roll : $0.right.roll) })
         let apex = outside.firstIndex(of: top) ?? 0
         m.edgeDifference = outside[apex] - inside[apex]
 

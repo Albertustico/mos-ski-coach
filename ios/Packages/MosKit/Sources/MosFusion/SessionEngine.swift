@@ -480,6 +480,7 @@ public final class SessionEngine {
             }
             m.reliable = mounted && (!enforceQuality || (!wrongSide && health.permits(live.t))) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
             m.quality = m.reliable == true ? quality : nil
+            if m.reliable != true { m.edgingSmoothness = nil }
             if live.state == .run { live.quality = m.quality }
         }
         if usesPhone { allTurns.append(m) }

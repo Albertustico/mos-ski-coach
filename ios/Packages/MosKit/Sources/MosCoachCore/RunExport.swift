@@ -112,7 +112,7 @@ extension TurnMetrics {
             for k in ["maxEdge", "maxEdgeInside", "edgeDifference", "timeTo80", "earlyEdging", "edgeSimilarity", "parallelism",
                       "rollRate", "aFrame", "lean", "backseat", "forwardMove"] { o[k] = .null }
         }
-        if reliable == false { o["gPeak"] = .null; o["gIntegral"] = .null }
+        if reliable == false { o["gPeak"] = .null; o["gIntegral"] = .null; o["edgingSmoothness"] = .null }
         if speed <= 0 { o["speed"] = .null }        // nobody turns while standing still
         return o
     }

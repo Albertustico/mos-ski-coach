@@ -115,6 +115,44 @@ final class BootPoseTests: XCTestCase {
         XCTAssertTrue(run.track.allSatisfy { $0.pose(.left) == nil && $0.pose(.right) == nil })
     }
 
+    /// QA 3D-02: in a stem turn the inside boot is still on the old edge when the outside boot has already changed.
+    func testEachBootHasItsOwnSide() throws {
+        let e = SessionEngine()
+        var events: [SessionEngine.Event] = []
+        for i in 0..<4000 {
+            let t = Double(i) / 100
+            func roll(_ t: Double) -> Double { 35 * sin(.pi * t / 2) }
+            let right = roll(t) > 0         // a right turn: the left boot is outside, the right one follows 0.3 s later
+            events += e.process(t: t, BodySample(roll: roll(right ? t : t - 0.3)), BodySample(roll: roll(right ? t - 0.3 : t)))
+            if i % 100 == 0 {
+                events += e.barometer(altitude: 2000 - 3 * t, t: t)
+                events += e.location(LocationFix(t: t, lat: 47 - t * 9e-5, lon: 12, speed: 10, course: 180))
+            }
+        }
+        events += e.finish()
+        let run = try XCTUnwrap(events.compactMap { if case .runFinished(let r) = $0 { return r }; return nil }.first as FinishedRun?)
+        let stored = try XCTUnwrap(TrackCodec.decode(TrackCodec.encode(run.track)))
+        for (track, limit) in [(run.track, 1e-9), (stored, 0.006)] {
+            var opposite = 0
+            for p in track {
+                let l = try XCTUnwrap(p.signedEdge(.left)), r = try XCTUnwrap(p.signedEdge(.right))
+                XCTAssertEqual(abs(l), p.edgeLeft, accuracy: limit)
+                XCTAssertEqual(abs(r), p.edgeRight, accuracy: limit)
+                let start = p.t.truncatingRemainder(dividingBy: 4)
+                if (0.05..<0.25).contains(start) {      // a right turn begins
+                    XCTAssertGreaterThan(l, 0)
+                    XCTAssertLessThan(r, 0)
+                    opposite += 1
+                }
+            }
+            XCTAssertGreaterThan(opposite, 5)
+        }
+        XCTAssertNil(run.track[0].signedEdge(.left, measured: false))
+        var old = run.track[0]
+        old.boots = nil
+        XCTAssertNil(old.signedEdge(.left))
+    }
+
     /// The right link loses every fifth sample. The turns are not rated then, and the angles are no measurement to show.
     func testABadLinkIsDoubtful() throws {
         for bad in [false, true] {
