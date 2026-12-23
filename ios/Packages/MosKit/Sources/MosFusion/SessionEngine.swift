@@ -110,6 +110,7 @@ public final class SessionEngine {
     private var pausedAt: Double?
     private var missingData = false
     private var lastPair: Double?
+    private var gaps: [(from: Double, to: Double)] = []     // of the boots, in the current run
     private var bootDifference: [Bool: [Double]] = [:]     // left minus right roll, by turn direction
     private var pairer = SamplePairer()
     private var segmenter: TurnSegmenter
@@ -128,6 +129,10 @@ public final class SessionEngine {
     private var startedFromStop = false
     private var altitude: Double?
     private var runAltitude: Double?
+    private var altitudeTime = -Double.infinity
+    private var sink = (from: Double.infinity, t: -Double.infinity)     // last time the way went down by 1 m
+    private var lastEdge = -Double.infinity
+    private var quietSince: Double?
     private var lastTick: Double?
     private var lastTrack = -1.0
 
@@ -209,12 +214,16 @@ public final class SessionEngine {
 
     /// Motion of the iPhone, only with `phone: true`.
     public func phone(_ s: PhoneSample) -> [Event] {
-        let speed = fix.map { s.t - $0.t < cfg.phoneSpeedAge } == true ? live.speed : 0
-        let b = motion.push(s, speed: speed)
+        let b = motion.push(s, speed: phoneSpeed(at: s.t) ?? 0)
         if samples == 0 { all.start = s.t }
         samples += 1
         all.end = s.t
         return process(t: s.t, b, b)
+    }
+
+    /// The estimate of the inclination bridges a longer gap than `knownSpeed` does.
+    private func phoneSpeed(at t: Double) -> Double? {
+        fix.map { t - $0.t < cfg.phoneSpeedAge } == true ? live.speed : nil
     }
 
     /// What the phone has measured since the start. Location and barometer are known only to the app.
@@ -266,13 +275,15 @@ public final class SessionEngine {
         let events = tick(p.t)
         // the boots add the points as long as they send. Without them the way is still known.
         if live.stale, live.state == .run, p.t > track.last?.t ?? -.infinity {
-            track.append(TrackPoint(t: p.t, fix: p, speed: live.speed, alt: altitude ?? 0, live: live))
+            track.append(TrackPoint(t: p.t, fix: p, speed: live.knownSpeed ?? -1, alt: altitude ?? 0, live: live))
         }
         return events
     }
 
     public func barometer(altitude a: Double, t: Double) -> [Event] {
         altitude = a
+        altitudeTime = t
+        if a <= sink.from - 1 { sink = (a, t) } else if a > sink.from + 1 { sink.from = a }
         highest = max(highest ?? a, a)
         all.descent = max(all.descent, (highest ?? a) - a)
         if live.state == .run {
@@ -291,7 +302,7 @@ public final class SessionEngine {
     public func finish() -> [Event] {
         var events: [Event] = []
         if let span = segmenter.finish() { events += closeTurn(span) }
-        events += finishRun(at: live.t)
+        events += finishRun(at: max(live.t, now))      // the boots may have been silent for a while
         return events
     }
 
@@ -332,12 +343,15 @@ public final class SessionEngine {
         let span = segmenter.push(t: t, phi: upright ? s.meanRoll : .nan)
         if segmenter.lastEdgeChange != before {
             edgeTimes.append(t)
+            lastEdge = t
             events.append(.edgeChange(t: t))
         }
         if let span { events += closeTurn(span) }
         if let first = buffer.first, t - first.t > cfg.maxTurn + 2 { buffer.removeAll { t - $0.t > cfg.maxTurn + 1 } }
 
         live.t = t
+        // here and not only at the end of a turn, because a long gap leaves no turn behind
+        if !usesPhone, live.state == .run, t - (lastPair ?? run.start) > cfg.bootGap { gaps.append((lastPair ?? run.start, t)) }
         lastPair = t
         live.stale = false
         live.signedLeft = usesPhone ? 0 : s.left.roll - s.beta
@@ -366,7 +380,7 @@ public final class SessionEngine {
             rolls.append(RollRow(t: t, phi: s.meanRoll))
             rolls.removeAll { t - $0.t > 10 }
             if let f = fix {
-                let p = TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.speed, alt: altitude ?? 0,
+                let p = TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.knownSpeed ?? -1, alt: altitude ?? 0,
                                    edgeLeft: edges.0, edgeRight: edges.1, g: s.g, fixTime: f.t, accuracy: f.accuracy)
                 if live.state == .run { track.append(p) }
                 if usesPhone, allTrack.count < 36000 { allTrack.append(p) }     // one hour
@@ -392,17 +406,18 @@ public final class SessionEngine {
             var p = TurnMetrics()
             p.start = m.start; p.duration = m.duration; p.isRight = m.isRight
             p.gPeak = m.gPeak; p.gIntegral = m.gIntegral
-            p.inclination = PhoneMotion.inclination(turn: m, samples: inTurn, speed: live.speed, config: cfg)
+            p.inclination = phoneSpeed(at: span.end).map { PhoneMotion.inclination(turn: m, samples: inTurn, speed: $0, config: cfg) }
             m = p
         }
-        m.speed = live.speed
+        m.speed = live.knownSpeed ?? -1
         let slippedLeft = calLeft.turnFinished() == .slipped, slippedRight = calRight.turnFinished() == .slipped
         if !usesPhone { checkMounting(inTurn.filter { $0.t >= span.start && $0.t <= span.end }, right: m.isRight) }
         let mounted = !slippedLeft && !slippedRight && !calLeft.slipSuspected && !calRight.slipSuspected && !live.mountDoubt
         if !usesPhone, var quality = m.quality {
             let rows = inTurn.filter { $0.t >= span.start && $0.t <= span.end }
             let rms = rows.compactMap(\.rms), zcr = rows.compactMap(\.zcr)
-            if live.state == .run {
+            // the radius cannot be told from the duration alone
+            if m.knownSpeed == nil { live.prediction = nil } else if live.state == .run {
                 m.prediction = classifier.classify(m, rows: rows,
                     rms: rms.isEmpty ? nil : median(rms), zcr: zcr.isEmpty ? nil : median(zcr))
                 live.prediction = m.prediction
@@ -489,16 +504,21 @@ public final class SessionEngine {
         if usesPhone {
             // a leg moves on the chair as well, but nobody skis uphill for half a minute
             if lift.climbRate > cfg.liftClimb { changes = 0; variance = 0 }
-            // straight gliding is a run too, riding a lift down is not
+        }
+        if usesPhone || live.stale {
+            // Straight gliding is a run too, riding a lift down is not. Without boot data nobody knows about the turns.
             let sinking = lift.climbRate < cfg.runSink && (live.knownSpeed ?? 0) > cfg.runSpeed && !onLift
             glide = sinking ? glide + min(t - last, 5) : 0
-            if glide >= cfg.phoneGlide { changes = max(changes, 2) }
-        }
+            if glide >= cfg.glideSeconds { changes = max(changes, 2) }
+        } else { glide = 0 }
         // Reject low-speed approaches on foot without suppressing a moving chair.
         let walking = onFoot && (live.knownSpeed ?? 0) < 3 && live.state == .pause
         let new = lift.step(altitude: walking ? nil : altitude, speed: walking ? 0 : live.knownSpeed, rollVariance: variance,
-                            edgeChanges: walking ? 0 : changes, onLiftLine: !walking && onLift, dt: min(t - last, 5), quickLift: !usesPhone)
-        if new == .pause, !usesPhone, run.start > 0 {
+                            edgeChanges: walking ? 0 : changes, onLiftLine: !walking && onLift, dt: min(t - last, 5), quickLift: !usesPhone,
+                            quiet: quiet(t, variance, changes))
+        // In a hut GPS is gone, and the run must not go on until the next lift.
+        let over = new == .pause && old == .run && live.knownSpeed == nil
+        if over { pausedAt = nil } else if new == .pause, !usesPhone, run.start > 0 {
             if pausedAt == nil { pausedAt = t }
             if let pausedAt, t-pausedAt >= 30 { return finishRun(at:pausedAt) }
         } else { pausedAt = nil }
@@ -511,6 +531,7 @@ public final class SessionEngine {
         live.t = max(live.t, t)
         var events: [Event] = []
         if new == .lift { events += finishRun(at: t) }
+        if over { events += finishRun(at: max(run.start, min(max(lastEdge, sink.t), quietSince ?? t))) }
         if new == .run, run.start == 0 {
             run.start = t
             runAltitude = altitude
@@ -520,9 +541,18 @@ public final class SessionEngine {
         return events
     }
 
+    /// Without a speed: the boots and the barometer are alive and show that nothing has moved for a while.
+    private func quiet(_ t: Double, _ variance: Double, _ changes: Int) -> Bool {
+        guard !usesPhone, live.state == .run, live.knownSpeed == nil, !live.stale, t - altitudeTime < 3,
+              variance < 4, changes == 0, abs(lift.climbRate) < cfg.quietClimb else { quietSince = nil; return false }
+        let since = quietSince ?? t
+        quietSince = since
+        return t - since >= cfg.quietSeconds
+    }
+
     private func finishRun(at t: Double) -> [Event] {
         defer {
-            missingData = false; pausedAt = nil; pauseGate = PauseGate(); excludedUntil = -.infinity
+            missingData = false; gaps = []; pausedAt = nil; pauseGate = PauseGate(); excludedUntil = -.infinity
             turns = []; jumps = []; track = []
             run = RunSummary()
             live.turns = 0
@@ -538,7 +568,7 @@ public final class SessionEngine {
             jumps.removeAll { $0.t > end }
             live.distance -= max(0,run.distance-lowest.distance)
             run.distance = lowest.distance
-            if let peak = track.map(\.speed).max() { run.topSpeed = peak }
+            if let peak = track.compactMap(\.knownSpeed).max() { run.topSpeed = peak }
         }
         if usesPhone, run.start > 0 {
             // the way to the lift and its first half minute do not belong to the run
@@ -550,9 +580,11 @@ public final class SessionEngine {
             live.distance -= run.distance - lowest.distance
             run.distance = lowest.distance
         }
-        guard run.start > 0, !turns.isEmpty || (usesPhone && run.descent >= cfg.phoneMinDescent) else { return [] }
+        guard run.start > 0, !turns.isEmpty || run.descent >= cfg.minDescent else { return [] }
         var s = usesPhone ? RunSummary.phone(turns: turns, config: cfg) : RunSummary(turns: turns, config: cfg)
         if !usesPhone && live.state == .pause { track.removeAll { $0.t > end } }
+        if !usesPhone, gaps.contains(where: { $0.from < end }) || end - max(lastPair ?? 0, run.start) > cfg.bootGap { missingData = true }
+        if !usesPhone, turns.isEmpty { s.hasGap = true }       // the way down is known, the technique is not
         if enforceQuality && !usesPhone && (wrongSide || missingData || turns.count < 6 || turns.filter({ $0.reliable == true }).count*100 < turns.count*95) {
             s.quality = nil; s.msi = nil; s.hasGap = true
         }

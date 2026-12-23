@@ -316,6 +316,134 @@ final class SensorRegressionTests: XCTestCase {
         XCTAssertEqual(c.state, .pause)
     }
 
+    // MARK: runs with missing data
+
+    private enum Way { case ski, stand, glide }
+    /// 100 Hz boots, 1 Hz barometer and GPS. Skiing: 1 s turns and 3 m/s down. Every source can be silent.
+    private func go(_ e: SessionEngine, _ time: Range<Int>, _ way: Way = .ski, from height: Double, boots: Bool = true,
+                    gps: Double? = 11, barometer: Bool = true) -> [SessionEngine.Event] {
+        var events: [SessionEngine.Event] = []
+        for i in (time.lowerBound * 100)..<(time.upperBound * 100) {
+            let t = Double(i) / 100, s = t - Double(time.lowerBound)
+            if boots {
+                let b = BodySample(roll: way == .ski ? 40 * sin(.pi * t) : 1)
+                for side in Side.allCases {
+                    e.health.add([SensorSample(t: t, q: Quat(), acc: Vec3(0, 0, 9.81), gyro: Vec3())], side: side, arrival: t + 0.02)
+                }
+                events += e.process(t: t, b, b)
+            }
+            guard i % 100 == 0 else { continue }
+            if barometer { events += e.barometer(altitude: way == .stand ? height : height - 3 * s, t: t) }
+            if let gps { events += e.location(LocationFix(t: t, lat: 47 - t * gps * 9e-6, lon: 12, speed: gps, course: 180)) }
+        }
+        return events
+    }
+    private func rated() -> SessionEngine {
+        var c = FusionConfig()
+        c.minTurn = 0.4
+        let e = SessionEngine(config: c)
+        e.enforceQuality = true
+        return e
+    }
+    private func runs(_ events: [SessionEngine.Event]) -> [FinishedRun] {
+        events.compactMap { if case .runFinished(let r) = $0 { return r }; return nil }
+    }
+
+    func testOldSpeedIsNotRecorded() throws {
+        let e = rated()
+        let run = try XCTUnwrap(runs(go(e, 0..<30, from: 2000) + go(e, 30..<60, from: 1910, gps: nil) + e.finish()).first)
+        for p in run.track { XCTAssertEqual(p.knownSpeed == nil, p.t - p.fixTime! > 3, "\(p.t)") }
+        XCTAssertTrue(run.track.contains { $0.speed == -1 })
+        let late = run.turns.filter { $0.end > 33 }
+        XCTAssertGreaterThan(late.count, 20)
+        XCTAssertTrue(late.allSatisfy { $0.speed == -1 && $0.prediction == nil })
+        XCTAssertEqual(run.summary.topSpeed, 11)
+        XCTAssertEqual(run.summary.descent, 180, accuracy: 60)
+    }
+
+    func testMissingBootDataIsAGap() throws {
+        func run(_ silent: Range<Int>, end: Int) throws -> RunSummary {
+            let e = rated()
+            var events = go(e, 0..<silent.lowerBound, from: 2000)
+            events += go(e, silent, from: 2000 - 3 * Double(silent.lowerBound), boots: false)
+            events += go(e, silent.upperBound..<end, from: 2000 - 3 * Double(silent.upperBound))
+            return try XCTUnwrap(runs(events + e.finish()).first).summary
+        }
+        for (silent, end) in [(30..<32, 60), (30..<60, 90), (30..<90, 90)] {
+            let s = try run(silent, end: end)
+            XCTAssertEqual(s.hasGap, true, "\(silent)")
+            XCTAssertNil(s.quality)
+            XCTAssertNil(s.msi)
+        }
+        XCTAssertNotNil(try run(30..<30, end: 60).quality)
+    }
+
+    /// The boots may sleep in the lift. That is no gap in the run before.
+    func testSilenceAfterTheRunIsNoGap() throws {
+        let e = rated()
+        var events = go(e, 0..<60, from: 2000)
+        events += go(e, 60..<65, .stand, from: 1820, gps: 0)
+        for t in 65..<120 { events += e.barometer(altitude: 1820 + 2 * Double(t - 65), t: Double(t)) }
+        let s = try XCTUnwrap(runs(events).first).summary
+        XCTAssertNotEqual(s.hasGap, true)
+        XCTAssertNotNil(s.quality)
+        XCTAssertLessThan(s.end, 66)
+    }
+
+    func testDescentWithoutTurnsIsKeptWithoutTechnique() throws {
+        let e = rated()
+        let run = try XCTUnwrap(runs(go(e, 0..<120, .glide, from: 2000, boots: false) + e.finish()).first), s = run.summary
+        XCTAssertEqual(s.turnCount, 0)
+        XCTAssertFalse(s.measured)
+        XCTAssertEqual(s.hasGap, true)
+        XCTAssertNil(s.quality)
+        XCTAssertNil(s.msi)
+        XCTAssertGreaterThan(s.descent, 250)
+        XCTAssertGreaterThan(s.distance, 900)
+        XCTAssertEqual(s.topSpeed, 11)
+        XCTAssertGreaterThan(run.track.count, 80)
+        XCTAssertTrue(run.track.allSatisfy { $0.edges().left == nil && $0.knownSpeed == 11 })
+        let copy = try JSONDecoder().decode(FinishedRun.self, from: JSONEncoder().encode(run))
+        XCTAssertEqual(copy.summary, s)
+
+        // boots that work and see no turn: riding a lift down
+        let down = rated()
+        XCTAssertTrue(runs(go(down, 0..<120, .glide, from: 2000) + down.finish()).isEmpty)
+        // too short to be a run
+        let short = rated()
+        XCTAssertTrue(runs(go(short, 0..<20, .glide, from: 2000, boots: false) + short.finish()).isEmpty)
+    }
+
+    func testABreakWithoutGPSEndsTheRun() throws {
+        let e = rated()
+        var events = go(e, 0..<60, from: 2000)
+        XCTAssertEqual(e.live.phase, .run)
+        events += go(e, 60..<110, .stand, from: 1820, gps: nil)
+        XCTAssertTrue(runs(events).isEmpty)
+        events += go(e, 110..<600, .stand, from: 1820, gps: nil)
+        let run = try XCTUnwrap(runs(events).first)
+        XCTAssertEqual(run.summary.end, 60, accuracy: 3, "the last movement")
+        XCTAssertNotNil(run.summary.quality)
+        XCTAssertLessThanOrEqual(run.track.last!.t, run.summary.end)
+        XCTAssertEqual(e.live.state, .pause)
+        XCTAssertEqual(e.live.phase, .uncertain)
+        // the way on is a run of its own
+        events += go(e, 600..<660, from: 1820) + e.finish()
+        XCTAssertEqual(runs(events).count, 2)
+        XCTAssertGreaterThan(runs(events)[1].summary.start, 599)
+    }
+
+    /// Without the barometer or the boots nobody can tell, and the run stays open.
+    func testABreakWithoutEvidenceKeepsTheRunOpen() {
+        for (boots, barometer) in [(true, false), (false, true)] {
+            let e = rated()
+            var events = go(e, 0..<60, from: 2000)
+            events += go(e, 60..<300, .stand, from: 1820, boots: boots, gps: nil, barometer: barometer)
+            XCTAssertTrue(runs(events).isEmpty)
+            XCTAssertNotEqual(e.live.phase, .stopped)
+        }
+    }
+
     func testClockSetBackDoesNotStopTheEngine() {
         let e = SessionEngine()
         _ = e.process(t: 50_000, BodySample(), BodySample())

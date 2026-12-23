@@ -104,7 +104,8 @@ public struct RunSummary: Codable, Equatable, Sendable {
         let n = Double(turns.count)
         backseatShare = Double(turns.filter { $0.backseat }.count) / n
         forwardShare = Double(turns.filter { $0.forwardMove }.count) / n
-        rough = standardDeviation(turns.map(\.gPeak)) > config.roughGStd && mean(turns.map(\.speed)) < config.roughSpeed
+        let speeds = turns.compactMap(\.knownSpeed)
+        rough = standardDeviation(turns.map(\.gPeak)) > config.roughGStd && !speeds.isEmpty && mean(speeds) < config.roughSpeed
         let scored = SkiIndex.scoredSegment(turns, config: config)
         sub = SkiIndex.subScores(scored ?? turns)
         msi = scored == nil ? nil : SkiIndex.index(score: SkiIndex.score(sub, rough: rough))
