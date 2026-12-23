@@ -1,0 +1,53 @@
+{
+  "mark_mm": [
+    15.0,
+    13.93
+  ],
+  "centre_mm": [
+    0.0,
+    6.0
+  ],
+  "depth_mm": 0.8,
+  "ridge_mm": 1.011,
+  "plates": {
+    "front_plate_left": {
+      "size_mm": [
+        37.499,
+        71.499,
+        8.0
+      ],
+      "volume_before_mm3": 6039.118,
+      "volume_after_mm3": 5999.08,
+      "difference_outside_engraving_mm3": 0.0,
+      "min_wall_under_engraving_mm": 1.6,
+      "sha256": "bf13ad18053c577d77f6d6817d35c5014ba466670be5594479b8bbdecbab699d"
+    },
+    "front_plate_right": {
+      "size_mm": [
+        37.499,
+        71.499,
+        8.0
+      ],
+      "volume_before_mm3": 6038.523,
+      "volume_after_mm3": 5998.486,
+      "difference_outside_engraving_mm3": 0.0,
+      "min_wall_under_engraving_mm": 1.6,
+      "sha256": "60ba3c958b8b6fbc8532d4fcf5654204f79c7d3a2bade8b6faf4d52f5cf2913a"
+    }
+  },
+  "validate_cad": {
+    "passed": 71,
+    "failed": [
+      "0.55 mm MAL",
+      "0.55 mm MAL"
+    ]
+  },
+  "unchanged_parts_sha256": {
+    "body_shell": "4efc947a9174f7f13107ee17a75b86a2b35655777f538aaa23cb7196328b633d",
+    "hinged_clip": "5abd55b790d1aff2bee3c780e1de7eccdd6647d56adc8adb7a6c98c23e1e3cde",
+    "usb_flap": "f038a0881e3c8100976564246bb201b1a7d27bbc21ed1c0645aa629c2dac1fc7",
+    "light_pipe": "882e306c151d26f0b0cc882b73138b72809687430cf1e39733927ac4ff2cedef",
+    "metal_latch": "c260f6a00453a36028889c90d9f032dcde43090c52b83a1284d2ab85a51d2430"
+  },
+  "errors": []
+}
