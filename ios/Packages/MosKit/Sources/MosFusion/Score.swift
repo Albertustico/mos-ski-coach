@@ -79,6 +79,10 @@ public struct RunSummary: Codable, Equatable, Sendable {
     public var topSpeed = 0.0, distance = 0.0, descent = 0.0
     /// Set if the run was recorded with the phone in the pocket: edges, technique and index are then not measured.
     public var phone: PhoneSummary?
+    /// False if no turn was measured reliably or the phone recorded the run. The edge and technique values are then 0
+    /// because they are unknown, so they must not be shown, spoken, compared or learned from. `hasGap` alone does not
+    /// say this: a run with a gap can still have measured turns.
+    public var measured: Bool { phone == nil && maxEdge > 0 }
     public init() {}
 
     public init(turns: [TurnMetrics], config: FusionConfig = FusionConfig()) {

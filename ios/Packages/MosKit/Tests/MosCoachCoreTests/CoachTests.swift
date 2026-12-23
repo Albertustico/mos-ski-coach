@@ -69,6 +69,27 @@ final class CoachTests: XCTestCase {
         (t0..<(t0 + count)).compactMap { t in c.turn(turn(t, change), t: Double(t)).map { (t, $0) } }
     }
 
+    func testRejectedTurnsAreNeitherJudgedNorLearned() {
+        let bad = run((0..<12).map { turn($0) { $0.reliable = false } })
+        XCTAssertFalse(bad.summary.measured)
+        XCTAssertEqual(bad.summary.turnCount, 12)
+        var c = Coach()
+        let targets = c.memory.targets, plan = c.memory.plan
+        XCTAssertEqual(c.runFinished(bad, battery: [.left: 10]), [Cue("battery", side: .left)])
+        XCTAssertEqual(c.findings(bad), [])
+        XCTAssertEqual(c.memory.targets, targets)
+        XCTAssertEqual(c.memory.plan, plan)
+        XCTAssertNil(Coach.liftCue(bad))
+        XCTAssertFalse(CoachChat.answer("Wie war mein Kantenwinkel?", runs: [bad.summary], memory: c.memory).contains("0 Grad"))
+        _ = c.runStarted(t: 0)
+        for t in 20..<60 { XCTAssertNil(c.turn(turn(t) { $0.reliable = false }, t: Double(t))) }
+
+        // one rejected turn does not hide the others
+        let mixed = run((0..<12).map { i in turn(i) { if i == 3 { $0.reliable = false; $0.maxEdge = 89 } } })
+        XCTAssertTrue(mixed.summary.measured)
+        XCTAssertEqual(mixed.summary.maxEdge, 40)
+    }
+
     func testBackseatCueAndCooldown() {
         let back: (inout TurnMetrics) -> Void = { $0.lean = -6; $0.backseat = true; $0.forwardMove = false }
         var c = coach(back)

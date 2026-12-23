@@ -19,7 +19,7 @@ public struct LiveState: Sendable {
     public var turnsTotal = 0
     public var msi: Int?
     public var calibration: [Side: CalibrationStatus] = [:]
-    /// No pair of boot samples for more than a second: the angles and g above are old and must not be shown as live.
+    /// No pair of boot samples yet, or none for more than a second: the angles and g above are old and must not be shown as live.
     public var stale = false
     /// One boot is tilted against the other in turns to both sides. That is a crooked sensor rather than technique,
     /// so turns are not rated until it is calibrated again.
@@ -42,6 +42,8 @@ public struct FinishedRun: Codable, Sendable {
     public var turns: [TurnMetrics]
     public var jumps: [Jump]
     public var track: [TrackPoint]
+    /// Without the turns that were rejected for bad sensor data.
+    public var measuredTurns: [TurnMetrics] { turns.filter { $0.reliable != false } }
     public init(summary: RunSummary, turns: [TurnMetrics], jumps: [Jump], track: [TrackPoint]) {
         self.summary = summary; self.turns = turns; self.jumps = jumps; self.track = track
     }
@@ -423,7 +425,7 @@ public final class SessionEngine {
     }
 
     private func tick(_ t: Double) -> [Event] {
-        if !usesPhone, let lastPair, t - lastPair > 1 { live.stale = true }
+        if !usesPhone, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
         guard let last = lastTick else { lastTick = t; return [] }
         guard t - last >= 1 else { return [] }
         lastTick = t
