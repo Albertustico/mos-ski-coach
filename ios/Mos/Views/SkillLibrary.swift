@@ -9,7 +9,8 @@ struct SkillRoute: Hashable {
 
 struct CoachingTab: View {
     @Environment(AppModel.self) private var model
-    let segments: [SkillSegment]
+    let entries: [SeasonIndex.Entry]
+    private var segments: [SkillSegment] { entries.map(\.segment) }
     @Binding var lesson: SkillRoute?
     let openSki: () -> Void
     @State private var discipline = Discipline.carving
@@ -69,7 +70,7 @@ struct CoachingTab: View {
                                 Caps(item.rawValue, size: 11, color: on ? .white : MosColor.secondary)
                             }
                             .padding(.leading, 9).padding(.trailing, 15).frame(height: 43)
-                            .background(on ? MosColor.chip : MosColor.card, in: Capsule())
+                            .background(on ? MosColor.chip : MosColor.card, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
                         }.id(item).accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }.padding(.horizontal, 14)
@@ -118,6 +119,11 @@ struct CoachingTab: View {
         .padding(.horizontal, 14)
     }
 
+    /// The segments behind `SkillReport.leaders`.
+    private var top: [SeasonIndex.Entry] {
+        Array(entries.prefix(50).filter { $0.segment.discipline == discipline }.sorted { $0.segment.iq > $1.segment.iq }.prefix(5))
+    }
+
     private func performance(_ report: SkillReport) -> some View {
         NavigationStack {
             ScrollView {
@@ -126,32 +132,31 @@ struct CoachingTab: View {
                         Caps("Best segments, \(discipline.rawValue)", size: 12, color: MosColor.text)
                         if report.leaders.isEmpty {
                             Text("Record a segment with three turns in a row in this style.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                            Button("OPEN SKI") { leaders = false; openSki() }.buttonStyle(MainPillStyle(outlined: true))
                         }
-                        HStack(alignment: .bottom, spacing: 12) {
-                            ForEach(report.leaders.indices, id: \.self) { i in
-                                VStack(spacing: 7) {
-                                    Text(String(report.leaders[i])).font(MosFont.of(14, .medium)).monospacedDigit()
-                                    RoundedRectangle(cornerRadius: 5).fill(i == 0 ? MosColor.teal : MosColor.grey)
-                                        .frame(height: max(4, CGFloat(report.leaders[i]) * 0.9))
-                                }.frame(maxWidth: 46)
-                            }
-                        }
+                        SegmentBars(entries: top)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(22).instrumentCard()
-                    VStack(alignment: .leading, spacing: 15) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Caps("Average per skill", size: 12, color: MosColor.text)
                         ForEach(discipline.skills, id: \.self) { skill in
-                            HStack {
-                                Text(skill.rawValue)
-                                Spacer()
-                                Text(report.averages[skill].map { skill.text($0) } ?? "--").monospacedDigit()
-                            }.font(MosFont.of(14)).frame(minHeight: 30)
+                            NavigationLink {
+                                SkillLesson(route: SkillRoute(skill: skill, discipline: discipline), average: report.averages[skill]) { leaders = false; openSki() }
+                            } label: {
+                                HStack {
+                                    Text(skill.rawValue).multilineTextAlignment(.leading)
+                                    Spacer()
+                                    Text(report.averages[skill].map { skill.text($0) } ?? "--").monospacedDigit()
+                                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                                }.font(MosFont.of(14)).frame(minHeight: 44).contentShape(Rectangle())
+                            }.accessibilityHint("Opens the lesson")
                         }
                     }.padding(22).instrumentCard()
                 }.padding(14)
             }.background(MosColor.background).foregroundStyle(MosColor.text)
                 .navigationTitle("Recent performance").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { leaders = false } }
-        }
+                .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
+        }.buttonStyle(.plain)
     }
 }
 
@@ -300,8 +305,14 @@ struct TurnStory: View {
                 }
             }
         }.frame(height:height).background(MosColor.tile,in:RoundedRectangle(cornerRadius:32))
+         .overlay(alignment:.bottomTrailing) { ExampleTag() }
          .accessibilityLabel("Example turn path")
     }
+}
+
+/// Marks a drawing that does not come from a recording.
+struct ExampleTag: View {
+    var body: some View { Caps("Example",size:9).padding(12).allowsHitTesting(false) }
 }
 
 struct TipList: View {

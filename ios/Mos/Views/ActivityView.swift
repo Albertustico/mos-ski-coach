@@ -24,7 +24,7 @@ struct ActivityView: View {
                     Button { camera = true } label: { Label("FILM WITH LIVE VALUES", systemImage: "video") }.buttonStyle(MainPillStyle())
                 }
                 if runs.isEmpty {
-                    Text("No runs yet. Open Ski and press START.").font(MosFont.of(15)).frame(maxWidth: .infinity).padding(30).instrumentCard()
+                    VStack(spacing: 18) { Text("No runs yet. Open Ski and press START.").font(MosFont.of(15)); OpenSkiButton() }.frame(maxWidth: .infinity).padding(30).instrumentCard()
                 } else { records }
                 ForEach(days) { day in
                     VStack(alignment: .leading, spacing: 0) {
@@ -58,7 +58,7 @@ struct ActivityView: View {
         // edge and score fields of a run without boot measurement are unknown, not zero
         let boots = PersonalRecords(summaries.filter { $0.rated })
         return VStack(alignment: .leading, spacing: 17) {
-            Caps("Personal records", size: 12, color: MosColor.text)
+            Caps("Personal records, one run", size: 12, color: MosColor.text)
             HStack {
                 record(ScoreName.title, boots.iq.map(String.init), holder { $0.rated ? ($0.moIQ ?? $0.quality?.iq).map(Double.init) : nil }) { .figure($0, nil, .iq) }
                 record("Edge", boots.edge > 0 ? Show.int(boots.edge) + "°" : nil, holder { $0.rated ? $0.maxEdge : nil }) { .metric($0, nil, .angle) }
@@ -117,11 +117,10 @@ struct RunDetailView: View {
     @State private var shown = 0
     @State private var playing = false
     @State private var relief = false
-    @State private var speedColour = false
+    @AppStorage("speedPath") private var speedColour = false
     @State private var video = false
     @State private var confirmDelete = false
     @State private var deleteFailed = false
-    @State private var edgeTime: Double?
 
     var body: some View {
         let a = RunAnalysis.of(run)
@@ -159,10 +158,16 @@ struct RunDetailView: View {
             #endif
         }
         .task(id: playing) {
-            // three times real time
+            // three times real time, also over a gap in the track
+            guard playing, a.track.indices.contains(shown - 1) else { return }
+            var time = a.track[shown - 1].t
+            var last = ContinuousClock.now
             while playing, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
-                shown = min(shown + 3, a.track.count)
+                let now = ContinuousClock.now, d = last.duration(to: now).components
+                last = now
+                time += (Double(d.seconds) + Double(d.attoseconds) * 1e-18) * 3
+                while shown < a.track.count, a.track[shown].t <= time { shown += 1 }
                 if shown >= a.track.count { playing = false }
             }
         }
@@ -329,21 +334,22 @@ struct RunDetailView: View {
     }
 
     @ViewBuilder private func edges(_ a: RunAnalysis) -> some View {
-        if let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo {
+        // the same moment as in the altitude profile and on the map
+        if let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo, let now = a.track.indices.contains(shown - 1) ? a.track[shown - 1].t : a.track.last?.t {
             AngleCanvas(left: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().left ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
                         right: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().right ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
-                        rangeT: lo...hi, summary: "Edge angle of both boots over the run", cursor: edgeTime,
-                        reading: edgeTime.map { edgeReading(a, $0, from: lo) }, onPick: { edgeTime = $0 })
-            if let t = edgeTime, let i = a.rows.firstIndex(where: { $0.start <= t && t < $0.end }) { TurnPick(run: run, rows: a.rows, pick: i).padding(.horizontal, 8) }
+                        rangeT: lo...hi, summary: "Edge angle of both boots over the run", cursor: now,
+                        reading: edgeReading(a, now, from: lo), onPick: { t in
+                            playing = false
+                            shown = max(1, a.track.firstIndex { $0.t > t } ?? a.track.count)
+                        })
+            if let i = a.rows.firstIndex(where: { $0.start <= now && now < $0.end }) { TurnPick(run: run, rows: a.rows, pick: i).padding(.horizontal, 8) }
         }
     }
 
     private func edgeReading(_ a: RunAnalysis, _ t: Double, from lo: Double) -> String {
-        let next = a.track.firstIndex { $0.t >= t } ?? a.track.count - 1
-        let near = next > 0 && t - a.track[next - 1].t < a.track[next].t - t ? next - 1 : next
-        let point = a.track[near]
-        // further away than the longest gap that is drawn as a line
-        let edges = abs(point.t - t) <= 1 ? [point.edges().left, point.edges().right] : [nil, nil]
+        let point = a.track.last { $0.t <= t }
+        let edges = [point?.edges().left, point?.edges().right]
         return "\(Show.time(t - lo)) · Left \(edges[0].map { Show.int($0) + "°" } ?? "--") · Right \(edges[1].map { Show.int($0) + "°" } ?? "--")"
     }
 
@@ -360,7 +366,7 @@ struct RunDetailView: View {
             HStack {
                 StatLink(title: "G median", value: known ? Show.decimal(s.gPeak) + " g" : "--", route: .figure(id, nil, .peakG))
                 StatLink(title: "Top speed", value: Show.topSpeed(s.topSpeed), route: .trace(id, nil, .speed))
-                Stat(title: "Avg pitch", value: RunGeometry.grade(descent: s.descent, distance: s.distance).map { Show.decimal($0) + "°" } ?? "--")
+                Stat(title: "Avg slope", value: RunGeometry.grade(descent: s.descent, distance: s.distance).map { Show.decimal($0) + "°" } ?? "--")
             }
             HStack {
                 StatLink(title: "Vertical", value: Show.height(s.descent), route: .trace(id, nil, .altitude))

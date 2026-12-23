@@ -209,6 +209,13 @@ struct AnalysisStudio: View {
                         let stamp = Int(((time-sync)*1000).rounded())
                         Text("Edge angle, stronger side").font(.headline)
                         TraceChart(title:"Edge",points:curve,cursor:stamp).frame(height:90)
+                            .scrub { share in
+                                guard let a = curve.first?.id, let b = curve.last?.id else { return }
+                                seek((Double(a)+share*Double(b-a))/1000+sync)
+                            }
+                            .accessibilityElement().accessibilityLabel("Edge angle").accessibilityHint("Tap to jump to this moment in the video")
+                        let near = curve.min { abs($0.id-stamp) < abs($1.id-stamp) }
+                        Text(near.flatMap { abs($0.id-stamp) <= 500 ? Show.int($0.value)+"° at this frame" : nil } ?? "Edge angle at this frame: --").font(.footnote.monospacedDigit())
                     }
                     Text("Sensor offset \(Show.decimal(sync)) s")
                     Button("Set the first turn to this frame") { sync = time - (markers.first ?? 0) }.buttonStyle(BigButtonStyle())

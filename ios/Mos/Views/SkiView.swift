@@ -44,7 +44,7 @@ struct SkiView: View {
                     if !model.active {
                         VStack(alignment: .leading,spacing: 8) {
                             Label("Ask the coach", systemImage: "waveform").font(MosFont.of(18,.semibold))
-                            Text("Tap the microphone and ask in German: „Wie war mein letzter Run?“")
+                            Text("Tap the microphone and ask how your last run was. Questions are understood in German only, for example „Wie war mein letzter Run?“")
                                 .font(MosFont.of(16)).foregroundStyle(MosColor.secondary)
                         }.frame(maxWidth: .infinity,alignment: .leading).padding(14)
                     } else {
@@ -184,8 +184,8 @@ struct SkiView: View {
 
     private var coachCard: some View {
         VStack(alignment: .leading,spacing: 8) {
-            if model.mode == .pro { LevelProgress(window:model.window) }
-            Button { options = true } label: {
+            Button { options = true } label: { VStack(spacing: 8) {
+                if model.mode == .pro { LevelProgress(window:model.window) }
                 HStack {
                     VStack(alignment: .leading,spacing: 3) {
                         Text(model.mode.menuTitle).font(MosFont.of(20,.semibold))
@@ -195,7 +195,7 @@ struct SkiView: View {
                     Spacer()
                     Image(systemName: "slider.horizontal.3").font(.title2)
                 }.frame(minHeight: 60).contentShape(Rectangle())
-            }
+            }.contentShape(Rectangle()) }
             if !model.usesPhone {
                 if let skew = model.skew, skew > 0.03 { Text("Sensors are more than 30 ms apart. The coach is paused.").foregroundStyle(MosColor.warning) }
                 Text(model.programDetail).font(MosFont.of(15))
@@ -344,8 +344,8 @@ extension AppModel {
             let value = targetStyle == .fixed ? fixedGoal : focusTarget.target
             return metric.label + ", " + (value.map { "target " + metric.text($0) } ?? "calibrating") + ", streak \(focusTarget.streak)"
         case .pro:
-            if let skill { return "Level \(skillLevel): \(skillHits.filter { $0 }.count) hits in \(skillHits.count) turns, 16 of 20 needed" }
-            return "\(exercise.rawValue), level \(window.level) of 20: \(window.hits) hits in \(window.window.count) turns"
+            if let skill { return "Skill level \(skillLevel) of 30: \(skillHits.filter { $0 }.count) hits in \(skillHits.count) turns, 16 of 20 needed" }
+            return "\(exercise.rawValue), drill level \(window.level) of 20: \(window.hits) hits in \(window.window.count) turns"
         case .beat: return beat.period.map { String(format:"Beat %.2f s",$0) } ?? "Five even turns to start"
         case .challenge:
             if countdown > 0 && challenge.start != nil { return "Starts in \(countdown)" }
@@ -455,7 +455,7 @@ struct LevelProgress: View {
     var body: some View {
         VStack(alignment:.leading,spacing:9) {
             HStack {
-                Text("Level \(window.level)").font(.headline)
+                Text("Drill level \(window.level) of 20").font(.headline)
                 Spacer()
                 Text("\(window.hits) of 20, target 16").monospacedDigit()
             }

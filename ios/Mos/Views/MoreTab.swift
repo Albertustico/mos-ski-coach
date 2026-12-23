@@ -301,7 +301,7 @@ struct LessonPage: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                CurveTrail(rolls: (0...120).map { sin(Double($0) / 19) * 42 }).frame(height: 170).instrumentCard()
+                CurveTrail(rolls: (0...120).map { sin(Double($0) / 19) * 42 }).frame(height: 170).overlay(alignment: .bottomTrailing) { ExampleTag() }.instrumentCard()
                 ForEach(parts) { part in
                     VStack(alignment: .leading, spacing: 9) {
                         Caps("\(part.id + 1)", size: 12)

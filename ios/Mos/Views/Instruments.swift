@@ -16,8 +16,10 @@ struct EdgeGauge: View {
             HStack {
                 Text(name.uppercased()).tracking(1)
                 Spacer()
-                Image(systemName: "battery.\(min(4, max(0, (battery ?? 0) / 25)) * 25)percent")
-                    .accessibilityLabel("Battery")
+                if let battery {
+                    Image(systemName: "battery.\(min(4, max(0, battery / 25)) * 25)percent")
+                        .accessibilityLabel("Battery")
+                }
                 Text(battery.map { "\($0) %" } ?? "--").monospacedDigit()
             }.font(.caption.bold()).foregroundStyle(MosColor.secondary)
             ZStack {

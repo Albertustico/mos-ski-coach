@@ -28,7 +28,7 @@ struct AngleCanvas: View {
                         guard let point = segment.first else { continue }
                         func project(_ s:AnglePlot.Sample)->CGPoint {
                             let x=(s.t-rangeT.lowerBound)/span
-                            let y=(90.0-max(-90,min(90,s.degrees)))/180.0
+                            let y=1-max(0,min(90,s.degrees))/90.0
                             return CGPoint(x:x*size.width,y:y*size.height)
                         }
                         if segment.count == 1 {
@@ -53,6 +53,10 @@ struct AngleCanvas: View {
                             .offset(x:geo.size.width*CGFloat((cursor-rangeT.lowerBound)/(rangeT.upperBound-rangeT.lowerBound))-1)
                     }
                 }
+            }
+            .overlay(alignment:.leading) {
+                VStack(alignment:.leading) { Text("90°"); Spacer(); Text("45°"); Spacer(); Text("0°") }
+                    .font(MosFont.of(9)).foregroundStyle(MosColor.secondary).padding(8).allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius:22))
             .scrub { onPick(rangeT.lowerBound+$0*(rangeT.upperBound-rangeT.lowerBound)) }
