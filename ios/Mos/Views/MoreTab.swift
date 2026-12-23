@@ -329,7 +329,7 @@ struct CommunityTab: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
+                VStack(spacing: 16) {
                     Button { crew = true } label: { Label("ADD A FRIEND", systemImage: "person.badge.plus") }.buttonStyle(MainPillStyle())
                     Button { crew = true } label: {
                         VStack(alignment: .leading, spacing: 17) {
@@ -339,7 +339,7 @@ struct CommunityTab: View {
                             } else {
                                 HStack(spacing: -9) {
                                     ForEach(friends.prefix(7)) { f in
-                                        Text(f.name.prefix(2).uppercased()).font(MosFont.of(13, .semibold)).frame(width: 40, height: 40)
+                                        Text(f.name.prefix(2).uppercased()).font(MosFont.of(13, .semibold)).frame(width: 46, height: 46)
                                             .background(Color(hex: 0xC3D2DE), in: Circle()).overlay(Circle().stroke(MosColor.card, lineWidth: 2))
                                     }
                                 }
@@ -385,7 +385,8 @@ struct CommunityTab: View {
                 }.font(MosFont.of(15, .medium))
             }
             if let place = ranking.firstIndex(where: { model.isMe($0) }), ranking.count > 1 {
-                Text("You're ranked \(place + 1) out of \(ranking.count).").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                (Text("You're ranked ") + Text("\(place + 1)").foregroundStyle(MosColor.teal).bold() + Text(" out of \(ranking.count) friends."))
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(22).instrumentCard(37)
     }

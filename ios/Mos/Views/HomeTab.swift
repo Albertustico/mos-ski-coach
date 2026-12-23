@@ -31,14 +31,18 @@ struct HomeTab: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(spacing: 15) {
+                // the season stays at the top while everything else scrolls away
+                LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
                     header
-                    seasonBar
-                    hero
-                    if season.isEmpty { empty }
-                    ForEach(months) { month in card(month) }
+                    Section {
+                        VStack(spacing: 15) {
+                            hero
+                            if season.isEmpty { empty }
+                            ForEach(months) { month in card(month) }
+                        }
+                    } header: { seasonBar }
                 }
-                .padding(.horizontal, 14).padding(.bottom, 20)
+                .padding(.horizontal, 15).padding(.bottom, 20)
                 .frame(maxWidth: 620).frame(maxWidth: .infinity)
             }
             .background(MosColor.background)
@@ -55,15 +59,15 @@ struct HomeTab: View {
         HStack(spacing: 14) {
             NavigationLink(value: Route.profile) {
                 HStack(spacing: 14) {
-                    RiderPortrait(size: 52).overlay(alignment: .bottomTrailing) {
+                    RiderPortrait(size: 58).overlay(alignment: .bottomTrailing) {
                         Text(index.best.map { String($0.iq) } ?? "--").font(MosFont.of(12, .medium)).monospacedDigit().foregroundStyle(.white)
-                            .frame(width: 33, height: 33)
+                            .frame(width: 37, height: 37)
                             .background(LinearGradient(colors: [Color(hex: 0x7F8BE8), MosColor.glacier], startPoint: .top, endPoint: .bottom), in: Circle())
                             .overlay(Circle().stroke(MosColor.background, lineWidth: 1.5)).offset(x: 11, y: 3)
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(model.riderName).font(MosFont.of(18, .medium)).lineLimit(1)
-                        Caps(index.best.map { "Best in \($0.discipline.rawValue)" } ?? "No score yet", size: 10)
+                        Text(model.riderName).font(MosFont.of(20, .medium)).lineLimit(1).minimumScaleFactor(0.7)
+                        Caps(index.best.map { "Best in \($0.discipline.rawValue)" } ?? "No score yet", size: 12)
                     }.padding(.leading, 8)
                 }
             }.accessibilityHint("Opens your profile")
@@ -81,7 +85,7 @@ struct HomeTab: View {
                 Spacer()
                 if let later { arrow("chevron.right", "Later season") { year = later } }
             }
-        }.frame(minHeight: 48)
+        }.frame(minHeight: 48).background { MosColor.background.padding(.horizontal, -15) }
     }
     private func arrow(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button { withAnimation(.spring(duration: 0.35)) { action() } } label: {
@@ -106,13 +110,13 @@ struct HomeTab: View {
         return VStack(alignment: .leading, spacing: 14) {
             if let best { NavigationLink(value: best.route) { banner }.accessibilityHint("Opens the segment") } else { banner }
             HStack {
-                StatLink(title: "Days", value: counted.isEmpty ? "--" : String(days), route: .season(year, .runs))
-                StatLink(title: "Turns", value: Show.turns(counted.reduce(0) { $0 + $1.turnCount }), route: .season(year, .turns))
-                StatLink(title: "Vert", value: Show.height(counted.reduce(0.0) { $0 + $1.descent }), route: .season(year, .vertical))
-                StatLink(title: "Top speed", value: Show.topSpeed(counted.map(\.topSpeed).max() ?? 0), route: .season(year, .speed))
+                StatLink(title: "Days", value: counted.isEmpty ? "--" : String(days), route: .season(year, .runs), strong: true)
+                StatLink(title: "Turns", value: Show.turns(counted.reduce(0) { $0 + $1.turnCount }), route: .season(year, .turns), strong: true)
+                StatLink(title: "Vert", value: Show.height(counted.reduce(0.0) { $0 + $1.descent }), route: .season(year, .vertical), strong: true)
+                StatLink(title: "Top speed", value: Show.topSpeed(counted.map(\.topSpeed).max() ?? 0), route: .season(year, .speed), strong: true)
             }.padding(.horizontal, 10)
         }
-        .padding(12).frame(minHeight: 158)
+        .padding(12).frame(minHeight: 156)
         .background(MosColor.coaching, in: RoundedRectangle(cornerRadius: 39, style: .continuous))
     }
 
@@ -121,14 +125,14 @@ struct HomeTab: View {
             Caps(month.id.formatted(.dateTime.month(.wide).locale(Locale(identifier: "en_US"))), size: 12).padding(.horizontal, 24).padding(.vertical, 22)
             ForEach(month.days) { day in
                 NavigationLink(value: Route.day(day.id)) { row(day) }
-                if day.id != month.days.last?.id { Rectangle().fill(MosColor.line).frame(height: 1).padding(.leading, 82) }
+                if day.id != month.days.last?.id { Rectangle().fill(MosColor.line).frame(height: 1).padding(.leading, 84).padding(.trailing, 22) }
             }
         }.padding(.bottom, 10).instrumentCard(39)
     }
 
     private func row(_ day: Day) -> some View {
-        HStack(spacing: 14) {
-            DayRoute(runs: day.runs).frame(width: 44, height: 34)
+        HStack(spacing: 16) {
+            DayRoute(runs: day.runs).frame(width: 45, height: 40)
             VStack(alignment: .leading, spacing: 4) {
                 Caps(Show.shortDay(day.id), size: 11)
                 Text(day.runs.counted.isEmpty ? day.runs.countText : "\(day.runs.countText) · \(Show.height(day.runs.counted.reduce(0.0) { $0 + $1.descent }))")
@@ -138,7 +142,7 @@ struct HomeTab: View {
             ScoreText(score: index.best(on: day.id), size: 19)
             Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
         }
-        .padding(.horizontal, 22).frame(minHeight: 66).contentShape(Rectangle())
+        .padding(.horizontal, 23).frame(minHeight: 75).contentShape(Rectangle())
     }
 
     private var empty: some View {
@@ -225,19 +229,22 @@ struct ProfileView: View {
                     Button("Edit name", systemImage: "pencil") { naming = true }
                     if !data.isEmpty { Button("Remove picture", systemImage: "trash", role: .destructive) { data = Data(); photo = nil } }
                 } label: {
-                    RiderPortrait(size: 92).overlay(alignment: .topTrailing) {
-                        Image(systemName: "pencil").font(.system(size: 12)).frame(width: 28, height: 28).background(MosColor.card, in: Circle())
+                    RiderPortrait(size: 94).overlay(alignment: .topTrailing) {
+                        Image(systemName: "pencil").font(.system(size: 12)).frame(width: 30, height: 30).background(MosColor.card, in: Circle())
                     }
                 }.accessibilityLabel("Change picture or name")
                 VStack(spacing: 5) {
                     Text(model.riderName).font(MosFont.of(18, .medium))
                     Caps("\(runs.counted.count) runs in total", size: 11)
                 }
-                bestEver
-                VStack(spacing: 20) {
-                    Radar(best: bests)
-                    Text("Best \(ScoreName.title) per style, all seasons").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
-                }.frame(maxWidth: .infinity).padding(.vertical, 24).instrumentCard(37)
+                // one card: the gradient lies on the upper edge of the net
+                VStack(spacing: 0) {
+                    bestEver
+                    VStack(spacing: 14) {
+                        Radar(best: bests)
+                        Text("Best \(ScoreName.title) per style, all seasons").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                    }.frame(maxWidth: .infinity).padding(.top, 16).padding(.bottom, 22)
+                }.instrumentCard()
                 skills
                 Button { rider = true } label: {
                     HStack { Label("Trophies, records and rider data", systemImage: "medal"); Spacer(); Image(systemName: "chevron.right") }
@@ -276,12 +283,12 @@ struct ProfileView: View {
         HStack {
             ScoreTile(score: index.best?.iq)
             Spacer()
-            VStack(spacing: 10) {
-                Caps("Best ever", size: 12, color: .white)
+            VStack(spacing: 11) {
+                Caps("Best ever", size: 13, color: .white)
                 if let best = index.best { DisciplineChip(discipline: best.discipline) }
-            }.padding(.trailing, 16)
+            }.padding(.trailing, 4)
         }
-        .padding(12).background(MosColor.coaching, in: RoundedRectangle(cornerRadius: 37, style: .continuous))
+        .padding(.horizontal, 18).frame(minHeight: 117).background(MosColor.coaching, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
     }
 
     private var skills: some View {
@@ -312,7 +319,7 @@ struct ProfileView: View {
     }
 }
 
-/// Five styles around a circle, best score of each. A style without a score stays in the middle and shows "--".
+/// Five styles around a circle that ends at 200 points, best score of each. A style without a score stays in the middle and shows "--".
 struct Radar: View {
     let best: [Discipline: Int]
     private let order: [Discipline] = [.short, .moguls, .powder, .parallel, .carving]
@@ -320,29 +327,53 @@ struct Radar: View {
         let a = (Double(i) * 72 - 54) * .pi / 180
         return CGPoint(x: c.x + r * CGFloat(cos(a)), y: c.y + r * CGFloat(sin(a)))
     }
+    private static let limit = 200
+    /// Corners joined by edges that bend a little towards the middle.
+    private func net(_ r: CGFloat, _ c: CGPoint) -> Path {
+        let corners = order.indices.map { i in at(i, r * CGFloat(min(Self.limit, max(0, best[order[i]] ?? 0))) / CGFloat(Self.limit), c) }
+        var p = Path()
+        p.move(to: corners[0])
+        for i in corners.indices {
+            let a = corners[i], b = corners[(i + 1) % corners.count]
+            let middle = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+            p.addQuadCurve(to: b, control: CGPoint(x: middle.x + (c.x - middle.x) * 0.16, y: middle.y + (c.y - middle.y) * 0.16))
+        }
+        p.closeSubpath()
+        return p
+    }
     var body: some View {
         GeometryReader { geo in
             let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            let r: CGFloat = 62
+            let r: CGFloat = 74.5
             ZStack {
                 Circle().fill(MosColor.background).frame(width: r * 2, height: r * 2).position(c)
                 Path { p in for i in 0..<5 { p.move(to: c); p.addLine(to: at(i, r, c)) } }.stroke(MosColor.card, lineWidth: 1.5)
-                Path { p in
-                    p.addLines(order.indices.map { i in at(i, r * CGFloat(min(160, max(0, best[order[i]] ?? 0))) / 160, c) })
-                    p.closeSubpath()
-                }.fill(RadialGradient(colors: [MosColor.mint, Color(hex: 0x86A2EC)], center: .center, startRadius: 2, endRadius: r))
+                net(r, c).fill(RadialGradient(colors: [MosColor.mint, Color(hex: 0x86A2EC)], center: .center, startRadius: 2, endRadius: r))
                 ForEach(order.indices, id: \.self) { i in
                     NavigationLink(value: Route.style(order[i])) {
-                        VStack(spacing: 5) {
-                            HStack(spacing: 5) { DisciplineIcon(discipline: order[i], size: 17); Caps(order[i].rawValue, size: 8) }
-                            Text(best[order[i]].map(String.init) ?? "--").font(MosFont.of(16, .medium)).monospacedDigit()
+                        // name above the number at the top, below it at the sides and at the bottom
+                        let name = HStack(spacing: 5) { DisciplineIcon(discipline: order[i], size: 19); Caps(order[i].rawValue, size: 9.3) }
+                        let number = Text(best[order[i]].map(String.init) ?? "--").font(MosFont.of(21, .medium)).monospacedDigit()
+                        VStack(spacing: 4) {
+                            if i == 0 || i == 4 { name; number } else { number; name }
                         }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .fixedSize().accessibilityElement(children: .combine).accessibilityHint("Opens all segments in this style")
-                    .position(at(i, i == 2 ? r + 32 : r + 52, c))
+                    .position(Self.label(i, r, c, geo.size.width))
                 }
             }
-        }.frame(height: 262)
+        }.frame(height: 290)
+    }
+    /// The side labels keep to the edge of the card, so that they fit on the narrow screen.
+    private static func label(_ i: Int, _ r: CGFloat, _ c: CGPoint, _ width: CGFloat) -> CGPoint {
+        let side = min(width / 2 - 48, r + 50)
+        switch i {
+        case 0: return CGPoint(x: c.x + min(side, r), y: c.y - r - 14)
+        case 1: return CGPoint(x: c.x + side, y: c.y + 32)
+        case 2: return CGPoint(x: c.x, y: c.y + r + 30)
+        case 3: return CGPoint(x: c.x - side, y: c.y + 32)
+        default: return CGPoint(x: c.x - min(side, r), y: c.y - r - 14)
+        }
     }
 }
 

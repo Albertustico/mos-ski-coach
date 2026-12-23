@@ -231,10 +231,12 @@ struct MainPillStyle: ButtonStyle {
 struct Stat: View {
     var title: String
     var value: String
+    /// Dark text on the gradient of a season.
+    var strong = false
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Caps(title, size: 9)
-            Text(value).font(MosFont.of(14, .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Caps(title, size: 9.5, color: strong ? Color(hex: 0x041441) : MosColor.secondary)
+            Text(value).font(MosFont.of(15, .medium)).foregroundStyle(strong ? Color(hex: 0x041441) : MosColor.text).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
