@@ -331,6 +331,7 @@ struct RootView: View {
         case 67: path = [.kind(.season(SeasonIndex.year(of: Date())), .long)]
         case 68: reviewMotion = reviewRun(.long)
         case 69: reviewSheet = .dayNote
+        case 70: tab = .coaching; lesson = SkillRoute(skill: .absorption, discipline: .moguls) // teaching cards at the end
         default: break
         }
     }
