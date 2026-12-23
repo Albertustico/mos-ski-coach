@@ -981,7 +981,10 @@ extension AppModel {
         case .beat: music = music%3+1; reply = "Beat \(music)."
         case .musicOff: music = 0; reply = "Music off."
         case .vertical: reply = heightKnown ? "\(vertical) vertical meters in completed runs today." : missing
-        case .turns: reply = "\(today.reduce(0){$0+$1.turnCount}) turns in completed runs today."
+        case .turns:
+            // a run without turns is a descent in which none were recognised
+            let turns = today.reduce(0){$0+$1.turnCount}, missed = today.contains { $0.turnCount == 0 }
+            reply = turns == 0 ? missing : "\(missed ? "At least " : "")\(turns) turns in completed runs today."
         case .runs: reply = "\(today.count) completed runs today."
         case .streak: reply = "Longest Active Coach streak, \(longest)."
         case .best: reply = runs.compactMap(score).max().map { "Best \(ScoreName.title), \($0)." } ?? missing
@@ -992,7 +995,7 @@ extension AppModel {
         case .duration: reply = runs.first.map { "Last run, \(Int($0.end.timeIntervalSince($0.start))) seconds." } ?? missing
         case .angle: reply = runs.first.flatMap { $0.summary.measured && $0.summary.hasGap != true ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing
         case .tempo:
-            if let r = runs.first, r.end > r.start {
+            if let r = runs.first, r.end > r.start, r.turnCount > 0, r.summary.hasGap != true {
                 reply = "\(Int(60*Double(r.turnCount)/r.end.timeIntervalSince(r.start))) turns per minute."
             } else { reply = missing }
         }
