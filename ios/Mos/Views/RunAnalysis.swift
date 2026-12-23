@@ -195,14 +195,14 @@ struct DayView: View {
                         Spacer()
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
                     }
-                    Text("\(run.turnCount) turns · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))")
+                    Text("\(Show.turnText(run.turnCount)) · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))")
                         .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                 }
                 .padding(.horizontal, 8).contentShape(Rectangle())
             }
             ForEach(a.segments.indices, id: \.self) { i in pill(id, a, i) }
             if !a.technique {
-                note(run.summary.phone != nil ? "Recorded with the iPhone only" : run.summary.hasGap == true ? "Not scored, sensor data has a gap" : "No reliable boot measurement")
+                note(run.summary.phone != nil ? "Recorded with the iPhone only" : run.turnCount == 0 ? "No turns detected, technique not measured" : run.summary.hasGap == true ? "Not scored, sensor data has a gap" : "No reliable boot measurement")
             } else if a.segments.isEmpty || a.leftover > 0 {
                 note("3 turns in one style required")
             }

@@ -69,7 +69,7 @@ struct ActivityView: View {
 
     private func total(_ day: Day) -> String {
         let turns = day.runs.reduce(0) { $0 + $1.turnCount }, height = day.runs.reduce(0.0) { $0 + $1.descent }
-        return "\(day.runs.count) \(day.runs.count == 1 ? "run" : "runs") · \(turns) turns · \(Show.height(height))"
+        return "\(day.runs.count) \(day.runs.count == 1 ? "run" : "runs") · \(Show.turnText(turns)) · \(Show.height(height))"
     }
 
     private func row(_ run: Run) -> some View {
@@ -77,7 +77,7 @@ struct ActivityView: View {
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)") · \(Show.clock(run.start))").font(MosFont.of(15, .medium))
-                Text("\(run.turnCount) turns · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                Text("\(Show.turnText(run.turnCount)) · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             }
             Spacer()
             if summary.phone != nil { Image(systemName: "iphone").foregroundStyle(MosColor.secondary).accessibilityLabel("Recorded with the iPhone") }
@@ -113,7 +113,8 @@ struct RunDetailView: View {
                     Text("\(Show.clock(run.start)) to \(Show.clock(run.end))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                 }.padding(.horizontal, 6)
                 if summary.phone == nil {
-                    if !summary.measured { notice("No reliable boot measurement. Edge angles and technique are unknown for this run.") }
+                    if summary.turnCount == 0 { notice("No turns were detected, so no technique was measured. Distance, height and speed come from GPS and barometer.") }
+                    else if !summary.measured { notice("No reliable boot measurement. Edge angles and technique are unknown for this run.") }
                     else if summary.hasGap == true { notice("The sensor data has a gap, so this run gets no technique values and no score.") }
                 }
                 if summary.interrupted == true { notice("Restored after an interruption. The run is incomplete.") }
@@ -306,7 +307,7 @@ struct RunDetailView: View {
         let known = a.technique && s.turnCount > 0
         return VStack(spacing: 19) {
             HStack {
-                Stat(title: "Turns", value: String(s.turnCount))
+                Stat(title: "Turns", value: Show.turns(s.turnCount))
                 Stat(title: "Edge median", value: known ? Show.int(s.medianEdge) + "°" : "--")
                 Stat(title: "Edge max", value: known ? Show.int(s.maxEdge) + "°" : "--")
             }
@@ -328,7 +329,7 @@ struct RunDetailView: View {
         let turned = s.turnCount > 0
         return VStack(alignment: .leading, spacing: 19) {
             HStack {
-                Stat(title: "Turns", value: String(s.turnCount))
+                Stat(title: "Turns", value: Show.turns(s.turnCount))
                 Stat(title: "Lean (est.)", value: turned ? Show.int(p.inclination) + "°" : "--")
                 Stat(title: "Lean max", value: turned ? Show.int(p.maxInclination) + "°" : "--")
             }

@@ -72,7 +72,7 @@ struct HomeView: View {
             HStack {
                 Stat(title: "Days", value: String(Set(season.map { Calendar.current.startOfDay(for: $0.start) }).count))
                 Stat(title: "Runs", value: String(season.count))
-                Stat(title: "Turns", value: Show.grouped(Double(season.reduce(0) { $0 + $1.turnCount })))
+                Stat(title: "Turns", value: Show.turns(season.reduce(0) { $0 + $1.turnCount }))
             }
             HStack {
                 Stat(title: "Segments", value: String(season.reduce(0) { $0 + RunAnalysis.of($1).segments.count }))
