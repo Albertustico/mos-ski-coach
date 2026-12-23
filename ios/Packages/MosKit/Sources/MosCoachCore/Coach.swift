@@ -73,6 +73,10 @@ public struct Coach: Sendable {
 
     /// A turn ended, which is the moment of the edge change.
     public mutating func turn(_ m: TurnMetrics, t: Double, motion: MotionAnalyzer? = nil) -> Cue? {
+        guard m.reliable != false else {        // no feedback on doubtful data, and no evidence from before it
+            recent = []; streak = 0; pendingAFrame = nil
+            return nil
+        }
         recent.append(m)
         if recent.count > 6 { recent.removeFirst() }
         if usesPhone { return phoneTurn(m, t: t) }

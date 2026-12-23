@@ -187,7 +187,7 @@ public struct RunReference: Codable, Sendable {
         } else { tip = "Behalte den gleichmäßigen Takt der letzten Abfahrt bei." }
     }
     public func brief(previous: Self?) -> String {
-        var result = "Ski:IQ \(iq). "
+        var result = "\(ScoreName.title) \(iq). "
         if let previous, previous.context == context {
             result += "Zuletzt \(previous.iq). "
             if previous.variation - variation >= 0.05 {

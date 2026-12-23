@@ -30,7 +30,7 @@ final class CoachTests: XCTestCase {
         let text = book.text(for: cue)
         XCTAssertTrue(text.contains("links 52 Grad"))
         XCTAssertTrue(text.contains("Rücklage bei Linksschwüngen"))
-        XCTAssertTrue(text.contains("Ski:IQ"))
+        XCTAssertTrue(text.contains(ScoreName.title))
         XCTAssertNil(Coach.liftCue(run([])))
     }
 

@@ -24,9 +24,31 @@ final class VoiceCommandEngine {
     private var running = false
     private var retry = Date.distantPast
     private var deadline:Task<Void,Never>?
-    private let bell = AVAudioPlayerNode()
+    @ObservationIgnored private var bell = AVAudioPlayerNode()
     private let tone = AVAudioFormat(standardFormatWithSampleRate:44100,channels:1)!
     init() {
+        connect()
+        // a call stops the microphone, and other headphones have another input format
+        for name in [AVAudioSession.interruptionNotification,.AVAudioEngineConfigurationChange,AVAudioSession.mediaServicesWereResetNotification] {
+            NotificationCenter.default.addObserver(forName:name,object:nil,queue:.main) { [weak self] n in
+                if name == .AVAudioEngineConfigurationChange {
+                    let changed = (n.object as? AVAudioEngine).map(ObjectIdentifier.init)
+                    MainActor.assumeIsolated { if let self, changed == ObjectIdentifier(self.audio), self.audio.isRunning == false { self.finish(cancel:true) } }
+                } else {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.finish(cancel:true)
+                        if name == AVAudioSession.mediaServicesWereResetNotification {
+                            self.audio = AVAudioEngine()
+                            self.bell = AVAudioPlayerNode()
+                            self.connect()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private func connect() {
         audio.attach(bell)
         audio.connect(bell,to:audio.mainMixerNode,format:tone)
     }
@@ -56,7 +78,7 @@ final class VoiceCommandEngine {
         }
     }
     private(set) var message = ""
-    private let audio = AVAudioEngine()
+    @ObservationIgnored private var audio = AVAudioEngine()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "de-DE"))
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -172,7 +194,9 @@ final class VoiceCommandEngine {
         task?.cancel()
         task = nil
         request = nil
-        try? AVAudioSession.sharedInstance().setActive(false,options: .notifyOthersOnDeactivation)
+        // the coach may have started to speak meanwhile, then the session is no longer ours
+        let session = AVAudioSession.sharedInstance()
+        if session.category == .playAndRecord { try? session.setActive(false,options: .notifyOthersOnDeactivation) }
         let callback = answer
         answer = nil
         message = cancel ? "" : error ?? (transcript.isEmpty ? "Keine Frage erkannt. Bitte erneut tippen." : "")
