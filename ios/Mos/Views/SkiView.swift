@@ -2,7 +2,7 @@ import MosCoachCore
 import MosFusion
 import SwiftUI
 
-/// Live screen: dark, large numbers, usable with gloves.
+/// Live screen: large numbers, usable with gloves.
 struct SkiView: View {
     @Environment(AppModel.self) private var model
     @State private var inspect = false
@@ -22,16 +22,17 @@ struct SkiView: View {
                             .frame(height:210)
                             .overlay(alignment:.topLeading) {
                                 Button { overview = true } label: { RiderPortrait(size:52) }
-                                    .padding(12).accessibilityLabel("Profil und Saison")
+                                    .padding(12).accessibilityLabel("Score history")
                             }
                             .clipShape(RoundedRectangle(cornerRadius:26,style:.continuous))
                         source
                     } else if model.usesPhone { phoneNumbers } else { numbers }
-                    if let p = model.live.prediction, !model.usesPhone {
+                    if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
+                    if let p = model.live.prediction, !model.usesPhone, !model.live.stale {
                         HStack {
-                            Value(title: "Schwung · Konfidenz",value: "\(p.kind.rawValue) · \(p.confidence) %",size: 17)
-                            if let snow = p.surface, let confidence = p.surfaceConfidence {
-                                Value(title: "Schnee",value: "\(p.terrainLabel ?? snow.rawValue) · \(confidence) %",size: 17)
+                            Value(title: "Turn, confidence",value: "\(p.kind.title) · \(p.confidence) %",size: 17)
+                            if p.surface != nil, let confidence = p.surfaceConfidence {
+                                Value(title: "Snow",value: "\(p.terrainLabel ?? "--") · \(confidence) %",size: 17)
                             }
                         }
                     }
@@ -42,16 +43,20 @@ struct SkiView: View {
                     }
                     if !model.active {
                         VStack(alignment: .leading,spacing: 8) {
-                            Label("Coach fragen", systemImage: "waveform").font(MosFont.of(18,.semibold))
-                            Text("Tippe auf das Mikrofon und frage „Wie war mein letzter Run?“")
+                            Label("Ask the coach", systemImage: "waveform").font(MosFont.of(18,.semibold))
+                            Text("Tap the microphone and ask in German: „Wie war mein letzter Run?“")
                                 .font(MosFont.of(16)).foregroundStyle(MosColor.secondary)
                         }.frame(maxWidth: .infinity,alignment: .leading).padding(14)
                     } else {
                         ZStack {
                             CurveTrail(rolls: model.rolls)
-                            SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.signedLeft,
-                                        right: model.usesPhone ? model.live.roll : model.live.signedRight)
-                                .frame(width: 290,height: 160)
+                            if model.usesPhone || !model.live.stale {
+                                SkierFigure(roll: model.live.roll, left: model.usesPhone ? model.live.roll : model.live.signedLeft,
+                                            right: model.usesPhone ? model.live.roll : model.live.signedRight)
+                                    .frame(width: 290,height: 160)
+                            } else {
+                                Text("No current sensor data").font(MosFont.of(15,.medium)).foregroundStyle(MosColor.secondary).frame(height: 160)
+                            }
                         }.instrumentCard()
                     }
                 }
@@ -60,27 +65,28 @@ struct SkiView: View {
                 Button { model.listen() } label: {
                     Image(systemName: model.assistant.listening ? "waveform" : "mic.fill")
                         .font(.system(size: 29,weight: .semibold)).frame(width: 82,height: 76)
-                        .foregroundStyle(model.assistant.listening ? MosColor.background : MosColor.text)
-                        .background(model.assistant.listening ? MosColor.text : MosColor.card,
+                        .foregroundStyle(model.assistant.listening ? Color.white : MosColor.text)
+                        .background(model.assistant.listening ? MosColor.iceBlue : MosColor.card,
                                     in: RoundedRectangle(cornerRadius: 24))
-                }.accessibilityLabel(model.assistant.listening ? "Frage abschließen" : "Coach fragen")
+                }.accessibilityLabel(model.assistant.listening ? "Finish question" : "Ask the coach")
                 startButton(compact: true)
             }
         }
         .frame(maxWidth:760)
-        .padding(.horizontal,16).padding(.bottom,8)
-        .foregroundStyle(MosColor.text)
+        .padding(.horizontal,16).padding(.top,18).padding(.bottom,8)
+        .frame(maxWidth:.infinity).background(MosColor.background)
+        .foregroundStyle(MosColor.text).presentationDragIndicator(.visible)
         .onDisappear { model.assistant.finish(cancel: true) }
         .onChange(of: model.usesPhone) { _, phone in if phone && model.mode == .challenge { model.mode = .flow } }
         .sheet(isPresented:$inspect) {
-            IQDetail(title:"Letzter Schwung",quality:model.latestTurn?.quality,rows:model.latestTurn.map { [$0] } ?? [],single:true)
+            IQDetail(title:"Last turn",quality:model.latestTurn?.quality,rows:model.latestTurn.map { [$0] } ?? [],single:true)
         }
-        .sheet(isPresented: $overview) { HomeView().padding(.top,16).background(MosColor.background) }
+        .sheet(isPresented: $overview) { HomeView() }
         .sheet(isPresented: $settings) { SettingsView() }
         .sheet(isPresented: $options) { coachOptions.presentationDetents([.large]).presentationDragIndicator(.visible).presentationCornerRadius(30) }
-        .confirmationDialog("Aufzeichnung beenden?", isPresented: $confirmStop, titleVisibility: .visible) {
-            Button("Beenden", role: .destructive) { model.toggleSession() }
-            Button("Weiterfahren", role: .cancel) {}
+        .confirmationDialog("End recording?", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("Stop", role: .destructive) { model.toggleSession() }
+            Button("Keep skiing", role: .cancel) {}
         }
         .sheet(item: Binding(get: { model.report }, set: { model.report = $0 })) { ReportView(report: $0) }
     }
@@ -88,16 +94,16 @@ struct SkiView: View {
     private var header: some View {
         HStack(spacing: 5) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.active ? model.live.state.rawValue : "Bereit").font(MosFont.of(24, .bold))
+                Text(model.active ? model.live.state.title : "Ready").font(MosFont.of(24, .bold))
                 Text(status).font(MosFont.of(13)).foregroundStyle(ready ? MosColor.secondary : MosColor.warning)
             }
             Spacer()
             Button { overview = true } label: {
-                Image(systemName: "map.fill").font(.title2).frame(width: 50,height: 60)
-            }.accessibilityLabel("Live-Karte und Verlauf")
+                Image(systemName: "chart.bar").font(.title2).frame(width: 50,height: 60)
+            }.accessibilityLabel("Score history")
             Button { settings = true } label: {
-                Image(systemName: "gearshape.fill").font(.title2).frame(width: 56,height: 60)
-            }.accessibilityLabel("Einstellungen")
+                Image(systemName: "gearshape").font(.title2).frame(width: 56,height: 60)
+            }.accessibilityLabel("Settings")
             Button { model.muted.toggle() } label: {
                 Image(systemName: model.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 28))
@@ -105,7 +111,7 @@ struct SkiView: View {
                     .frame(width: 60, height: 60)
                     .background(MosColor.card, in: Circle())
             }
-            .accessibilityLabel(model.muted ? "Coach einschalten" : "Coach stumm schalten")
+            .accessibilityLabel(model.muted ? "Unmute coach" : "Mute coach")
         }
     }
 
@@ -118,26 +124,26 @@ struct SkiView: View {
                 gauge(.right, l.signedRight)
             }.padding(16).instrumentCard()
             HStack {
-                Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 36)
+                Value(title: "km/h", value: l.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 36)
                 Button { inspect = true } label: { IQDial(score:model.latestTurn?.quality?.iq,size:86) }
-                    .buttonStyle(.plain).accessibilityLabel("Ski:IQ aufschlüsseln")
-                Value(title: "GPS", value: model.gpsOK ? "OK" : "–", size: 22)
+                    .buttonStyle(.plain).accessibilityLabel("Open score details")
+                Value(title: "GPS", value: model.gpsOK ? "OK" : "--", size: 22)
             }
             if model.active {
                 HStack {
-                    Value(title: "Wechsel", value: l.motion.transitionMS.map { "\($0) ms" } ?? "–", size: 17)
-                    Value(title: "Symmetrie", value: l.motion.symmetry.map { "\($0) %" } ?? "–", size: 17)
-                    Value(title: "Hang ≈", value: l.prediction?.grade.map { Show.int($0) + "°" } ?? "–", size: 17)
+                    Value(title: "Transition", value: l.motion.transitionMS.map { "\($0) ms" } ?? "--", size: 17)
+                    Value(title: "Symmetry", value: l.motion.symmetry.map { "\($0) %" } ?? "--", size: 17)
+                    Value(title: "Pitch (est.)", value: l.prediction?.grade.map { Show.int($0) + "°" } ?? "--", size: 17)
                 }
             }
             HStack {
                 TimelineView(.periodic(from: .now, by: 1)) { c in
-                    Value(title: "Zeit", value: Show.time(model.started.map { c.date.timeIntervalSince($0) } ?? 0), size: 20)
+                    Value(title: "Time", value: Show.time(model.started.map { c.date.timeIntervalSince($0) } ?? 0), size: 20)
                 }
                 .frame(height: 44)
                 Value(title: "Turns", value: "\(l.turnsTotal)", size: 20)
-                Value(title: "Höhenm.", value: Show.int(l.descent), size: 20)
-                Value(title: "Distanz", value: Show.km(l.distance), size: 20)
+                Value(title: "Vert", value: Show.height(l.descent), size: 20)
+                Value(title: "Distance", value: Show.distance(l.distance), size: 20)
             }
         }
     }
@@ -146,18 +152,18 @@ struct SkiView: View {
         let l = model.live
         return VStack(spacing: 12) {
             HStack {
-                Value(title: "≈ Schräglage", value: model.active ? "\(Show.int(abs(l.roll)))°" : "–", size: 44, color: MosColor.text)
-                Value(title: "km/h", value: Show.int(l.speed * 3.6), size: 44)
+                Value(title: "Lean (est.)", value: model.active ? "\(Show.int(abs(l.roll)))°" : "--", size: 44, color: MosColor.text)
+                Value(title: "km/h", value: l.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 44)
                 Value(title: "Turns", value: "\(l.turnsTotal)", size: 44)
             }
             HStack {
                 TimelineView(.periodic(from: .now, by: 1)) { c in
-                    Value(title: "Zeit", value: Show.time(model.started.map { c.date.timeIntervalSince($0) } ?? 0), size: 20)
+                    Value(title: "Time", value: Show.time(model.started.map { c.date.timeIntervalSince($0) } ?? 0), size: 20)
                 }
                 .frame(height: 44)
-                Value(title: "G", value: model.active ? Show.decimal(l.g) : "–", size: 20)
-                Value(title: "Höhenm.", value: Show.int(l.descent), size: 20)
-                Value(title: "Distanz", value: Show.km(l.distance), size: 20)
+                Value(title: "G", value: model.active ? Show.decimal(l.g) : "--", size: 20)
+                Value(title: "Vert", value: Show.height(l.descent), size: 20)
+                Value(title: "Distance", value: Show.distance(l.distance), size: 20)
             }
         }
     }
@@ -165,7 +171,7 @@ struct SkiView: View {
     private var source: some View {
         HStack(spacing: 8) {
             ForEach([true,false],id: \.self) { phone in
-                Button(phone ? "iPhone" : "Skischuhe") { model.prefersPhone = phone }
+                Button(phone ? "iPhone" : "Boot sensors") { model.prefersPhone = phone }
                     .buttonStyle(BigButtonStyle(filled: model.prefersPhone == phone))
             }
         }
@@ -177,8 +183,8 @@ struct SkiView: View {
             Button { options = true } label: {
                 HStack {
                     VStack(alignment: .leading,spacing: 3) {
-                        Text(model.mode.rawValue).font(MosFont.of(20,.bold))
-                        Text(model.mode == .track ? "Stumm" : model.usesPhone ? "iPhone · Rhythmus" : model.liveAudio ? "Übung · Live" : "Nur Lift")
+                        Text(model.mode.menuTitle).font(MosFont.of(20,.semibold))
+                        Text(model.mode == .track ? "No audio" : model.usesPhone ? "iPhone, rhythm only" : model.liveAudio ? "Audio while skiing" : "Audio on the lift")
                             .font(MosFont.of(15)).foregroundStyle(MosColor.text)
                     }
                     Spacer()
@@ -186,7 +192,7 @@ struct SkiView: View {
                 }.frame(minHeight: 60).contentShape(Rectangle())
             }
             if !model.usesPhone {
-                if let skew = model.skew, skew > 0.03 { Text("Zeitversatz über 30 ms · Coach pausiert").foregroundStyle(MosColor.warning) }
+                if let skew = model.skew, skew > 0.03 { Text("Sensors are more than 30 ms apart. The coach is paused.").foregroundStyle(MosColor.warning) }
                 Text(model.programDetail).font(MosFont.of(15))
             }
         }.padding(16).instrumentCard()
@@ -194,7 +200,7 @@ struct SkiView: View {
 
     private var coachOptions: some View {
         VStack {
-            Button("Fertig") { options = false }.buttonStyle(BigButtonStyle()).padding(.horizontal,16)
+            Button("Done") { options = false }.buttonStyle(BigButtonStyle()).padding(.horizontal,16)
             ProgramView()
         }.padding(.top,18).background(MosColor.background)
     }
@@ -202,9 +208,9 @@ struct SkiView: View {
     private func gauge(_ side: Side, _ degrees: Double) -> some View {
         let sensor = model.sensors[side]
         let online = sensor?.connected == true
-        let valid = online && model.active && model.live.t > 0 && sensor?.imuError == false
+        let valid = online && model.active && model.live.t > 0 && !model.live.stale && sensor?.imuError == false
             && model.sensorProblem == nil && degrees.isFinite
-        return EdgeGauge(name: side == .left ? "Links" : "Rechts",
+        return EdgeGauge(name: side == .left ? "Left" : "Right",
                          angle: valid ? degrees : nil, battery: online ? sensor?.battery : nil,
                          temperature: online ? sensor?.temperature : nil,
                          source: sensor?.firmware == "2.2" ? "ESP32" : "IMU")
@@ -214,29 +220,31 @@ struct SkiView: View {
     private var ready: Bool { model.problem == nil && (model.usesPhone ? model.prefersPhone || model.active : connected == 2 && model.sensorProblem == nil) }
     private var status: String {
         if let p = model.problem { return p }
-        if model.sensors.values.contains(where:{ $0.connected && $0.imuError }) { return "Sensorfehler · Zuordnung und Firmware prüfen" }
+        if model.sensors.values.contains(where:{ $0.connected && $0.imuError }) { return "Sensor error. Check sides and firmware." }
         if model.usesPhone {
-            if model.active { return "iPhone misst. Bildschirm sperren und einstecken." }
-            return model.prefersPhone ? "iPhone in die Oberschenkeltasche, START drücken" : "Kein Sensor verbunden, das iPhone misst"
+            if model.active { return "The iPhone is recording. Lock the screen and put it away." }
+            return model.prefersPhone ? "Press START, then put the iPhone in your thigh pocket" : "No sensor connected, the iPhone records"
         }
         if let p = model.sensorProblem { return p }
-        guard connected == 2 else { return "\(connected) von 2 Sensoren verbunden" }
-        guard model.active else { return "Beide Sensoren verbunden" }
+        guard connected == 2 else { return "\(connected) of 2 sensors connected" }
+        guard model.active else { return "Both sensors connected" }
+        if model.live.stale { return "No current sensor data" }
+        if model.live.mountDoubt { return "Calibrate again. Turns are not scored." }
         guard let slow = model.live.calibration.values.min(by: { $0.progress < $1.progress }), slow.progress < 1 else {
-            return "Kalibriert"
+            return "Calibrated"
         }
-        return "\(slow.text) \(Show.int(slow.progress * 100)) %"
+        return "Calibrating \(Show.int(slow.progress * 100)) %"
     }
 
     private func startButton(compact: Bool) -> some View {
         Button {
-            if model.active { confirmStop = true } else { model.toggleSession() }
+            if model.active { confirmStop = true } else if !RawDataCleaner.shared.working { model.toggleSession() }
         } label: {
-            Text(model.active ? "STOP" : "START")
+            Text(model.active ? "STOP" : RawDataCleaner.shared.working ? "WAIT" : "START")
                 .font(MosFont.of(26, .bold))
-                .foregroundStyle(MosColor.background)
+                .foregroundStyle(.white)
                 .frame(maxWidth: compact ? .infinity : 120, minHeight: compact ? 76 : 120)
-                .background(model.active ? MosColor.warning : MosColor.text, in: RoundedRectangle(cornerRadius: compact ? 28 : 60, style: .continuous))
+                .background(model.active ? MosColor.recording : MosColor.iceBlue, in: RoundedRectangle(cornerRadius: compact ? 28 : 60, style: .continuous))
         }
     }
 }
@@ -257,7 +265,7 @@ struct CurveTrail: View {
                 if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
             }
             let shade = GraphicsContext.Shading.linearGradient(
-                Gradient(colors: [MosColor.iceBlue, MosColor.frost.opacity(0)]),
+                Gradient(colors: [MosColor.teal, MosColor.glacier.opacity(0)]),
                 startPoint: CGPoint(x: 0, y: bottom), endPoint: .zero)
             ctx.drawLayer { glow in
                 glow.addFilter(.blur(radius: 12))
@@ -317,27 +325,27 @@ struct SkierFigure: View {
 extension AppModel {
     var programDetail: String {
         switch mode {
-        case .track: return "Stumme Aufzeichnung"
+        case .track: return "Recording without audio"
         case .active:
-            guard let target = flowCoach.target else { return "Basis \(flowCoach.count) / 10" }
-            return "\(flowCoach.axis?.rawValue ?? "") ≥ \(Int(target)) · Serie \(flowCoach.streak)"
-        case .flow: return "Erste gültige Abfahrt als Baseline · ein Tipp im Lift"
-        case .restart: return "Vertraute Piste · Mitte und Parallelität"
+            guard let target = flowCoach.target else { return "Baseline \(flowCoach.count) of 10 turns" }
+            return (flowCoach.axis?.rawValue ?? "").capitalized + " at least \(Int(target)), streak \(flowCoach.streak)"
+        case .flow: return "The first valid run sets your baseline. Then one tip on the lift."
+        case .restart: return "Choose a familiar slope. Balance and parallel skis."
         case .monitor:
-            if monitorIQ { return "Turn Ski:IQ" }
-            if targetStyle == .monitor { return metric.rawValue }
+            if monitorIQ { return "\(ScoreName.title) of each turn" }
+            if targetStyle == .monitor { return metric.label }
             let value = targetStyle == .fixed ? fixedGoal : focusTarget.target
-            return metric.rawValue + " · " + (value.map { Show.int($0)+metric.unit } ?? "Calibrating") + " · ×\(focusTarget.streak)"
+            return metric.label + ", " + (value.map { "target " + metric.text($0) } ?? "calibrating") + ", streak \(focusTarget.streak)"
         case .pro:
-            if let skill { return "\(skill.rawValue) · Level \(skillLevel) · \(skillHits.filter { $0 }.count)/20" }
-            return "\(exercise.rawValue) · Stufe \(window.level)/20 · \(window.hits) Treffer in \(window.window.count) Kurven"
-        case .beat: return beat.period.map { String(format:"Takt %.2f s",$0) } ?? "Fünf gleichmäßige Kurven zum Einstieg"
+            if let skill { return "Level \(skillLevel): \(skillHits.filter { $0 }.count) hits in \(skillHits.count) turns, 16 of 20 needed" }
+            return "\(exercise.rawValue), level \(window.level) of 20: \(window.hits) hits in \(window.window.count) turns"
+        case .beat: return beat.period.map { String(format:"Beat %.2f s",$0) } ?? "Five even turns to start"
         case .challenge:
-            if countdown > 0 && challenge.start != nil { return "Start in \(countdown)" }
-            if legacyGoal == "Fast Turns" { return "30 s · \(challenge.turnCount) turns · Best \(fastBest)" }
-            if legacyGoal == "Edge Angle" { return "30 s · \(Show.int(challenge.peakAngle))° · Best \(Show.int(peakBest))°" }
-            if let result = challenge.score { return "Gleichmäßigkeit \(result) % · Bestwert \(bestConsistency) %" }
-            return "30 Sekunden · Bestwert \(bestConsistency) % gleichmäßig"
+            if countdown > 0 && challenge.start != nil { return "Starts in \(countdown)" }
+            if legacyGoal == "Fast Turns" { return "30 s, \(challenge.turnCount) turns, best \(fastBest)" }
+            if legacyGoal == "Edge Angle" { return "30 s, \(Show.int(challenge.peakAngle))°, best \(Show.int(peakBest))°" }
+            if let result = challenge.score { return "\(result) % even, best \(bestConsistency) %" }
+            return "30 seconds, best \(bestConsistency) % even"
         }
     }
 }
@@ -346,9 +354,9 @@ struct ProgramView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        Screen(title:"Coach") {
-            Card { Text(model.mode.rawValue).font(.headline); Text(model.programDetail).foregroundStyle(MosColor.secondary) }
-            if model.usesPhone { Text("Für die Technikprogramme beide Skischuhsensoren verbinden und Skischuhe wählen. Das iPhone allein zeichnet den Lauf auf.") }
+        Screen(title:"Training") {
+            Card { Text(model.mode.menuTitle).font(MosFont.of(17,.medium)); Text(model.programDetail).foregroundStyle(MosColor.secondary) }
+            if model.usesPhone { Text("Technique programs need both boot sensors. The iPhone alone only records the run.") }
             ForEach(SkiMode.primary,id:\.self) { mode in
                 Button {
                     model.mode = mode
@@ -357,17 +365,17 @@ struct ProgramView: View {
                 }.buttonStyle(.plain)
                 .accessibilityAddTraits(mode == model.mode ? .isSelected : [])
                 if model.mode == mode {
-                    if mode == .flow { Toggle("Regelmäßige Hinweise",isOn:$model.liveAudio) }
+                    if mode == .flow { Toggle("Regular tips",isOn:$model.liveAudio) }
                     if mode == .active {
-                        Picker("Fokus",selection:$model.axis) {
-                            Text("Automatisch").tag(nil as SkillAxis?)
+                        Picker("Focus",selection:$model.axis) {
+                            Text("Recommended").tag(nil as SkillAxis?)
                             ForEach(SkillAxis.allCases,id:\.self) { Text($0.rawValue.capitalized).tag(Optional($0)) }
                         }
                     }
                     if mode == .monitor {
-                        Toggle("Turn Ski:IQ", isOn:$model.monitorIQ)
+                        Toggle("\(ScoreName.title) of each turn", isOn:$model.monitorIQ)
                         ForEach(Metric.allCases,id:\.self) { metric in
-                            Button(metric.rawValue) { model.monitorIQ = false; model.targetStyle = .monitor; model.metric = metric }.buttonStyle(BigButtonStyle(filled:!model.monitorIQ && model.metric == metric))
+                            Button(metric.label) { model.monitorIQ = false; model.targetStyle = .monitor; model.metric = metric }.buttonStyle(BigButtonStyle(filled:!model.monitorIQ && model.metric == metric))
                         }.padding(.leading,16)
                     }
                     if mode == .pro {
@@ -376,27 +384,27 @@ struct ProgramView: View {
                             ForEach(1...20,id:\.self) { n in
                                 Button { model.selectLevel(n) } label: {
                                     Text(String(n)).font(MosFont.number(17)).frame(maxWidth:.infinity,minHeight:48)
-                                        .foregroundStyle(n == model.window.level ? MosColor.background : MosColor.text)
-                                        .background(n == model.window.level ? MosColor.text : MosColor.card,in:Capsule())
+                                        .foregroundStyle(n == model.window.level ? Color.white : MosColor.text)
+                                        .background(n == model.window.level ? MosColor.iceBlue : MosColor.card,in:Capsule())
                                 }
                             }
                         }
                         ForEach(Exercise.allCases,id:\.self) { item in
                             Button(item.rawValue) { model.skill = nil; model.exercise = item }.buttonStyle(BigButtonStyle(filled:model.exercise == item))
                         }.padding(.leading,16)
-                        Text(model.exercise.instruction)
+                        ForEach(model.exercise.steps,id:\.self) { Text($0) }
                         if let drill = model.progress {
-                            Text("Lernprofil · \(drill.drill.rawValue) · \(drill.hits) Treffer in \(drill.attempts) von 8")
+                            Text("\(drill.drill.title): \(drill.hits) hits in \(drill.attempts) of 8 turns")
                         }
-                        Text("16 Treffer in 20 gültigen Kurven für die nächste Stufe.")
+                        Text("16 hits in 20 valid turns unlock the next level.")
                     }
                     if mode != .track && mode != .flow && mode != .restart {
-                        Toggle("Live-Audio zur Übung",isOn:$model.liveAudio).frame(minHeight:48)
+                        Toggle("Audio during turns",isOn:$model.liveAudio).frame(minHeight:48)
                     }
                 }
             }
             DisclosureGroup("Custom feedback") {
-                Toggle("Ski:IQ only",isOn:$model.scoreOnly)
+                Toggle("\(ScoreName.title) only",isOn:$model.scoreOnly)
                 Toggle("Lifts only",isOn:$model.liftOnly)
                 Toggle("Peak edge angles",isOn:$model.reportAngles)
                 Toggle("Max speed",isOn:$model.reportSpeed)
@@ -407,30 +415,31 @@ struct ProgramView: View {
                         .buttonStyle(BigButtonStyle(filled:model.mode == item))
                 }
                 Text(model.programDetail)
-                Text("98 % Symmetrie · Bestwert \(model.symBest) %")
-                Text("10 High-Angle Turns · Serie \(model.angleChain) · Bestwert \(model.angleBest)")
-                Text("30s Rhythm & Carve · Rekord \(model.bestConsistency) %")
+                Text("98 % symmetry, best \(model.symBest) %")
+                Text("10 controlled turns with a high edge angle, streak \(model.angleChain), best \(model.angleBest)")
+                Text("30 s Rhythm & Carve, best \(model.bestConsistency) %")
             }
-            Picker("Musik",selection:$model.music) {
-                Text("Extern").tag(0)
+            Picker("Music",selection:$model.music) {
+                Text("Other app").tag(0)
                 Text("Glide").tag(1)
                 Text("Pulse").tag(2)
                 Text("Summit").tag(3)
             }
-            Picker("JARVIS",selection:Binding(get:{ model.muted ? 2 : model.liveAudio ? 1 : 0 },set:{ n in
+            Picker("Coach audio",selection:Binding(get:{ model.muted ? 2 : model.liveAudio ? 1 : 0 },set:{ n in
                 model.muted = n == 2
                 if n == 1 && (model.mode == .track || model.mode == .restart) { model.mode = .monitor }
                 model.liveAudio = n == 1
             })) {
-                Text("Nur Lift").tag(0)
+                Text("Lift only").tag(0)
                 Text("Live").tag(1)
-                Text("Stumm").tag(2)
+                Text("Off").tag(2)
             }.pickerStyle(.segmented)
-            Button("Musikabsenkung testen") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.muted)
-            Toggle("Stumm",isOn:$model.muted).frame(minHeight:48)
-            Text("Ski:IQ ist experimentell. Alle Winkel sind Schätzungen aus der Schuhbewegung. Kein Drucksensor.")
-            Button("Letzte Fahrt zusammenfassen") { model.respond(to:.lastRun) }.buttonStyle(BigButtonStyle())
-        }.tint(MosColor.text)
+            Button("Test voice and music ducking") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.voiceTestBlock != nil)
+            if let block = model.voiceTestBlock { Text(block).font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
+            Toggle("Mute",isOn:$model.muted).frame(minHeight:48)
+            Text("\(ScoreName.title) is experimental. All angles are estimates from boot motion. There is no pressure sensor.")
+            Button("Hear a summary of the last run") { model.respond(to:.lastRun) }.buttonStyle(BigButtonStyle())
+        }.tint(MosColor.iceBlue).foregroundStyle(MosColor.text)
     }
 }
 
@@ -441,11 +450,11 @@ struct LevelProgress: View {
             HStack {
                 Text("Level \(window.level)").font(.headline)
                 Spacer()
-                Text("\(window.hits) / 20 · Ziel 16").monospacedDigit()
+                Text("\(window.hits) of 20, target 16").monospacedDigit()
             }
             HStack(spacing:3) {
                 ForEach(0..<20,id:\.self) { i in
-                    Capsule().fill(i < window.window.count ? (window.window[i] ? Color.white : MosColor.warning) : Color.white.opacity(0.13))
+                    Capsule().fill(i < window.window.count ? (window.window[i] ? MosColor.teal : MosColor.warning) : MosColor.tile)
                         .frame(height:i == 15 ? 18 : 12)
                 }
             }.animation(.spring(response:0.3,dampingFraction:0.9),value:window.window)

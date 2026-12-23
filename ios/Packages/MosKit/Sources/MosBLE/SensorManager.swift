@@ -33,10 +33,12 @@ public struct SensorInfo: Equatable, Sendable {
 public final class SensorManager: NSObject, @unchecked Sendable {
     public let queue: DispatchQueue
     public var onPacket: ((Side, Data) -> Void)?
+    /// `MosClock` time at which the packet of the current `onPacket` call arrived. Needed to replay the clock alignment.
+    public private(set) var packetArrival = 0.0
     public var onSamples: (([SensorSample], Side) -> Void)?
     public var onInfo: ((Side, SensorInfo) -> Void)?
     public var onCalibration: ((Side, MountCalibration) -> Void)?
-    /// Bluetooth switched off or not allowed: German text for the UI, nil when everything is fine.
+    /// Bluetooth switched off or not allowed: text for the UI, nil when everything is fine.
     public var onProblem: ((String?) -> Void)?
 
     private final class Link {
@@ -45,6 +47,10 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         var info = SensorInfo()
         var attempt = 0
         var recovery = PacketRecovery()
+        var clock = PacketClock()
+        var syncedAt = -Double.infinity
+        /// The counter, the clock and the rate of the sensor may all be different after this.
+        func restart() { recovery = PacketRecovery(); clock = PacketClock() }
     }
 
     private static let service = CBUUID(string: MosProtocol.service)
@@ -86,7 +92,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         queue.async { [self] in
             streaming = on
             for side in Side.allCases {
-                links[side]?.recovery = PacketRecovery()
+                links[side]?.restart()
                 if on { syncTime(side) }
                 write(on ? .start : .stop, side)
             }
@@ -114,7 +120,12 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         link.peripheral?.writeValue(command.data, for: ch, type: type)
     }
 
-    private func syncTime(_ side: Side) { write(.timeSync(MosClock.milliseconds), side) }
+    private func syncTime(_ side: Side) {
+        guard let link = links[side], link.info.connected else { return }
+        link.syncedAt = MosClock.now
+        link.clock.syncSent(at: link.syncedAt)
+        write(.timeSync(MosClock.milliseconds), side)
+    }
 
     private func side(of p: CBPeripheral, name: String? = nil) -> Side? {
         if let known = Side.allCases.first(where: { links[$0]?.peripheral?.identifier == p.identifier }) { return known }
@@ -153,7 +164,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
 
     private func lost(_ side: Side) {
         guard let link = links[side] else { return }
-        link.recovery = PacketRecovery()
+        link.restart()
         link.info.connected = false
         link.characteristics = [:]
         onInfo?(side, link.info)
@@ -173,13 +184,14 @@ extension SensorManager: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state {
         case .poweredOn: onProblem?(nil)
-        case .unauthorized: onProblem?("Bluetooth ist für Mo's nicht erlaubt. Einstellungen → Datenschutz → Bluetooth.")
-        case .poweredOff: onProblem?("Bluetooth ist ausgeschaltet.")
+        case .unauthorized: onProblem?("Bluetooth is not allowed for this app. Open Settings → Privacy & Security → Bluetooth.")
+        case .poweredOff: onProblem?("Bluetooth is off.")
         default: return
         }
         guard central.state == .poweredOn else {
             for side in Side.allCases where links[side]?.info.connected == true {
                 links[side]?.info.connected = false
+                links[side]?.restart()
                 links[side]?.characteristics = [:]
                 if let info = links[side]?.info { onInfo?(side, info) }
             }
@@ -242,7 +254,11 @@ extension SensorManager: CBPeripheralDelegate {
         switch characteristic.uuid {
         case Self.imu:
             guard !link.info.imuError, link.info.firmware != nil, let p = MosProtocol.decodeImu(data) else { return }
-            let samples = link.recovery.accept(p)
+            let now = MosClock.now
+            let samples = link.recovery.accept(link.clock.align(p, arrival: now))
+            // a write without response can get lost, do not wait for the next regular one
+            if link.clock.needsSync, now - link.syncedAt > 2 { syncTime(side) }
+            packetArrival = now
             if !samples.isEmpty { onPacket?(side, data) }
             if !samples.isEmpty { onSamples?(samples, side) }
         case Self.status:
@@ -251,7 +267,7 @@ extension SensorManager: CBPeripheralDelegate {
             link.info.temperature = s.temperature == -128 ? nil : s.temperature
             link.info.battery = s.battery
             link.info.imuError = s.imuError || side != s.side || !s.firmware.hasPrefix("2.")
-            if side != s.side { onProblem?("Sensorseite stimmt nicht mit BLE-Zuordnung überein.") }
+            if side != s.side { onProblem?("The sensor reports a different side than the one it is paired as.") }
             onInfo?(side, link.info)
         case Self.battery:
             link.info.battery = data.first.map(Int.init)

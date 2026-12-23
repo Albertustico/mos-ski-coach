@@ -52,6 +52,19 @@ final class AppModel {
     private(set) var progress: DrillProgress?
     private(set) var profileRuns = 0
     private var lastSpeech = Date.distantPast
+    @ObservationIgnored private var rideCoach = RideCoach()
+    @ObservationIgnored private var runHadGap = false
+    @ObservationIgnored private var afterRun: [VoiceEvent] = []       // events of the descent that are announced at the next stop
+    /// Which private recordings are on this phone, for the settings.
+    private(set) var voicePacks: [String: VoiceLibrary.Pack] = [:]
+    func refreshVoicePacks() { voicePacks = voice.packs }
+    func importVoicePacks(_ folder: URL) async throws -> Int {
+        let count = try await voice.importPacks(from: folder)
+        voicePacks = voice.packs
+        return count
+    }
+    /// Silence for every mode at an unknown or high speed and on difficult snow.
+    private func voicePhase(_ l: LiveState) -> VoicePhase { VoicePhase(l, turn: latestTurn) }
     private var history: [RunSummary] {
         let request = FetchDescriptor<Run>()
         return ((try? store.context.fetch(request)) ?? []).sorted { $0.start > $1.start }.map(\.summary)
@@ -83,7 +96,7 @@ final class AppModel {
         var marks = d.array(forKey:"runMarkers") as? [Date] ?? []
         marks.append(Date())
         d.set(marks,forKey:"runMarkers")
-        lastCue = "Markierung gesetzt"
+        lastCue = "Marker set"
         feedbackMotor.tap()
     }
     func nextMode() {
@@ -101,7 +114,7 @@ final class AppModel {
     var bestConsistency = UserDefaults.standard.integer(forKey:"consistent30")
     var gpsOK = false
     var sideResult = ""
-    func verifyLeft() { ski.verifyLeft() }
+    func verifyLeft() { voice.play(.sidesCheck); ski.verifyLeft() }
     var skew: Double?
     var liveAudio = false { didSet { if !liveAudio { voice.stop() } } }
     struct Tip: Codable, Identifiable {
@@ -164,6 +177,12 @@ final class AppModel {
                 focusTarget = FocusTarget(); flowCoach = ActiveCoach(); offered = nil; pendingBrief = nil; angleChain = 0
                 voice.music(mode == .track ? 0 : music)
                 liveAudio = mode != .track && mode != .flow && mode != .restart
+                switch mode {
+                case .restart: voice.play(.modeRestart)
+                case .beat: voice.play(.beatReady)
+                case .challenge: voice.play(.challengeReady)
+                default: break
+                }
             }
         }
     }
@@ -192,26 +211,28 @@ final class AppModel {
             let journal = try RunJournal()
             let entries = try journal.recover()
             guard !entries.isEmpty, !store.isTemporary else { return }
-            var known = try store.context.fetch(FetchDescriptor<Run>()).map(\.start)
+            var known = try store.context.fetch(FetchDescriptor<Run>()).map { ($0.start,$0.end) }
             for entry in entries {
                 let start = entry.epoch.addingTimeInterval(entry.run.summary.start)
-                if known.contains(where:{ abs($0.timeIntervalSince(start)) < 0.001 }) { continue }
-                let session = store.beginSession(at:start)
                 let end = entry.epoch.addingTimeInterval(entry.run.summary.end)
+                let cut = entry.run.summary.interrupted == true
+                if known.contains(where:{ abs($0.0.timeIntervalSince(start)) < 0.001 || (cut && $0.0 <= start.addingTimeInterval(1) && end <= $0.1.addingTimeInterval(1)) }) { continue }
+                let session = store.beginSession(at:start)
                 guard store.add(entry.run,number:1,start:start,end:end,to:session) else { throw CocoaError(.fileWriteUnknown) }
                 store.finish(session,at:end)
-                known.append(start)
+                known.append((start,end))
             }
             try journal.flush(end:true)
-            lastCue = "Aufzeichnung aus dem Journal wiederhergestellt."
-        } catch { problem = "Wiederherstellung fehlgeschlagen. Journal bleibt erhalten."; indexed = false }
+            lastCue = "Recording restored from the journal."
+            if journal.unreadable > 0 { problem = "Restored, but \(journal.unreadable) journal records were damaged." }
+        } catch { problem = "Restoring failed. The journal is kept."; indexed = false }
     }
     private func completeJournal(_ ok: Bool) {
-        guard ok, indexed, !store.isTemporary else { problem = "Speicherung unvollständig. Journal prüfen."; return }
+        guard ok, indexed, !store.isTemporary else { problem = "Not everything was saved. Check the journal."; return }
         do {
             try RunJournal().flush(end:true)
-            status("Ski day saved. Find your runs under Activity.")
-        } catch { problem = "Journalabschluss fehlgeschlagen." }
+            voice.play(.sessionSaved, otherwise: "Ski day saved. Find your runs under Activity.")
+        } catch { problem = "The journal could not be closed." }
     }
     var coaching = CoachingFocus.automatic {
         didSet { updateCoaching(); if coaching != oldValue { progress = nil } }
@@ -225,7 +246,8 @@ final class AppModel {
         mode = .pro
         exercise = drill
         offered = nil
-        announce("\(drill.rawValue) selected.")
+        lastCue = "\(drill.rawValue) selected."
+        voice.play(.drillSelected, otherwise: lastCue)
     }
 
     var awards = [Trophy]()
@@ -243,6 +265,7 @@ final class AppModel {
     }
     private func handlePhrase(_ phrase:String) {
             if let intent = Ask.parse(phrase) { answer(intent); return }
+            if let event = CoachQuestion.parse(phrase) { voice.play(event); return }
             if ["ja","yes","okay","ok"].contains(phrase.lowercased().trimmingCharacters(in:.punctuationCharacters)), self.offered != nil {
                 self.acceptDrill()
             } else if let reply = LiftReview.answer(phrase,review:self.review,temperatures:self.sensors.values.compactMap({ $0.connected ? $0.temperature : nil })) {
@@ -300,12 +323,13 @@ final class AppModel {
         guard active && !recordsWithPhone && live.state == .run else { return }
         let now = MosClock.now
         guard m.reliable == true, now-m.end < 1 else {
-            focusTarget = FocusTarget(); flowCoach.interrupt(); angleChain = 0
+            focusTarget = FocusTarget(); flowCoach.interrupt(); rideCoach.interrupt(); angleChain = 0
             beat.pause(); voice.stopBeat()
             if mode == .challenge { challenge = Consistency(); countdown = -1 }
             return
         }
         latestTurn = m
+        voice.follow(RideMoment(live, turn: latestTurn))       // the snow of this turn already counts for what is said about it
         let pm = Calendar.current.component(.hour,from: Date()) >= 13
         if mode == .pro && progress == nil {
             progress = agent.start(steep:(m.prediction?.grade ?? 0) >= 18,afternoon:pm,challenge:false,focus:coaching)
@@ -315,13 +339,10 @@ final class AppModel {
         switch mode {
         case .track, .restart: break
         case .flow:
-            if liveAudio, !assistant.listening, Date().timeIntervalSince(lastSpeech) >= 90, let q = m.quality {
-                let ids = ["bal_001","edg_001","rot_001","rhy_001"]
-                if let i = q.axes.indices.min(by:{ q.axes[$0] < q.axes[$1] }) {
-                    lastSpeech = Date()
-                    if let tip = contextualTip(m) { voice.say([tip]) }
-                    else { voice.say([Cue(ids[i])]) }
-                }
+            let steep = (m.prediction?.grade ?? 0) >= 18
+            if liveAudio, !assistant.listening,
+               let event = rideCoach.turn(m, now: now, speed: live.knownSpeed, personal: { agent.profile.risk($0, steep: steep, afternoon: pm) }) {
+                voice.play(event)
             }
         case .active:
             guard let q = m.quality else { flowCoach.interrupt(); return }
@@ -380,14 +401,19 @@ final class AppModel {
                 return
             }
             let pass = exercise.check(m,level:window.level)
+            let level = window.level, hits = window.hits
             window.record(pass)
+            if window.level > level { afterRun = [.levelUp] }
+            else if window.hits > hits, let event = [5: VoiceEvent.drillHits5, 10: .drillHits10, 15: .drillHits15][window.hits] { afterRun = [event] }
             UserDefaults.standard.set(try? PropertyListEncoder().encode(window),forKey:windowKey)
             if let pass {
-                lastCue = pass ? "Treffer" : "Außerhalb des Zielbereichs"
+                lastCue = pass ? "On target" : "Outside the target range"
                 if liveAudio && !assistant.listening { voice.ping(angle:pass ? 70 : 20) }
             }
         case .beat:
+            let searching = beat.period == nil
             beat.turn(m.duration)
+            if searching && beat.period != nil && liveAudio && !assistant.listening { voice.play(.beatFound) }
             if let period = beat.period, liveAudio && !assistant.listening {
                 voice.beat(after:m.end+period-now)
             }
@@ -419,6 +445,10 @@ final class AppModel {
                 countdown = n
                 if liveAudio && !assistant.listening { voice.latest(n == 0 ? "Start" : String(n)) }
             }
+            if let start = challenge.start, challenge.score == nil, liveAudio, !assistant.listening {
+                if (15..<16).contains(now-start) { voice.play(.challengeHalfway) }
+                if (20..<21).contains(now-start) { voice.play(.challengeTenSeconds) }
+            }
             if challenge.score != nil {
                 if challenge.turnCount > fastBest {
                     fastBest = challenge.turnCount
@@ -441,12 +471,14 @@ final class AppModel {
                 else if absent[side] == nil { absent[side] = now }
             }
         }
-        guard l.state == .lift || (l.state == .pause && l.speed < 1) else { return }
+        let phase = voicePhase(l)
+        guard phase.resting else { return }
         if !recordsWithPhone {
             for side in Side.allCases {
                 let name = side == .left ? "left" : "right"
                 if let time = absent[side], now-time > 3 {
-                    status("The \(name) sensor is missing. Feedback paused.")
+                    lastCue = "The \(name) sensor is missing. Feedback paused."
+                    if mode != .track && !assistant.listening { voice.play(side == .left ? .sensorLeftMissing : .sensorRightMissing) }
                 }
                 guard sensors[side]?.connected == true, let b = sensors[side]?.battery else { continue }
                 let threshold = b <= 10 ? 10 : 20
@@ -471,8 +503,8 @@ final class AppModel {
                 if reportAngles, let left = review.left, let right = review.right {
                     cues.append(.speech("Left \(Int(left.rounded())), right \(Int(right.rounded())) degrees."))
                 }
-                if reportSpeed, let peak = review.peakKPH {
-                    cues.append(.speech("Top speed \(peak) kilometers per hour."))
+                if reportSpeed, let text = TopSpeed.sentence(review.peakKPH.map { Double($0) / 3.6 }, phase: phase) {
+                    cues.append(.speech(text))
                 }
                 if !scoreOnly, let record = review.recordBefore {
                     let delta = record-review.iq
@@ -482,9 +514,13 @@ final class AppModel {
                     if let phrase = voice.newLine(options) { cues.append(.speech(phrase)) }
                 }
                 voice.say(cues)
-            } else { announce(brief) }
+                if mode == .beat { voice.play(.nextWithoutBeat) }
+                else if mode == .pro { voice.play(.nextDrill) }
+                else if !scoreOnly, let next = LiftBuilder.next(review) { voice.play(next) }
+            } else if !voice.play(runHadGap ? .dataGap : .dataTooFewTurns) { announce(brief) }
             pendingReviewID = nil
         }
+        if mode != .track, !assistant.listening, !voice.speaking, !afterRun.isEmpty { voice.play(afterRun.removeFirst()) }
     }
 
     func resetLearning() {
@@ -577,6 +613,7 @@ final class AppModel {
         focus = memory.plan.focus
         crew = d.data(forKey: "crew").flatMap { try? CrewEntry.decode($0) } ?? []
         voice.muted = muted
+        voice.enter(.stopped)
         voice.onSpoken = { [weak self] text in self?.remember(text) }
         voice.onMarker = { [weak self] in self?.markRun() }
         voice.onMode = { [weak self] in self?.nextMode() }
@@ -602,9 +639,17 @@ final class AppModel {
         ping = d.bool(forKey: "carvePing")
         loadWindow()
         recover()
-        ski.onSideCheck = { [weak self] value in self?.sideResult = value }
+        ski.onSideCheck = { [weak self] value in
+            self?.sideResult = value
+            if value == SideCheck.swapped.title { self?.voice.play(.sidesMismatch) }
+        }
         ski.onCommit = { [weak self] ok in self?.completeJournal(ok) }
-        ski.onReady = { [weak self] in self?.status("Both sensors ready. Recording your ski day.") }
+        ski.onReady = { [weak self] in
+            guard let self else { return }
+            self.lastCue = "Both sensors ready. Recording your ski day."
+            // indoors there is no speed and so no speech, then it waits for the first measured standstill
+            if self.mode != .track, !self.voice.play(.sensorBothReady), !self.voicePhase(self.live).resting { self.afterRun.append(.sensorBothReady) }
+        }
         ski.onGPS = { [weak self] ok in self?.gpsOK = ok }
         ski.onSkew = { [weak self] value in self?.skew = value }
         if let data = d.data(forKey: Self.profileKey), let learned = try? RiderProfile.decode(data) {
@@ -641,6 +686,16 @@ final class AppModel {
 
     private func start() {
         voice.newSession()
+        voice.enter(.stopped)
+        rideCoach = RideCoach(); afterRun = []
+        if mode != .track {
+            let hour = Calendar.current.component(.hour,from: Date())
+            // the morning lines talk about setting up the boots
+            // it waits for the first measured standstill, because until then nobody knows whether the rider moves
+            if hour >= 14 { afterRun = [.greetingAfternoon] }
+            else if hour >= 11 { afterRun = [.greetingMidday] }
+            else if !usesPhone { afterRun = [.greetingMorning] }
+        }
         progress = nil
         sideResult = ""
         beat = BeatSession(); challenge = Consistency()
@@ -687,6 +742,7 @@ final class AppModel {
         music = 0
         assistant.finish(cancel: true)
         voice.stop()
+        voice.enter(.stopped)
         active = false
         started = nil
         UIApplication.shared.isIdleTimerDisabled = false
@@ -703,10 +759,12 @@ final class AppModel {
     }
     @ObservationIgnored private var closing: Session?
     private func finish(_ s: Session) {
-        let runs = s.runs, start = s.start
+        let runs = s.runs.filter { $0.summary.countsInTotals }, start = s.start
         let totals = (runs.count, runs.map(\.turnCount).reduce(0, +), runs.map(\.descent).reduce(0, +), runs.map(\.topSpeed).max() ?? 0)
+        // the store deletes a session without runs, it must not be read after that
+        let hasRuns = !s.runs.isEmpty
         store.finish(s, at: Date())
-        HealthExport.finish(s)
+        if hasRuns { HealthExport.finish(s) }
         closing = nil
         guard let (check, whole) = ended else { return }
         ended = nil
@@ -727,10 +785,27 @@ final class AppModel {
         report = nil
     }
 
+    /// The rider says whether a descent without recognised turns was a ski run, nil takes the answer back.
+    /// false: not saved, nothing has changed.
+    @discardableResult func setConfirmed(_ confirmed: Bool?, for run: Run) -> Bool {
+        guard store.setConfirmed(confirmed, for: run) else { return false }
+        updateCrew()
+        rebuildAwards((try? store.context.fetch(FetchDescriptor<Run>())) ?? [])
+        return true
+    }
+
     func recalibrate() { ski.recalibrate() }
     func blink(_ side: Side) { ski.sensors.send(.blink, to: side) }
     func sleep(_ side: Side) { ski.sensors.send(.sleep, to: side) }
-    func testVoice() { if mode != .track { voice.say([Cue("sys_002")]) } }
+    /// While recording, the test also plays at an unknown speed, for example indoors, but not in a run, on a lift or in motion.
+    var canTestVoice: Bool { mode != .track && (!active || RideMoment(live, turn: nil).allowsVoiceTest) }
+    func testVoice() {
+        guard canTestVoice else {
+            lastCue = mode == .track ? "The voice is off in this mode." : "The voice test does not play during a run, on the lift or while you move."
+            return
+        }
+        voice.test()
+    }
 
     // MARK: callbacks
 
@@ -741,6 +816,8 @@ final class AppModel {
             if mode == .monitor || mode == .active { voice.stop() }
         }
         if l.state == .run && live.state != .run {
+            latestTurn = nil        // tips and the dial belong to the current run
+            rideCoach.runStarted(); afterRun = []
             pendingBrief = nil; pendingReviewID = nil; offered = nil; focusTarget = FocusTarget(); flowCoach = ActiveCoach(); angleChain = 0
             if challenge.score != nil { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
@@ -749,29 +826,36 @@ final class AppModel {
         if active && useRemote && l.t-lastMedia >= 1 {
             lastMedia = l.t
             let score = l.quality.map { String($0.iq) } ?? "–"
-            let angle = recordsWithPhone ? "iPhone" : "L \(Show.int(l.edgeLeft))°  R \(Show.int(l.edgeRight))°"
+            let angle = recordsWithPhone ? "iPhone" : l.stale ? "L –  R –" : "L \(Show.int(l.edgeLeft))°  R \(Show.int(l.edgeRight))°"
             voice.media(title:"\(ScoreName.title) \(score)  ·  \(angle)", mode:mode.rawValue)
         }
+        if live.state == .lift && l.state != .lift { latestTurn = nil }
+        let boarding = active && l.state == .lift && live.state != .lift
         live = l
         guard active else { return }
+        voice.follow(RideMoment(l, turn: latestTurn))      // a debrief ends here when the descent begins
+        if boarding && pendingBrief == nil && mode != .track && !assistant.listening {
+            if !voice.play(.liftStarted), liveAudio, let turn = latestTurn, Date().timeIntervalSince(lastSpeech) >= 90, let tip = contextualTip(turn) {
+                lastSpeech = Date()
+                voice.say([tip])
+            }
+        }
         if assistant.armed && (pendingBrief != nil || voice.speaking) { assistant.finish(cancel:true) }
         feedback(l)
         let eligible = wakeEnabled && !muted && mode != .track && !voice.speaking && pendingBrief == nil &&
-            Wake.allowed(speed:l.speed,lift:l.state == .lift,wind:false)
+            l.knownSpeed != nil && Wake.allowed(speed:l.knownSpeed,lift:l.state == .lift,wind:false)
         assistant.update(eligible) { [weak self] in self?.handlePhrase($0) }
-        rolls.append(l.roll)
+        if !l.stale { rolls.append(l.roll) }
         if rolls.count > 120 { rolls.removeFirst(rolls.count - 120) }
         if let p, l.state != .pause, track.last.map({ $0.lat != p.lat || $0.lon != p.lon }) ?? true { track.append(p) }
     }
 
     private func say(_ cues: [Cue]) {
         guard mode != .track, !assistant.listening else { return }
-        if let cue = cues.first, ["calib_start","calib_done","shifted_run"].contains(cue.id), live.state != .run {
-            let ids = ["calib_start":"sys_003","calib_done":"sys_004","shifted_run":"sys_011"]
-            if let id = ids[cue.id], Date().timeIntervalSince(lastStatus[id] ?? .distantPast) >= 90 {
-                lastStatus[id] = Date()
-                voice.say([Cue(id)])
-            }
+        for cue in cues {
+            guard let event = VoiceEvent(cue, phone: recordsWithPhone) else { continue }
+            if (event == .rideRhythm || event == .praiseRhythm) && !liveAudio { continue }
+            voice.play(event)       // phase, cooldown and choice of the recording are decided there
         }
     }
 
@@ -797,7 +881,7 @@ final class AppModel {
             run.summary.baselineIQ = d.object(forKey:"base."+key) as? Int ?? reference.iq
         }
         guard store.add(run,number:r.number,start:MosClock.date(run.summary.start),end:MosClock.date(run.summary.end),to:s) else {
-            indexed = false; problem = "Lauf konnte nicht gespeichert werden."; return
+            indexed = false; problem = "The run could not be saved."; return
         }
         if let reference {
             let key = mode.rawValue + "." + reference.context
@@ -806,6 +890,7 @@ final class AppModel {
         }
         voice.stopBeat()
         if mode == .beat { beat.finish() }
+        runHadGap = run.summary.hasGap == true
         if run.summary.phone == nil {
             if let q = run.summary.quality, run.summary.hasGap != true {
                 let valid = run.turns.filter { $0.reliable == true }
@@ -824,7 +909,7 @@ final class AppModel {
                 item.recordBefore = priorBest > 0 ? priorBest : nil
                 item.personalBest = priorBest > 0 && item.iq > priorBest
                 UserDefaults.standard.set(max(priorBest,item.iq),forKey:"spokenRunBest")
-                item.peakKPH = Int((run.summary.topSpeed*3.6).rounded())
+                item.peakKPH = run.summary.measuredTopSpeed.map { Int(($0*3.6).rounded()) }
                 pendingReviewID = String(run.summary.start)
                 review = item
                 UserDefaults.standard.set(try? PropertyListEncoder().encode(item),forKey:"liftReview")
@@ -833,7 +918,8 @@ final class AppModel {
                 review = nil
                 pendingReviewID = nil
                 UserDefaults.standard.removeObject(forKey:"liftReview")
-                brief = "Run saved. Insufficient data for a reliable score."
+                brief = run.summary.needsConfirmation ? "Descent without recognised turns saved. Confirm under Activity that it was a ski run."
+                    : "Run saved. Insufficient data for a reliable score."
             }
             guard mode != .track else { updateCrew(); return }
             lastCue = brief
@@ -841,8 +927,9 @@ final class AppModel {
                 pendingBrief = brief
                 if live.state != .run { feedback(live) }
             }
-            else if live.speed < 1 && Date().timeIntervalSince(lastBrief) >= 90 { announce(brief); lastBrief = Date() }
+            else if let speed = live.knownSpeed, speed < 1, Date().timeIntervalSince(lastBrief) >= 90 { announce(brief); lastBrief = Date() }
         }
+        else if active, mode != .track, afterRun.isEmpty { afterRun = [.runSaved] }
         updateCrew()
     }
 
@@ -854,9 +941,9 @@ final class AppModel {
     // MARK: crew
 
     func updateCrew() {
-        let runs = (try? store.context.fetch(FetchDescriptor<Run>())) ?? []
+        let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.countsInTotals }
         let best = runs.compactMap { $0.summary.quality?.iq }.max() ?? 0
-        let edge = runs.filter { $0.turnCount >= 8 }.map(\.medianEdge).max() ?? 0
+        let edge = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.map(\.medianEdge).max() ?? 0
         let moguls = runs.filter(\.rough).compactMap { $0.summary.quality?.iq }.max() ?? 0
         let me = CrewEntry(id: userID, name: userName, msi: best, edge: Int(edge.rounded()), moguls: moguls, updated: Date())
         crew = CrewEntry.merge(crew, [me])
@@ -890,10 +977,12 @@ final class AppModel {
 
 extension AppModel {
     private func answer(_ intent:Ask) {
-        let runs = (try? store.context.fetch(FetchDescriptor<Run>(sortBy:[SortDescriptor(\Run.start,order:.reverse)]))) ?? []
+        let runs = ((try? store.context.fetch(FetchDescriptor<Run>(sortBy:[SortDescriptor(\Run.start,order:.reverse)]))) ?? []).filter { $0.summary.countsInTotals }
         let cal = Calendar.current
         let today = runs.filter { cal.isDateInToday($0.start) }
         let vertical = Int(today.reduce(0.0){ $0+$1.descent })
+        // a finished run always goes down, so 0 means that no height was measured
+        let heightKnown = today.isEmpty || vertical > 0
         func score(_ r:Run) -> Int? { let s = r.summary; return s.moIQ ?? s.quality?.iq }
         let missing = "I need more recorded turns for that."
         let reply:String
@@ -908,20 +997,26 @@ extension AppModel {
             if let now = today.compactMap(score).max(),let old = runs.filter({ cal.isDateInYesterday($0.start) }).compactMap(score).max() {
                 reply = "Your best today is \(now), compared with \(old) yesterday."
             } else { reply = "I need a score for both days." }
-        case .remaining: reply = "\(max(0,10000-vertical)) vertical meters to your ten thousand meter goal."
+        case .remaining: reply = heightKnown ? "\(max(0,10000-vertical)) vertical meters to your ten thousand meter goal." : missing
         case .edging: mode = .active; axis = .edging; liveAudio = true; reply = "Active Coach. Edging selected."
         case .beat: music = music%3+1; reply = "Beat \(music)."
         case .musicOff: music = 0; reply = "Music off."
-        case .vertical: reply = "\(vertical) vertical meters in completed runs today."
-        case .turns: reply = "\(today.reduce(0){$0+$1.turnCount}) turns in completed runs today."
+        case .vertical: reply = heightKnown ? "\(vertical) vertical meters in completed runs today." : missing
+        case .turns:
+            // a run without turns is a descent in which none were recognised
+            let turns = today.reduce(0){$0+$1.turnCount}, missed = today.contains { $0.turnCount == 0 }
+            reply = turns == 0 ? missing : "\(missed ? "At least " : "")\(turns) turns in completed runs today."
         case .runs: reply = "\(today.count) completed runs today."
         case .streak: reply = "Longest Active Coach streak, \(longest)."
         case .best: reply = runs.compactMap(score).max().map { "Best \(ScoreName.title), \($0)." } ?? missing
-        case .speed: reply = runs.first.map { "Peak speed, \(Int($0.topSpeed*3.6)) kilometers per hour." } ?? missing
+        case .speed:
+            let phase = voicePhase(live)
+            guard phase.resting else { return }
+            reply = TopSpeed.sentence(runs.first?.topSpeed, phase: phase) ?? missing
         case .duration: reply = runs.first.map { "Last run, \(Int($0.end.timeIntervalSince($0.start))) seconds." } ?? missing
-        case .angle: reply = runs.first.flatMap { $0.summary.phone == nil ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing
+        case .angle: reply = runs.first.flatMap { $0.summary.measured && $0.summary.hasGap != true ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing
         case .tempo:
-            if let r = runs.first, r.end > r.start {
+            if let r = runs.first, r.end > r.start, r.turnCount > 0, r.summary.hasGap != true {
                 reply = "\(Int(60*Double(r.turnCount)/r.end.timeIntervalSince(r.start))) turns per minute."
             } else { reply = missing }
         }
@@ -934,7 +1029,7 @@ extension AppModel {
         var best = 0, angle = 0, chain = 0
         var early = false
         var snow = Set<String>()
-        for r in runs {
+        for r in runs where r.summary.countsInTotals {
             days[cal.startOfDay(for:r.start),default:0] += r.descent
             if cal.component(.hour,from:r.start) < 9 && r.descent > 0 { early = true }
             let s = r.summary
@@ -956,14 +1051,14 @@ extension AppModel {
             }
         }
         awards = Trophy.wall(iq:best,angle:angle,chain:chain,vertical:Int(days.values.max() ?? 0),early:early,conditions:snow.count)
-        let keys = awards.filter(\.unlocked).map(\.name)
+        let unlocked = awards.filter(\.unlocked)
         let d = UserDefaults.standard
         let known = Set(d.stringArray(forKey:"awards29") ?? [])
-        let fresh = keys.filter { !known.contains($0) }
+        let fresh = unlocked.filter { !known.contains($0.name) }
         if !fresh.isEmpty {
-            awardMessage = fresh.joined(separator:" · ")
+            awardMessage = fresh.map(\.title).joined(separator:" · ")
             feedbackMotor.tap()
-            d.set(Array(known.union(keys)),forKey:"awards29")
+            d.set(Array(known.union(unlocked.map(\.name))),forKey:"awards29")
         }
     }
 }

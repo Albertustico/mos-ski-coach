@@ -71,36 +71,3 @@ enum AnglePlot {
         return .init(status:all.isEmpty ? .empty : .ready,paths:all)
     }
 }
-
-enum RunOverlay {
-    struct Fix: Sendable, Equatable {
-        let t, lat, lon, accuracy: Double
-    }
-    struct Turn: Sendable {
-        let start,end: Double
-    }
-    // Time-slices accepted GPS segments; no fake switch or interpolated GPS geometry.
-    static func lines(_ fixes: [Fix], turn: Turn) -> [[Fix]] {
-        guard turn.start.isFinite, turn.end.isFinite, turn.start < turn.end else { return [] }
-        var all:[[Fix]]=[], line:[Fix]=[]
-        var watermark = -Double.infinity
-        func flush() { if line.count >= 2 { all.append(line) }; line=[] }
-        for f in fixes {
-            guard f.t.isFinite, f.t > watermark else { flush(); continue }
-            watermark=f.t
-            guard (turn.start...turn.end).contains(f.t), (-90...90).contains(f.lat),
-                  (-180...180).contains(f.lon), (0...20).contains(f.accuracy) else { flush(); continue }
-            if let last=line.last {
-                let dt=f.t-last.t
-                let rawLon=abs(f.lon-last.lon)
-                let dx=(f.lon-last.lon)*cos((f.lat+last.lat)*Double.pi/360)*111_195
-                let dy=(f.lat-last.lat)*111_195
-                // Reject bad edges, never label as a safety or actual speed threshold.
-                if dt>2.5 || rawLon > 180 || hypot(dx,dy) > 55*dt+last.accuracy+f.accuracy { flush() }
-            }
-            line.append(f)
-        }
-        flush()
-        return all
-    }
-}

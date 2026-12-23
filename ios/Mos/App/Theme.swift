@@ -1,16 +1,26 @@
 import SwiftUI
 import UIKit
 
+/// Light palette, measured on the 2025/26 reference frames at 375 pt width.
 enum MosColor {
-    static let background = Color(hex: 0x06080B)
-    static let card = Color(hex: 0x11151C)
-    static let iceBlue = Color(hex: 0x38BDF8)
-    static let glacier = Color(hex: 0xADB4BD)
-    static let frost = Color(hex: 0xF5F6F7)
-    static let warning = Color(hex: 0xFF8892)
-    static let text = Color(hex: 0xFFFFFF)
-    static let secondary = Color(hex: 0x94A3B8)
-    static let coaching = LinearGradient(colors: [glacier, frost], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let background = Color(hex: 0xD9E3EC)
+    static let card = Color(hex: 0xF7F9FD)
+    static let tile = Color(hex: 0xE4EFF8)
+    static let iceBlue = Color(hex: 0x0D5FC7)
+    static let glacier = Color(hex: 0x74C4E1)
+    static let frost = Color(hex: 0xF7F9FD)
+    static let warning = Color(hex: 0xC0263D)
+    static let text = Color(hex: 0x16202E)
+    static let secondary = Color(hex: 0x5A6B7C)
+    static let line = Color(hex: 0xDCE5ED)
+    static let navy = Color(hex: 0x232B47)
+    static let chip = Color(hex: 0x3B495E)
+    static let teal = Color(hex: 0x22C7BB)
+    static let deepTeal = Color(hex: 0x0B6E70)
+    static let mint = Color(hex: 0x3BE6CD)
+    static let grey = Color(hex: 0x7F98A8)
+    static let recording = Color(hex: 0xD3212D)
+    static let coaching = LinearGradient(colors: [Color(hex: 0xA18CFC), glacier, mint], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
 extension Color {
@@ -27,21 +37,29 @@ enum MosFont {
         hasOutfit ? Font.custom("Outfit", size: size).weight(weight) : Font.system(size: size, weight: weight, design: .default)
     }
     /// Live values must not jump sideways, so they use digits of equal width.
-    static func number(_ size: CGFloat) -> Font { Font.system(size:size, weight:.bold, design:.monospaced) }
+    static func number(_ size: CGFloat) -> Font { of(size, .semibold).monospacedDigit() }
 }
 
 extension View {
-    func instrumentCard() -> some View {
-        let outline = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        let sheen = LinearGradient(colors: [.white.opacity(0.32),.white.opacity(0.045),.white.opacity(0.13)],
-                                   startPoint:.topLeading,endPoint:.bottomTrailing)
-        return background {
-            outline.fill(.ultraThinMaterial)
-                .overlay(outline.fill(MosColor.background.opacity(0.62)))
-                .overlay(outline.fill(LinearGradient(colors:[.white.opacity(0.045),.clear],
-                                                     startPoint:.topLeading,endPoint:.bottomTrailing)))
-                .overlay(outline.strokeBorder(sheen,lineWidth:0.5))
-                .allowsHitTesting(false)
+    /// White card of the light layout.
+    func instrumentCard(_ radius: CGFloat = 32) -> some View {
+        background(MosColor.card, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    /// Liquid Glass for controls that float above the map, solid when the system asks for less transparency.
+    func floatingGlass<S: Shape>(_ shape: S) -> some View { modifier(FloatingGlass(shape: shape)) }
+}
+
+private struct FloatingGlass<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), !solid {
+            content.background(MosColor.card.opacity(0.55), in: shape).glassEffect(.regular, in: shape)
+        } else {
+            content.background(MosColor.card.opacity(solid ? 1 : 0.94), in: shape)
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
         }
     }
 }
@@ -77,10 +95,11 @@ struct BigButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(MosFont.of(18, .semibold))
-            .foregroundStyle(filled ? MosColor.background : MosColor.text)
+            .foregroundStyle(filled ? Color.white : MosColor.iceBlue)
             .frame(maxWidth: .infinity, minHeight: 64)
             .padding(.horizontal, 12)
-            .background(filled ? MosColor.text : MosColor.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .background(filled ? MosColor.iceBlue : MosColor.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(MosColor.iceBlue.opacity(filled ? 0 : 0.28), lineWidth: 1))
             .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
@@ -91,7 +110,7 @@ struct Screen<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(title).font(MosFont.of(34, .bold)).foregroundStyle(MosColor.text)
+                Text(title).font(MosFont.of(28, .semibold)).foregroundStyle(MosColor.text)
                 content
             }
             .padding(.horizontal, 16)
@@ -105,14 +124,23 @@ struct Screen<Content: View>: View {
 }
 
 enum Show {
+    private static let locale = Locale(identifier: "en_US")
     static func time(_ s: Double) -> String {
         let n = max(Int(s), 0)
         return n >= 3600 ? String(format: "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60) : String(format: "%02d:%02d", n / 60, n % 60)
     }
-    static func int(_ v: Double) -> String { String(Int(v.rounded())) }
-    static func decimal(_ v: Double) -> String { String(format: "%.1f", locale: Locale(identifier: "de_DE"), v) }
-    static func km(_ m: Double) -> String { String(format: "%.1f km", locale: Locale(identifier: "de_DE"), m / 1000) }
-    static func speed(_ v: Double) -> String { int(v * 3.6) + " km/h" }
-    static func day(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).day().month().locale(Locale(identifier: "de_DE"))) }
-    static func clock(_ d: Date) -> String { d.formatted(.dateTime.hour().minute().locale(Locale(identifier: "de_DE"))) }
+    static func int(_ v: Double) -> String { v.isFinite ? String(Int(v.rounded())) : "--" }
+    static func grouped(_ v: Double) -> String { v.isFinite ? Int(v.rounded()).formatted(.number.locale(locale)) : "--" }
+    static func decimal(_ v: Double) -> String { String(format: "%.1f", locale: locale, v) }
+    static func km(_ m: Double) -> String { String(format: "%.1f km", locale: locale, m / 1000) }
+    static func speed(_ v: Double) -> String { v.isFinite && v >= 0 ? int(v * 3.6) + " km/h" : "--" }
+    // Totals start at 0 and stay there if nothing was measured, so 0 is not a result.
+    static func topSpeed(_ v: Double) -> String { v > 0 ? speed(v) : "--" }
+    static func turns(_ n: Int) -> String { n > 0 ? grouped(Double(n)) : "--" }
+    static func turnText(_ n: Int) -> String { n == 1 ? "1 turn" : turns(n) + " turns" }
+    static func height(_ v: Double) -> String { v.isFinite && v > 0 ? grouped(v) + " m" : "--" }
+    static func distance(_ v: Double) -> String { v.isFinite && v > 0 ? km(v) : "--" }
+    static func day(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).day().month().locale(Locale(identifier: "en_GB"))) }
+    static func shortDay(_ d: Date) -> String { d.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "en_GB"))) }
+    static func clock(_ d: Date) -> String { d.formatted(.dateTime.hour().minute().locale(locale)) }
 }

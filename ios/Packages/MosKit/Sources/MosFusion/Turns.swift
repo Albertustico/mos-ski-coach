@@ -30,20 +30,33 @@ public struct TurnSegmenter: Sendable {
     private var zero: Double?
     private var start = 0.0
     private var sign = 0
+    private var candidate: (sign: Int, since: Double, boundary: Double)?
     /// Time of the most recent confirmed edge change.
     public private(set) var lastEdgeChange: Double?
 
     public init(config: FusionConfig = FusionConfig()) { cfg = config }
 
+    /// Forgets the open turn. Called for angles that are no skiing and when the clock jumps back.
+    public mutating func reset() {
+        lastT = nil; lastPhi = 0; zero = nil; sign = 0; candidate = nil
+    }
+
     public mutating func push(t: Double, phi: Double) -> TurnSpan? {
+        // Passing from +179 to -179 is not a way through neutral, and no edge change happens lying down.
+        guard phi.isFinite, abs(phi) <= cfg.maxRoll else { reset(); return nil }
+        if let lt = lastT, t <= lt { reset() }
         if let lt = lastT, (lastPhi <= 0 && phi > 0) || (lastPhi >= 0 && phi < 0) {
             zero = lt + (t - lt) * abs(lastPhi) / (abs(lastPhi) + abs(phi))
         }
         lastT = t
         lastPhi = phi
         let s = phi > cfg.hysteresis ? 1 : phi < -cfg.hysteresis ? -1 : 0
-        guard s != 0, s != sign else { return nil }
-        let boundary = zero ?? t
+        guard s != 0, s != sign else { candidate = nil; return nil }
+        if candidate?.sign != s { candidate = (s, t, zero ?? t) }
+        // A single knock must not cut a turn in two. The boundary stays the crossing itself.
+        guard let c = candidate, t - c.since >= cfg.edgeDwell else { return nil }
+        candidate = nil
+        let boundary = c.boundary
         let turn = close(boundary)
         sign = s
         start = boundary
@@ -54,7 +67,7 @@ public struct TurnSegmenter: Sendable {
     public mutating func finish() -> TurnSpan? {
         guard let t = lastT else { return nil }
         let turn = close(t)
-        sign = 0
+        reset()
         return turn
     }
 
@@ -83,7 +96,7 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var lean = 0.0               // mean pitch offset in the steering phase, deg
     public var backseat = false
     public var forwardMove = false
-    public var speed = 0.0              // m/s
+    public var speed = 0.0              // m/s, 0 or negative if unknown, see `knownSpeed`
     /// Largest estimated inclination of the body, only with the phone in the pocket. Then all edge values are 0.
     public var inclination: Double?
     public var prediction: SwingPrediction?
@@ -114,21 +127,24 @@ public enum TurnAnalyzer {
               let i1 = samples.lastIndex(where: { $0.t <= span.end }), i1 - i0 > 10 else { return nil }
         let s = Array(samples[i0...i1])
         let right = span.sign > 0
-        let outside: [Double] = s.map { right ? $0.edgeLeft : $0.edgeRight }
-        let inside: [Double] = s.map { right ? $0.edgeRight : $0.edgeLeft }
+        // Signed towards the turn: in a snowplough the inside ski stands on the opposite edge, which is no similar edge.
+        let toward = Double(span.sign)
+        let outside: [Double] = s.map { toward * ((right ? $0.left.roll : $0.right.roll) - $0.beta) }
+        let inside: [Double] = s.map { toward * ((right ? $0.right.roll : $0.left.roll) - $0.beta) }
         let rel: [Double] = s.map { $0.t - span.start }
 
         var m = TurnMetrics()
         m.start = span.start
         m.duration = T
         m.isRight = right
-        m.maxEdge = outside.max() ?? 0
-        m.maxEdgeInside = inside.max() ?? 0
+        let top = outside.max() ?? 0
+        m.maxEdge = max(0, top)
+        m.maxEdgeInside = max(0, inside.max() ?? 0)
         var travel = 0.0
         for i in 1..<outside.count { travel += abs(outside[i] - outside[i-1]) }
-        let smoothTravel = 2 * m.maxEdge - outside[0] - outside[outside.count-1]
+        let smoothTravel = 2 * top - outside[0] - outside[outside.count-1]
         m.edgeReversal = max(0, travel - smoothTravel)
-        let apex = outside.firstIndex(of: m.maxEdge) ?? 0
+        let apex = outside.firstIndex(of: top) ?? 0
         m.edgeDifference = outside[apex] - inside[apex]
 
         m.timeTo80 = rel[outside.firstIndex { $0 >= 0.8 * m.maxEdge } ?? 0]

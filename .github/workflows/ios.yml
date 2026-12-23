@@ -1,25 +1,33 @@
+# Everything that needs a Mac in one job, because a free Mac is hard to get: core tests, IPA and simulator views.
+# A failed step does not stop the independent ones, and logs, results and finished pictures are always kept.
 name: iOS
 on:
-  push:
   workflow_dispatch:
     inputs:
       runner:
-        description: Mac to build on. Use the other one if GitHub has no free machine.
+        description: Free standard Mac to build on. Use another one if GitHub has no free machine.
         type: choice
-        options: [macos-15, macos-15-intel]
-        default: macos-15
+        options: [macos-26, macos-26-intel, macos-15, macos-15-intel]
+        default: macos-26
 
 permissions:
   contents: read
 
+# one Mac request at a time for the whole repository
 concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  group: mac
+  cancel-in-progress: false
 
 jobs:
-  core-tests:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 30
+  ios:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 150
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: ios
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 5
@@ -30,51 +38,44 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - run: swift --version
-      - run: swift test --package-path ios/Packages/MosKit --filter "MosFusionTests|MosCoachCoreTests"
+      - name: Prepare
+        id: prepare
+        run: |
+          mkdir -p build
+          { sw_vers; uname -m; xcodebuild -version; swift --version; } 2>&1 | tee build/tools.txt
+          brew install xcodegen
 
-  build:
-    needs: core-tests
-    runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        timeout-minutes: 5
-        with:
-          sparse-checkout: |
-            ios
-            maps
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
-      - run: xcodebuild -version
-      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
-      - name: Generate the Xcode project
-        working-directory: ios
-        run: xcodegen generate
-      - name: Archive without signing
-        working-directory: ios
+      - name: Core tests
+        id: tests
+        timeout-minutes: 30
         run: |
           set -o pipefail
-          mkdir -p build
-          xcodebuild -project Mos.xcodeproj -scheme Mos -sdk iphoneos -configuration Release \
-            -archivePath build/Mos.xcarchive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive \
-            | tee build/xcodebuild.log
-      - name: Show the compiler errors
-        if: failure()
-        working-directory: ios
+          swift test --package-path Packages/MosKit --filter "MosFusionTests|MosCoachCoreTests" 2>&1 | tee build/core-tests.log
+
+      # the app
+      - name: Archive without signing
+        id: archive
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 45
         run: |
-          grep -E "error:" build/xcodebuild.log | sort -u | head -60 || true
+          set -o pipefail
+          xcodegen generate
+          xcodebuild -project Mos.xcodeproj -scheme Mos -sdk iphoneos -configuration Release \
+            -archivePath build/Mos.xcarchive -resultBundlePath build/archive.xcresult \
+            -IDEBuildingContinueBuildingAfterErrors=YES \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive 2>&1 \
+            | tee build/xcodebuild.log
       - name: Set the map download address
-        working-directory: ios
+        id: address
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         run: |
           APP=build/Mos.xcarchive/Products/Applications/Mos.app
           BASE="https://github.com/${{ github.repository }}/releases/download/maps-v1/"
           /usr/libexec/PlistBuddy -c "Set :MosMapDownloadBase $BASE" "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :MosMapDownloadBase" "$APP/Info.plist"
       - name: Check that the offline data is in the app
-        working-directory: ios
+        id: content
+        if: ${{ !cancelled() && steps.address.outcome == 'success' }}
         run: |
           APP=build/Mos.xcarchive/Products/Applications/Mos.app
           for f in Maps/skiwelt_base.pmtiles Maps/ski_at.pmtiles Maps/contours_skiwelt.pmtiles Maps/ski_lines_at.json \
@@ -91,7 +92,8 @@ jobs:
               assert (root / (key + ".mp3")).stat().st_size > 1000, key
           PY
       - name: Pack the IPA
-        working-directory: ios
+        id: pack
+        if: ${{ !cancelled() && steps.content.outcome == 'success' }}
         run: |
           rm -rf Payload *.ipa
           mkdir Payload
@@ -99,14 +101,114 @@ jobs:
           zip -qry Mos.ipa Payload
           ls -lh *.ipa
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         with:
           name: Mos.ipa
           path: ios/Mos.ipa
           if-no-files-found: error
           retention-days: 14
+
+      # The debug build also runs after a failed archive: it compiles the review views and names errors file by file.
+      - name: Build for the simulator
+        id: simbuild
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          xcodegen generate --spec visual.yml
+          xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=NO \
+            -derivedDataPath build/dd -resultBundlePath build/sim.xcresult \
+            -IDEBuildingContinueBuildingAfterErrors=YES build-for-testing 2>&1 | tee build/sim.log | tail -6
+      - name: List the compiler errors
+        if: ${{ !cancelled() }}
+        run: |
+          grep -hE "error:" build/xcodebuild.log build/sim.log build/core-tests.log 2>/dev/null \
+            | sed "s|$GITHUB_WORKSPACE/||" | sort -u > build/errors.txt || true
+          { echo "### Compiler and test errors: $(wc -l < build/errors.txt)"; echo '```'; head -200 build/errors.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Start the simulator and test motion access
+        id: motion
+        if: ${{ !cancelled() && steps.simbuild.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          # The views are compared at the size of the iPhone 13 mini. Another device is allowed, but never silently.
+          read -r RUNTIME VERSION <<< "$(xcrun simctl list runtimes -j | python3 -c "
+          import json, sys
+          r = [r for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['identifier']]
+          r.sort(key=lambda r: [int(n) for n in r['version'].split('.')])
+          print(r[-1]['identifier'], r[-1]['version'])")"
+          ID=$(xcrun simctl create "iPhone 13 mini" com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini "$RUNTIME") || ID=""
+          if [ -z "$ID" ]; then
+            ID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = [d for r, l in json.load(sys.stdin)['devices'].items() if r == sys.argv[1] for d in l if 'iPhone' in d['name']]
+          order = ['iPhone 13', 'iPhone 16e', 'iPhone 17e', 'iPhone 16', 'iPhone 17']
+          print(min(d, key=lambda d: order.index(d['name']) if d['name'] in order else 9)['udid'])" "$RUNTIME")
+          fi
+          NAME=$(xcrun simctl list devices -j | python3 -c "
+          import json, sys
+          print(next(d['name'] for l in json.load(sys.stdin)['devices'].values() for d in l if d['udid'] == sys.argv[1]))" "$ID")
+          echo "$NAME, iOS $VERSION, $(xcodebuild -version | head -1)" | tee build/device.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$NAME" != "iPhone 13 mini" ]; then
+            echo "DEVIATION: not an iPhone 13 mini, sizes in the pictures do not match the reference" | tee -a build/device.txt | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Wrong simulator::The views were taken on $NAME, not on an iPhone 13 mini."
+          fi
+          xcrun simctl boot "$ID"
+          xcrun simctl bootstatus "$ID" -b
+          xcrun simctl status_bar "$ID" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 \
+            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+          xcrun simctl status_bar "$ID" list | tee -a build/device.txt
+          xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
+          echo "ID=$ID" >> "$GITHUB_ENV"
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
+          xcrun simctl privacy "$ID" grant location-always com.mos.skicoach
+          xcrun simctl location "$ID" set 47.4905,12.1905
+          if ! xcrun simctl privacy "$ID" grant motion com.mos.skicoach; then
+            brew tap wix/brew
+            brew install applesimutils
+            applesimutils --byId "$ID" --bundle com.mos.skicoach --setPermissions motion=YES
+          fi
+          xcrun simctl bootstatus "$ID" -b
+          (sleep 23; xcrun simctl io "$ID" screenshot build/permission.png) &
+          xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO \
+            -derivedDataPath build/dd -resultBundlePath build/motion.xcresult test-without-building 2>&1 | tee build/motion.log || true
+          grep 'Motion authorization verified' build/motion.log
+          grep 'TEST EXECUTE SUCCEEDED' build/motion.log
+      - name: Capture 22 views
+        if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
+        timeout-minutes: 20
+        run: |
+          failed=""
+          for i in {0..21}; do
+            xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -review "$i" || failed="$failed $i"
+            case "$i" in
+              6|9|13|19) sleep 13 ;;
+              *) sleep 5 ;;
+            esac
+            xcrun simctl spawn "$ID" launchctl list | grep com.mos.skicoach || failed="$failed $i"
+            xcrun simctl io "$ID" screenshot "build/view$i.png" || failed="$failed $i"
+          done
+          mkdir -p build/crashes
+          cp ~/Library/Logs/DiagnosticReports/Mos*.ips build/crashes/ 2>/dev/null || true
+          test -z "$failed" || { echo "These views crashed or have no picture:$failed"; exit 1; }
+
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
-          name: xcodebuild-log
-          path: ios/build/xcodebuild.log
+          name: simulator
+          path: |
+            ios/build/*.png
+            ios/build/device.txt
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs
+          path: |
+            ios/build/*.log
+            ios/build/*.txt
+            ios/build/*.xcresult
+            ios/build/crashes
+          if-no-files-found: ignore
           retention-days: 14

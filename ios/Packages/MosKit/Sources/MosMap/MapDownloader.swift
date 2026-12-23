@@ -1,5 +1,6 @@
 #if os(iOS)
 import Foundation
+import MosMapCore
 import Observation
 
 /// Downloads the Austria maps once, in the background and resumable.
@@ -42,18 +43,27 @@ public final class MapDownloader: NSObject {
     private static func adoptOldFiles() {
         let fm = FileManager.default
         let old = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("maps", isDirectory: true)
-        for name in missing where fm.fileExists(atPath: old.appendingPathComponent(name).path) {
+        for name in missing where (try? PMTilesFile(contentsOf: old.appendingPathComponent(name))) != nil {
             try? fm.createDirectory(at: MapStyleLoader.downloads, withIntermediateDirectories: true)
             var target = MapStyleLoader.downloads.appendingPathComponent(name)
-            guard (try? fm.moveItem(at: old.appendingPathComponent(name), to: target)) != nil else { continue }
+            guard (try? MapDownloader.install(old.appendingPathComponent(name), as: target)) != nil else { continue }
             var v = URLResourceValues()
             v.isExcludedFromBackup = true
             try? target.setResourceValues(v)
         }
     }
 
+    /// Swaps the file in one step. If that fails, the old map is still there.
+    nonisolated static func install(_ new: URL, as target: URL) throws {
+        if FileManager.default.fileExists(atPath: target.path) {
+            _ = try FileManager.default.replaceItemAt(target, withItemAt: new)
+        } else {
+            try FileManager.default.moveItem(at: new, to: target)
+        }
+    }
+
     private static var missing: [String] {
-        files.filter { !FileManager.default.fileExists(atPath: MapStyleLoader.downloads.appendingPathComponent($0).path) }
+        files.filter { (try? PMTilesFile(contentsOf: MapStyleLoader.downloads.appendingPathComponent($0))) == nil }
     }
 
     public var sizeOnDisk: Double {
@@ -67,7 +77,7 @@ public final class MapDownloader: NSObject {
 
     public func start() {
         guard let baseURL else {
-            state = .failed("Keine Download-Adresse im Build. Sie wird erst im GitHub-Build eingetragen.")
+            state = .failed("This build has no download address. The maps in the app work without it.")
             return
         }
         if case .loading = state { return }
@@ -122,12 +132,12 @@ private final class Relay: NSObject, URLSessionDownloadDelegate, @unchecked Send
         guard let name = downloadTask.taskDescription, MapDownloader.files.contains(name) else { return }
         let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 || code == 206 else {
-            failure[downloadTask.taskIdentifier] = "Der Server antwortet mit \(code). Wurde der Karten-Lauf auf GitHub schon gestartet?"
+            failure[downloadTask.taskIdentifier] = "The server answered with \(code)."
             return
         }
-        let head = (try? FileHandle(forReadingFrom: location))?.readData(ofLength: 7)
-        guard head == Data("PMTiles".utf8) else {
-            failure[downloadTask.taskIdentifier] = "Die geladene Datei ist keine Karte."
+        do { _ = try PMTilesFile(contentsOf: location) } catch {
+            failure[downloadTask.taskIdentifier] = error as? PMTilesFile.Problem == .cutOff
+                ? "The downloaded map is incomplete. The old map stays in place." : "The downloaded file is not a map. The old map stays in place."
             return
         }
         // the temporary file disappears after this method returns
@@ -135,8 +145,7 @@ private final class Relay: NSObject, URLSessionDownloadDelegate, @unchecked Send
         var target = folder.appendingPathComponent(name)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
-            try FileManager.default.moveItem(at: location, to: target)
+            try MapDownloader.install(location, as: target)
             var v = URLResourceValues()
             v.isExcludedFromBackup = true
             try target.setResourceValues(v)
