@@ -30,10 +30,16 @@ public struct LiveState: Sendable {
 /// One row of the stored track, 10 Hz. Feeds replay and the video HUD.
 public struct TrackPoint: Codable, Equatable, Sendable {
     public var t, lat, lon, speed, alt, edgeLeft, edgeRight, g: Double
+    /// When the position was measured, on the same clock as `t`. Points are recorded ten times a second, positions arrive about once
+    /// a second, so several points share one position. nil in tracks recorded before it was stored.
+    public var fixTime: Double?
+    /// Horizontal accuracy of the position in m, nil if unknown.
+    public var accuracy: Double?
     public init(t: Double, lat: Double, lon: Double, speed: Double, alt: Double,
-                edgeLeft: Double, edgeRight: Double, g: Double) {
+                edgeLeft: Double, edgeRight: Double, g: Double, fixTime: Double? = nil, accuracy: Double? = nil) {
         self.t = t; self.lat = lat; self.lon = lon; self.speed = speed; self.alt = alt
         self.edgeLeft = edgeLeft; self.edgeRight = edgeRight; self.g = g
+        self.fixTime = fixTime; self.accuracy = accuracy
     }
 }
 
@@ -327,7 +333,7 @@ public final class SessionEngine {
             rolls.removeAll { t - $0.t > 10 }
             if let f = fix {
                 let p = TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.speed, alt: altitude ?? 0,
-                                   edgeLeft: edges.0, edgeRight: edges.1, g: s.g)
+                                   edgeLeft: edges.0, edgeRight: edges.1, g: s.g, fixTime: f.t, accuracy: f.accuracy)
                 if live.state == .run { track.append(p) }
                 if usesPhone, allTrack.count < 36000 { allTrack.append(p) }     // one hour
             }
