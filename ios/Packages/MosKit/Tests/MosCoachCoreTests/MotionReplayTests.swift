@@ -200,4 +200,34 @@ final class MotionReplayTests: XCTestCase {
         }
         XCTAssertEqual(MotionPart.trackShape.source, .estimated)
     }
+
+    /// Faces that point inward would be invisible or black in the app.
+    func testShapesPointOutward() {
+        for (name, m) in [("shell", MotionModel.bootShell), ("trim", MotionModel.bootTrim), ("sensor", MotionModel.sensor(outward: -1)),
+                          ("ski", MotionModel.ski), ("figure", MotionModel.figure), ("poles", MotionModel.poles)] {
+            XCTAssertEqual(m.positions.count, m.normals.count, name)
+            XCTAssertTrue(m.triangles.allSatisfy { Int($0) < m.positions.count }, name)
+            XCTAssertTrue(m.normals.allSatisfy { abs($0.norm - 1) < 1e-6 }, name)
+            var wrong = 0
+            for k in stride(from: 0, to: m.triangles.count, by: 3) {
+                let (a, b, c) = (Int(m.triangles[k]), Int(m.triangles[k + 1]), Int(m.triangles[k + 2]))
+                let face = (m.positions[b] - m.positions[a]).cross(m.positions[c] - m.positions[a])
+                // normals are averaged over sharp corners, so a tiny face may be slightly off
+                if face.norm > 1e-9, face.unit.dot((m.normals[a] + m.normals[b] + m.normals[c]).unit) < -0.2 { wrong += 1 }
+            }
+            XCTAssertEqual(wrong, 0, name)
+        }
+    }
+
+    func testDashesFollowTheSkier() throws {
+        let r = replay(), trail = r.trail(until: 13, seconds: 2)
+        let dashes = MotionDash.make(trail, seconds: 2, width: 0.1)
+        XCTAssertFalse(dashes.isEmpty)
+        for d in dashes {
+            XCTAssertLessThanOrEqual(d.corners.map(\.z).max() ?? 9, 0.2)     // behind the skier, who moves toward +z
+            XCTAssertTrue((0...1).contains(d.strength))
+            XCTAssertNotNil(d.edge)
+        }
+        XCTAssertTrue(MotionDash.make([], seconds: 2, width: 0.1).isEmpty)
+    }
 }
