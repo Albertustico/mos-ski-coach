@@ -43,7 +43,7 @@ struct StartSki: AppIntent {
     }
 }
 struct ReadIQ: AppIntent {
-    static var title: LocalizedStringResource = "Alto Index abfragen"
+    static var title: LocalizedStringResource = "Alto:IQ abfragen"
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let model = CoachDevice.model
         let value = model.active ? model.latestTurn?.quality?.iq : nil
@@ -63,7 +63,7 @@ struct SkiFlow: AppIntent {
 struct SkiShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent:StartSki(),phrases:["Starte \(.applicationName) Skifahren"],shortTitle:"Ski starten",systemImageName:"figure.skiing.downhill")
-        AppShortcut(intent:ReadIQ(),phrases:["Wie ist mein aktueller Index bei \(.applicationName)"],shortTitle:"Alto Index",systemImageName:"gauge")
+        AppShortcut(intent:ReadIQ(),phrases:["Wie ist mein aktueller IQ bei \(.applicationName)"],shortTitle:"Alto:IQ",systemImageName:"gauge")
         AppShortcut(intent:SkiFlow(),phrases:["Wechsle auf Flow bei \(.applicationName)"],shortTitle:"Flow",systemImageName:"speaker.slash")
     }
 }
