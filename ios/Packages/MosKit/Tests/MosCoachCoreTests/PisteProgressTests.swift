@@ -84,6 +84,22 @@ final class PisteProgressTests: XCTestCase {
         XCTAssertTrue(h.groups.allSatisfy { $0.comparison(.iq) == nil })
     }
 
+    func testScoreVersionsStayApart() throws {
+        let old = (1...3).map { day -> PisteRunInput in
+            let now = input(day)
+            var summary = now.summary
+            // as stored by the version before: the version sits in the score
+            var json = String(decoding: StoredRun.data(summary), as: UTF8.self)
+            json = json.replacingOccurrences(of: AltoScore.currentVersion, with: "alto-iq.best8.2")
+            summary = try! JSONDecoder().decode(RunSummary.self, from: Data(json.utf8))
+            return PisteRunInput(id: now.id, start: now.start, summary: summary, turns: now.turns, track: now.track, notedSnow: [])
+        }
+        let h = try XCTUnwrap(history(old + (4...6).map { input($0) }))
+        XCTAssertEqual(h.groups.map(\.samples.count), [3, 3])
+        XCTAssertTrue(h.groups[1].context.title.hasSuffix("older score version"))
+        XCTAssertNotNil(h.notEnough)
+    }
+
     func testUnknownSnowTerrainAndScoreStayOut() throws {
         let h = try XCTUnwrap(history([
             input(1, turns: turns(surface: nil)),

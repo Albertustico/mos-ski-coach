@@ -51,7 +51,10 @@ public struct PisteContext: Hashable, Sendable {
     public let uneven: Bool
     public let snow: PisteSnow
     public let version: String
-    public var title: String { "\(style.title)\(uneven ? " on uneven snow" : ""), \(snow.title)" }
+    /// Says so if the runs were scored by another version than today's, which makes a group of its own.
+    public var title: String {
+        "\(style.title)\(uneven ? " on uneven snow" : ""), \(snow.title)\(version == AltoScore.currentVersion ? "" : ", older score version")"
+    }
 }
 
 /// One run whose whole scored stretch lies on one piste.
