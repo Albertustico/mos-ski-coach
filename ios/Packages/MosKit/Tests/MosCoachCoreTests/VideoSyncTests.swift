@@ -110,8 +110,65 @@ final class VideoSyncTests: XCTestCase {
         let s = try XCTUnwrap(VideoSync.measuring(anchors: [.init(video: 1, track: 51), .init(video: 5, track: 55)], runConfirmed: true))
         let v = VideoTelemetry(frames: [0, 0.9, 1, 2, 3, 5, 5.1], sync: s, track: rows, turnEnds: [50.5, 52, 55.05])
         XCTAssertEqual(v.rows.map { $0.point != nil }, [false, false, true, true, false, true, false])
-        XCTAssertEqual(v.rows.map(\.turns), [nil, nil, 0, 1, 1, 1, nil])
+        XCTAssertEqual(v.rows.map(\.turns), [nil, nil, 0, nil, nil, nil, nil])      // 52 and 55.05 are not sure, 53 is in the gap
         XCTAssertNil(v.rows[6].distance)
+    }
+
+    // N51: the match is only good to a fraction of a second, so a picture stands for a stretch of the run.
+
+    /// Turns of one second, matched to 0.2 s.
+    private func matched(_ frames: [Double], _ rows: [TrackPoint]? = nil) throws -> VideoTelemetry {
+        let s = try XCTUnwrap(VideoSync.measuring(anchors: [.init(video: 0, track: 50), .init(video: 5, track: 55)], runConfirmed: true))
+        let turns = (0..<5).map { 50 + Double($0) }
+        return VideoTelemetry(frames: frames, sync: s, track: rows ?? track(6), turnStarts: turns, turnEnds: turns.map { $0 + 1 })
+    }
+
+    func testAPictureNearATurnChangeBelongsToNoTurn() throws {
+        let v = try matched([0.5, 0.85, 1.05, 1.15, 1.3])
+        XCTAssertEqual(v.rows.map(\.oneTurn), [true, false, false, false, true])
+        XCTAssertEqual(v.rows.map(\.turns), [0, nil, nil, nil, 1])
+        XCTAssertEqual(v.rows.map { $0.edges.left != nil }, [true, false, false, false, true])
+        XCTAssertFalse(v.rows.contains { $0.point?.knownSpeed == nil })       // the speed belongs to no turn
+        let scores: [Int?] = track(6).map { $0.t < 51 ? 100 : 120 }
+        XCTAssertEqual(v.rows.map { $0.score(in: scores) }, [100, nil, nil, nil, 120])
+        XCTAssertEqual(v.rows.map { $0.score(in: track(6).map { _ in 110 }) }, [110, 110, 110, 110, 110])   // the same either way
+        XCTAssertNil(v.rows[0].score(in: []))
+        // an exact match keeps every picture
+        let exact = VideoTelemetry(frames: [0.85, 1.05], sync: .init(offset: 50, uncertainty: 0), track: track(6), turnEnds: [51])
+        XCTAssertEqual(exact.rows.map { $0.score(in: scores) }, [100, 120])
+        XCTAssertEqual(exact.rows.map(\.turns), [0, 1])
+    }
+
+    func testAPictureThatMayLieInAGapHasNoValue() throws {
+        var rows = track(6)
+        rows.removeAll { $0.t > 52.05 && $0.t < 53.45 }     // rows until 52.0 and from 53.5
+        let v = try matched([2.0, 2.2, 2.7, 3.35, 3.45], rows)
+        XCTAssertEqual(v.rows.map { $0.point != nil }, [true, false, false, false, true])
+        XCTAssertNil(v.rows[1].distance)
+        XCTAssertTrue(try matched([1], []).isEmpty)
+    }
+
+    func testAnUnknownUncertaintyIsNotZero() {
+        for u in [Double.nan, .infinity, -1] {
+            let s = VideoSync(offset: 50, uncertainty: u)
+            XCTAssertNil(s.possible(1))
+            XCTAssertTrue(VideoTelemetry(frames: [1, 2], sync: s, track: track(5), turnEnds: []).isEmpty)
+        }
+        XCTAssertEqual(VideoSync(firstPicture: 0.4, byEnd: 0.7).uncertainty, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(VideoSync(firstPicture: 0.4, byEnd: 0.4).uncertainty, VideoSync.sharedClockError)
+        let unconfirmed = VideoSync(firstPicture: nil, byEnd: 0.4)
+        XCTAssertEqual(unconfirmed.offset, 0.4)
+        XCTAssertEqual(unconfirmed.uncertainty, VideoSync.recordingError)
+    }
+
+    func testARunWithTheIPhoneAloneHasNoGapsBetweenItsRows() throws {
+        let rows = track(6).enumerated().filter { $0.offset % 10 == 0 }.map(\.element)      // one per second
+        let v = try matched((0...49).map { Double($0) / 10 }, rows)
+        XCTAssertFalse(v.rows.contains { $0.point == nil })
+        XCTAssertEqual(try XCTUnwrap(v.rows.last?.distance), 50, accuracy: 1e-6)
+        var gap = rows
+        gap.removeAll { $0.t == 53 }
+        XCTAssertNil(try matched([3], gap).rows[0].point)
     }
 
     func testTheAppsOwnRecordingNeedsNoAnchors() {

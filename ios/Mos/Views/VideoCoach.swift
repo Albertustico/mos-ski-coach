@@ -165,7 +165,12 @@ struct VideoCoach: View {
                     }
                 }
                 if let v = line.value(at: now) {
-                    context.fill(Path(ellipseIn: CGRect(x: middle - 8, y: y(v) - 8, width: 16, height: 16)), with: .color(.white))
+                    // hollow while the picture may show either of two turns
+                    if line.score(at: now) == nil {
+                        context.stroke(Path(ellipseIn: CGRect(x: middle - 7, y: y(v) - 7, width: 14, height: 14)), with: .color(.white), lineWidth: 2)
+                    } else {
+                        context.fill(Path(ellipseIn: CGRect(x: middle - 8, y: y(v) - 8, width: 16, height: 16)), with: .color(.white))
+                    }
                 }
                 for v in stride(from: line.low, through: line.high, by: 20) {
                     context.draw(Text(String(v)).font(MosFont.of(11, .semibold)).foregroundStyle(.white), at: CGPoint(x: 8, y: y(Double(v))), anchor: .leading)
@@ -181,7 +186,7 @@ struct VideoCoach: View {
         }
         .accessibilityElement()
         .accessibilityLabel("\(VideoLabel.turnQuality) along the video")
-        .accessibilityValue(line.value(at: now).map { Show.int($0) } ?? "no score at this moment")
+        .accessibilityValue(line.score(at: now).map(String.init) ?? "no score at this moment")
         .accessibilityAdjustableAction { step($0, from: now) }
     }
 
@@ -271,7 +276,7 @@ struct VideoCoach: View {
         .frame(height: 47)
         .accessibilityElement()
         .accessibilityLabel("Turns in the video")
-        .accessibilityValue(line.marks.last { $0.time <= now }.map { "Turn \($0.id + 1)" } ?? "Before the first turn")
+        .accessibilityValue(line.turn(at: now).map { "Turn \($0 + 1)" } ?? "No single turn")
         .accessibilityAdjustableAction { step($0, from: now) }
     }
 

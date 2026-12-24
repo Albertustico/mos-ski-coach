@@ -9,6 +9,7 @@ import UIKit
 public struct HUDData: Sendable {
     public var track: [TrackPoint]
     public var turnEnds: [Double]       // same clock as the track
+    public var turnStarts: [Double] = []
     /// Score of the turn at each row of the track.
     public var scores: [Int?] = []
     /// What `scores` are: single turns, or the 8-turn window while the app filmed.
@@ -74,7 +75,7 @@ public enum VideoOverlay {
         guard let source = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noVideo }
         let clock = try await frames(of: url)
         guard !clock.estimated else { throw Failure.estimatedTimes }
-        let telemetry = VideoTelemetry(frames: clock.times, sync: sync, track: data.track, turnEnds: data.turnEnds)
+        let telemetry = VideoTelemetry(frames: clock.times, sync: sync, track: data.track, turnStarts: data.turnStarts, turnEnds: data.turnEnds)
         guard !telemetry.isEmpty else { throw Failure.noOverlap }
 
         let composition = AVMutableVideoComposition(propertiesOf: asset)
@@ -167,15 +168,13 @@ private enum HUDLayer {
         var values: [(title: String, color: UIColor, text: (VideoTelemetry.Row) -> String)] = []
         // phone only, no reliable turn or a gap in the data: there are no edge angles at all
         if data.track.contains(where: { $0.strongestEdge() != nil }) {
-            values += [("EDGE LEFT", iceBlue, { angle($0.point?.edges().left) }),
-                       ("EDGE RIGHT", iceBlue, { angle($0.point?.edges().right) })]
+            values += [("EDGE LEFT", iceBlue, { angle($0.edges.left) }),
+                       ("EDGE RIGHT", iceBlue, { angle($0.edges.right) })]
         }
         values += [("KM/H", .white, { measured($0.point?.knownSpeed) { "\(Int(($0 * 3.6).rounded()))" } }),
                    ("G", .white, { measured($0.point?.knownG) { String(format: "%.1f", $0) } })]
         if !data.scores.isEmpty {
-            values.append((data.scoreTitle, .white, { row in
-                row.index.flatMap { data.scores.indices.contains($0) ? data.scores[$0] : nil }.map(String.init) ?? none
-            }))
+            values.append((data.scoreTitle, .white, { $0.score(in: data.scores).map(String.init) ?? none }))
         }
         values += [("TURNS", .white, { $0.turns.map(String.init) ?? none }), ("DISTANCE M", .white, { measured($0.distance) { "\(Int($0 / 10) * 10)" } })]
         let columns = 4, w = (size.width - 96 * u) / CGFloat(columns), h = 150 * u

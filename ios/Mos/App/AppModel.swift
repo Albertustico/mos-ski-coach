@@ -4,6 +4,7 @@ import MosCoach
 import MosCoachCore
 import MosFusion
 import MosMap
+import MosMapCore
 import MosStore
 import Observation
 import SwiftData
@@ -914,31 +915,21 @@ final class AppModel {
                     let access = url.startAccessingSecurityScopedResource()
                     defer { if access { url.stopAccessingSecurityScopedResource() } }
                     let name = url.lastPathComponent
-                    guard ["ski_lines_alps.json","ski_alps.pmtiles"].contains(name),
-                          let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
-                          size > 127, size <= (name.hasSuffix("json") ? 32000000 : 300000000) else { throw CocoaError(.fileReadCorruptFile) }
-                    let data = try Data(contentsOf:url,options:.mappedIfSafe)
-                    var index:PisteIndex?
-                    if name.hasSuffix("json") {
-                        let map = try PisteIndex(json:data)
+                    guard ["ski_lines_alps.json","ski_alps.pmtiles"].contains(name) else { throw CocoaError(.fileReadUnknown) }
+                    let lines = name.hasSuffix("json")
+                    // the same readers that load the files later
+                    return try MapImport.install(url,as:folder.appendingPathComponent(name),limit:lines ? 32000000 : 300000000) { copy -> PisteIndex? in
+                        guard lines else { _ = try PMTilesFile(contentsOf:copy); return nil }
+                        let map = try PisteIndex(json:Data(contentsOf:copy))
                         guard map.counts.runs > 0 else { throw CocoaError(.fileReadCorruptFile) }
-                        index = map
-                    } else {
-                        guard data.starts(with:Array("PMTiles".utf8)+[3]) else { throw CocoaError(.fileReadCorruptFile) }
-                        for i in [8,24,40,56] {
-                            let offset = data.withUnsafeBytes { UInt64(littleEndian:$0.loadUnaligned(fromByteOffset:i,as:UInt64.self)) }
-                            let length = data.withUnsafeBytes { UInt64(littleEndian:$0.loadUnaligned(fromByteOffset:i+8,as:UInt64.self)) }
-                            guard offset <= UInt64(data.count), length <= UInt64(data.count)-offset else { throw CocoaError(.fileReadCorruptFile) }
-                        }
+                        return map
                     }
-                    try data.write(to:folder.appendingPathComponent(name),options:.atomic)
-                    return index
                 }.value
                 if let result {
                     ski.useAlps(result)
                     mapNotice = "\(result.counts.runs) runs · \(result.counts.lifts) lifts · next recording"
                 } else { maps.refreshImported(); mapNotice = "Alpine trail layer installed" }
-            } catch { mapNotice = "Import failed. Choose ski_lines_alps.json or ski_alps.pmtiles." }
+            } catch { mapNotice = "Import failed, your map is unchanged. Choose an intact ski_lines_alps.json or ski_alps.pmtiles." }
         }
     }
     let store = MosStore()

@@ -40,6 +40,18 @@ final class ScoreLineTests: XCTestCase {
         XCTAssertNil(line.value(at: 4.1))
     }
 
+    func testTheTurnOnScreenIsOnlyNamedWhenItIsSure() throws {
+        let sync = try XCTUnwrap(VideoSync.measuring(anchors: [.init(video: 0, track: 10), .init(video: 6, track: 16)], runConfirmed: true))
+        var rows = turns(70, 6, from: 10)
+        rows[4].reliable = false
+        let line = ScoreLine(turns: rows, rated: true, sync: sync)
+        XCTAssertEqual([0.1, 0.5, 0.9, 1.1, 1.5].map(line.turn), [nil, 0, nil, nil, 1])
+        XCTAssertEqual([0.5, 0.9, 4.5].map(line.score), [112, nil, nil])
+        XCTAssertEqual(line.turn(at: 4.5), 4)
+        XCTAssertNotNil(line.value(at: 0.9))        // the line itself goes on
+        XCTAssertNil(ScoreLine(turns: rows, rated: true, sync: .init(offset: 10, uncertainty: .nan)).turn(at: 0.5))
+    }
+
     func testTheScoreBurnedIntoTheVideoBelongsToItsTurn() {
         var rows = turns(70, 2, from: 10) + turns(90, 1, from: 20)
         rows[1].reliable = false

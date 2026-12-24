@@ -171,6 +171,8 @@ struct AnalysisStudio: View {
     var telemetry: [TrackPoint] = []
     var origin = 0.0
     @State private var curve: [TracePoint] = []
+    /// The telemetry on the clock of the markers.
+    @State private var track: [TrackPoint] = []
     @State private var sync = 0.0
     @State private var anchors: [VideoSync.Anchor] = []
     @State private var turn = 0
@@ -195,6 +197,12 @@ struct AnalysisStudio: View {
     private var measured: VideoSync? { VideoSync.measuring(anchors: anchors, runConfirmed: confirmed) }
     /// Position on the run's clock in ms, nil where this picture has no confirmed time.
     private var stamped: Int? { measured.flatMap { $0.covers(time) ? Int(($0.trackTime(time) * 1000).rounded()) : nil } }
+    /// Edge angle of this picture, nil in a gap and where the picture may belong to two turns.
+    private var edge: Double? {
+        guard let measured else { return nil }
+        let row = VideoTelemetry(frames: [time], sync: measured, track: track, turnStarts: markers, turnEnds: []).rows.first
+        return row?.oneTurn == true ? row?.point?.strongestEdge() : nil
+    }
     private var syncNote: String {
         if anchors.isEmpty { return "Mark the start of two different turns to see the edge angle of a picture." }
         do {
@@ -233,9 +241,8 @@ struct AnalysisStudio: View {
                                 seek((Double(a)+share*Double(b-a))/1000+sync)
                             }
                             .accessibilityElement().accessibilityLabel("Edge angle").accessibilityHint("Tap to jump to this moment in the video")
-                        if let stamp {
-                            let near = curve.min { abs($0.id-stamp) < abs($1.id-stamp) }
-                            Text(near.flatMap { abs($0.id-stamp) <= 500 ? Show.int($0.value)+"° at this frame" : nil } ?? "Edge angle at this frame: --").font(.footnote.monospacedDigit())
+                        if stamp != nil {
+                            Text(edge.map { Show.int($0)+"° at this frame" } ?? "Edge angle at this frame: --").font(.footnote.monospacedDigit())
                         } else {
                             Text(syncNote).font(.footnote)
                         }
@@ -293,6 +300,7 @@ struct AnalysisStudio: View {
                 .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
         }
         .task {
+            track = telemetry.map { var p = $0; p.t -= origin; return p }
             curve = telemetry.compactMap { p in
                 p.strongestEdge().map { TracePoint(id:Int(((p.t-origin)*1000).rounded()),value:$0) }
             }
