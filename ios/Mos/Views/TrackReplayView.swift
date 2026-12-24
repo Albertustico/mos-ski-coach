@@ -1,3 +1,4 @@
+import MosCoachCore
 import MosFusion
 import MosMap
 import MosMapCore

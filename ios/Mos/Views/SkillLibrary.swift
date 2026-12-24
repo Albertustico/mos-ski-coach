@@ -24,7 +24,7 @@ extension PathSkill {
 struct CoachingTab: View {
     @Environment(AppModel.self) private var model
     let entries: [SeasonIndex.Entry]
-    private var segments: [SkillSegment] { entries.map(\.segment) }
+    private var segments: [SkillSegment] { SeasonIndex.comparable(entries).map(\.segment) }
     @Binding var lesson: SkillRoute?
     let openSki: () -> Void
     @State private var discipline = Discipline.carving
@@ -169,7 +169,7 @@ struct CoachingTab: View {
 
     /// The segments behind `SkillReport.leaders`.
     private var top: [SeasonIndex.Entry] {
-        Array(entries.prefix(50).filter { $0.segment.discipline == discipline }.sorted { $0.segment.iq > $1.segment.iq }.prefix(5))
+        Array(SeasonIndex.comparable(entries).prefix(50).filter { $0.segment.discipline == discipline }.sorted { $0.segment.iq > $1.segment.iq }.prefix(5))
     }
 
     private func performance(_ report: SkillReport) -> some View {

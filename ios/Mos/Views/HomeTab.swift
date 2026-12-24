@@ -17,8 +17,11 @@ struct HomeTab: View {
     private struct Month: Identifiable { let id: Date; let days: [Day] }
 
     private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == year } }
-    private var earlier: Int? { runs.map { SeasonIndex.year(of: $0.start) }.filter { $0 < year }.max() }
-    private var later: Int? { ([SeasonIndex.year(of: Date())] + runs.map { SeasonIndex.year(of: $0.start) }).filter { $0 > year }.min() }
+    private var neighbours: (earlier: Int?, later: Int?) {
+        SeasonCalendar.neighbours(of: year, seasonsWithRuns: runs.map { SeasonIndex.year(of: $0.start) }, current: SeasonIndex.year(of: Date()))
+    }
+    private var earlier: Int? { neighbours.earlier }
+    private var later: Int? { neighbours.later }
 
     private var months: [Month] {
         let calendar = Calendar.current
@@ -97,7 +100,7 @@ struct HomeTab: View {
     }
 
     private var hero: some View {
-        let best = index.entries(year).max { $0.segment.iq < $1.segment.iq }
+        let best = SeasonIndex.comparable(index.entries(year)).max { $0.segment.iq < $1.segment.iq }
         let counted = season.counted
         let days = Set(counted.map { Calendar.current.startOfDay(for: $0.start) }).count
         let banner = HStack(spacing: 12) {
@@ -218,7 +221,7 @@ struct ProfileView: View {
     @State private var problem = ""
 
     private var bests: [Discipline: Int] {
-        Dictionary(grouping: index.entries.map(\.segment), by: \.discipline).compactMapValues { $0.map(\.iq).max() }
+        Dictionary(grouping: SeasonIndex.comparable(index.entries).map(\.segment), by: \.discipline).compactMapValues { $0.map(\.iq).max() }
     }
 
     var body: some View {

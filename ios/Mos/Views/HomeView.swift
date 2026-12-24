@@ -17,9 +17,8 @@ struct HomeView: View {
     private struct Point: Identifiable { var id: Int; var score: Int; var run: Run }
     private var points: [Point] {
         // one line only compares runs of the same group as the latest scored run
-        let group = runs.filter { $0.summary.altoIQ != nil }.max { $0.start < $1.start }?.summary.scoreGroup
-        let scored = runs.filter { $0.summary.altoIQ != nil && $0.summary.scoreGroup == group }.sorted { $0.start > $1.start }.prefix(20).reversed()
-        return scored.enumerated().compactMap { i, run in run.summary.altoIQ.map { Point(id: i, score: $0, run: run) } }
+        let line = ScoreHistory.line(runs.map { (start: $0.start, summary: $0.summary) }).map { runs[$0] }
+        return line.enumerated().compactMap { i, run in run.summary.altoIQ.map { Point(id: i, score: $0, run: run) } }
     }
     private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == SeasonIndex.year(of: Date()) }.counted }
 
@@ -91,7 +90,7 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var leaders: some View {
-        let scored = season.filter { $0.summary.rated && value($0) != nil }
+        let scored = ScoreVersions.latest(season.filter { $0.summary.rated && value($0) != nil }, date: \.start, version: \.summary.scoreVersion)
         if !scored.isEmpty {
             RowGroup(title: "Best run by estimated surface") {
                 ForEach([false, true], id: \.self) { rough in

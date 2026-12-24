@@ -1,13 +1,12 @@
 import MosCoachCore
 import MosFusion
+import MosMapCore
 import MosStore
 import SwiftData
 import SwiftUI
 
-/// Values per turn that are not one of the coaching metrics.
-enum TurnFigure: Hashable {
-    case iq, pillar(Int), skill(SkiSkill), tempo, release, peakG, pitch, surface, lean, smoothness
-
+/// Words and formats for the values of one turn.
+extension TurnFigure {
     var title: String {
         switch self {
         case .iq: return ScoreName.title
@@ -47,23 +46,6 @@ enum TurnFigure: Hashable {
         case .lean: return "The lean is unknown because the speed was not measured."
         case .smoothness: return "Not measured. It needs turns with enough edge angle and is missing in runs recorded before Alto stored it."
         }
-    }
-    /// The track is only needed for the weight release.
-    func reading(_ m: TurnMetrics, _ track: [TrackPoint] = []) -> Double? {
-        let value: Double?
-        switch self {
-        case .iq: value = m.reliable == true ? m.quality.map { Double($0.iq) } : nil
-        case .pillar(let i): value = m.reliable == true ? m.quality.map { [$0.balance, $0.edging, $0.rotary, $0.rhythm][i] } : nil
-        case .skill(let s): value = s.measurement(m)
-        case .tempo: value = m.reliable == true && m.duration > 0 ? 60 / m.duration : nil
-        case .release: value = releaseEstimate(turns: [m], samples: track)
-        case .peakG: value = m.reliable == true ? m.gPeak : nil
-        case .pitch: value = m.reliable == true ? m.prediction?.grade : nil
-        case .surface: value = m.reliable != true || m.prediction?.terrainLabel == nil ? nil : m.prediction?.surfaceConfidence.map(Double.init)
-        case .lean: value = m.inclination
-        case .smoothness: value = m.reliable == true ? m.edgingSmoothness?.value : nil
-        }
-        return value.flatMap { $0.isFinite ? $0 : nil }
     }
     func text(_ v: Double) -> String {
         switch self {
@@ -356,23 +338,6 @@ struct TraceView: View {
     }
 }
 
-extension TracePoint {
-    /// At most about 500 points. A missing value ends the line, so a gap is never drawn over.
-    static func make(_ track: [TrackPoint], _ reading: (TrackPoint) -> Double?) -> [TracePoint] {
-        let step = max(1, (track.count + 499) / 500)
-        var part = 0, open = false, out = [TracePoint]()
-        for i in track.indices {
-            guard let v = reading(track[i]), v.isFinite else {
-                if open { part += 1; open = false }
-                continue
-            }
-            if !open || i % step == 0 || i == track.count - 1 { out.append(TracePoint(id: i, value: v, part: part)) }
-            open = true
-        }
-        return out
-    }
-}
-
 extension View {
     /// Tap or horizontal drag, given as a share of the width from 0 to 1. Vertical drags still scroll the page.
     func scrub(_ action: @escaping (Double) -> Void) -> some View {
@@ -443,8 +408,7 @@ struct SeasonView: View {
     var body: some View {
         let season = runs.filter { SeasonIndex.year(of: $0.start) == year }
         let counted = season.counted
-        let days = Dictionary(grouping: counted) { Calendar.current.startOfDay(for: $0.start) }
-            .map { Day(id: $0.key, value: value.total($0.value)) }.sorted { $0.id > $1.id }
+        let days = SeasonDays.split(counted, date: \.start, total: value.total).map { Day(id: $0.day, value: $0.value) }
         let top = days.map(\.value).max() ?? 0
         let open = season.filter { $0.summary.needsConfirmation }
         ScrollView {
@@ -594,7 +558,7 @@ struct StyleView: View {
             LazyVStack(spacing: 14) {
                 if let entries {
                     HStack {
-                        ScoreTile(score: entries.map(\.segment.iq).max(), label: "Segment")
+                        ScoreTile(score: SeasonIndex.comparable(entries).map(\.segment.iq).max(), label: "Segment")
                         Spacer()
                         VStack(spacing: 10) {
                             Caps("Best ever", size: 12, color: .white)
@@ -609,8 +573,9 @@ struct StyleView: View {
                         }.padding(28).frame(maxWidth: .infinity).instrumentCard()
                     } else {
                         VStack(alignment: .leading, spacing: 17) {
-                            Caps("Last \(min(20, entries.count)) segments", size: 12, color: MosColor.text)
-                            SegmentBars(entries: Array(entries.prefix(20).reversed()))
+                            let ranked = SeasonIndex.comparable(entries)
+                            Caps("Last \(min(20, ranked.count)) segments", size: 12, color: MosColor.text)
+                            SegmentBars(entries: Array(ranked.prefix(20).reversed()))
                         }.padding(22).instrumentCard()
                         ForEach(entries.indices, id: \.self) { i in row(entries[i]) }
                     }
