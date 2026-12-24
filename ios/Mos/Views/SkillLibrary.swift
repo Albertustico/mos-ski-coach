@@ -42,6 +42,7 @@ struct CoachingTab: View {
                         if !model.hidesScores { seasonBest(report) }
                         ForEach(Array(discipline.cards.enumerated()), id: \.element) { i, item in
                             Button { lesson = SkillRoute(card: item) } label: { card(i, item, report) }
+                                .accessibilityHint(isEstimate(item, report) ? model.levelNote(item, report) : "")
                         }
                         Text(report.included == 0 ? "Ski three turns in a row in this style to get your first levels."
                              : "Based on your best \(report.included) of the last 50 segments. Estimated from boot motion.")
@@ -134,14 +135,21 @@ struct CoachingTab: View {
         }.padding(.horizontal, 15).accessibilityHint("Shows your recent scores")
     }
 
+    private func isEstimate(_ item: PathSkill, _ report: SkillReport) -> Bool {
+        item.leveled && model.levels.earned(item) == nil && model.levels.history(item) == nil && model.levels.estimate(item, report) != nil
+    }
+
     private func card(_ i: Int, _ item: PathSkill, _ report: SkillReport) -> some View {
         let earned = model.levels.earned(item)
         let level = earned ?? model.levels.estimate(item, report)
         let recommended = report.recommendedCard == item
+        // only an estimate: the lesson has the whole sentence, VoiceOver reads it on the card too
+        let estimated = isEstimate(item, report)
         return VStack(alignment: .leading, spacing: 17) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Caps("Skill \(i + 1)" + (recommended ? " (recommended)" : ""), size: 11)
+                    Caps("Skill \(i + 1)" + (recommended ? " (recommended)" : "") + (estimated ? " · estimate" : ""), size: 11)
+                        .lineLimit(1).minimumScaleFactor(0.7)
                     Text(item.title).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
                 }
                 Spacer()
@@ -151,7 +159,7 @@ struct CoachingTab: View {
             // a card without a level says why and still shows its reading
             if item.leveled {
                 LevelTiles(level: level).opacity(earned == nil ? 0.45 : 1)
-                Text(model.levelNote(item, report)).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading)
+                if !estimated { Text(model.levelNote(item, report)).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading) }
             } else {
                 if let average = report.average(item) { Text("Your average: \(item.text(average))").font(MosFont.of(13, .medium)) }
                 if let note = report.wedgeNote(item) { Text(note).font(MosFont.of(13, .medium)).multilineTextAlignment(.leading) }
