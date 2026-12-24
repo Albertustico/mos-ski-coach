@@ -220,7 +220,7 @@ struct RunDetailView: View {
 
     /// The crew entry and the ski day in Health must not keep values of a deleted run. Season and trophies follow in SeasonShell.
     private func delete() {
-        let session = run.session, counted = run.summary.countsInTotals
+        let session = run.session, counted = run.summary.countsInTotals, mark = run.mark
         // first the journal, so that a crash cannot bring the run back from an open recording
         let journal: RunJournal, note: Int64
         do { journal = try RunJournal(); note = try journal.forget(run.mark) } catch { deleteFailed = true; return }
@@ -233,6 +233,8 @@ struct RunDetailView: View {
             return
         }
         dismiss()
+        // if the file cannot be written, the answers stay without a run and go with "Delete all Alto data"
+        model.removeSegmentNotes(of: mark)
         model.updateCrew()
         model.relearn()
         if counted, let session { HealthExport.decided(session, counts: false) }
