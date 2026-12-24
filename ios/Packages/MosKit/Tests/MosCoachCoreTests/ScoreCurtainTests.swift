@@ -49,6 +49,10 @@ final class ScoreCurtainTests: XCTestCase {
         XCTAssertEqual(r.partsWithoutScore.count, 3)
         r.partsWithoutScore.forEach { assertNoScore($0) }
         XCTAssertTrue(r.partsWithoutScore[1].contains(r.focus!.advice))
+        var again = r
+        again.variant = 1
+        XCTAssertNotEqual(again.partsWithoutScore[1], r.partsWithoutScore[1], "the other wording is kept")
+        XCTAssertTrue(again.parts[2].hasSuffix(r.focus!.advice(1)) && again.partsWithoutScore[1].hasSuffix(r.focus!.advice(1)))
         XCTAssertEqual(LiftReview(iq: 80, previous: nil, left: nil, right: nil, scores: []).partsWithoutScore, [])
     }
 

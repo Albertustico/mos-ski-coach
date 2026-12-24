@@ -38,6 +38,8 @@ struct CoachView: View {
         }
         .background(MosColor.background)
         .foregroundStyle(MosColor.text)
+        // earlier answers may name a score
+        .onChange(of: model.hidesScores) { _, hides in if hides { messages = [Message(mine: false, text: ScoreCurtain.answer)] } }
     }
 
     private var inputRow: some View {
