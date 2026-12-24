@@ -57,6 +57,24 @@ final class DataErasureTests: XCTestCase {
         XCTAssertEqual(cleared, 1)
     }
 
+    /// The app may end at any point: the request goes last, so the next start finishes the deletion.
+    func testACrashOnTheWayIsFinishedAtTheNextStart() throws {
+        let store = try make("support/default.store")
+        try erasure.request()
+        // ended after the files and before the settings
+        let request = folder.appendingPathComponent("support/erase.pending"), copy = folder.appendingPathComponent("library/request")
+        _ = erasure.perform {
+            XCTAssertFalse(exists(store))
+            XCTAssertTrue(erasure.isRequested)
+            try? FileManager.default.copyItem(at: request, to: copy)
+        }
+        try FileManager.default.moveItem(at: copy, to: request)
+        var cleared = 0
+        XCTAssertEqual(erasure.perform { cleared += 1 }, [])
+        XCTAssertEqual(cleared, 1)
+        XCTAssertFalse(erasure.isRequested)
+    }
+
     func testAPhotoImportedAfterTheTapGoesToo() throws {
         try erasure.request()
         let photos = DayPhotos(root: erasure.support.appendingPathComponent("DayPhotos"))

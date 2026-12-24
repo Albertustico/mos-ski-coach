@@ -31,3 +31,4 @@ Die beiden PDF-Dokumente wurden über einen Textauszug gelesen, dessen Spalten b
 - `comparable` lässt je Stil nur die Skala des neuesten Segments zu. `bestLikeNewest` nimmt den besten Wert im zuletzt gefahrenen Stil. Stile stehen nebeneinander, nie in einer Rangfolge.
 - Bester Alto:IQ (Ansage, Coach, Bestenliste): nur Stil und Version des letzten gewerteten Laufs.
 - Trophäen: ein einzelner Lauf mit gültigem Alto:IQ der aktuellen Version genügt, gleich in welchem Stil. Verdiente bleiben.
+- Freunde: Eine geteilte Datei trägt Stil und Version des Werts. Einen Platz gibt es nur bei gleichem Stil und gleicher Version, ältere Dateien bleiben lesbar und ohne Platz.

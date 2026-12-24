@@ -924,7 +924,11 @@ final class AppModel {
 
     // MARK: session
 
-    func toggleSession() { guard closing == nil else { return }; active ? stop() : start() }
+    /// Whatever is recorded after "Delete all Alto data" would be deleted at the next start.
+    func toggleSession() {
+        guard closing == nil else { return }
+        if active { stop() } else if !DataErasure().isRequested { start() }
+    }
 
     private func start() {
         voice.newSession()
@@ -1300,15 +1304,19 @@ final class AppModel {
 
     func updateCrew() {
         let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.countsInTotals }.sorted { $0.start < $1.start }
-        let best = runs.map(\.summary).comparableScores.max() ?? 0
+        let all = runs.map(\.summary), onRough = runs.filter(\.rough).map(\.summary)
+        let best = all.comparableScores.max() ?? 0
         let edge = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.map(\.medianEdge).max() ?? 0
-        let moguls = runs.filter(\.rough).map(\.summary).comparableScores.max() ?? 0
-        let me = CrewEntry(id: userID, name: userName, msi: best, edge: Int(edge.rounded()), moguls: moguls, updated: Date())
+        let moguls = onRough.comparableScores.max() ?? 0
+        let me = CrewEntry(id: userID, name: userName, msi: best, edge: Int(edge.rounded()), moguls: moguls, updated: Date(),
+                           msiGroup: all.comparableGroup, mogulsGroup: onRough.comparableGroup)
         crew = CrewEntry.merge(crew, [me])
         saveCrew()
     }
 
     func isMe(_ e: CrewEntry) -> Bool { e.id == userID }
+    var crewRanking: CrewRanking { CrewRanking(crew, me: userID, score: \.msi, group: \.msiGroup) }
+    var roughRanking: CrewRanking { CrewRanking(crew, me: userID, score: \.moguls, group: \.mogulsGroup) }
 
     /// Every call is a new snapshot, a file that was shared is never written again. nil while there is no own entry.
     func crewFile() throws -> URL? {

@@ -188,7 +188,8 @@ struct SkiPanel: View {
     }
 
     private var friends: some View {
-        let others = model.crew.filter { !model.isMe($0) }.sorted { $0.msi > $1.msi }
+        let list = model.crewRanking
+        let others = (list.ranked + list.others).filter { !model.isMe($0) }
         return VStack(spacing: 9) {
             if others.isEmpty { Text("No friends added yet.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary).frame(minHeight: 70) }
             ForEach(others.prefix(4)) { friend in

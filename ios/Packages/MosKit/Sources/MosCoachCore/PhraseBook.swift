@@ -95,8 +95,11 @@ public struct CrewEntry: Codable, Equatable, Identifiable, Sendable {
     public var edge: Int        // best median edge angle of a run
     public var moguls: Int      // best index on rough terrain
     public var updated: Date
-    public init(id: UUID, name: String, msi: Int, edge: Int, moguls: Int, updated: Date) {
+    /// `RunSummary.scoreGroup` behind `msi` and `moguls`. nil in files of earlier versions of the app, which also skip it when reading.
+    public var msiGroup, mogulsGroup: String?
+    public init(id: UUID, name: String, msi: Int, edge: Int, moguls: Int, updated: Date, msiGroup: String? = nil, mogulsGroup: String? = nil) {
         self.id = id; self.name = name; self.msi = msi; self.edge = edge; self.moguls = moguls; self.updated = updated
+        self.msiGroup = msiGroup; self.mogulsGroup = mogulsGroup
     }
 
     public static func encode(_ e: [CrewEntry]) throws -> Data {
@@ -115,6 +118,8 @@ public struct CrewEntry: Codable, Equatable, Identifiable, Sendable {
             e.msi = min(max(e.msi, 0), 160)
             e.moguls = min(max(e.moguls, 0), 160)
             e.edge = min(max(e.edge, 0), 90)
+            e.msiGroup = e.msiGroup.map { String($0.prefix(60)) }
+            e.mogulsGroup = e.mogulsGroup.map { String($0.prefix(60)) }
             return e
         }
     }
@@ -124,5 +129,29 @@ public struct CrewEntry: Codable, Equatable, Identifiable, Sendable {
         var all: [UUID: CrewEntry] = [:]
         for e in a + b where (all[e.id]?.updated ?? .distantPast) <= e.updated { all[e.id] = e }
         return all.values.sorted { $0.msi > $1.msi }
+    }
+}
+
+/// Who has a place next to whom. As with the own runs, only scores of the same kind of turn and the same score version compare.
+public struct CrewRanking: Sendable {
+    /// Best first.
+    public let ranked: [CrewEntry]
+    /// A score of another kind, of an unknown kind, or none. No order among them.
+    public let others: [CrewEntry]
+    /// The kind of turn of the ranked scores.
+    public let style: TurnStyle?
+
+    /// The rider's own score sets the kind. Without one it is that of the entry updated last.
+    public init(_ crew: [CrewEntry], me: UUID, score: (CrewEntry) -> Int, group: (CrewEntry) -> String?) {
+        let known = crew.filter { score($0) > 0 && Self.style(group($0)) != nil }
+        let wanted = (known.first { $0.id == me } ?? known.max { $0.updated < $1.updated }).flatMap(group)
+        ranked = known.filter { group($0) == wanted }.sorted { (score($0), $1.name) > (score($1), $0.name) }
+        let placed = Set(ranked.map(\.id))
+        others = crew.filter { !placed.contains($0.id) }.sorted { $0.name < $1.name }
+        style = Self.style(wanted)
+    }
+
+    public static func style(_ group: String?) -> TurnStyle? {
+        group?.split(separator: "|").last.flatMap { TurnStyle(rawValue: String($0)) }
     }
 }

@@ -32,7 +32,7 @@ struct CrewView: View {
     var body: some View {
         @Bindable var model = model
         Screen(title: "Friends") {
-            Text("Files shared before version 2.5 may contain an older score. Share again to compare.").font(.footnote)
+            Text("Places only count for the same kind of turns and the same score version. A friend with an older file has to share again.").font(.footnote)
             HStack(spacing: 8) {
                 ForEach(Board.allCases, id: \.self) { b in
                     Button(b.title) { board = b }.buttonStyle(BigButtonStyle(filled: board == b))
@@ -69,11 +69,16 @@ struct CrewView: View {
     }
 
     private var ranking: some View {
-        let sorted = model.crew.sorted { score($0) > score($1) }
+        let list = board == .msi ? model.crewRanking : model.roughRanking
         return Card {
-            ForEach(sorted) { e in
-                // without a value there is no place
-                row(e, place: score(e) > 0 ? (sorted.firstIndex(of: e) ?? 0) + 1 : nil)
+            if let style = list.style { Text(style.title).font(MosFont.of(14)).foregroundStyle(MosColor.secondary) }
+            ForEach(Array(list.ranked.enumerated()), id: \.element.id) { i, e in
+                row(e, place: i + 1)
+                if open == e.id { details(e) }
+            }
+            // no place without a value that compares
+            ForEach(list.others) { e in
+                row(e, place: nil)
                 if open == e.id { details(e) }
             }
         }
@@ -103,6 +108,7 @@ struct CrewView: View {
                 Stat(title: "Edge median", value: e.edge > 0 ? "\(e.edge)°" : "--")
                 Stat(title: "Rough snow", value: e.moguls > 0 ? String(e.moguls) : "--")
             }
+            if e.msi > 0 { Text(CrewRanking.style(e.msiGroup).map { "Score in \($0.title.lowercased())." } ?? "The kind of turns is unknown.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
             Text("From \(Show.shortDay(e.updated)). Unknown values show --.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
         }.padding(.bottom, 10)
     }

@@ -121,7 +121,8 @@ import SwiftData
 
     private static let friends: [CrewEntry] = [("Test A", 128, 61, 96), ("Test B", 97, 48, 0), ("Test C", 0, 0, 0)].enumerated().compactMap { i, f in
         UUID(uuidString: "00000000-0000-4000-8000-00000000000\(i + 1)").map {
-            CrewEntry(id: $0, name: f.0, msi: f.1, edge: f.2, moguls: f.3, updated: Date(timeIntervalSince1970: 1_750_000_000))
+            CrewEntry(id: $0, name: f.0, msi: f.1, edge: f.2, moguls: f.3, updated: Date(timeIntervalSince1970: 1_750_000_000),
+                       msiGroup: "\(AltoScore.currentVersion)|short", mogulsGroup: "\(AltoScore.currentVersion)|short")
         }
     }
     /// Same way as a file from another iPhone.

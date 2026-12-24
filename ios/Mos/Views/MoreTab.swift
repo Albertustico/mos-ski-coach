@@ -326,7 +326,7 @@ struct CommunityTab: View {
     let openMap: () -> Void
     @State private var crew = false
     private var friends: [CrewEntry] { model.crew.filter { !model.isMe($0) } }
-    private var ranking: [CrewEntry] { model.crew.filter { $0.msi > 0 }.sorted { $0.msi > $1.msi } }
+    private var ranking: [CrewEntry] { model.crewRanking.ranked }
 
     var body: some View {
         NavigationStack {
@@ -389,6 +389,9 @@ struct CommunityTab: View {
             if let place = ranking.firstIndex(where: { model.isMe($0) }), ranking.count > 1 {
                 (Text("You're ranked ") + Text("\(place + 1)").foregroundStyle(MosColor.teal).bold() + Text(" out of \(ranking.count)."))
                     .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
+            if let style = model.crewRanking.style {
+                Text("\(style.title) only. Other kinds of turns are not compared.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(22).instrumentCard(37)
     }

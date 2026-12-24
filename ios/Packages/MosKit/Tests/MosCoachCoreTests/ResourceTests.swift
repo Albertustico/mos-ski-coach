@@ -208,4 +208,33 @@ final class ResourceTests: XCTestCase {
         XCTAssertEqual(CrewEntry.merge([old], read), read)
         XCTAssertEqual(CrewEntry.merge(read, [old]), read)
     }
+
+    func testFriendsAreOnlyRankedWithinOneStyleAndVersion() throws {
+        func friend(_ name: String, _ iq: Int, _ group: String?, day: Double = 0) -> CrewEntry {
+            CrewEntry(id: UUID(), name: name, msi: iq, edge: 0, moguls: 0, updated: Date(timeIntervalSince1970: 1_800_000_000 + day), msiGroup: group)
+        }
+        let now = AltoScore.currentVersion
+        let me = friend("Me", 100, "\(now)|short"), better = friend("Better", 120, "\(now)|short")
+        let long = friend("Long", 150, "\(now)|long"), old = friend("Old", 155, "alto-iq.best8.2|short"), none = friend("None", 0, nil, day: 9)
+        // a file of an earlier version has no group
+        let earlier = Data(#"[{"id":"\#(UUID().uuidString)","name":"Earlier","msi":140,"edge":40,"moguls":0,"updated":"2026-12-01T10:00:00Z"}]"#.utf8)
+        let crew = try CrewEntry.decode(CrewEntry.encode([me, better, long, old, none])) + CrewEntry.decode(earlier)
+        let list = CrewRanking(crew, me: me.id, score: \.msi, group: \.msiGroup)
+        XCTAssertEqual(list.ranked.map(\.name), ["Better", "Me"])
+        XCTAssertEqual(list.others.map(\.name), ["Earlier", "Long", "None", "Old"])
+        XCTAssertEqual(list.style, .short)
+        // without an own score the entry updated last sets the kind
+        let others = CrewRanking([better, friend("New", 90, "\(now)|long", day: 5), long], me: me.id, score: \.msi, group: \.msiGroup)
+        XCTAssertEqual(others.ranked.map(\.name), ["Long", "New"])
+        XCTAssertTrue(CrewRanking([none], me: me.id, score: \.msi, group: \.msiGroup).ranked.isEmpty)
+        XCTAssertNil(CrewRanking.style("x|unknown"))
+    }
+
+    /// The file has to stay readable for an app that does not know the new fields.
+    func testAnEarlierAppStillReadsTheFriendsFile() throws {
+        struct Earlier: Decodable { var id: UUID; var name: String; var msi: Int; var edge: Int; var moguls: Int; var updated: Date }
+        let e = CrewEntry(id: UUID(), name: "A", msi: 100, edge: 30, moguls: 90, updated: Date(timeIntervalSince1970: 1_800_000_000), msiGroup: "v|short", mogulsGroup: "v|long")
+        let c = JSONDecoder(); c.dateDecodingStrategy = .iso8601
+        XCTAssertEqual(try c.decode([Earlier].self, from: CrewEntry.encode([e])).first?.msi, 100)
+    }
 }

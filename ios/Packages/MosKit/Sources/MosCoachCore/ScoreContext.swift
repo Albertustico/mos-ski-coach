@@ -34,9 +34,11 @@ public extension Sequence where Element == RunSummary {
     /// The scores that may be compared with each other: those of the same style and score version as the latest scored run
     /// (`scoreGroup`). The runs have to be in order of time, the oldest first.
     var comparableScores: [Int] {
-        let rated = filter { $0.altoIQ != nil }
-        return rated.filter { $0.scoreGroup == rated.last?.scoreGroup }.compactMap(\.altoIQ)
+        let group = comparableGroup
+        return filter { $0.scoreGroup == group }.compactMap(\.altoIQ)
     }
+    /// The `scoreGroup` of `comparableScores`. nil without a score.
+    var comparableGroup: String? { filter { $0.altoIQ != nil }.last?.scoreGroup }
     /// "Best Alto:IQ in short turns, 120." nil without a score.
     var bestScoreSentence: String? {
         guard let best = comparableScores.max() else { return nil }

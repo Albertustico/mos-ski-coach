@@ -1,6 +1,7 @@
 import AppIntents
 import CoreHaptics
 import Foundation
+import MosCoachCore
 import MosFusion
 
 @MainActor
@@ -41,7 +42,7 @@ struct StartSki: AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let model = CoachDevice.model
         if !model.active && !RawDataCleaner.shared.working { model.toggleSession() }
-        let answer = model.active ? "Recording is on." : RawDataCleaner.shared.working ? "The raw data is being deleted. Try again in a moment." : "The last ski day is still being saved."
+        let answer = model.active ? "Recording is on." : RawDataCleaner.shared.working ? "The raw data is being deleted. Try again in a moment." : DataErasure().isRequested ? "Alto is waiting to delete all data. Open it to finish or to keep the data." : "The last ski day is still being saved."
         return .result(dialog:"\(answer)")
     }
 }
