@@ -52,19 +52,71 @@ jobs:
           set -o pipefail
           swift test --package-path Packages/MosKit --filter "MosFusionTests|MosCoachCoreTests" 2>&1 | tee build/core-tests.log
 
-      # the app
-      - name: Archive without signing
-        id: archive
+      # the app: compiled file by file in the background, so that a hanging compiler is named and stopped (ci/watch_build.py)
+      # and the logs are uploaded while the build runs. They survive when GitHub loses the Mac.
+      - name: Start the iPhone build
+        id: start
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        timeout-minutes: 45
         run: |
-          set -o pipefail
-          xcodegen generate
-          xcodebuild -project Mos.xcodeproj -scheme Mos -sdk iphoneos -configuration Release \
+          xcodegen generate --spec device.yml
+          python3 -I ci/watch_build.py start build/xcodebuild.log \
+            xcodebuild -project Mos.xcodeproj -scheme Mos -sdk iphoneos -configuration Release \
             -archivePath build/Mos.xcarchive -resultBundlePath build/archive.xcresult \
             -IDEBuildingContinueBuildingAfterErrors=YES \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive 2>&1 \
-            | tee build/xcodebuild.log
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 1 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 2 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 3 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 4 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 5 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 6 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 7 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 8 }
+      - name: Archive without signing
+        id: archive
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          python3 -I ci/watch_build.py result 1 || { tail -40 build/xcodebuild.log; exit 1; }
+          grep 'ARCHIVE SUCCEEDED' build/xcodebuild.log
+      - name: Find the phase in which the compiler hangs
+        if: ${{ !cancelled() && steps.archive.outcome == 'failure' }}
+        timeout-minutes: 20
+        run: python3 -I ci/watch_build.py explain
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.archive.outcome == 'failure' }}
+        with:
+          name: logs-iphone-build-result
+          path: |
+            ios/build/*.log
+            ios/build/*.txt
+            ios/build/hang
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Set the map download address
         id: address
         if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
@@ -73,6 +125,8 @@ jobs:
           BASE="https://github.com/${{ github.repository }}/releases/download/maps-v1/"
           /usr/libexec/PlistBuddy -c "Set :MosMapDownloadBase $BASE" "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :MosMapDownloadBase" "$APP/Info.plist"
+          # which commit is in this app
+          /usr/libexec/PlistBuddy -c "Add :AltoCommit string $GITHUB_SHA" "$APP/Info.plist"
       - name: Check that the offline data is in the app
         id: content
         if: ${{ !cancelled() && steps.address.outcome == 'success' }}
@@ -250,6 +304,7 @@ jobs:
             ios/build/*.log
             ios/build/*.txt
             ios/build/*.xcresult
+            ios/build/hang
             ios/build/crashes
           if-no-files-found: ignore
           retention-days: 14
