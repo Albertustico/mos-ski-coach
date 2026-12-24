@@ -1,5 +1,6 @@
 import AVFoundation
 import MosBLE
+import MosCoach
 import MosCoachCore
 import MosFusion
 import MosMap
@@ -248,15 +249,16 @@ struct VoicesPage: View {
         ScrollView {
             VStack(spacing: 20) {
                 RowGroup(title: "Coach voice, recommended") {
-                    Button { voice = ""; sample() } label: { RowLabel(title: "Studio recordings", symbol: "waveform", trailing: mark(voice.isEmpty)) }
+                    Button { voice = ""; sample() } label: { RowLabel(title: "Studio recordings", symbol: "waveform", trailing: mark(MosVoice.choice(voice) == .studio || MosVoice.choice(voice) == .missing)) }
                 }
                 RowGroup(title: "iOS voices") {
-                    ForEach(AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-US" }, id: \.identifier) { v in
+                    ForEach(MosVoice.iOSVoices, id: \.identifier) { v in
                         Button { voice = v.identifier; sample() } label: {
-                            RowLabel(title: v.name, symbol: "speaker.wave.1", trailing: mark(voice == v.identifier))
+                            RowLabel(title: "\(v.name) · \(v.language)", symbol: "speaker.wave.1", trailing: mark(voice == v.identifier))
                         }
                     }
                 }
+                Text(MosVoice.choice(voice).note).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                 VStack(alignment: .leading, spacing: 9) {
                     Caps("Private recordings").padding(.leading, 20)
                     PrivateRecordings().padding(20).instrumentCard()

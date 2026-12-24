@@ -358,6 +358,11 @@ public final class MosVoice: NSObject {
         let cue = rest.removeFirst()
         fallback = text(for:cue)
         advice = cue.spoken == nil && (cue.id.hasPrefix("mx_") || triggerOf[cue.id].flatMap(VoiceEvent.init)?.isAdvice == true)
+        if selectedVoice != nil, let line = words(cue) {
+            if let trigger = triggerOf[cue.id] { remember(trigger, cue.id) }
+            speakFallback(line)
+            return
+        }
         if cue.spoken == nil, let url = files[cue.id], let clip = try? AVAudioPlayer(contentsOf:url) {
             player = clip
             clip.delegate = self
@@ -386,10 +391,23 @@ public final class MosVoice: NSObject {
         }
     }
 
+    /// The text of a recording, nil for a sound or if nobody wrote it down. Then the recording itself is played, whatever the voice.
+    private func words(_ cue: Cue) -> String? {
+        guard cue.spoken == nil, let clip = catalog.clips[cue.id], !clip.isSound else { return nil }
+        return english[cue.id] ?? clip.text
+    }
+    /// The iOS voices that can read the English texts.
+    public static var iOSVoices: [AVSpeechSynthesisVoice] {
+        AVSpeechSynthesisVoice.speechVoices().filter { VoiceChoice.reads($0.language) }.sorted { ($0.language, $0.name) < ($1.language, $1.name) }
+    }
+    /// What the saved choice means on this phone, for the settings and for playing.
+    public static func choice(_ saved: String?) -> VoiceChoice {
+        VoiceChoice(saved, language: saved.flatMap { AVSpeechSynthesisVoice(identifier: $0)?.language })
+    }
+    /// The voice that speaks everything instead of the recordings. nil: the recordings.
     private var selectedVoice: AVSpeechSynthesisVoice? {
-        guard let id = UserDefaults.standard.string(forKey:"voiceID"), !id.isEmpty else { return nil }
-        let voice = AVSpeechSynthesisVoice(identifier:id)
-        return voice?.language == "en-US" ? voice : nil
+        guard case .system(let id) = Self.choice(UserDefaults.standard.string(forKey: VoiceChoice.key)) else { return nil }
+        return AVSpeechSynthesisVoice(identifier: id)
     }
 
     private func speakFallback(_ text: String) {

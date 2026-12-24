@@ -78,7 +78,7 @@ public enum Exercise: String, CaseIterable, Sendable {
         case .outside: return t.syncRMS.map { $0 <= 14-9*x }
         case .leapers: return t.syncMS.map { Double($0) <= 220-150*x }
         case .pivot: return t.rotationDPS.map { $0 > 8 && t.parallelism >= 55+30*x && t.maxEdge <= 30-10*x }
-        case .steps: return t.quality.flatMap { $0.rhythmKnown == false ? nil : $0.rhythm >= 55+35*x }
+        case .steps: return t.consistency.map { $0 >= 55+35*x }       // only the length of the turns, no quicker edge change
         }
     }
 }

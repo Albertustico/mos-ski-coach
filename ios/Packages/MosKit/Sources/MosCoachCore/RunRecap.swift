@@ -12,11 +12,11 @@ public struct RunRecap: Equatable, Sendable {
     public let best: String?
     /// What to do on the next run, or why this one has no score.
     public let text: String?
-    /// The exercise that fits `text`.
+    /// The exercise that fits `text`, the same one the voice offers. nil in a mode that offers none.
     public let drill: Exercise?
 
     /// `review`: the one of this run. `scoreOnly`: the rider wants no advice. nil: a run with the iPhone, or nothing may be shown.
-    public init?(run: Int, summary: RunSummary, review: LiftReview?, scoreOnly: Bool, hidingScore: Bool) {
+    public init?(run: Int, summary: RunSummary, review: LiftReview?, mode: SkiMode, scoreOnly: Bool, hidingScore: Bool) {
         guard summary.phone == nil else { return nil }
         self.run = run
         guard let score = summary.altoIQ, let review, review.iq == score else {
@@ -30,6 +30,6 @@ public struct RunRecap: Equatable, Sendable {
         change = hidingScore ? nil : review.change
         best = hidingScore || review.personalBest != true ? nil : review.recordLines().last
         text = scoreOnly ? nil : hidingScore ? review.partsWithoutScore.dropFirst().first : review.advice
-        drill = scoreOnly ? nil : review.drill
+        drill = scoreOnly ? nil : review.exercise(in: mode)
     }
 }

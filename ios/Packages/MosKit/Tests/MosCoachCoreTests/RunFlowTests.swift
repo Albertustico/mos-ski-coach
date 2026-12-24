@@ -59,36 +59,67 @@ final class RunFlowTests: XCTestCase {
         let first = run(TurnQuality(balance: 80, edging: 80, rotary: 80, rhythm: 60)), second = run(TurnQuality(balance: 80, edging: 70, rotary: 80, rhythm: 90))
         var r = try review(second, before: first)
         r.personalBest = true; r.recordBefore = first.altoIQ
-        let recap = try XCTUnwrap(RunRecap(run: 2, summary: second, review: r, scoreOnly: false, hidingScore: false))
+        let recap = try XCTUnwrap(RunRecap(run: 2, summary: second, review: r, mode: .flow, scoreOnly: false, hidingScore: false))
         XCTAssertEqual(recap.iq, second.altoIQ)
         XCTAssertEqual(recap.change, "3 points up. Rhythm added 7 points. Edging cost 5 points.")
         XCTAssertEqual(recap.best, "New best for carving.")
         XCTAssertEqual(recap.text, r.advice)
         XCTAssertEqual(recap.drill, .tracks, "for the area with the lowest score")
+        // the card shows the exercise the voice offers, in every mode
+        for mode in SkiMode.allCases {
+            let card = RunRecap(run: 2, summary: second, review: r, mode: mode, scoreOnly: false, hidingScore: false)
+            XCTAssertEqual(card?.drill, r.tasks(in: mode).contains(.offer(.tracks)) ? .tracks : nil, mode.rawValue)
+        }
+        XCTAssertNil(r.exercise(in: .pro))
+        // and so does the answer to a question
+        let offer = LiftReview.offer(.tracks)
+        for words in ["Why was it lower?", "What should I train next?"] {
+            XCTAssertTrue(LiftReview.answer(words, review: r, temperatures: [])!.hasSuffix(offer))
+            for mode in [SkiMode.pro, .restart] { XCTAssertFalse(LiftReview.answer(words, review: r, temperatures: [], mode: mode)!.contains(offer)) }
+        }
 
         // focus mode: no number and no best value, but the advice
-        let hidden = try XCTUnwrap(RunRecap(run: 2, summary: second, review: r, scoreOnly: false, hidingScore: true))
+        let hidden = try XCTUnwrap(RunRecap(run: 2, summary: second, review: r, mode: .flow, scoreOnly: false, hidingScore: true))
         XCTAssertNil(hidden.iq); XCTAssertNil(hidden.change); XCTAssertNil(hidden.best)
         XCTAssertEqual(hidden.text, r.partsWithoutScore[1])
         XCTAssertEqual(hidden.drill, .tracks)
         // "Alto:IQ only": no advice
-        let bare = try XCTUnwrap(RunRecap(run: 2, summary: second, review: r, scoreOnly: true, hidingScore: false))
+        let bare = try XCTUnwrap(RunRecap(run: 2, summary: second, review: r, mode: .flow, scoreOnly: true, hidingScore: false))
         XCTAssertNil(bare.text); XCTAssertNil(bare.drill)
         XCTAssertNotNil(bare.change)
-        XCTAssertNil(RunRecap(run: 2, summary: second, review: r, scoreOnly: true, hidingScore: true))
+        XCTAssertNil(RunRecap(run: 2, summary: second, review: r, mode: .flow, scoreOnly: true, hidingScore: true))
     }
 
     /// A run without a score says why, and never borrows the review of an earlier run.
     func testARunWithoutAScoreSaysWhy() throws {
         let good = run(TurnQuality(balance: 80, edging: 80, rotary: 80, rhythm: 80)), old = try review(good)
         func text(_ s: RunSummary, _ r: LiftReview?) -> String? {
-            let recap = RunRecap(run: 1, summary: s, review: r, scoreOnly: false, hidingScore: false)
+            let recap = RunRecap(run: 1, summary: s, review: r, mode: .flow, scoreOnly: false, hidingScore: false)
             XCTAssertNil(recap?.iq); XCTAssertNil(recap?.change); XCTAssertNil(recap?.drill)
             return recap?.text
         }
         XCTAssertEqual(text(run(TurnQuality(balance: 80, edging: 80, rotary: 80, rhythm: 80), turns: 7), old), "No Alto:IQ. It needs 8 measured turns in a row in one style.")
         XCTAssertTrue(try XCTUnwrap(text(run(TurnQuality(balance: 80, edging: 80, rotary: 80, rhythm: 80)) { $0.hasGap = true }, old)).contains("not measured reliably"))
         XCTAssertTrue(try XCTUnwrap(text(RunSummary(), nil)).contains("Confirm under Activity"))
-        XCTAssertNil(RunRecap(run: 1, summary: run(TurnQuality(balance: 80, edging: 80, rotary: 80, rhythm: 80)) { $0.phone = PhoneSummary() }, review: old, scoreOnly: false, hidingScore: false))
+        XCTAssertNil(RunRecap(run: 1, summary: run(TurnQuality(balance: 80, edging: 80, rotary: 80, rhythm: 80)) { $0.phone = PhoneSummary() }, review: old, mode: .flow, scoreOnly: false, hidingScore: false))
+    }
+
+    func testOnlyAnOfferHeardToTheEndIsAccepted() {
+        let words = LiftReview.offer(.tracks)
+        var offer = HeardOffer()
+        offer.begin(words, drill: .tracks)
+        XCTAssertNil(offer.drill, "still speaking")
+        offer.end(completed: false)
+        XCTAssertNil(offer.drill)
+        offer.end(completed: true)
+        XCTAssertNil(offer.drill, "there was no sentence")
+        offer.begin(words, drill: .javelin); offer.end(completed: true)
+        XCTAssertNil(offer.drill, "the offer of another run")
+        offer.begin("Alto I Q 120. " + words, drill: .tracks); offer.end(completed: true)
+        XCTAssertEqual(offer.drill, .tracks, "also at the end of an answer")
+        offer.begin("GPS accuracy is low.", drill: .tracks); offer.end(completed: true)
+        XCTAssertEqual(offer.drill, .tracks)
+        offer.clear()
+        XCTAssertNil(offer.drill)
     }
 }

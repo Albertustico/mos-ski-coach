@@ -327,7 +327,30 @@ final class RideCoachTests: XCTestCase {
         XCTAssertNil(first { $0.earlyEdging = 30; $0.maxEdge = 20 }, "a flat easy turn needs no early edge")
         XCTAssertEqual(first { $0.transitionMS = 500 }, .rideTransition)
         XCTAssertEqual(first { if !$0.isRight { $0.earlyEdging = 55 } }, .rideLeftStart)
-        XCTAssertNil(first { if $0.isRight { $0.earlyEdging = 55 } }, "there is no recording for the right side")
+        XCTAssertEqual(first { if $0.isRight { $0.earlyEdging = 55 } }, .rideEdge, "no recording names the right side, so the one for both")
+    }
+
+    /// The same turns with the sides changed over are judged the same way.
+    func testBothSidesAreJudgedAlike() {
+        for early in stride(from: 40.0, through: 80, by: 5) {
+            let left = (0..<6).map { turn($0) { if !$0.isRight { $0.earlyEdging = early } } }
+            let right = left.map { m -> TurnMetrics in var m = m; m.isRight.toggle(); return m }
+            XCTAssertEqual(RideCoach.missShare(.leftStart, left), RideCoach.missShare(.rightStart, right))
+            XCTAssertEqual(RideCoach.missShare(.rightStart, left), RideCoach.missShare(.leftStart, right))
+        }
+        for changed in [false, true] {
+            var c = RideCoach()
+            XCTAssertEqual(ride(0..<5, &c) { if $0.isRight == changed { $0.earlyEdging = 55 } }.count, 1)
+            XCTAssertEqual(ride(5..<40, &c).map(\.1), [changed ? .praiseEdge : .praiseLeftStart])
+        }
+    }
+
+    func testTheChosenVoiceIsWhatSpeaks() {
+        XCTAssertEqual(VoiceChoice(nil, language: nil), .studio)
+        XCTAssertEqual(VoiceChoice("", language: nil), .studio)
+        XCTAssertEqual(VoiceChoice("a", language: "en-GB"), .system("a"))
+        XCTAssertEqual(VoiceChoice("a", language: nil), .missing)
+        XCTAssertEqual(VoiceChoice("a", language: "de-DE"), .missing, "no German voice for English texts")
     }
 
     func testUnevenRhythm() {

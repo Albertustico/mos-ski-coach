@@ -275,7 +275,7 @@ final class AppModel {
     private var lastRun: (score: LastRunScore, summary: RunSummary)?
     /// The last run of this recording, until the next one begins. After STOP it stays until the next START.
     var recap: RunRecap? {
-        lastRun.flatMap { RunRecap(run:$0.score.run,summary:$0.summary,review:review,scoreOnly:scoreOnly,hidingScore:hidesScores) }
+        lastRun.flatMap { RunRecap(run:$0.score.run,summary:$0.summary,review:review,mode:mode,scoreOnly:scoreOnly,hidingScore:hidesScores) }
     }
     /// For Siri: the Alto:IQ of the last run of this recording.
     @discardableResult func readIQ() -> Bool {
@@ -418,7 +418,8 @@ final class AppModel {
     /// One metric as the only focus of Active Coach, from `Metric.focusGroups`. nil: `axis` or the weakest area.
     var focusMetric: Metric? { didSet { flowCoach.restart(); streak.interrupt() } }
     var monitorIQ = false
-    var offered: Exercise?
+    private var offer = HeardOffer()
+    var offered: Exercise? { offer.drill }
     var music = 0 { didSet { voice.music(mode == .track ? 0 : music) } }
     var evenChain = 0
     var evenBest = UserDefaults.standard.integer(forKey:"evenChain")
@@ -435,7 +436,7 @@ final class AppModel {
                 // focus, card and level stay, only what was going on in the run ends
                 streak.interrupt()
                 beat = BeatSession(); challenge = Consistency()
-                focusTarget.restart(); flowCoach.restart(); offered = nil; pendingBrief = nil; evenChain = 0
+                focusTarget.restart(); flowCoach.restart(); offer.clear(); pendingBrief = nil; evenChain = 0
                 voice.music(mode == .track ? 0 : music)
                 changingMode = true
                 liveAudio = settings.live(in:mode)
@@ -595,7 +596,7 @@ final class AppModel {
         mode = .pro
         card = nil
         exercise = drill
-        offered = nil
+        offer.clear()
         lastCue = "\(drill.rawValue) selected."
         voice.play(.drillSelected, otherwise: lastCue)
     }
@@ -619,7 +620,7 @@ final class AppModel {
             if let event = CoachQuestion.parse(phrase) { voice.play(event); return }
             if Agreement.given(phrase), self.offered != nil {
                 self.acceptDrill()
-            } else if let reply = LiftReview.answer(phrase,review:self.review,temperatures:self.sensors.values.compactMap({ $0.connected ? $0.temperature : nil }),hidingScore:hidesScores) {
+            } else if let reply = LiftReview.answer(phrase,review:self.review,temperatures:self.sensors.values.compactMap({ $0.connected ? $0.temperature : nil }),mode:mode,hidingScore:hidesScores) {
                 self.announce(reply)
             } else { self.respond(to:CoachCommand(phrase)) }
     }
@@ -640,7 +641,7 @@ final class AppModel {
                 ? "Connect both boot sensors for this focus."
                 : "Focus selected."
         case .lastRun:
-            result = (hidesScores ? review?.partsWithoutScore : review?.parts)?.joined(separator:" ") ?? "No reliable run recorded yet."
+            result = review?.parts(in:mode,hidingScore:hidesScores).joined(separator:" ") ?? "No reliable run recorded yet."
         case .unknown:
             result = "Ask about your last run."
         }
@@ -725,7 +726,7 @@ final class AppModel {
             let offset = Double(d.integer(forKey:"riderLevel")) + Double(d.integer(forKey:"skiStyle")) * 0.5
                 + (flex == 0 ? 0 : Double(flex-100)/40)
             let version = flowCoach.version
-            let event = focusMetric.map { flowCoach.turn(m,focus:$0,adjustment:offset) } ?? flowCoach.turn(q.axes,duration:m.duration,selected:axis,adjustment:offset)
+            let event = focusMetric.map { flowCoach.turn(m,focus:$0,adjustment:offset) } ?? flowCoach.turn(q.axes,duration:m.duration,selected:axis,usual:review?.focus,adjustment:offset)
             if event.streak > longest, storage.keepsTurns { longest = event.streak; d.set(longest,forKey:"longest") }
             count(m,hit:event.ping,in:String(context.version),goal:"active."+(flowCoach.focusName ?? ""),version:version)
             guard liveAudio, !assistant.listening else { return }
@@ -888,12 +889,12 @@ final class AppModel {
         let records = choice.recordLines(review, hidingScore: hiding)
         if !records.isEmpty, let phrase = voice.newLine(records) { cues.append(.speech(phrase)) }
         voice.say(cues)
-        offered = nil       // a tap accepts only what was said
+        offer.clear()       // a tap accepts only what was heard
         guard !scoreOnly, !muted else { return }
         for task in review.tasks(in:mode) {
             switch task {
             case .idea(let event): if voice.play(event) { return }
-            case .offer(let drill): offered = drill; voice.say([.speech(LiftReview.offer(drill))]); return
+            case .offer(let drill): voice.say([.speech(LiftReview.offer(drill))]); return
             }
         }
     }
@@ -956,6 +957,7 @@ final class AppModel {
     var muted: Bool {
         didSet {
             voice.muted = muted
+            if muted { offer.clear() }
             UserDefaults.standard.set(muted, forKey: "muted")
         }
     }
@@ -1016,8 +1018,12 @@ final class AppModel {
         crew = d.data(forKey: "crew").flatMap { try? CrewEntry.decode($0) } ?? []
         voice.muted = muted
         voice.enter(.stopped)
-        voice.onSpoken = { [weak self] text, advice in self?.remember(text,advice:advice) }
-        voice.onSpokenEnd = { [weak self] complete in self?.tipLog.end(completed:complete) }
+        voice.onSpoken = { [weak self] text, advice in
+            guard let self else { return }
+            self.offer.begin(text,drill:self.review?.drill)
+            self.remember(text,advice:advice)
+        }
+        voice.onSpokenEnd = { [weak self] complete in self?.offer.end(completed:complete); self?.tipLog.end(completed:complete) }
         voice.onMarker = { [weak self] in self?.markRun() }
         voice.onMode = { [weak self] in self?.nextMode() }
         voice.onMuteToggle = { [weak self] in guard let self else { return }
@@ -1384,7 +1390,7 @@ final class AppModel {
             latestTurn = nil        // tips and the dial belong to the current run
             rideCoach.runStarted(); afterRun = []
             lastRun = nil; runHadDoubt = false; agent.interrupt(); streak.interrupt(); context = TrainingContext()
-            pendingBrief = nil; pendingReviewID = nil; offered = nil; focusTarget.restart(); flowCoach.restart(); evenChain = 0
+            pendingBrief = nil; pendingReviewID = nil; offer.clear(); focusTarget.restart(); flowCoach.restart(); evenChain = 0
             if challenge.isOver { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
         }
@@ -1515,7 +1521,7 @@ final class AppModel {
                     left:valid.map { $0.isRight ? $0.maxEdge : $0.maxEdgeInside }.max(),
                     right:valid.map { $0.isRight ? $0.maxEdgeInside : $0.maxEdge }.max(),scores:q.axes)
                 item.context = ScoreContext(run.summary,chosen:chosenStyle,conditions:reference?.context)
-                item.analyze(valid,prior:review)
+                item.analyze(valid,prior:review,chosen:mode == .active && focusMetric == nil ? axis : nil)
                 if let value = metric.meanValue(valid) {
                     item.focusReading = metric.rawValue + " " + String(format:"%.1f",value) + metric.unit
                 }
@@ -1536,7 +1542,7 @@ final class AppModel {
                 review = item
                 recommend(item,for:run.summary,id:r.id)
                 UserDefaults.standard.set(try? PropertyListEncoder().encode(item),forKey:"liftReview")
-                brief = (silent ? item.partsWithoutScore : item.parts).joined(separator:" ")
+                brief = item.parts(in:mode,hidingScore:silent).joined(separator:" ")
             } else {
                 review = nil
                 pendingReviewID = nil

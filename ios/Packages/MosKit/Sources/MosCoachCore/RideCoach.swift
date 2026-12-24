@@ -6,11 +6,12 @@ import MosFusion
 /// The limits are the ones the app already uses for its analysis. They are not validated on snow.
 public struct RideCoach: Sendable {
     public enum Topic: String, CaseIterable, Sendable {
-        case stance, edge, transition, pair, rhythm, leftStart
+        case stance, edge, transition, pair, rhythm, leftStart, rightStart
         var correction: VoiceEvent {
             switch self {
             case .stance: return .rideStance
-            case .edge: return .rideEdge
+            // there is no recording for the right side, the one for both names no side
+            case .edge, .rightStart: return .rideEdge
             case .transition: return .rideTransition
             case .pair: return .ridePair
             case .rhythm: return .rideRhythm
@@ -20,7 +21,7 @@ public struct RideCoach: Sendable {
         var praise: VoiceEvent {
             switch self {
             case .stance: return .praiseStance
-            case .edge: return .praiseEdge
+            case .edge, .rightStart: return .praiseEdge
             case .transition: return .praiseTransition
             case .pair: return .praisePair
             case .rhythm: return .praiseRhythm
@@ -33,7 +34,7 @@ public struct RideCoach: Sendable {
             case .edge, .transition: return .early
             case .pair: return .parallel
             case .rhythm: return .rhythm
-            case .leftStart: return .symmetry
+            case .leftStart, .rightStart: return .symmetry
             }
         }
     }
@@ -116,9 +117,10 @@ public struct RideCoach: Sendable {
             results = turns.map { abs($0.duration - usual) > 0.25 * usual }
             // half of the turns are always close to the median, so two of six already make an uneven rhythm
             return min(1, 2 * Double(results.filter { $0 }.count) / Double(results.count))
-        case .leftStart:
-            guard let usual = OfflineCoach.median(right.map(\.earlyEdging)) else { return nil }
-            return Double(left.filter { $0.earlyEdging < usual - 20 }.count) / Double(left.count)
+        case .leftStart, .rightStart:
+            let (side, other) = topic == .leftStart ? (left, right) : (right, left)
+            guard let usual = OfflineCoach.median(other.map(\.earlyEdging)) else { return nil }
+            return Double(side.filter { $0.earlyEdging < usual - 20 }.count) / Double(side.count)
         }
         guard results.count >= 5 else { return nil }
         return Double(results.filter { $0 }.count) / Double(results.count)

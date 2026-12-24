@@ -1,5 +1,6 @@
 import AVFoundation
 import MosBLE
+import MosCoach
 import MosCoachCore
 import MosFusion
 import MosMap
@@ -173,10 +174,12 @@ struct SettingsView: View {
                 .font(MosFont.of(18, .semibold)).frame(minHeight: 64)
             Picker("Voice", selection:$voiceID) {
                 Text("Studio recordings").tag("")
-                ForEach(AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-US" },id:\.identifier) { voice in
+                if MosVoice.choice(voiceID) == .missing { Text("Not installed").tag(voiceID) }
+                ForEach(MosVoice.iOSVoices,id:\.identifier) { voice in
                     Text("\(voice.name) · \(voice.language)").tag(voice.identifier)
                 }
             }.frame(minHeight:48)
+            Text(MosVoice.choice(voiceID).note).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             Button("Test voice and music ducking") { model.testVoice() }.buttonStyle(BigButtonStyle()).disabled(model.voiceTestBlock != nil)
             if let block = model.voiceTestBlock { Text(block).font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
             PrivateRecordings()
