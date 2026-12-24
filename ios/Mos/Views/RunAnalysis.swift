@@ -14,12 +14,15 @@ struct RunAnalysis {
     /// False for phone recordings and runs with a data gap. Those get no technique score.
     var technique = false
 
-    @MainActor private static var cache: [PersistentIdentifier: RunAnalysis] = [:]
+    /// What the analysis was made from. A run that has changed is read again.
+    private struct Revision: Equatable { let summary: Data; let turns: Int }
+    @MainActor private static var cache: [PersistentIdentifier: (revision: Revision, analysis: RunAnalysis)] = [:]
     @MainActor private static var order: [PersistentIdentifier] = []
 
     @MainActor static func of(_ run: Run) -> RunAnalysis {
         let id = run.persistentModelID
-        if let known = cache[id] { return known }
+        let revision = Revision(summary: run.summaryData, turns: run.turns.count)
+        if let known = cache[id], known.revision == revision { return known.analysis }
         let summary = run.summary
         let decoder = JSONDecoder()
         var a = RunAnalysis()
@@ -30,8 +33,8 @@ struct RunAnalysis {
             // a gap or a missing boot measurement makes every technique value of the run unusable, not only the turns next to it
             for i in a.rows.indices { a.rows[i].reliable = false }
         }
-        cache[id] = a
-        order.append(id)
+        if cache[id] == nil { order.append(id) }
+        cache[id] = (revision, a)
         if order.count > 40 { cache[order.removeFirst()] = nil }
         return a
     }
@@ -158,7 +161,7 @@ struct RouteScreen: View {
 
 // MARK: Day
 
-/// Map on top, below it every run of the day with its segments and the way up in between.
+/// Map on top, below it every run of the day with its segments and the height between them.
 struct DayView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("lightMap") private var light = true
@@ -239,7 +242,7 @@ struct DayView: View {
                 ForEach(list, id: \.style) { entry in
                     NavigationLink(value: Route.segment(entry.key.run.persistentModelID, entry.key.segment)) {
                         HStack {
-                            ScoreText(score: entry.score, size: 19)
+                            ScoreText(score: entry.score, size: 19, label: "Segment")
                             Text("Run \(entry.key.run.number)").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                             Spacer()
                             DisciplineChip(discipline: entry.style)
@@ -327,17 +330,20 @@ struct DayView: View {
         }
     }
 
-    /// Height gained between two runs. The app does not know the name of the lift.
+    /// Height between two runs of the same recording.
     private func climb(from a: Run, to b: Run) -> Double? {
-        guard let low = RunAnalysis.of(a).track.last?.shownAltitude, let high = RunAnalysis.of(b).track.first?.shownAltitude,
-              high - low >= 30 else { return nil }
-        return high - low
+        HeightBetweenRuns.gain(
+            from: .init(session: a.session?.persistentModelID, time: a.end, altitude: RunAnalysis.of(a).track.last?.shownAltitude),
+            to: .init(session: b.session?.persistentModelID, time: b.start, altitude: RunAnalysis.of(b).track.first?.shownAltitude))
     }
 
     private func ascent(_ metres: Double) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: "cablecar").font(.system(size: 17))
-            Caps("Way up", color: MosColor.text)
+            Image(systemName: "arrow.up.right").font(.system(size: 17))
+            VStack(alignment: .leading, spacing: 3) {
+                Caps("Higher start", color: MosColor.text)
+                Text("Between runs, lift not detected").font(MosFont.of(11)).foregroundStyle(MosColor.secondary)
+            }
             Spacer()
             Text("\(Show.grouped(metres)) m").font(MosFont.of(14, .medium)).monospacedDigit()
         }

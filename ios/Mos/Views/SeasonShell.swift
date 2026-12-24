@@ -1,6 +1,7 @@
 import CoreMotion
 import MosCoachCore
 import MosFusion
+import MosMapCore
 import MosStore
 import SwiftData
 import SwiftUI
@@ -32,7 +33,8 @@ struct SeasonIndex {
     /// Segments of the given runs in their order, the last segment of a run first.
     @MainActor static func load(_ runs: [Run]) async -> [Entry] {
         var result = [Entry]()
-        for run in runs where run.summary.rated {
+        // a recording the rider called no ski run is in no best list either
+        for run in runs where run.summary.rated && run.summary.countsInTotals {
             if Task.isCancelled { return result }
             let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
             let parts = SkillSegment.split(turns.sorted { $0.start < $1.start })
@@ -50,7 +52,7 @@ struct SeasonIndex {
         top(on: day)?.segment.iq
     }
     func top(on day: Date) -> Entry? {
-        entries.filter { Calendar.current.isDate($0.day, inSameDayAs: day) }.max { $0.segment.iq < $1.segment.iq }
+        ActivityPick.best(entries, on: day, date: \.day, score: \.segment.iq)
     }
     var top: Entry? { entries.max { $0.segment.iq < $1.segment.iq } }
     var best: SkillSegment? { top?.segment }
@@ -102,7 +104,7 @@ struct RootView: View {
         .font(MosFont.of(15)).foregroundStyle(MosColor.text).tint(MosColor.iceBlue)
         .buttonStyle(.plain)
         .environment(\.openSki) { path = []; more = []; tab = .ski }
-        .task(id: runs.map { RunKey(id: $0.persistentModelID, counts: $0.summary.countsInTotals) }) { await rebuild() }
+        .task(id: runs.map { RunKey(id: $0.persistentModelID, summary: $0.summaryData, turns: $0.turns.count) }) { await rebuild() }
         .task {
             // from the sessions, not the runs: a day whose last run was deleted may still have to leave Health
             HealthExport.resume((try? model.store.context.fetch(FetchDescriptor<Session>())) ?? [])
@@ -141,8 +143,8 @@ struct RootView: View {
         #endif
     }
 
-    /// An answer to "Was this a ski run?" changes the season without changing the number of runs.
-    private struct RunKey: Equatable { let id: PersistentIdentifier; let counts: Bool }
+    /// An answer to "Was this a ski run?" or a new version of a run changes the season without changing the number of runs.
+    private struct RunKey: Equatable { let id: PersistentIdentifier; let summary: Data; let turns: Int }
 
     private func rebuild() async {
         let result = await SeasonIndex.load(runs)

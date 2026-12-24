@@ -1,6 +1,7 @@
 import MosCoachCore
 import MosFusion
 import MosMap
+import MosMapCore
 import MosStore
 import SwiftData
 import SwiftUI
@@ -122,7 +123,13 @@ struct RunDetailView: View {
     private struct Pick: Identifiable { let id: Int }
     @State private var altitude: [TracePoint] = []
     @State private var shown = 0
+    /// Time of the replay while it plays. It may lie in a gap between two rows.
+    @State private var clock: Double?
     @State private var playing = false
+    // Built once per run, not with every step of the replay.
+    @State private var path: TrackReplay?
+    @State private var turnPins: [MapPin] = []
+    @State private var plots: (left: AnglePlot.Snapshot, right: AnglePlot.Snapshot)?
     @State private var relief = false
     @AppStorage("speedPath") private var speedColour = false
     @State private var video = false
@@ -167,21 +174,32 @@ struct RunDetailView: View {
         .task {
             altitude = TracePoint.make(a.track) { $0.shownAltitude }
             shown = a.track.count
+            path = TrackReplay(a.track, rated: a.technique)
+            turnPins = a.technique ? a.rows.indices.compactMap { i in
+                guard let point = a.rows[i].position(on: a.track) else { return nil }
+                return MapPin(id: String(i), title: "Turn \(i + 1)", lat: point.0, lon: point.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
+            } : []
+            if a.technique, let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo {
+                plots = (AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().left ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
+                         AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().right ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2))
+            }
             #if DEBUG
             if UserDefaults.standard.string(forKey: "review") == "47" { relief = true }
             #endif
         }
         .task(id: playing) {
-            // three times real time, also over a gap in the track
+            // three times real time by the monotonic clock, also over a gap in the track
             guard playing, a.track.indices.contains(shown - 1) else { return }
-            var time = a.track[shown - 1].t
+            var time = ReplayCursor.time(a.track, index: shown - 1, clock: clock)
             var last = ContinuousClock.now
             while playing, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
+                guard playing, !Task.isCancelled else { return }
                 let now = ContinuousClock.now, d = last.duration(to: now).components
                 last = now
                 time += (Double(d.seconds) + Double(d.attoseconds) * 1e-18) * 3
-                while shown < a.track.count, a.track[shown].t <= time { shown += 1 }
+                clock = time
+                shown = max(1, ReplayCursor.count(a.track, through: time))
                 if shown >= a.track.count { playing = false }
             }
         }
@@ -263,10 +281,9 @@ struct RunDetailView: View {
 
     private func map(_ a: RunAnalysis, _ summary: RunSummary) -> some View {
         let edge = a.technique && !speedColour
-        let pins: [MapPin] = shown == a.track.count && a.technique ? a.rows.indices.compactMap { i in
-            guard let point = a.rows[i].position(on: a.track) else { return nil }
-            return MapPin(id: String(i), title: "Turn \(i + 1)", lat: point.0, lon: point.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
-        } : []
+        // the whole track stays on the map, the replay only moves a mark on it
+        let cursor = a.track.indices.contains(shown - 1) && (playing || shown < a.track.count)
+            ? path?.position(at: ReplayCursor.time(a.track, index: shown - 1, clock: clock)) : nil
         return VStack(spacing: 12) {
             Group {
                 if relief {
@@ -277,7 +294,7 @@ struct RunDetailView: View {
                                 },
                                 onTurn: { selection = Pick(id: $0) })
                 } else {
-                    CreditedMap(track: Array(a.track.prefix(shown)), fit: true, colour: edge ? .edge : .speed, turnPins: pins,
+                    CreditedMap(track: a.track, fit: true, colour: edge ? .edge : .speed, turnPins: turnPins, cursor: cursor,
                                 onTurn: { id in if let i = Int(id) { selection = Pick(id: i) } })
                 }
             }.frame(height: 310).clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
@@ -297,6 +314,9 @@ struct RunDetailView: View {
         let track = a.track
         let i = max(min(shown, track.count) - 1, 0)
         let p = track[i]
+        let now = ReplayCursor.time(track, index: i, clock: clock)
+        // in a gap the last row is old: nothing of it is shown as the present
+        let known = ReplayCursor.measured(track, index: i, at: now)
         return VStack(alignment: .leading, spacing: 15) {
             HStack {
                 Caps("Altitude and replay", size: 12, color: MosColor.text)
@@ -319,14 +339,15 @@ struct RunDetailView: View {
                     shown = min(track.count, max(1, shown + (direction == .increment ? 50 : -50)))
                 }
             HStack {
-                Stat(title: "Time", value: Show.time(p.t - (track.first?.t ?? p.t)))
-                StatLink(title: "Altitude", value: p.shownAltitude.map { Show.grouped($0) + " m" } ?? "--", route: .trace(run.persistentModelID, nil, .altitude))
-                StatLink(title: "Speed", value: p.shownSpeed.map { Show.speed($0) } ?? "--", route: .trace(run.persistentModelID, nil, .speed))
+                Stat(title: "Time", value: Show.time(now - (track.first?.t ?? now)))
+                StatLink(title: "Altitude", value: (known ? p.shownAltitude : nil).map { Show.grouped($0) + " m" } ?? "--", route: .trace(run.persistentModelID, nil, .altitude))
+                StatLink(title: "Speed", value: (known ? p.shownSpeed : nil).map { Show.speed($0) } ?? "--", route: .trace(run.persistentModelID, nil, .speed))
                 if a.technique {
-                    StatLink(title: "Edge L / R", value: [p.edges().left, p.edges().right].map { $0.map { Show.int($0) + "°" } ?? "--" }.joined(separator: " / "),
+                    StatLink(title: "Edge L / R", value: [known ? p.edges().left : nil, known ? p.edges().right : nil].map { $0.map { Show.int($0) + "°" } ?? "--" }.joined(separator: " / "),
                              route: .metric(run.persistentModelID, nil, .angle))
                 }
             }
+            if !known { Text("No data was recorded at this moment.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
         }.padding(22).instrumentCard()
     }
 
@@ -359,9 +380,9 @@ struct RunDetailView: View {
 
     @ViewBuilder private func edges(_ a: RunAnalysis) -> some View {
         // the same moment as in the altitude profile and on the map
-        if let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo, let now = a.track.indices.contains(shown - 1) ? a.track[shown - 1].t : a.track.last?.t {
-            AngleCanvas(left: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().left ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
-                        right: AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().right ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
+        if let plots, let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo, a.track.indices.contains(shown - 1) {
+            let now = ReplayCursor.time(a.track, index: shown - 1, clock: clock)
+            AngleCanvas(left: plots.left, right: plots.right,
                         rangeT: lo...hi, summary: "Edge angle of both boots over the run", cursor: now,
                         reading: edgeReading(a, now, from: lo), onPick: { t in
                             playing = false
@@ -372,7 +393,8 @@ struct RunDetailView: View {
     }
 
     private func edgeReading(_ a: RunAnalysis, _ t: Double, from lo: Double) -> String {
-        let point = a.track.last { $0.t <= t }
+        let n = ReplayCursor.count(a.track, through: t)
+        let point = n > 0 && ReplayCursor.measured(a.track, index: n - 1, at: t) ? a.track[n - 1] : nil
         let edges = [point?.edges().left, point?.edges().right]
         return "\(Show.time(t - lo)) · Left \(edges[0].map { Show.int($0) + "°" } ?? "--") · Right \(edges[1].map { Show.int($0) + "°" } ?? "--")"
     }
@@ -429,17 +451,18 @@ struct RunDetailView: View {
         VStack(alignment: .leading, spacing: 15) {
             Caps("Score parts", size: 12, color: MosColor.text)
             let id = run.persistentModelID
-            bar("Edge angle", s.sub.edge, .metric(id, nil, .angle))
+            bar("Edge angle", s.sub.edge, .metric(id, nil, .angle), chart: "edge angle, degrees")
             bar("Early edging", s.sub.early, .metric(id, nil, .early))
             bar("Edging similarity", s.sub.similarity, .metric(id, nil, .similarity))
             bar("Parallel skis", s.sub.parallel, .metric(id, nil, .parallel))
-            bar("Balance", s.sub.balance, .metric(id, nil, .centered))
-            bar("Dynamics", s.sub.dynamics, .figure(id, nil, .peakG))
-            bar("Rhythm", s.sub.rhythm, .metric(id, nil, .duration))
+            bar("Balance", s.sub.balance, .metric(id, nil, .centered), chart: "lean off centre, degrees")
+            bar("Dynamics", s.sub.dynamics, .figure(id, nil, .peakG), chart: "peak G")
+            bar("Rhythm", s.sub.rhythm, .metric(id, nil, .duration), chart: "turn duration, seconds")
             if s.rough { Text("Rough terrain: edge values do not count here.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
         }.padding(22).instrumentCard()
     }
-    private func bar(_ title: String, _ v: Double, _ route: Route) -> some View {
+    /// `chart` names what the linked chart measures where that is not the score itself.
+    private func bar(_ title: String, _ v: Double, _ route: Route, chart: String? = nil) -> some View {
         NavigationLink(value: route) {
             VStack(spacing: 7) {
                 HStack {
@@ -452,6 +475,10 @@ struct RunDetailView: View {
                     Capsule().fill(MosColor.tile)
                     Capsule().fill(MosColor.navy).frame(width: geo.size.width * CGFloat(min(100, max(0, v))) / 100)
                 }.frame(height: 7)
+                if let chart {
+                    Text("Score 0 to 100. The chart shows the \(chart).").font(MosFont.of(11)).foregroundStyle(MosColor.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }.frame(minHeight: 36).contentShape(Rectangle())
         }.accessibilityElement(children: .combine).accessibilityHint("Opens the chart")
     }
