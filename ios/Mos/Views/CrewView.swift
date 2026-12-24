@@ -14,6 +14,8 @@ struct CrewView: View {
     @State private var importing = false
     @State private var file: URL?
     @State private var message: String?
+    /// Read and checked, waiting for the rider.
+    @State private var checked: CrewImport?
     @State private var open: UUID?
     @State private var leaving: CrewEntry?
 
@@ -50,22 +52,53 @@ struct CrewView: View {
                 ShareLink(item: file) { Text("Share my scores over AirDrop") }.buttonStyle(BigButtonStyle(filled: true))
             }
             Button("Import scores from friends") { importing = true }.buttonStyle(BigButtonStyle())
+            if let checked { preview(checked) }
             if let message { Text(message).font(MosFont.of(15)).foregroundStyle(MosColor.secondary) }
         }
         .padding(.top, 16).background(MosColor.background).presentationDragIndicator(.visible)
         .onAppear { refresh() }
-        .confirmationDialog("Remove \(leaving?.name ?? "this friend")? You can import the file again.",
+        .confirmationDialog("Remove \(leaving?.name ?? "this friend")? They only come back if you import their file again.",
                             isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let leaving { model.removeFromCrew(leaving) }; leaving = nil }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             do {
-                try model.importCrew(result.get())
-                message = "Import finished."
+                checked = nil
+                message = nil
+                checked = try model.readCrew(result.get())
             } catch {
-                message = "This file contains no friend scores."
+                message = error.localizedDescription
             }
         }
+    }
+
+    /// Everybody in the file by name. Nothing is in the list before the button is pressed.
+    private func preview(_ file: CrewImport) -> some View {
+        Card {
+            Text("In this file").font(MosFont.of(18, .bold))
+            ForEach(file.new) { person($0.name, "New. \($0.scoreSentence) From \(Show.shortDay($0.updated)).") }
+            ForEach(file.updated) { person($0.name, "Newer values. \($0.scoreSentence) From \(Show.shortDay($0.updated)).") }
+            ForEach(file.known) { person($0.name, "Already in your list with these values.") }
+            ForEach(Array(file.refused.enumerated()), id: \.offset) { _, r in person(r.name, "Not imported. \(r.refusal.reason)") }
+            Text("Shared scores from another phone. Alto cannot verify them.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+            if file.changes.isEmpty {
+                Button("Close") { checked = nil }.buttonStyle(BigButtonStyle())
+            } else {
+                Button(file.new.isEmpty ? "Update" : "Add to friends") {
+                    model.addFriends(file)
+                    checked = nil
+                    message = "Import finished."
+                }.buttonStyle(BigButtonStyle(filled: true))
+                Button("Cancel") { checked = nil }.buttonStyle(BigButtonStyle())
+            }
+        }
+    }
+
+    private func person(_ name: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(MosFont.of(16, .medium))
+            Text(text).font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6).accessibilityElement(children: .combine)
     }
 
     private var ranking: some View {
