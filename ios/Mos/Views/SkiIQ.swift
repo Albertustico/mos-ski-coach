@@ -123,7 +123,8 @@ struct IQDetail: View {
                 .font(.footnote).foregroundStyle(MosColor.secondary)
         }.padding(.top,22).background(MosColor.background)
         .safeAreaInset(edge:.bottom) {
-            Button("Done"){ dismiss() }.buttonStyle(BigButtonStyle(filled:true)).padding()
+            // with a ground of its own, so that the lines do not run behind the button
+            Button("Done"){ dismiss() }.buttonStyle(BigButtonStyle(filled:true)).padding().background(MosColor.background)
         }
     }
 

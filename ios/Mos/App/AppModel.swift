@@ -288,7 +288,11 @@ final class AppModel {
         set { card = newValue.map { .card($0,discipline) } }
     }
     /// Earned levels, separate from what the season average suggests.
-    private(set) var levels = SkillLevels(UserDefaults.standard.dictionary(forKey:"skillLevels.v1") as? [String:Int] ?? [:])
+    private(set) var levels = SkillLevels(UserDefaults.standard.dictionary(forKey:"skillLevels.v1") as? [String:Int] ?? [:],
+        records:UserDefaults.standard.data(forKey:"skillLevelRecords.v1").flatMap { try? PropertyListDecoder().decode([String:LevelRecord].self,from:$0) } ?? [:])
+    /// What was trained on which day.
+    private(set) var trainingDays = UserDefaults.standard.data(forKey:"trainingDays.v1")
+        .flatMap { try? PropertyListDecoder().decode(TrainingDays.self,from:$0) } ?? TrainingDays()
     /// The higher of the earned and the estimated level. Prefer `levels.earned` and `levels.estimate`.
     func earnedLevel(_ skill:SkiSkill,discipline:Discipline,average:Double?) -> Int? { levels.level(.card(skill,discipline),average:average) }
     /// The same for a card of the path. nil: nothing known, or a card without a measurement.
@@ -306,6 +310,10 @@ final class AppModel {
     /// false: not saved, nothing has changed.
     @discardableResult func saveDayNote(_ note: SkiDayNote, on date: Date) -> Bool {
         do { try dayBook.set(note, on: date); return true } catch { return false }
+    }
+    /// Equipment and note of one recording. false: not saved, nothing has changed.
+    @discardableResult func saveRecordingNote(_ note: SkiDayNote, started start: Date) -> Bool {
+        do { try dayBook.set(note, recording: start); return true } catch { return false }
     }
     /// What the rider said about one segment. false: not saved, nothing has changed.
     @discardableResult func saveSegmentNote(_ note: SegmentNote, of run: RunMark) -> Bool {
@@ -599,6 +607,7 @@ final class AppModel {
         guard m.reliable == true, m.justEnded(at:now) else {
             agent.interrupt(); streak.interrupt(); focusTarget.restart(); flowCoach.interrupt(); rideCoach.interrupt(); evenChain = 0
             beat.pause(); voice.stopBeat()
+            if mode == .pro, card != nil, m.reliable != true { training.skip(.unreliable) }
             if mode == .challenge { challenge = Consistency(); countdown = -1 }
             return
         }
@@ -675,9 +684,16 @@ final class AppModel {
                 let level = training.level
                 guard let result = training.record(m,skill:card) else { streak.interrupt(); return }
                 if card.rewardable { count(m,hit:result.hit,in:card.discipline.rawValue,goal:card.key,version:level) }
+                if !isDemo {
+                    trainingDays.record(card,earned:result.earned,at:Date())
+                    UserDefaults.standard.set(try? PropertyListEncoder().encode(trainingDays),forKey:"trainingDays.v1")
+                }
                 if let done = result.earned {
-                    levels.earn(done,card)
-                    UserDefaults.standard.set(levels.saved,forKey:"skillLevels.v1")
+                    if !isDemo {
+                        levels.earn(done,card)
+                        UserDefaults.standard.set(levels.saved,forKey:"skillLevels.v1")
+                        UserDefaults.standard.set(try? PropertyListEncoder().encode(levels.records),forKey:"skillLevelRecords.v1")
+                    }
                     // announced at the next stop or on the lift, never during the descent
                     if card.rewardable, !training.finished { afterRun = [.levelUp] }
                     lastCue = training.finished ? "All 30 levels done · \(card.title)" : "Level \(training.level) · \(card.title)"
@@ -692,7 +708,7 @@ final class AppModel {
             UserDefaults.standard.set(try? PropertyListEncoder().encode(window),forKey:windowKey)
             if let pass {
                 lastCue = pass ? "On target" : "Outside the target range"
-            }
+            } else if let reason = exercise.notCounted(m) { lastCue = reason }
             if context.observe(m) == .unclear { streak.interrupt(); return }
             count(m,hit:pass,in:String(context.version),goal:"drill."+exercise.rawValue,version:level)
         case .beat:
@@ -1387,14 +1403,19 @@ final class AppModel {
         let edge = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.map(\.medianEdge).max() ?? 0
         let moguls = onRough.comparableScores.max() ?? 0
         let me = CrewEntry(id: userID, name: userName, msi: best, edge: Int(edge.rounded()), moguls: moguls, updated: Date(),
-                           msiGroup: all.comparableGroup, mogulsGroup: onRough.comparableGroup)
+                           msiGroup: all.comparableGroup, mogulsGroup: onRough.comparableGroup,
+                           msiResults: CrewResult.comparable(runs.map { ($0.summary, $0.start) }),
+                           mogulsResults: CrewResult.comparable(runs.filter(\.rough).map { ($0.summary, $0.start) }))
         crew = CrewEntry.merge(crew.filter { !isMe($0) }, [me])       // also after the clock was set back
         saveCrew()
     }
 
     func isMe(_ e: CrewEntry) -> Bool { e.id == userID }
-    var crewRanking: CrewRanking { CrewRanking(crew, me: userID, score: \.msi, group: \.msiGroup) }
-    var roughRanking: CrewRanking { CrewRanking(crew, me: userID, score: \.moguls, group: \.mogulsGroup) }
+    var crewRanking: CrewRanking { crewRanking(rough: false, in: .all) }
+    func crewRanking(rough: Bool, in period: CrewPeriod) -> CrewRanking {
+        let now = Date()
+        return CrewRanking(crew, me: userID, score: { $0.score(rough: rough, in: period, now: now) }, group: rough ? \.mogulsGroup : \.msiGroup)
+    }
 
     /// Every call is a new snapshot, a file that was shared is never written again. nil while there is no own entry.
     func crewFile() throws -> URL? {

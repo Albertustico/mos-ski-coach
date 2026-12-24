@@ -369,7 +369,7 @@ extension AppModel {
             let value = targetStyle == .fixed ? fixedGoal : focusTarget.target
             return metric.label + ", " + (value.map { "target " + metric.text($0) } ?? "calibrating") + ", streak \(streak.count)"
         case .pro:
-            if card != nil { return "Skill level \(training.level) of 30: \(training.hitCount) hits in \(training.hits.count) turns, 16 of 20 needed" }
+            if card != nil { return "Skill level \(training.level) of 30: \(training.hitCount) hits in \(training.hits.count) turns, 16 of 20 needed" + (training.lastSkip.map { ". Last turn not counted: \($0.text)." } ?? "") }
             return "\(exercise.rawValue), drill level \(window.level) of 20: \(window.hits) hits in \(window.window.count) turns"
         case .beat: return beat.period.map { String(format:"Beat %.2f s",$0) } ?? "Five even turns to start"
         case .challenge:

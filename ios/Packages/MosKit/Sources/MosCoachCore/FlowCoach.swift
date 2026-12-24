@@ -155,10 +155,14 @@ public struct LiftReview: Codable, Sendable {
     public var shortRhythm: Bool?
     public var lateSwitch: Bool?
     public var edgeGap: Bool?
+    /// Which wording of the advice is due, see `SkillAxis.advices`. nil: the first one.
+    public var variant: Int?
     /// nil: saved by an older version, or not clear enough. Then nothing is compared with it.
     public var context: ScoreContext?
 
     public mutating func analyze(_ valid: [TurnMetrics], prior: Self?) {
+        // the same theme as last time: say it another way
+        variant = prior.flatMap { $0.focus == focus && focus != nil ? ($0.variant ?? 0) + 1 : nil }
         guard valid.count >= 6 else { return }
         let same = prior.flatMap { p in context.flatMap { $0.comparable(to: p.context) ? p : nil } }
         previous = same?.iq
@@ -193,7 +197,7 @@ public struct LiftReview: Codable, Sendable {
     public var parts: [String] {
         let trend = previous.map { iq == $0 ? "Unchanged." : "\(abs(iq-$0)) points \(iq > $0 ? "up" : "down")." } ?? ""
         guard let focus, let high = scores.indices.max(by:{scores[$0] < scores[$1]}), let low = scores.min() else { return [] }
-        let tip = focus.advice
+        let tip = focus.advice(variant ?? 0)
         let observation = evidence ?? "\(focus.rawValue) scored \(Int(low.rounded())) out of a hundred."
         return ["\(ScoreName.title) \(iq). \(trend)", "Your strongest area was \(SkillAxis.allCases[high].rawValue).",
                 "\(observation) \(tip)",
