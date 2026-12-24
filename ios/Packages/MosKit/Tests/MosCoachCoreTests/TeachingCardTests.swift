@@ -3,8 +3,8 @@ import XCTest
 
 final class TeachingCardTests: XCTestCase {
     func testEveryCardHasItsOwnSteps() {
-        XCTAssertEqual(TeachingCard.allCases.count, 6)
-        XCTAssertEqual(Set(TeachingCard.allCases.map(\.steps)).count, 6)
+        XCTAssertEqual(TeachingCard.allCases.count, 9)
+        XCTAssertEqual(Set(TeachingCard.allCases.map(\.steps)).count, 9)
     }
 
     func testNoCardSpeaksAboutWhatTheSensorsCannotSee() {
@@ -47,6 +47,17 @@ final class TeachingCardTests: XCTestCase {
         }
         XCTAssertEqual(TeachingCard.cards(for: .absorption, in: .moguls).first, .bumps)
         XCTAssertEqual(TeachingCard.cards(for: .grip, in: .carving).first, .progressiveEdging)
+    }
+
+    func testTheSnowplowTurnFinishAndSoftSnowHaveTheirOwnLesson() {
+        func first(_ discipline: Discipline, _ title: String) -> TeachingCard? {
+            discipline.path.first { $0.title == title }.flatMap { TeachingCard.cards(for: $0).first }
+        }
+        XCTAssertEqual(first(.parallel, "Making your snowplow smaller"), .smallerWedge)
+        XCTAssertEqual(first(.parallel, "Making smoother turns"), .roundFinish)
+        XCTAssertEqual(first(.short, "Tightening your turns"), .roundFinish)
+        XCTAssertEqual(first(.powder, "Floating in deep snow"), .softSnow)
+        XCTAssertTrue(TeachingCard.cards(for: .control, in: .carving).contains(.roundFinish))
     }
 
     func testEveryCardOfThePathHasTeachingCards() {

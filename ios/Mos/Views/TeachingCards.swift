@@ -81,6 +81,30 @@ struct TeachingDrawing: View {
             dot(point(t, 0.75 * TeachingCard.tilt(t) + 0.13), 6, MosColor.navy)
             dot(point(t, 0.75 * TeachingCard.tilt(t) - 0.13), 6, MosColor.teal)
             label("Both skis go the same way", w / 2, h - 16)
+        case .smallerWedge:
+            // seen from above, tips up; the tails come closer and open again
+            let open = 0.16 - 0.1 * sin(t * .pi)
+            for side in [-1.0, 1.0] {
+                var ski = Path()
+                ski.move(to: CGPoint(x: w / 2 + side * w * 0.03, y: h * 0.14))
+                ski.addLine(to: CGPoint(x: w / 2 + side * w * (0.03 + open), y: h * 0.78))
+                context.stroke(ski, with: .color(MosColor.navy), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+            }
+            label("The tails come closer, step by step", w / 2, h - 16)
+        case .roundFinish:
+            func arc(_ u: Double) -> CGPoint {
+                CGPoint(x: w * 0.3 + sin(u * .pi) * w * 0.4, y: h * 0.14 + (1 - cos(u * .pi)) * h * 0.32)
+            }
+            var path = Path(); path.move(to: arc(0))
+            for i in 1...60 { path.addLine(to: arc(Double(i) / 60)) }
+            context.stroke(path, with: .color(MosColor.navy), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+            dot(arc(t), 7, MosColor.teal)
+            label("Round to the end, then change", w / 2, h - 16)
+        case .softSnow:
+            line(MosColor.secondary.opacity(0.5), dash: [2, 5]) { _ in 0 }
+            line(MosColor.navy) { 0.5 * sin($0 * 4 * .pi) }
+            dot(point(t, 0.5 * sin(t * 4 * .pi)), 7, MosColor.teal)
+            label("Down into the snow and up again", w / 2, h - 16)
         }
     }
 }

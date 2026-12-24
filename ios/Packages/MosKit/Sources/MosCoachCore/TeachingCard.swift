@@ -11,6 +11,9 @@ public enum TeachingCard: String, CaseIterable, Sendable {
     case cutUpSnow = "Stay steady in cut-up snow"
     /// Wet, heavy snow. No powder.
     case slush = "Be patient in slush"
+    case smallerWedge = "Make the wedge smaller"
+    case roundFinish = "Finish the turn round"
+    case softSnow = "Keep both skis up in soft snow"
 
     public var steps: [String] {
         switch self {
@@ -36,6 +39,19 @@ public enum TeachingCard: String, CaseIterable, Sendable {
                     "Turn and tip both skis together, so that neither one is caught alone.",
                     "Make rounder turns and do not force them.",
                     "Take a break or an easier run when the snow gets too heavy."]
+        case .smallerWedge:
+            return ["Stay on an easy, wide slope where you can stop at any time.",
+                    "Start with a comfortable wedge and turn slowly.",
+                    "Let the tails come a little closer together as each turn finishes.",
+                    "Make the wedge bigger again whenever you want more control."]
+        case .roundFinish:
+            return ["Keep the turn going until your skis point across the slope as far as you need to stay calm.",
+                    "Do not hurry into the next turn.",
+                    "Then let both skis go flat and start the new turn gently."]
+        case .softSnow:
+            return ["Stay in soft snow on a marked, gentle run.",
+                    "Stand evenly on both feet and keep your skis close to each other.",
+                    "Turn with a calm, round rhythm and let the skis come back up between turns."]
         }
     }
 
@@ -45,9 +61,12 @@ public enum TeachingCard: String, CaseIterable, Sendable {
         case .progressiveEdging: return "Alto estimates how early and how evenly your boots tip."
         case .edgeChange: return "Alto estimates the time between the edge changes of the two boots."
         case .shortRhythm: return "Alto measures how long your turns take."
-        case .bumps: return "Alto measures the beat of your turns. How you take each bump is for you to check."
+        case .bumps: return "Alto measures the beat of your turns. How you take each bump, and how light your skis get, is for you to check."
         case .cutUpSnow: return "Alto measures the beat of your turns and how closely the two boots turn together. The snow itself it can only estimate."
         case .slush: return "Alto measures how closely the two boots turn together. How heavy the snow is, only you can tell."
+        case .smallerWedge: return "Alto can only suspect a wedge from how the two boots turn. It cannot measure how wide your wedge is."
+        case .roundFinish: return "Alto estimates how steadily your boots tip through the turn. How far across the slope you finish is not measured."
+        case .softSnow: return "Alto measures the beat of your turns. How well your skis float is not measured."
         }
     }
 
@@ -57,14 +76,23 @@ public enum TeachingCard: String, CaseIterable, Sendable {
         case .cutUpSnow: return "Do your knees stay soft, and does your upper body stay calm while your legs move?"
         case .slush: return "Do you stand on both feet, without leaning back when the snow slows you down?"
         case .shortRhythm: return "Does your upper body stay calm while your legs turn? Does the pole touch come without a rush?"
-        case .progressiveEdging, .edgeChange, .bumps: return nil
+        case .bumps: return "Do your feet feel light for a moment as you come over each bump?"
+        case .softSnow: return "Do both feet feel alike, without sitting back?"
+        case .progressiveEdging, .edgeChange, .smallerWedge, .roundFinish: return nil
         }
     }
 
     /// Cards for a skill in a style. The one for the skill comes first.
     public static func cards(for card: PathSkill) -> [TeachingCard] {
         if let skill = card.skill { return cards(for: skill, in: card.discipline) }
-        var list = [TeachingCard.card(for: card.exercise)].compactMap { $0 }
+        // cards that have their own lesson; their keys are the titles of the path
+        var list: [TeachingCard]
+        switch card.title {
+        case "Making your snowplow smaller": list = [.smallerWedge]
+        case "Making smoother turns", "Tightening your turns": list = [.roundFinish]
+        case "Floating in deep snow": list = [.softSnow]
+        default: list = [TeachingCard.card(for: card.exercise)].compactMap { $0 }
+        }
         list += style(card.discipline).filter { !list.contains($0) }
         return list
     }
@@ -87,6 +115,8 @@ public enum TeachingCard: String, CaseIterable, Sendable {
         case .linking: list = [.shortRhythm]
         case .absorption: list = [.bumps]
         }
+        // a round finish belongs to skiing without skidding and to dynamic turns
+        if skill == .control || skill == .dynamic { list.append(.roundFinish) }
         list += style(discipline).filter { !list.contains($0) }
         return list
     }

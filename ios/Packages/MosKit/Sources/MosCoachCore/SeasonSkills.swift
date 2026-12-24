@@ -137,6 +137,8 @@ public struct SkillSegment: Sendable {
     /// Mean of the readings behind the skills of `Discipline.path` that are no `SkiSkill`.
     public let readings: [Metric:Double]
     public private(set) var turnRange = 0..<0
+    /// Turns in which a wedge was looked for, and those where one is suspected. Never a size of the wedge.
+    public private(set) var wedgeChecked = 0, wedgeSuspected = 0
     /// Seconds between two turns that still belong together.
     static let longestGap = 2.0
     public init(discipline: Discipline, iq: Int, metrics: [SkiSkill:Double], readings: [Metric:Double] = [:], scale: String? = nil) {
@@ -180,6 +182,8 @@ public struct SkillSegment: Sendable {
             var result = Self(discipline:style,iq:contracts ? style.contract.value(quality) : style.earlierScore(quality),
                               metrics:metrics,readings:readings,scale:Self.scale(style, scoreVersion))
             result.turnRange = startIndex..<(startIndex + group.count)
+            result.wedgeChecked = group.filter { $0.wedge != nil }.count
+            result.wedgeSuspected = group.filter { $0.wedge == true }.count
             segments.append(result)
         }
         for (index,t) in turns.enumerated() {
@@ -228,10 +232,15 @@ public struct SkillReport: Sendable {
     private let discipline: Discipline
     public let leaders:[Int]
     public let included: Int
+    /// Over the newest segments of this style, not the best ones. nil: a wedge was never looked for.
+    public let wedge: (suspected: Int, checked: Int)?
     public init(newestFirst: [SkillSegment], discipline: Discipline) {
         self.discipline = discipline
         let window = newestFirst.prefix(50).comparable { $0 }
         best = Dictionary(grouping:newestFirst.comparable { $0 },by:\.discipline).compactMapValues { $0.map(\.iq).max() }
+        let newest = window.filter { $0.discipline == discipline }.prefix(Self.recentSegments)
+        let checked = newest.reduce(0) { $0 + $1.wedgeChecked }
+        wedge = checked > 0 ? (newest.reduce(0) { $0 + $1.wedgeSuspected }, checked) : nil
         let same = window.filter { $0.discipline == discipline }.sorted { $0.iq > $1.iq }
         let top = same.prefix(5)
         count = same.count
@@ -254,6 +263,12 @@ public struct SkillReport: Sendable {
         supports = Dictionary(uniqueKeysWithValues:(discipline.path + discipline.extras).map { card in
             (card.key,top.filter { $0.average(card)?.isFinite == true }.count)
         })
+    }
+    public static let recentSegments = 10
+    /// For the drill that makes the snowplow smaller, the only one with this reading. It is no level and no target.
+    public func wedgeNote(_ card: PathSkill) -> String? {
+        guard card.title == "Making your snowplow smaller", let wedge else { return nil }
+        return "Possible wedge in \(wedge.suspected) of your last \(wedge.checked) checked turns. An estimate from the boots, not a width."
     }
     /// Fewer segments than this are too few for an estimated level.
     public static let neededSupport = 3

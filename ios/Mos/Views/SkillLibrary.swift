@@ -155,6 +155,7 @@ struct CoachingTab: View {
                 Text(model.levelNote(item, report)).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading)
             } else {
                 if let average = report.average(item) { Text("Your average: \(item.text(average))").font(MosFont.of(13, .medium)) }
+                if let note = report.wedgeNote(item) { Text(note).font(MosFont.of(13, .medium)).multilineTextAlignment(.leading) }
                 Text(item.basis).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading)
             }
         }
@@ -277,6 +278,7 @@ struct SkillLesson: View {
                         Text("Levels need both boot sensors. The iPhone alone only records the run.")
                             .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
                     }
+                    if let note = report.wedgeNote(card) { Text(note).font(MosFont.of(13, .medium)).multilineTextAlignment(.center) }
                     if !card.leveled, let average { Text("Your average: \(card.text(average))").font(MosFont.of(14, .medium)) }
                     if model.card == card && model.mode == .pro {
                         if !model.training.hits.isEmpty {
