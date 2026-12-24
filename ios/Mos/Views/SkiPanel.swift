@@ -331,7 +331,8 @@ struct ModePicker: View {
     @ViewBuilder private var old: some View {
         Button { withAnimation(.spring(duration: 0.3)) { legacy = false } } label: { Label("All modes", systemImage: "chevron.left").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
         Caps("Training").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
-        start("Carving Training", "Build grip early in the turn.", "figure.skiing.downhill") { model.train(PathSkill(.grip, .carving), level: 1) }
+        start("Carving Training", "Build grip early in the turn.", "figure.skiing.downhill") { let card = PathSkill(.grip, .carving)
+            model.train(card, level: model.levels.next(card, report) ?? 1) }
         start("Skiing to the Beat", "Match the rhythm of your last five turns.", "metronome") { model.mode = .beat; model.rhythmIntro() }
         start("Season Restart", "Balance and parallel skis on an easy slope.", "snowflake") { model.mode = .restart }
         Caps("Challenges, 30 seconds each, on an easy open slope").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
