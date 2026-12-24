@@ -2,6 +2,7 @@ import AVFoundation
 import MosCoachCore
 import MosFusion
 import MosMapCore
+import MosMapCore
 import SwiftUI
 import UniformTypeIdentifiers
 import Vision
@@ -171,6 +172,9 @@ struct AnalysisStudio: View {
     var origin = 0.0
     @State private var curve: [TracePoint] = []
     @State private var sync = 0.0
+    @State private var anchors: [VideoSync.Anchor] = []
+    @State private var turn = 0
+    @State private var confirmed = false
     @State private var marks: [CGPoint] = []
     @State private var drawing = false
     @State private var first: Clip?
@@ -186,6 +190,19 @@ struct AnalysisStudio: View {
     @State private var offset = 0.0
     @State private var message = ""
     @Environment(\.scenePhase) private var phase
+
+    /// Edge angles are tied to the picture only after clip, run and two turns are confirmed.
+    private var measured: VideoSync? { VideoSync.measuring(anchors: anchors, runConfirmed: confirmed) }
+    /// Position on the run's clock in ms, nil where this picture has no confirmed time.
+    private var stamped: Int? { measured.flatMap { $0.covers(time) ? Int(($0.trackTime(time) * 1000).rounded()) : nil } }
+    private var syncNote: String {
+        if anchors.isEmpty { return "Mark the start of two different turns to see the edge angle of a picture." }
+        do {
+            if try VideoSync(anchors: anchors).span == nil { return "One turn marked. Mark a second, different turn." }
+        } catch { return "The marked turns contradict each other. A slow-motion video cannot be matched." }
+        if !confirmed { return "Confirm that this video shows this run." }
+        return "No values here. They show only between your first and last marked turn."
+    }
 
     private var limit: Double {
         guard let first else { return 0 }
@@ -208,7 +225,7 @@ struct AnalysisStudio: View {
                 }
                 if !markers.isEmpty {
                     if curve.count > 1 {
-                        let stamp = Int(((time-sync)*1000).rounded())
+                        let stamp = stamped
                         Text("Edge angle, stronger side").font(.headline)
                         TraceChart(title:"Edge",points:curve,cursor:stamp).frame(height:90)
                             .scrub { share in
@@ -216,12 +233,26 @@ struct AnalysisStudio: View {
                                 seek((Double(a)+share*Double(b-a))/1000+sync)
                             }
                             .accessibilityElement().accessibilityLabel("Edge angle").accessibilityHint("Tap to jump to this moment in the video")
-                        let near = curve.min { abs($0.id-stamp) < abs($1.id-stamp) }
-                        Text(near.flatMap { abs($0.id-stamp) <= 500 ? Show.int($0.value)+"° at this frame" : nil } ?? "Edge angle at this frame: --").font(.footnote.monospacedDigit())
+                        if let stamp {
+                            let near = curve.min { abs($0.id-stamp) < abs($1.id-stamp) }
+                            Text(near.flatMap { abs($0.id-stamp) <= 500 ? Show.int($0.value)+"° at this frame" : nil } ?? "Edge angle at this frame: --").font(.footnote.monospacedDigit())
+                        } else {
+                            Text(syncNote).font(.footnote)
+                        }
                     }
-                    Text("Sensor offset \(Show.decimal(sync)) s")
-                    Button("Set the first turn to this frame") { sync = time - (markers.first ?? 0) }.buttonStyle(BigButtonStyle())
+                    Toggle("This video shows this run", isOn: $confirmed).frame(minHeight: 48)
+                    Stepper("Turn \(turn + 1)", value: $turn, in: 0...max(markers.count - 1, 0)).frame(minHeight: 48)
+                    Button("Turn \(turn + 1) starts in this picture") { mark() }.buttonStyle(BigButtonStyle())
+                    ForEach(anchors) { a in
+                        HStack {
+                            Text("\(markers.firstIndex(of: a.track).map { "Turn \($0 + 1)" } ?? "Turn") at \(Show.decimal(a.video)) s").font(MosFont.number(16))
+                            Spacer()
+                            Button("Remove") { anchors.removeAll { $0 == a } }.frame(minHeight: 44)
+                        }
+                    }
+                    Text("Rough position \(Show.decimal(sync)) s")
                     Slider(value:$sync,in:(-(markers.last ?? 1))...first.duration,step:0.05)
+                        .accessibilityLabel("Rough position of the run in the video")
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(markers.indices,id:\.self) { i in
@@ -303,6 +334,14 @@ struct AnalysisStudio: View {
             }
         }
     }
+    private func mark() {
+        guard markers.indices.contains(turn) else { return }
+        let a = VideoSync.Anchor(video: time, track: markers[turn])
+        anchors.removeAll { $0.track == a.track || $0.video == a.video }
+        anchors.append(a)
+        anchors.sort { $0.video < $1.video }
+        sync = time - markers[turn]
+    }
     private func stamp(_ t: Double) -> CMTime { CMTime(seconds: t,preferredTimescale: 600) }
     private func pause() { playing = false; first?.player.pause(); second?.player.pause() }
     private func seek(_ t: Double) {
@@ -333,7 +372,7 @@ struct AnalysisStudio: View {
             let clip = Clip(url,duration: duration.seconds)
             let replaced = isB ? [second] : [first, second]
             if isB { second = clip }
-            else { first = clip; second = nil }
+            else { first = clip; second = nil; anchors = []; confirmed = false; sync = 0; turn = 0 }
             offset = 0
             message = ""
             seek(0)

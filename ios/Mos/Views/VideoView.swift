@@ -45,6 +45,7 @@ struct VideoView: View {
     @State private var turns: [TurnMetrics] = []
     @State private var turn = 0
     @State private var anchors: [VideoSync.Anchor] = []
+    @State private var runConfirmed = false
     @State private var progress: Double?
     @State private var message: String?
     @State private var full = false
@@ -57,7 +58,9 @@ struct VideoView: View {
         if !anchors.isEmpty { return Result { try VideoSync(anchors: anchors) } }
         return recorded.map { .success(VideoSync(recorded: $0, start: run.start, t0: run.summary.start, shift: shift)) }
     }
+    /// Where the video probably is, to find turns in it. Never enough to show values.
     private var match: VideoSync? { try? sync?.get() }
+    private var measured: VideoSync? { VideoSync.measuring(anchors: anchors, runConfirmed: runConfirmed) }
     /// Without angles if the run is not rated.
     private var replay: TrackReplay { TrackReplay(track, rated: run.summary.rated) }
 
@@ -81,12 +84,13 @@ struct VideoView: View {
                 }
             }
             if let message { Text(message).font(MosFont.of(16, .medium)) }
-            if let clock, match != nil {
-                Button("Open Video Coach") { show(0, clock); full = true }.buttonStyle(BigButtonStyle(filled: true)).disabled(progress != nil)
+            if let clock {
+                Button(measured == nil ? "Watch video" : "Open Video Coach") { show(0, clock); full = true }
+                    .buttonStyle(BigButtonStyle(filled: true)).disabled(progress != nil)
             }
             Button("Create and save to Photos") { Task { await export() } }
                 .buttonStyle(BigButtonStyle())
-                .disabled(clock == nil || match == nil || progress != nil)
+                .disabled(clock == nil || clock?.estimated == true || measured == nil || progress != nil)
             Button("Close") { dismiss() }.buttonStyle(BigButtonStyle()).disabled(progress != nil)
         }
         .padding(.top, 16)
@@ -96,9 +100,9 @@ struct VideoView: View {
             turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
         }
         .fullScreenCover(isPresented: $full) {
-            if let clock, let match {
-                VideoCoach(run: run, turns: turns, clock: clock, player: player, line: ScoreLine(turns: turns, rated: run.summary.rated, sync: match),
-                           progress: progress, message: message) { Task { await export(sharing: true) } }
+            if let clock {
+                VideoCoach(run: run, turns: turns, clock: clock, player: player, line: ScoreLine(turns: turns, rated: run.summary.rated, sync: measured),
+                           measured: measured != nil, progress: progress, message: message) { Task { await export(sharing: true) } }
                     .sheet(item: $shared, onDismiss: removeShared) { ShareFile(url: $0.url) }
             }
         }
@@ -108,8 +112,10 @@ struct VideoView: View {
             picked(film, nil)
             for _ in 0..<100 where clock == nil { try? await Task.sleep(for: .milliseconds(100)) }
             // The test film shows no skiing. Its start is set to a turn so that the line has values to draw.
-            guard clock != nil, turns.count > 6 else { return }
-            anchors = [VideoSync.Anchor(video: 1, track: turns[4].start)]
+            guard clock != nil, turns.count > 8 else { return }
+            anchors = [VideoSync.Anchor(video: 1, track: turns[4].start),
+                       VideoSync.Anchor(video: 1 + turns[8].start - turns[4].start, track: turns[8].start)]
+            runConfirmed = true
             full = true
         }
         #endif
@@ -130,7 +136,7 @@ struct VideoView: View {
 
     private func preview(_ clock: FrameClock) -> some View {
         let t = clock.times[picture]
-        let row = match.flatMap { replay.row(at: $0.trackTime(t)) }
+        let row = measured.flatMap { $0.covers(t) ? replay.row(at: $0.trackTime(t)) : nil }
         let edges = row?.edges()
         return Card {
             // A player shows its picture in one layer only.
@@ -150,6 +156,14 @@ struct VideoView: View {
                     Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "--", size: 18)
                     Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "--", size: 18)
                 }
+            }
+            if clock.estimated {
+                Text("The picture times of this file could not be read. They are estimated, so you can watch but no video with values is made.")
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
+            if let measured, !measured.covers(t) {
+                Text("No values here. They show only between your first and last marked turn.")
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             if run.summary.phone == nil, !run.summary.rated {
                 Text("This run has no reliable boot data or a gap in it. The video gets no angles and no score.")
@@ -173,6 +187,7 @@ struct VideoView: View {
         Card {
             Text("Match video and run").font(MosFont.of(18, .semibold))
             Text(status).font(MosFont.of(15))
+            Toggle("This video shows run \(run.number)", isOn: $runConfirmed).frame(minHeight: 48)
             if turns.indices.contains(turn) {
                 Stepper(value: $turn, in: 0...(turns.count - 1)) {
                     Text("Turn \(turn + 1) · \(turns[turn].isRight ? "right" : "left") · \(Show.time(turns[turn].start - run.summary.start))")
@@ -194,8 +209,8 @@ struct VideoView: View {
                 }
             }
             if anchors.isEmpty, recorded != nil {
-                Text("Shift: \(Show.decimal(shift)) s").font(MosFont.number(16))
-                Slider(value: $shift, in: -5...5, step: 0.1).frame(minHeight: 48).accessibilityLabel("Shift of the measured values")
+                Text("Shift of the suggestion: \(Show.decimal(shift)) s").font(MosFont.number(16))
+                Slider(value: $shift, in: -5...5, step: 0.1).frame(minHeight: 48).accessibilityLabel("Shift of the suggested position")
             }
         }
     }
@@ -211,9 +226,11 @@ struct VideoView: View {
             return "The marked turns contradict each other\(by). Check the turn numbers. A slow-motion video cannot be matched."
         case .success(let s)?:
             switch s.basis {
-            case .recordingTime: return "Matched by the recording time, about ±1 s. Mark the start of a turn for a closer match."
-            case .anchors(1): return "Matched by one turn, about ±\(Show.decimal(s.uncertainty)) s. Mark a second turn to check it."
-            case .anchors(let n): return "Matched by \(n) turns, about ±\(Show.decimal(s.uncertainty)) s."
+            case .recordingTime, .sharedClock:
+                return "Suggested by the recording time in the file, unverified. Mark the start of two different turns to see values."
+            case .anchors(1): return "One turn marked. Mark a second, different turn to see values."
+            case .anchors(let n):
+                return "Matched by \(n) turns, about ±\(Show.decimal(s.uncertainty)) s." + (runConfirmed ? "" : " Confirm the run below to see values.")
             }
         }
     }
@@ -231,7 +248,7 @@ struct VideoView: View {
         guard let url else { return }
         let before = video
         video = url
-        clock = nil; recorded = nil; anchors = []; shift = 0; picture = 0; message = nil
+        clock = nil; recorded = nil; anchors = []; runConfirmed = false; shift = 0; picture = 0; message = nil
         player.replaceCurrentItem(with: AVPlayerItem(url: url))
         player.isMuted = true
         if let before { drop(before) }
@@ -259,7 +276,7 @@ struct VideoView: View {
     }
 
     private func export(sharing: Bool = false) async {
-        guard let video, let match, progress == nil else { return }
+        guard let video, let measured, progress == nil else { return }
         message = nil
         progress = 0
         let summary = run.summary
@@ -271,7 +288,7 @@ struct VideoView: View {
             data.scores = ScoreLine.turnScores(at: points.map(\.t), turns: turns)
         }
         do {
-            let out = try await VideoOverlay.render(video: video, sync: match, data: data) { p in progress = p }
+            let out = try await VideoOverlay.render(video: video, sync: measured, data: data) { p in progress = p }
             if sharing {
                 rendered = out
                 if full {

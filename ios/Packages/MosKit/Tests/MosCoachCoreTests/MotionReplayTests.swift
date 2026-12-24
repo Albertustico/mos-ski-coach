@@ -264,6 +264,22 @@ final class MotionReplayTests: XCTestCase {
         XCTAssertNil(MotionPose(live: live, phone: false).right.angle)
     }
 
+    /// N20.2: each boot moves from its own data only. A boot without data stays unknown while the other goes on.
+    func testTheBootsMoveIndependentlyAndOnlyFromData() {
+        var live = LiveState()
+        live.t = 5; live.signedLeft = -12; live.signedRight = .nan
+        let p = MotionPose(live: live, phone: false)
+        XCTAssertEqual(p.left.tilt, -12)
+        XCTAssertEqual(p.right, MotionBoot())
+        let t = turns(4)
+        var track = rows(t)
+        for i in track.indices { track[i].edgeRight = .nan }
+        let r = MotionReplay(track: track, turns: t, phone: false, measured: true, hasGap: false).reading(at: 11)
+        XCTAssertEqual(r.left.angle ?? 0, 40, accuracy: 1e-6)
+        XCTAssertNil(r.right.angle)
+        XCTAssertNil(r.right.tilt)
+    }
+
     func testNothingAboveTheBootsClaimsToBeMeasured() {
         for part in [MotionPart.knees, .hips, .upperBody, .arms, .footPressure, .skiSpacing, .skiHeading] {
             XCTAssertEqual(part.source, .notMeasured)

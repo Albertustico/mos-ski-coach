@@ -23,9 +23,11 @@ public struct ScoreLine {
     /// Longest time between two turns that still counts as one line, s.
     private static let pause = 2.0
 
-    public init(turns: [TurnMetrics], rated: Bool, sync: VideoSync) {
+    /// Only turns inside the confirmed part of the video are drawn. Without a match there is nothing.
+    public init(turns: [TurnMetrics], rated: Bool, sync: VideoSync?) {
         var last: TurnMetrics?
         for (i, turn) in turns.enumerated() {
+            guard let sync, sync.covers(track: turn.start, to: turn.end) else { last = nil; continue }
             let middle = sync.videoTime((turn.start + turn.end) / 2)
             marks.append(Mark(id: i, time: middle))
             guard rated, turn.reliable == true, let score = turn.quality?.iq else { last = nil; continue }

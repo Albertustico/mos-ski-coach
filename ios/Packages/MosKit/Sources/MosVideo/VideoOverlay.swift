@@ -23,11 +23,12 @@ public struct HUDData: Sendable {
 
 public enum VideoOverlay {
     public enum Failure: LocalizedError {
-        case noVideo, noOverlap, export(String), photos
+        case noVideo, noOverlap, estimatedTimes, export(String), photos
         public var errorDescription: String? {
             switch self {
             case .noVideo: return "This file contains no video."
             case .noOverlap: return "The video was not recorded during this run. Check the run and the matched turns."
+            case .estimatedTimes: return "The picture times of this video could not be read, so no video with values is made."
             case .export(let t): return "Export failed: \(t)"
             case .photos: return "Alto may not save to Photos. You can allow it in the iPhone settings."
             }
@@ -72,6 +73,7 @@ public enum VideoOverlay {
         let asset = AVURLAsset(url: url)
         guard let source = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noVideo }
         let clock = try await frames(of: url)
+        guard !clock.estimated else { throw Failure.estimatedTimes }
         let telemetry = VideoTelemetry(frames: clock.times, sync: sync, track: data.track, turnEnds: data.turnEnds)
         guard !telemetry.isEmpty else { throw Failure.noOverlap }
 
@@ -140,6 +142,8 @@ private enum HUDLayer {
         root.addSublayer(box(bubble, radius: 40 * u))
         root.addSublayer(still("FOCUS", 26 * u, iceBlue, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 26 * u, width: 300 * u, height: 36 * u)))
         root.addSublayer(still(data.focus.uppercased(), 46 * u, .white, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 66 * u, width: 310 * u, height: 60 * u)))
+        // the ring is a value of the run too, so it shows only while measured values do
+        let shown = clock.runs(rows.map { $0.point != nil })
         let rings = data.focusProgress.map { [(1.0, UIColor.white.withAlphaComponent(0.15)), (min(max($0, 0), 1), iceBlue)] } ?? []
         for (end, color) in rings {
             let ring = CAShapeLayer()
@@ -150,6 +154,10 @@ private enum HUDLayer {
             ring.lineWidth = 12 * u
             ring.lineCap = .round
             ring.strokeEnd = end
+            ring.opacity = shown.values.first == true ? 1 : 0
+            if shown.values.count > 1 {
+                ring.add(switching("opacity", shown.values.map { $0 ? 1 : 0 }, shown.keyTimes, clock.duration), forKey: "opacity")
+            }
             root.addSublayer(ring)
         }
 
@@ -165,13 +173,13 @@ private enum HUDLayer {
         values += [("KM/H", .white, { measured($0.point?.knownSpeed) { "\(Int(($0 * 3.6).rounded()))" } }),
                    ("G", .white, { measured($0.point?.knownG) { String(format: "%.1f", $0) } })]
         if data.scores.isEmpty {
-            if let run = data.msi { values.append(("Run \(ScoreName.title)", .white, { _ in "\(run)" })) }
+            if let run = data.msi { values.append(("Run \(ScoreName.title)", .white, { $0.point == nil ? none : "\(run)" })) }
         } else {
             values.append((ScoreName.title, .white, { row in
                 row.index.flatMap { data.scores.indices.contains($0) ? data.scores[$0] : nil }.map(String.init) ?? none
             }))
         }
-        values += [("TURNS", .white, { "\($0.turns)" }), ("DISTANCE M", .white, { measured($0.distance) { "\(Int($0 / 10) * 10)" } })]
+        values += [("TURNS", .white, { $0.turns.map(String.init) ?? none }), ("DISTANCE M", .white, { measured($0.distance) { "\(Int($0 / 10) * 10)" } })]
         let columns = 4, w = (size.width - 96 * u) / CGFloat(columns), h = 150 * u
         let area = CGRect(x: 48 * u, y: size.height - 48 * u - 2 * h, width: size.width - 96 * u, height: 2 * h)
         root.addSublayer(box(area, radius: 40 * u))
@@ -222,17 +230,21 @@ private enum HUDLayer {
         }
         guard images.count == changes.values.count, let firstImage = images.first else { return l }
         l.contents = firstImage
-        let a = CAKeyframeAnimation(keyPath: "contents")
-        a.values = images
+        l.add(switching("contents", images, changes.keyTimes, clock.duration), forKey: "contents")
+        return l
+    }
+
+    private static func switching(_ key: String, _ values: [Any], _ keyTimes: [Double], _ duration: Double) -> CAKeyframeAnimation {
+        let a = CAKeyframeAnimation(keyPath: key)
+        a.values = values
         // discrete mode needs one more key time than values
-        a.keyTimes = changes.keyTimes.map { NSNumber(value: $0) }
+        a.keyTimes = keyTimes.map { NSNumber(value: $0) }
         a.calculationMode = .discrete
-        a.duration = clock.duration
+        a.duration = duration
         a.beginTime = AVCoreAnimationBeginTimeAtZero
         a.isRemovedOnCompletion = false
         a.fillMode = .forwards
-        l.add(a, forKey: "contents")
-        return l
+        return a
     }
 }
 #endif

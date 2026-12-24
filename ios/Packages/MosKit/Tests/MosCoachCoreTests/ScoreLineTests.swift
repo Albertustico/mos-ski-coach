@@ -29,6 +29,17 @@ final class ScoreLineTests: XCTestCase {
         XCTAssertTrue(ScoreLine(turns: [], rated: true, sync: sync).isEmpty)
     }
 
+    func testTheScoreLineStaysBetweenTheConfirmedTurns() throws {
+        let rows = turns(70, 6, from: 10)      // 10...16
+        XCTAssertTrue(ScoreLine(turns: rows, rated: true, sync: nil).marks.isEmpty)
+        let sync = try XCTUnwrap(VideoSync.measuring(anchors: [.init(video: 1, track: 11), .init(video: 4, track: 14)], runConfirmed: true))
+        let line = ScoreLine(turns: rows, rated: true, sync: sync)
+        XCTAssertEqual(line.parts.map { $0.map(\.id) }, [[1, 2, 3]])
+        XCTAssertEqual(line.marks.map(\.id), [1, 2, 3])
+        XCTAssertNil(line.value(at: 0.9))
+        XCTAssertNil(line.value(at: 4.1))
+    }
+
     func testTheScoreBurnedIntoTheVideoBelongsToItsTurn() {
         var rows = turns(70, 2, from: 10) + turns(90, 1, from: 20)
         rows[1].reliable = false

@@ -6,6 +6,8 @@ import MosFusion
 public struct FrameClock: Equatable, Sendable {
     public let times: [Double]          // seconds, strictly increasing
     public let duration: Double
+    /// The times of the pictures could not be read and are an even grid instead. Good enough to watch, not to export values.
+    public private(set) var estimated = false
 
     /// `times` may come in decoding order. nil without a usable picture.
     public init?(times raw: [Double], duration: Double) {
@@ -21,6 +23,7 @@ public struct FrameClock: Equatable, Sendable {
     public init?(gridFor duration: Double, step: Double = 1.0 / 30) {
         guard duration.isFinite, duration > 0, step > 0 else { return nil }
         self.init(times: (0..<max(Int((duration / step).rounded(.up)), 1)).map { Double($0) * step }, duration: duration)
+        estimated = true
     }
 
     /// Picture on screen at this time.
@@ -62,7 +65,11 @@ public struct VideoSync: Equatable, Sendable {
         public var id: Double { video }
         public init(video: Double, track: Double) { self.video = video; self.track = track }
     }
-    public enum Basis: Equatable, Sendable { case recordingTime, anchors(Int) }
+    public enum Basis: Equatable, Sendable {
+        case recordingTime                  // a suggestion from the file, unverified
+        case sharedClock                    // the app filmed and measured with one clock
+        case anchors(Int)                   // number of different usable anchors
+    }
     public enum Failure: Error, Equatable { case contradiction(seconds: Double) }
 
     /// Assumption, not measured: an edge change can be placed in the video to about a fifth of a second.
@@ -73,28 +80,62 @@ public struct VideoSync: Equatable, Sendable {
     public let offset: Double           // track time = video time + offset
     public let uncertainty: Double      // seconds
     public let basis: Basis
+    /// Where measured values may be shown, in video seconds and on the clock of the track. nil: nowhere yet.
+    public let span: ClosedRange<Double>?
+    public let trackSpan: ClosedRange<Double>?
 
     /// `start` is the wall-clock time of track time `t0`. `shift` is the correction by hand.
     public init(recorded: Date, start: Date, t0: Double, shift: Double = 0) {
         offset = recorded.timeIntervalSince(start) + t0 + shift
         uncertainty = Self.recordingError
         basis = .recordingTime
+        // the date in a file of another camera proves neither the right skier nor the right run
+        span = nil; trackSpan = nil
     }
 
     /// Clock and camera started together, for example when the app films itself.
     public init(offset: Double, uncertainty: Double) {
-        self.offset = offset; self.uncertainty = uncertainty; basis = .recordingTime
+        self.offset = offset; self.uncertainty = uncertainty; basis = .sharedClock
+        span = -Double.infinity...Double.infinity
+        trackSpan = span
     }
 
-    /// Both clocks run at the same speed, so all anchors must give the same offset. If they do not, a wrong turn was
-    /// picked or the video is in slow motion, and then there is no honest match.
-    public init(anchors: [Anchor]) throws {
-        let offsets = anchors.map { $0.track - $0.video }.filter(\.isFinite)
+    /// Both clocks run at the same speed, so all anchors must give the same offset and keep their order. If they do not,
+    /// a wrong turn was picked or the video is in slow motion, and then there is no honest match.
+    /// One anchor places the video but shows no values: that takes two different turns, and only what lies between them.
+    public init(anchors raw: [Anchor]) throws {
+        let usable = raw.filter { $0.video.isFinite && $0.track.isFinite && $0.video >= 0 }.sorted { $0.video < $1.video }
+        let offsets = usable.map { $0.track - $0.video }
         guard let lo = offsets.min(), let hi = offsets.max() else { throw Failure.contradiction(seconds: 0) }
         guard hi - lo <= 4 * Self.anchorError else { throw Failure.contradiction(seconds: hi - lo) }
+        var different: [Anchor] = []
+        for a in usable where !different.contains(where: { $0.video == a.video || $0.track == a.track }) {
+            if let last = different.last, a.track < last.track { throw Failure.contradiction(seconds: last.track - a.track) }
+            different.append(a)
+        }
         offset = (lo + hi) / 2
         uncertainty = (hi - lo) / 2 + Self.anchorError
-        basis = .anchors(anchors.count)
+        basis = .anchors(different.count)
+        if different.count >= 2, let first = different.first, let last = different.last {
+            span = first.video...last.video
+            trackSpan = first.track...last.track
+        } else {
+            span = nil; trackSpan = nil
+        }
+    }
+
+    /// The match to show and export values with: the rider has confirmed clip and run and marked two different turns.
+    public static func measuring(anchors: [Anchor], runConfirmed: Bool) -> VideoSync? {
+        guard runConfirmed, let sync = try? VideoSync(anchors: anchors), sync.span != nil else { return nil }
+        return sync
+    }
+
+    /// Whether values may be shown at this time of the video.
+    public func covers(_ video: Double) -> Bool { span?.contains(video) ?? false }
+    /// Whether a whole stretch of the track, for example a turn, lies in the confirmed part.
+    public func covers(track from: Double, to: Double) -> Bool {
+        guard let trackSpan else { return false }
+        return from >= trackSpan.lowerBound - 1e-6 && to <= trackSpan.upperBound + 1e-6
     }
 
     public func trackTime(_ video: Double) -> Double { video + offset }
@@ -107,7 +148,7 @@ public struct VideoTelemetry: Sendable {
         public var point: TrackPoint?       // nil: nothing measured at this moment
         public var index: Int?              // row in the track
         public var distance: Double?        // m since the first picture, nil as long as no speed was known
-        public var turns = 0                // finished turns since the first picture
+        public var turns: Int?              // finished turns since the first measured picture, nil outside the confirmed part
     }
     public let rows: [Row]
     public var isEmpty: Bool { !rows.contains { $0.point != nil } }
@@ -118,9 +159,11 @@ public struct VideoTelemetry: Sendable {
         out.reserveCapacity(frames.count)
         var i = 0, sum: Double?, done = 0
         var last: (index: Int, point: TrackPoint)?
-        let first = frames.first.map(sync.trackTime) ?? 0
+        let first = frames.first(where: sync.covers).map(sync.trackTime) ?? 0
         let before = ends.filter { $0 <= first }.count
         for f in frames {
+            // outside of the confirmed part the picture stays without any value
+            guard sync.covers(f) else { out.append(Row()); continue }
             let t = sync.trackTime(f)
             while i + 1 < track.count, abs(track[i + 1].t - t) <= abs(track[i].t - t) { i += 1 }
             while done < ends.count, ends[done] <= t { done += 1 }

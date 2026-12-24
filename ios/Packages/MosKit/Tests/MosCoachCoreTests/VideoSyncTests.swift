@@ -78,6 +78,53 @@ final class VideoSyncTests: XCTestCase {
         XCTAssertThrowsError(try VideoSync(anchors: []))
     }
 
+    // Contract N20: what another camera filmed shows values only after confirmation and only between two turns.
+
+    func testFaultyAndRepeatedAnchorsDoNotCount() throws {
+        let faulty = try VideoSync(anchors: [.init(video: 0, track: 100), .init(video: .nan, track: 120),
+                                             .init(video: 5, track: .infinity), .init(video: -1, track: 99)])
+        XCTAssertEqual(faulty.basis, .anchors(1))
+        XCTAssertNil(faulty.span)
+        XCTAssertEqual(try VideoSync(anchors: [.init(video: 2, track: 60), .init(video: 2.2, track: 60)]).basis, .anchors(1))
+        XCTAssertNil(try VideoSync(anchors: [.init(video: 2, track: 60), .init(video: 2, track: 60.2)]).span)
+        // close together and in the wrong order
+        XCTAssertThrowsError(try VideoSync(anchors: [.init(video: 2, track: 60), .init(video: 2.3, track: 59.9)]))
+    }
+
+    func testValuesNeedConfirmationAndTwoTurns() throws {
+        let two = [VideoSync.Anchor(video: 1, track: 51), .init(video: 3, track: 53)]
+        XCTAssertNil(VideoSync.measuring(anchors: two, runConfirmed: false))
+        XCTAssertNil(VideoSync.measuring(anchors: [two[0]], runConfirmed: true))
+        XCTAssertNil(VideoSync.measuring(anchors: [], runConfirmed: true))
+        let s = try XCTUnwrap(VideoSync.measuring(anchors: two, runConfirmed: true))
+        XCTAssertEqual(s.span, 1...3)
+        XCTAssertEqual(s.trackSpan, 51...53)
+        XCTAssertNil(VideoSync(recorded: Date(), start: Date(), t0: 50).span)
+        XCTAssertTrue(VideoTelemetry(frames: [0, 1, 2], sync: .init(recorded: Date(), start: Date(), t0: 50),
+                                     track: track(5), turnEnds: []).isEmpty)
+    }
+
+    func testValuesStayInsideTheConfirmedSpanAndOutOfGaps() throws {
+        var rows = track(6)
+        rows.removeAll { $0.t > 52.5 && $0.t < 54 }
+        let s = try XCTUnwrap(VideoSync.measuring(anchors: [.init(video: 1, track: 51), .init(video: 5, track: 55)], runConfirmed: true))
+        let v = VideoTelemetry(frames: [0, 0.9, 1, 2, 3, 5, 5.1], sync: s, track: rows, turnEnds: [50.5, 52, 55.05])
+        XCTAssertEqual(v.rows.map { $0.point != nil }, [false, false, true, true, false, true, false])
+        XCTAssertEqual(v.rows.map(\.turns), [nil, nil, 0, 1, 1, 1, nil])
+        XCTAssertNil(v.rows[6].distance)
+    }
+
+    func testTheAppsOwnRecordingNeedsNoAnchors() {
+        let s = VideoSync(offset: 50, uncertainty: 0.1)
+        XCTAssertEqual(s.basis, .sharedClock)
+        XCTAssertTrue(s.covers(0) && s.covers(3600))
+    }
+
+    func testAnEvenGridIsMarkedAsEstimated() throws {
+        XCTAssertTrue(try XCTUnwrap(FrameClock(gridFor: 1)).estimated)
+        XCTAssertFalse(try XCTUnwrap(FrameClock(times: variable, duration: 1.6)).estimated)
+    }
+
     func testNoValuesOutsideOfTheRunAndInGaps() throws {
         var rows = track(4)
         rows.removeAll { $0.t > 51 && $0.t < 53 }

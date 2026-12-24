@@ -13,6 +13,8 @@ struct VideoCoach: View {
     let clock: FrameClock
     let player: AVPlayer
     let line: ScoreLine
+    /// false: clip and run are not confirmed yet, so this only plays the video.
+    let measured: Bool
     /// Share of the finished pictures while the video is rendered.
     let progress: Double?
     let message: String?
@@ -36,12 +38,15 @@ struct VideoCoach: View {
                 bar
                 Spacer(minLength: 0)
                 if let progress { note("Rendering: \(Show.int(progress * 100)) %") } else if let message { note(message) }
-                if line.isEmpty {
+                if clock.estimated { note("Picture times are estimated") }
+                if !measured {
+                    note("No values. Confirm the run and mark two turns to see them.")
+                } else if line.isEmpty {
                     note(run.summary.unratedReason ?? "No turn in this video has a reliable score.")
                 } else {
                     chart(now).frame(height: 148).padding(.bottom, 12)
                 }
-                info
+                if measured { info }
                 controls(now).padding(.top, 20).padding(.bottom, 24)
             }
             .foregroundStyle(.white)
@@ -79,6 +84,8 @@ struct VideoCoach: View {
         }
     }
 
+    private var canShare: Bool { progress == nil && measured && !clock.estimated }
+
     /// A landscape film would lose most of its picture if it had to fill the phone.
     private var portrait: Bool {
         let size = player.currentItem?.presentationSize ?? .zero
@@ -96,7 +103,7 @@ struct VideoCoach: View {
                     pause()
                     share()
                 } label: { Image(systemName: "square.and.arrow.up").font(.system(size: 20, weight: .medium)).frame(width: 48, height: 48) }
-                    .disabled(progress != nil).opacity(progress == nil ? 1 : 0.4)
+                    .disabled(!canShare).opacity(canShare ? 1 : 0.4)
                     .accessibilityLabel("Share the video with its values")
             }.padding(.horizontal, 7)
         }.frame(height: 48).buttonStyle(.plain)
