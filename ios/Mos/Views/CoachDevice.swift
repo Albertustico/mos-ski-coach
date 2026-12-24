@@ -5,7 +5,10 @@ import MosFusion
 
 @MainActor
 enum CoachDevice {
-    static let model = AppModel()
+    static let model: AppModel = {
+        _ = ErasureAtLaunch.failed      // a requested deletion comes before anything is read
+        return AppModel()
+    }()
 }
 
 @MainActor
