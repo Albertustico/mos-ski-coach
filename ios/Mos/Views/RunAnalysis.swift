@@ -744,9 +744,9 @@ struct MetricsView: View {
             if segment != nil {
                 NavigationLink(value: Route.metrics(id, nil)) {
                     title.overlay(alignment: .trailing) { Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).padding(.trailing, 5) }
-                        .frame(height: 72).contentShape(Rectangle())
+                        .frame(minHeight: 72).contentShape(Rectangle())
                 }.accessibilityHint("Opens the values of the whole run")
-            } else { title.frame(height: 72) }
+            } else { title.frame(minHeight: 72) }
         }.background(MosColor.tile)
     }
 
@@ -821,6 +821,9 @@ struct MetricView: View {
                     TurnBars(rows: a.rows, scored: a.range(segment), series: TurnSeries(metric, a.rows).because(run).aiming(at: model.goal(metric.skill, average: metric.meanValue(scored))), run: run, pick: $pick)
                     if metric.meanValue(a.rows) != nil { TurnPick(run: run, rows: a.rows, pick: pick) }
                 }.padding(21).instrumentCard()
+                if metric == .angle && a.technique, let i = pick, a.rows.indices.contains(i) {
+                    BootRollCard(roll: TurnRoll(turn: a.rows[i], track: a.track)).padding(21).instrumentCard()
+                }
                 VStack(alignment: .leading, spacing: 14) {
                     Caps("Average turn path", size: 12, color: MosColor.text)
                     AverageTurnPath(rows: scored.filter { $0.reliable == true }, points: a.track)

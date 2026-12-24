@@ -265,7 +265,7 @@ struct RunDetailView: View {
                 }.padding(22).contentShape(Rectangle())
             }
             if let median = a.median {
-                Text("Median of 8-turn windows: \(median.value). Your usual level in this run, not the \(ScoreName.title).")
+                Text("Median of \(median.windows) overlapping 8-turn windows: \(median.value). Your usual level in this run, not the \(ScoreName.title).")
                     .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.bottom, 14)
             }
@@ -488,7 +488,7 @@ struct RunDetailView: View {
                     Text("Score 0 to 100. The chart shows the \(chart).").font(MosFont.of(11)).foregroundStyle(MosColor.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }.frame(minHeight: 36).contentShape(Rectangle())
+            }.frame(minHeight: 44).contentShape(Rectangle())
         }.accessibilityElement(children: .combine).accessibilityHint("Opens the chart")
     }
 

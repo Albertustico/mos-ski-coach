@@ -22,11 +22,12 @@ struct ScoreText: View {
     var color = MosColor.text
     /// A value of a single segment starts at three turns and is not the Alto:IQ: pass "Segment".
     var label: String = ScoreName.title
+    @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         VStack(spacing: 1) {
             Text(score.map(String.init) ?? "--").font(MosFont.of(size, .medium)).monospacedDigit()
                 .contentTransition(.numericText())
-            Text(label).font(MosFont.of(max(9, size * 0.42))).lineLimit(1).fixedSize().opacity(0.7)
+            Text(label).font(MosFont.of(max(9, size * 0.42))).lineLimit(1).fixedSize().opacity(contrast == .increased ? 1 : 0.7)
         }
         .foregroundStyle(color)
         .accessibilityElement(children: .ignore)
@@ -39,10 +40,13 @@ struct ScoreTile: View {
     var score: Int?
     var color = Color.white
     var label: String = ScoreName.title
+    @Environment(\.colorSchemeContrast) private var contrast
+    /// With Increase Contrast, white on a bright gradient gets a dark bed.
+    private var back: Color { contrast == .increased && color == .white ? MosColor.navy.opacity(0.8) : color.opacity(0.18) }
     var body: some View {
         ScoreText(score: score, size: 26, color: color, label: label)
-            .frame(width: 79, height: 80)
-            .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .padding(.horizontal, 4).frame(minWidth: 79, minHeight: 80)
+            .background(back, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 }
 
@@ -143,6 +147,8 @@ struct LevelBadge: View {
         .foregroundStyle(filled ? Color.white : MosColor.secondary)
         .padding(.bottom, width * 0.08)
         .frame(width: width, height: width * 0.81)
+        // the shield is a drawing of fixed size, its number must stay inside
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .background {
             if filled {
                 // the reference shows levels 13 to 20 darker and 22 to 30 brighter

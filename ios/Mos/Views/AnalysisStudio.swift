@@ -2,6 +2,7 @@ import AVFoundation
 import MosCoachCore
 import MosFusion
 import MosMapCore
+import MosVideo
 import SwiftUI
 import UniformTypeIdentifiers
 import Vision
@@ -75,9 +76,15 @@ private struct Clip: Identifiable {
     let player: AVPlayer
     let reader: PoseReader
     let duration: Double
-    init(_ url: URL,duration: Double) {
+    /// Size of the picture as it is shown, turned the right way up.
+    let picture: CGSize
+    /// When each picture is shown.
+    let clock: FrameClock
+    init(_ url: URL,duration: Double,picture: CGSize,clock: FrameClock) {
         self.url = url
         self.duration = duration
+        self.picture = picture
+        self.clock = clock
         reader = PoseReader(url)
         player = AVPlayer(url: url)
         player.isMuted = true
@@ -85,9 +92,24 @@ private struct Clip: Identifiable {
     }
 }
 
+/// Reference lines on the picture itself, not on the black bars or the labels around it.
+private struct PictureMarkup: View {
+    @Binding var points: [CGPoint]
+    let picture: CGSize
+    var body: some View {
+        GeometryReader { geo in
+            let fit: CGRect = PictureFit.rect(picture: picture, in: geo.size)
+            Markup(points: $points).frame(width: fit.width, height: fit.height).position(x: fit.midX, y: fit.midY)
+        }
+    }
+}
+
 private struct PosePane: View {
     let clip: Clip
     let enabled: Bool
+    /// Lines of the picture on screen, nil while the video runs.
+    var lines: Binding<[CGPoint]>? = nil
+    var drawing = false
     @State private var pose: PoseFrame?
     var body: some View {
         VStack(spacing: 6) {
@@ -112,7 +134,9 @@ private struct PosePane: View {
                         }
                     }
                 }
+                .overlay { if let lines { PictureMarkup(points: lines, picture: clip.picture).allowsHitTesting(drawing) } }
                 .clipShape(RoundedRectangle(cornerRadius: 16))
+                .frame(height: enabled ? 270 : 350)
             if enabled {
                 if let pose {
                     Text("Hips \(pose.hip)°\nShoulders \(pose.shoulders)°\nKnee axes Δ \(pose.knees)°")
@@ -177,7 +201,10 @@ struct AnalysisStudio: View {
     @State private var anchors: [VideoSync.Anchor] = []
     @State private var turn = 0
     @State private var confirmed = false
-    @State private var marks: [CGPoint] = []
+    /// Reference lines by the number of the picture of video A they were drawn on.
+    @State private var marks: [Int: [CGPoint]] = [:]
+    /// Counts up with every new position, so that an older seek does not start the videos.
+    @State private var seeks = 0
     @State private var drawing = false
     @State private var first: Clip?
     @State private var second: Clip?
@@ -212,24 +239,31 @@ struct AnalysisStudio: View {
         return "No values here. They show only between your first and last marked turn."
     }
 
-    private var limit: Double {
-        guard let first else { return 0 }
-        return max(0,min(first.duration,(second?.duration ?? first.duration)-offset))
+    /// The time both videos show. nil without a video and when the offset leaves no common moment.
+    private var window: CompareWindow? {
+        first.flatMap { CompareWindow(first: $0.duration, other: second?.duration, offset: offset) }
+    }
+    private var picture: Int? { first.map { $0.clock.index(at: time) } }
+    private var lines: Binding<[CGPoint]>? {
+        guard !playing, let picture else { return nil }
+        return Binding(get: { marks[picture] ?? [] }, set: { marks[picture] = $0 })
     }
     var body: some View {
         Screen(title: "Video studio") {
             if let first {
                 HStack(alignment: .top,spacing: 8) {
-                    PosePane(clip: first,enabled: overlay).id(first.id)
-                        .overlay { Markup(points:$marks).allowsHitTesting(drawing) }
+                    PosePane(clip: first,enabled: overlay,lines: lines,drawing: drawing).id(first.id)
                     if let second { PosePane(clip: second,enabled: overlay).id(second.id) }
-                }.frame(height: 350)
+                }
                 controls
                 Toggle("Draw reference lines",isOn:$drawing).frame(minHeight:48)
-                    .onChange(of:drawing) { _,on in if on { pause() } }
+                    .onChange(of:drawing) { _,on in if on { freeze() } }
                 if drawing {
-                    Text("Set three points each. The second one is the corner.")
-                    Button("Delete lines") { marks = [] }.buttonStyle(BigButtonStyle())
+                    Text("Set three points each on the picture. The second one is the corner. Lines stay with this picture.")
+                    Button("Delete lines") { if let picture { marks[picture] = nil } }.buttonStyle(BigButtonStyle())
+                }
+                if let other = marks.keys.sorted().first(where: { marks[$0]?.isEmpty == false }), marks[picture ?? -1] == nil {
+                    Button("Go to the picture with lines") { seek(first.clock.middle(of: other)) }.frame(minHeight: 44)
                 }
                 if !markers.isEmpty {
                     if curve.count > 1 {
@@ -238,7 +272,8 @@ struct AnalysisStudio: View {
                         TraceChart(title:"Edge",points:curve,cursor:stamp).frame(height:90)
                             .scrub { share in
                                 guard let a = curve.first?.id, let b = curve.last?.id else { return }
-                                seek((Double(a)+share*Double(b-a))/1000+sync)
+                                let target: Double = (Double(a)+share*Double(b-a))/1000+sync
+                                if window?.contains(target) == true { seek(target) }
                             }
                             .accessibilityElement().accessibilityLabel("Edge angle").accessibilityHint("Tap to jump to this moment in the video")
                         if stamp != nil {
@@ -265,7 +300,7 @@ struct AnalysisStudio: View {
                             ForEach(markers.indices,id:\.self) { i in
                                 let target = markers[i]+sync
                                 Button("↦ \(i+1)") { pause(); seek(target) }.buttonStyle(BigButtonStyle())
-                                    .disabled(target < 0 || target > limit)
+                                    .disabled(window?.contains(target) != true)
                             }
                         }
                     }
@@ -274,7 +309,7 @@ struct AnalysisStudio: View {
                     Text("Offset B: \(Show.decimal(offset)) s").font(MosFont.number(16))
                     Slider(value: $offset,in: (-min(5,first.duration*0.8))...min(5,(second?.duration ?? 1)*0.8),step: 0.05)
                         .onChange(of: offset) { _,_ in seek(time) }
-                    Button("Close comparison") { pause(); if let url = second?.url { drop(url) }; second = nil; offset = 0 }.buttonStyle(BigButtonStyle())
+                    Button("Close comparison") { pause(); if let url = second?.url { drop(url) }; second = nil; offset = 0; seek(time) }.buttonStyle(BigButtonStyle())
                 } else {
                     Button("Compare a second run") { compare = true; pause(); picking = true }.buttonStyle(BigButtonStyle())
                 }
@@ -318,7 +353,8 @@ struct AnalysisStudio: View {
                 guard let first else { return }
                 let t = first.player.currentTime().seconds
                 if t.isFinite { time = t }
-                if time >= limit-0.04 { pause(); return }
+                guard let window else { pause(); return }
+                if time >= window.upper-0.04 { pause(); return }
                 if let b = second, abs(b.player.currentTime().seconds-time-offset) > 0.12 {
                     _ = await b.player.seek(to: stamp(time+offset),toleranceBefore: .zero,toleranceAfter: .zero)
                 }
@@ -330,14 +366,21 @@ struct AnalysisStudio: View {
     private var controls: some View {
         VStack(spacing: 10) {
             Toggle("Body lines",isOn: $overlay).frame(minHeight: 52)
-            Slider(value: Binding(get: { time },set: { seek($0) }),in: max(0,-offset)...max(0.01,limit))
+            if let window {
+                Slider(value: Binding(get: { time },set: { seek($0) }),in: window.lower...window.upper)
+                    .accessibilityLabel("Position in the video")
+            } else {
+                Text("With this offset the two videos have no moment in common.").font(MosFont.of(14)).foregroundStyle(MosColor.warning)
+            }
             HStack(spacing: 6) {
-                Button { playing ? pause() : play() } label: { Image(systemName: playing ? "pause.fill" : "play.fill") }
+                Button { playing ? freeze() : play() } label: { Image(systemName: playing ? "pause.fill" : "play.fill") }
                     .buttonStyle(BigButtonStyle(filled: true))
+                    .accessibilityLabel(playing ? "Pause" : "Play")
+                    .disabled(window == nil)
                 ForEach(RunGeometry.playbackRates,id: \.self) { r in
                     Button(r == 1 ? "1×" : r == 0.5 ? "0.5×" : "0.25×") {
                         rate = r
-                        if playing { play() }
+                        if playing { first?.player.rate = r; second?.player.rate = r }
                     }.buttonStyle(BigButtonStyle(filled: rate == r))
                 }
             }
@@ -345,6 +388,7 @@ struct AnalysisStudio: View {
     }
     private func mark() {
         guard markers.indices.contains(turn) else { return }
+        if playing { freeze() }
         let a = VideoSync.Anchor(video: time, track: markers[turn])
         anchors.removeAll { $0.track == a.track || $0.video == a.video }
         anchors.append(a)
@@ -352,18 +396,40 @@ struct AnalysisStudio: View {
         sync = time - markers[turn]
     }
     private func stamp(_ t: Double) -> CMTime { CMTime(seconds: t,preferredTimescale: 600) }
-    private func pause() { playing = false; first?.player.pause(); second?.player.pause() }
-    private func seek(_ t: Double) {
+    private func pause() { seeks += 1; playing = false; first?.player.pause(); second?.player.pause() }
+    /// Stops on a whole picture, so that lines and marks belong to what is on screen.
+    private func freeze() {
         pause()
-        time = min(limit,max(-offset,max(0,t)))
-        first?.player.seek(to: stamp(time),toleranceBefore: .zero,toleranceAfter: .zero)
-        second?.player.seek(to: stamp(time+offset),toleranceBefore: .zero,toleranceAfter: .zero)
+        guard let first else { return }
+        let t: Double = first.player.currentTime().seconds
+        guard t.isFinite else { return }
+        seek(first.clock.middle(of: first.clock.index(at: t)))
+    }
+    /// The videos start only after both show the wanted moment and nothing else was asked for in between.
+    private func seek(_ t: Double,thenPlay: Bool = false) {
+        pause()
+        guard let first, let window else { return }
+        time = window.clamp(t)
+        let request = seeks
+        let a: AVPlayer = first.player
+        let b: AVPlayer? = second?.player
+        let here: CMTime = stamp(time)
+        let there: CMTime = stamp(time+offset)
+        Task {
+            var done: Bool = await a.seek(to: here,toleranceBefore: .zero,toleranceAfter: .zero)
+            if let b {
+                let other: Bool = await b.seek(to: there,toleranceBefore: .zero,toleranceAfter: .zero)
+                done = done && other
+            }
+            guard thenPlay, done, request == seeks else { return }
+            a.playImmediately(atRate: rate)
+            b?.playImmediately(atRate: rate)
+            playing = true
+        }
     }
     private func play() {
-        if time >= limit-0.05 { seek(0) }
-        first?.player.playImmediately(atRate: rate)
-        second?.player.playImmediately(atRate: rate)
-        playing = true
+        guard let window else { return }
+        seek(time >= window.upper-0.05 ? window.lower : time,thenPlay: true)
     }
     private func load(_ url: URL?) {
         guard let url else { message = "No local video was imported."; return }
@@ -373,15 +439,19 @@ struct AnalysisStudio: View {
             defer { loading = false }
             let asset = AVURLAsset(url: url)
             guard let duration = try? await asset.load(.duration), duration.seconds.isFinite,
-                  duration.seconds > 0.1, let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty else {
+                  duration.seconds > 0.1, let tracks = try? await asset.loadTracks(withMediaType: .video), let track = tracks.first,
+                  let natural = try? await track.load(.naturalSize), let turned = try? await track.load(.preferredTransform),
+                  let clock = (try? await VideoOverlay.frames(of: url)) ?? FrameClock(gridFor: duration.seconds) else {
                 message = "The video could not be read."
                 drop(url)
                 return
             }
-            let clip = Clip(url,duration: duration.seconds)
+            let shown: CGSize = natural.applying(turned)
+            let size = CGSize(width: abs(shown.width),height: abs(shown.height))
+            let clip = Clip(url,duration: duration.seconds,picture: size,clock: clock)
             let replaced = isB ? [second] : [first, second]
             if isB { second = clip }
-            else { first = clip; second = nil; anchors = []; confirmed = false; sync = 0; turn = 0 }
+            else { first = clip; second = nil; anchors = []; marks = [:]; confirmed = false; sync = 0; turn = 0 }
             offset = 0
             message = ""
             seek(0)

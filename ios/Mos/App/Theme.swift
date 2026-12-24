@@ -11,7 +11,7 @@ enum MosColor {
     static let frost = Color(hex: 0xF7F9FD)
     static let warning = Color(hex: 0xC0263D)
     static let text = Color(hex: 0x16202E)
-    static let secondary = Color(hex: 0x5A6B7C)
+    static let secondary = Color(hex: 0x556576)        // 4.6 to 1 on the background, 5.7 on cards
     static let line = Color(hex: 0xDCE5ED)
     static let navy = Color(hex: 0x282D44)
     static let chip = Color(hex: 0x3B495E)
