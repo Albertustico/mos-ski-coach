@@ -61,3 +61,20 @@ final class RunViewsTests: XCTestCase {
         XCTAssertNil(ActivityPick.best(parts, on: day(96), calendar: calendar, date: \.date, score: \.score))
     }
 }
+
+final class TurnAveragesTests: XCTestCase {
+    func testTempoIsWeightedByTime() {
+        // 0.5 s and 2.0 s: 48 turns per minute together, the mean of the single tempos would be 75
+        XCTAssertEqual(TurnAverages.tempo([0.5, 2.0])!, 48, accuracy: 0.001)
+        XCTAssertNil(TurnAverages.tempo([0, .nan]))
+        XCTAssertNil(TurnAverages.tempo([]))
+    }
+
+    func testEdgePathReadsTheOutsideBootOfEachDirection() {
+        var turn = TurnMetrics()
+        turn.start = 0; turn.duration = 2; turn.isRight = true
+        let rows = (0..<20).map { TrackPoint(t: Double($0) / 10, lat: 0, lon: 0, speed: 8, alt: 1500, edgeLeft: $0 < 10 ? 10 : 30, edgeRight: 50, g: 1) }
+        XCTAssertEqual(TurnAverages.edgePath([turn], rows: rows, right: true, bins: 2), [10, 30])
+        XCTAssertEqual(TurnAverages.edgePath([turn], rows: rows, right: false, bins: 2), [nil, nil])
+    }
+}
