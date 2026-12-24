@@ -183,4 +183,12 @@ final class SeasonFiguresTests: XCTestCase {
         XCTAssertLessThanOrEqual(long.count, 501)
         XCTAssertEqual(long.last?.id, 1999)
     }
+
+    func testTheHighestPointSkipsUnknownHeights() {
+        XCTAssertNil(RunParts.highest([(key: Int, metres: Double?)]()))
+        XCTAssertNil(RunParts.highest([(key: 1, metres: nil)]))
+        let best = RunParts.highest([(key: 1, metres: nil), (key: 2, metres: -12), (key: 3, metres: 2100), (key: 4, metres: 2100)])
+        XCTAssertEqual(best?.key, 3)
+        XCTAssertEqual(best?.metres, 2100)
+    }
 }

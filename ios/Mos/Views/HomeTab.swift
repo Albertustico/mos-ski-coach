@@ -221,7 +221,7 @@ struct ProfileView: View {
     @State private var problem = ""
 
     private var bests: [Discipline: Int] {
-        Dictionary(grouping: SeasonIndex.comparable(index.entries).map(\.segment), by: \.discipline).compactMapValues { $0.map(\.iq).max() }
+        Dictionary(uniqueKeysWithValues: DayBest.perStyle(SeasonIndex.comparable(index.entries).map { (style: $0.segment.discipline, score: $0.segment.iq, key: 0) }).map { ($0.style, $0.score) })
     }
 
     var body: some View {
