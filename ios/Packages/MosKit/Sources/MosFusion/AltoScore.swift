@@ -5,7 +5,7 @@ import Foundation
 public struct AltoScore: Codable, Equatable, Sendable {
     /// Change it whenever the selection, the weights or the parts of `TurnQuality` change. Values of different versions
     /// must not be compared.
-    public static let currentVersion = "alto-iq.best8.6"
+    public static let currentVersion = "alto-iq.best8.7"
     public static let turnsNeeded = 8
     /// Neighbouring turns share their edge change. Anything longer is a movement that was not recognised or rejected.
     public static let maxPause = 0.25              // s
@@ -92,8 +92,23 @@ public struct AltoScore: Codable, Equatable, Sendable {
               [q.balance, q.edging, q.rotary, q.rhythm].allSatisfy(\.isFinite), t.start.isFinite, t.duration > 0 else { return 0 }
         guard length > 0 else { return 1 }
         let last = turns[i - 1]
-        let joined = last.prediction?.style.map { fits($0, style) } == true && last.isRight != t.isRight && abs(t.start - last.end) <= maxPause
-        return joined ? length + 1 : 1
+        return last.prediction?.style.map { fits($0, style) } == true && touch(last, t) ? length + 1 : 1
+    }
+
+    private static func touch(_ last: TurnMetrics, _ t: TurnMetrics) -> Bool { last.isRight != t.isRight && abs(t.start - last.end) <= maxPause }
+
+    /// The turns right before `m` whose length says something about its rhythm, at most 5: rated, without a gap or a rejected turn in
+    /// between, to alternating sides and of a style that goes with it. A style that nobody knows is no reason against a turn.
+    static func row(before m: TurnMetrics, in turns: [TurnMetrics]) -> ArraySlice<TurnMetrics> {
+        var first = turns.endIndex, next = m
+        while first > turns.startIndex, turns.endIndex - first < 5 {
+            let t = turns[first - 1]
+            guard t.reliable == true, t.duration > 0, touch(t, next) else { break }
+            if let a = t.prediction?.style, let b = m.prediction?.style, !fits(a, b) { break }
+            next = t
+            first -= 1
+        }
+        return turns[first...]
     }
 }
 

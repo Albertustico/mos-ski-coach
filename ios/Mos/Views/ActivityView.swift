@@ -272,7 +272,7 @@ struct RunDetailView: View {
             if let q = quality {
                 HStack {
                     ForEach(Array([q.balance, q.edging, q.rotary, q.rhythm].enumerated()), id: \.offset) { i, v in
-                        StatLink(title: Metric.pillars[i], value: Show.int(v), route: .figure(run.persistentModelID, nil, .pillar(i)))
+                        StatLink(title: Metric.pillars[i], value: i == 3 && q.rhythmKnown == false ? "--" : Show.int(v), route: .figure(run.persistentModelID, nil, .pillar(i)))
                     }
                 }.padding(.horizontal, 22).padding(.bottom, 18)
             }
@@ -437,8 +437,8 @@ struct RunDetailView: View {
         return VStack(alignment: .leading, spacing: 19) {
             HStack {
                 StatLink(title: "Turns", value: Show.turns(s.turnCount), route: .figure(id, nil, .lean))
-                StatLink(title: "Lean (est.)", value: turned ? Show.int(p.inclination) + "°" : "--", route: .figure(id, nil, .lean))
-                StatLink(title: "Lean max", value: turned ? Show.int(p.maxInclination) + "°" : "--", route: .figure(id, nil, .lean))
+                StatLink(title: "Lean (est.)", value: p.inclination.map { turned ? Show.int($0) + "°" : "--" } ?? "--", route: .figure(id, nil, .lean))
+                StatLink(title: "Lean max", value: p.maxInclination.map { turned ? Show.int($0) + "°" : "--" } ?? "--", route: .figure(id, nil, .lean))
             }
             HStack {
                 Stat(title: "Left turn", value: seconds(p.leftSeconds))

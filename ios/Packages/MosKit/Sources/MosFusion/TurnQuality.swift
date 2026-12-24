@@ -3,12 +3,16 @@ import Foundation
 /// Local training model. IMUs estimate motion, not contact pressure or slip angle.
 public struct TurnQuality: Codable, Equatable, Sendable {
     public var balance, edging, rotary, rhythm: Double
+    /// false: neither turns to compare with nor the time of the edge change was known, so `rhythm` is only a neutral 50 and no measurement.
+    /// nil in everything else and in older runs.
+    public var rhythmKnown: Bool?
     /// With the standard weights, whatever the style. The Alto:IQ of a run is `AltoScore.value`.
     public var iq: Int { ScoreContract.standard.value(self) }
 
-    /// `previous`: the turns before it. Only for the turn itself, a run is timed by `window`.
-    mutating func time(_ m: TurnMetrics, previous: [TurnMetrics]) {
-        rhythm = Self.rhythm(m, reference: median(previous.suffix(5).map(\.duration)))
+    /// `previous`: the turns it may be compared with, see `AltoScore.row`. Only for the turn itself, a run is timed by `window`.
+    mutating func time(_ m: TurnMetrics, previous: some Collection<TurnMetrics>) {
+        rhythm = Self.rhythm(m, reference: median(previous.map(\.duration)))
+        rhythmKnown = previous.isEmpty && m.transitionMS == nil ? false : nil
     }
     /// 60 parts for a turn as long as the others, 40 for the time of the edge change. What is unknown leaves its place to the other one.
     private static func rhythm(_ m: TurnMetrics, reference: Double) -> Double {
@@ -29,6 +33,7 @@ public struct TurnQuality: Codable, Equatable, Sendable {
         guard known.count == turns.count, var all = average(known) else { return nil }
         let reference = median(turns.map(\.duration))
         all.rhythm = mean(turns.map { rhythm($0, reference: reference) })
+        all.rhythmKnown = nil
         return all
     }
 
@@ -135,7 +140,9 @@ public struct TurnQuality: Codable, Equatable, Sendable {
 
     public static func average(_ values: [TurnQuality]) -> TurnQuality? {
         guard !values.isEmpty else { return nil }
+        let timed = values.filter { $0.rhythmKnown != false }
         return TurnQuality(balance: mean(values.map(\.balance)), edging: mean(values.map(\.edging)),
-                           rotary: mean(values.map(\.rotary)), rhythm: mean(values.map(\.rhythm)))
+                           rotary: mean(values.map(\.rotary)), rhythm: timed.isEmpty ? 50 : mean(timed.map(\.rhythm)),
+                           rhythmKnown: timed.isEmpty ? false : nil)
     }
 }

@@ -94,7 +94,7 @@ public enum SkiSkill: String, CaseIterable, Sendable {
         case .control: return t.quality?.rotary
         case .grip: return t.earlyEdging
         case .dynamic: return t.quality?.edging
-        case .linking: return t.quality?.rhythm
+        case .linking: return t.quality.flatMap { $0.rhythmKnown == false ? nil : $0.rhythm }
         case .angle: return t.maxEdge
         case .force: return t.gPeak
         }

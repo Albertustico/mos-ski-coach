@@ -249,7 +249,7 @@ public final class SessionEngine {
             let t = (l.t + r.t) / 2
             if live.state == .run && !l.reconstructed && !r.reconstructed && !l.clockUncertain && !r.clockUncertain {
                 // at the end of its range the sensor does not tell how strong the vibration was
-                live.motion.sample(t, (bl.roll + br.roll) / 2 - slopeNow.beta, l.clipped ? nil : l.vibration,
+                live.motion.sample(t, (bl.roll + br.roll) / 2, l.clipped ? nil : l.vibration,
                                    r.clipped ? nil : r.vibration, sensitivity: iceSensitivity)
             }
             events += process(t: t, bl, br, measured: !l.reconstructed && !r.reconstructed)
@@ -275,9 +275,12 @@ public final class SessionEngine {
         return process(t: s.t, b, b)
     }
 
-    /// The estimate of the inclination bridges a longer gap than `knownSpeed` does.
+    /// The last speeds with their times, the oldest first.
+    private var speedLog: [(t: Double, v: Double)] = []
+
+    /// The speed measured last at that time, never one from later. The estimate of the inclination bridges a longer gap than `knownSpeed` does.
     private func phoneSpeed(at t: Double) -> Double? {
-        fix.map { t - $0.t < cfg.phoneSpeedAge } == true ? live.speed : nil
+        speedLog.last { $0.t <= t }.flatMap { t - $0.t < cfg.phoneSpeedAge ? $0.v : nil }
     }
 
     /// What the phone has measured since the start. Location and barometer are known only to the app.
@@ -321,13 +324,16 @@ public final class SessionEngine {
         let v = median(speeds)
         live.speed = v
         live.knownSpeed = v
+        speedLog.removeAll { $0.t >= p.t }
+        speedLog.append((p.t, v))
+        if speedLog.count > 20 { speedLog.removeFirst() }
         advance(p.t)
         all.topSpeed = max(all.topSpeed, v)
         if live.state == .run {
             run.topSpeed = max(run.topSpeed, v)
             live.topSpeed = max(live.topSpeed, v)
         }
-        slopeNow = slope.update(p, altitude: altitude)
+        slopeNow = slope.update(p, altitude: abs(p.t - altitudeTime) <= cfg.speedAge ? altitude : nil)
         let events = tick(p.t)
         // the boots add the points as long as they send. Without them the way is still known.
         if live.stale, live.state == .run, p.t > track.last?.t ?? -.infinity {
@@ -398,7 +404,7 @@ public final class SessionEngine {
         lift = LiftDetector(config: cfg)
         slope = SlopeEstimator(index: index, config: cfg)
         slopeNow = SlopeEstimator.Result()
-        buffer = []; edgeTimes = []; rolls = []; torso = []; speeds = []; stops = []; gaps = []
+        buffer = []; edgeTimes = []; rolls = []; torso = []; speeds = []; speedLog = []; stops = []; gaps = []
         smoothLeft = BootSmoother(); smoothRight = BootSmoother(); fix = nil; stopped = nil; pausedAt = nil
         altitude = nil; runAltitude = nil; highest = nil; levelSince = nil; quietSince = nil
         lastPair = nil; lastTick = nil; linkCheck = (-.infinity, false)
@@ -445,7 +451,8 @@ public final class SessionEngine {
         smoothRight.apply(&r, dt: step, hertz: cfg.motionLowPass)
         if usesPhone { l.yawRate = left.yawRate; r.yawRate = right.yawRate }       // already smooth, see `PhoneMotion`
 
-        var s = PairedSample(t: t, left: l, right: r, beta: usesPhone ? 0 : slopeNow.beta, slopePitch: slopeNow.pitch)
+        var s = PairedSample(t: t, left: l, right: r, slopePitch: slopeNow.pitch)
+        s.grade = slopeNow.beta == 0 && slopeNow.pitch == 0 ? nil : hypot(slopeNow.pitch, slopeNow.beta)
         if measured { s.rms = live.motion.energyMG; s.zcr = live.motion.crossings }
         // The mean of two angles on both sides of +-180 is near 0, so each boot has to be upright by itself.
         let upright = [l, r].allSatisfy { abs($0.roll) <= cfg.maxRoll && abs($0.pitch) <= cfg.maxPitch }
@@ -561,11 +568,8 @@ public final class SessionEngine {
             let features = m.knownSpeed == nil || live.state != .run ? nil : AISwingClassifier.features(m, rows: rows,
                 rms: rms.isEmpty ? nil : median(rms), zcr: zcr.isEmpty ? nil : median(zcr))
             m.prediction = features.map(classifier.classify)
-            let previous = turns.suffix(5).filter { $0.reliable == true }.map(\.duration)
-            if !previous.isEmpty {
-                let ref = median(previous)
-                if ref > 0 { m.consistency = 100 * clamp(1 - abs(m.duration/ref - 1)/0.5) }
-            }
+            let row = AltoScore.row(before: m, in: turns)
+            if !row.isEmpty { m.consistency = 100 * clamp(1 - abs(m.duration/median(row.map(\.duration)) - 1)/0.5) }
             let upper = torso.filter { $0.0 >= m.start && $0.0 <= m.end }
             if let a = upper.first, let b = upper.last, b.0-a.0 >= m.duration*0.9,
                zip(upper,upper.dropFirst()).allSatisfy({ $0.1.0-$0.0.0 < 0.1 }) {
@@ -579,7 +583,7 @@ public final class SessionEngine {
                 }
                 m.separationChange = abs(boots-chest)
             }
-            quality.time(m, previous: turns)
+            quality.time(m, previous: row)
             quality.allow(for: m.prediction)
             // Two turns in the same direction: what was between them was no turn, or this is the second half of one. Nobody knows.
             let follows = turns.last?.isRight != m.isRight
@@ -681,7 +685,7 @@ public final class SessionEngine {
     private func advance(_ t: Double) {
         // inputs arrive a little out of order, but one wrong time in the future must not stop this clock
         if t > now || now - t > 1 { now = t }
-        if let fix, abs(now - fix.t) > cfg.speedAge { live.knownSpeed = nil }
+        if let fix, abs(now - fix.t) > cfg.speedAge { live.knownSpeed = nil; slopeNow = SlopeEstimator.Result() }
     }
 
     private func tick(_ t: Double) -> [Event] {

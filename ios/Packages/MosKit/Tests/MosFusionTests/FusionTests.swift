@@ -97,6 +97,19 @@ final class FusionTests: XCTestCase {
         XCTAssertEqual(d.state, .run)
     }
 
+    /// N50: a second descent on the same piste does not use the altitudes of the first one, and an old barometer value says nothing.
+    func testSlopeUsesOnlyThisDescent() throws {
+        let json = #"{"runs":[[12.2,47.49,1200,12.2,47.5,1500]],"lifts":[]}"#
+        var s = SlopeEstimator(index: try PisteIndex(json: Data(json.utf8)))
+        func at(_ t: Double, _ station: Double, _ altitude: Double?) -> SlopeEstimator.Result {
+            s.update(LocationFix(t: t, lat: 47.5 - station / 111_320, lon: 12.2, speed: 8, course: 180), altitude: altitude)
+        }
+        for i in 0..<10 { _ = at(Double(i), Double(i) * 8 + 100, 1500 - Double(i) * 2) }
+        // half an hour later, the weather has moved the barometer by 40 m
+        let again = at(1800, 230, 1420)
+        XCTAssertEqual(again.pitch, 15.1, accuracy: 0.3)        // from the map
+    }
+
     func testSlope() throws {
         XCTAssertEqual(SlopeEstimator.crossSlope(alpha: 20, psi: 90), 20, accuracy: 1e-9)
         XCTAssertEqual(SlopeEstimator.crossSlope(alpha: 20, psi: 0), 0, accuracy: 1e-9)

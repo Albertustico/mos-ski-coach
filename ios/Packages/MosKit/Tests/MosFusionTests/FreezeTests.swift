@@ -15,8 +15,10 @@ final class FreezeTests: XCTestCase {
     private struct Ride { var turns: [TurnMetrics] = []; var run: FinishedRun?; var engine = SessionEngine() }
 
     /// 3 s of standing, then turns of 1 s until 60 s. The values of `side` stand still in `hole`.
-    private func ride(_ fault: Fault, _ hole: Range<Double> = 30..<31, side: Side = .left, both: Bool = false) -> Ride {
+    private func ride(_ fault: Fault, _ hole: Range<Double> = 30..<31, side: Side = .left, both: Bool = false,
+                      map: PisteIndex? = nil, course: (Double) -> Double = { _ in 180 }) -> Ride {
         var out = Ride(), noise = Noise(), held: [Side: SensorSample] = [:]
+        if let map { out.engine = SessionEngine(index: map) }
         let e = out.engine
         e.enforceQuality = true
         for s in Side.allCases { e.restoreCalibration(MountCalibration(rBS: .identity, theta0: 0), side: s, confirmed: true) }
@@ -51,7 +53,7 @@ final class FreezeTests: XCTestCase {
             }
             if k % 26 == 0 {
                 take(e.barometer(altitude: 2000 - 3 * max(0, start - 3), t: start))
-                take(e.location(LocationFix(t: start, lat: 47 - max(0, start - 3) * 1e-4, lon: 12, speed: start < 3 ? 0 : 11, course: 180, accuracy: 4)))
+                take(e.location(LocationFix(t: start, lat: 47 - max(0, start - 3) * 1e-4, lon: 12, speed: start < 3 ? 0 : 11, course: course(start), accuracy: 4)))
             }
         }
         take(e.finish())
@@ -97,6 +99,29 @@ final class FreezeTests: XCTestCase {
                 XCTAssertEqual(r.run?.summary.hasGap == true, !scored, "\(fault) \(hole)")
             }
         }
+    }
+
+    /// N53: the turn after a hole is not compared with the turns before it, and the comparison grows again turn by turn.
+    func testRhythmIsNotComparedAcrossAHole() throws {
+        for fault in [Fault.lost, .all] {
+            let turns = ride(fault, 30.2..<30.5).turns
+            for (i, m) in turns.enumerated() where m.reliable == true && m.start > 10 {       // surely within the run
+                let last = i > 0 ? turns[i - 1] : nil
+                let unbroken = last.map { $0.reliable == true && abs(m.start - $0.end) <= AltoScore.maxPause } == true
+                XCTAssertEqual(m.consistency != nil, unbroken, "\(fault) \(m.start)")
+            }
+            XCTAssertTrue(turns.contains { $0.reliable == true && $0.start > 31 && $0.consistency == nil })
+        }
+    }
+
+    /// N50: a map must not change what the boots measured. The course is a second late, and the line on the map is not the slope under the ski.
+    func testAMapDoesNotChangeTheEdges() throws {
+        let json = #"{"runs":[[12,46.98,1000,12,47.01,2800]],"lifts":[]}"#
+        let plain = ride(.none), mapped = ride(.none, map: try PisteIndex(json: Data(json.utf8)), course: { 180 + 60 * sin(.pi * $0) })
+        XCTAssertTrue(mapped.turns.contains { ($0.prediction?.grade ?? 0) > 10 }, "the piste was found")
+        XCTAssertEqual(mapped.turns.map(\.maxEdge), plain.turns.map(\.maxEdge))
+        XCTAssertEqual(mapped.run?.summary.score?.quality, plain.run?.summary.score?.quality)
+        XCTAssertTrue(mapped.run?.track.allSatisfy { $0.boots?.crossSlope ?? 0 == 0 } == true)
     }
 
     // MARK: the detector itself

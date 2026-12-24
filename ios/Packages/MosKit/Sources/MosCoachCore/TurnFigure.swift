@@ -11,7 +11,7 @@ public enum TurnFigure: Hashable, Sendable {
         let value: Double?
         switch self {
         case .iq: value = m.reliable == true ? m.quality.map { Double($0.iq) } : nil
-        case .pillar(let i): value = m.reliable == true ? m.quality.map { [$0.balance, $0.edging, $0.rotary, $0.rhythm][i] } : nil
+        case .pillar(let i): value = m.reliable == true && (i != 3 || m.quality?.rhythmKnown != false) ? m.quality.map { [$0.balance, $0.edging, $0.rotary, $0.rhythm][i] } : nil
         case .skill(let s): value = s.measurement(m)
         case .tempo: value = m.reliable == true && m.duration > 0 ? 60 / m.duration : nil
         case .release: value = releaseEstimate(turns: [m], samples: track)

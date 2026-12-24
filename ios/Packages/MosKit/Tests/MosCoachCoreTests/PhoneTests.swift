@@ -76,7 +76,7 @@ final class PhoneTests: XCTestCase {
             XCTAssertLessThanOrEqual(s.turnCount, 61, name)
             XCTAssertLessThanOrEqual(abs(r.turns.filter(\.isRight).count * 2 - s.turnCount), 2, name)
             // true value: atan(10 m/s * 45 deg/s / g) = 38.7 degrees
-            XCTAssertEqual(p.inclination, 38.7, accuracy: 8, name)
+            XCTAssertEqual(try XCTUnwrap(p.inclination), 38.7, accuracy: 8, name)
             XCTAssertEqual(try XCTUnwrap(p.leftSeconds), 1, accuracy: 0.1, name)
             // the turns are exactly even, the shaking leg costs about 20 points
             XCTAssertGreaterThan(try XCTUnwrap(p.rhythm), 70, name)
@@ -89,7 +89,7 @@ final class PhoneTests: XCTestCase {
             XCTAssertEqual(s.maxEdge, 0, name)
             XCTAssertEqual(s.sub.balance, 0, name)
             XCTAssertTrue(r.track.count > 300 && r.track.allSatisfy { $0.edgeLeft == 0 && $0.edgeRight == 0 }, name)
-            print("pocket", name, s.turnCount, "turns, inclination", p.inclination, "G", s.gPeak)
+            print("pocket", name, s.turnCount, "turns, inclination", p.inclination ?? -1, "G", s.gPeak)
         }
     }
 
@@ -146,6 +146,39 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(e.live.roll, 45.5, accuracy: 1)      // turning right
         for i in 1001..<1100 { _ = e.phone(s(Double(i) / 100)) }
         XCTAssertEqual(e.live.roll, 0, accuracy: 0.01)
+    }
+
+    /// N48: a speed counts from the time on at which it was measured, not before.
+    func testASpeedFromTheFutureIsNotUsed() {
+        let e = SessionEngine(phone: true)
+        let s: (Double) -> PhoneSample = { t in PhoneSample(t: t, gravity: Vec3(0, 0, -1), rotation: Vec3(0, 0, -1), acceleration: Vec3(0, 0, -1)) }
+        _ = e.location(LocationFix(t: 4, lat: 47.5, lon: 12.2, speed: 10, course: 0))
+        for i in 0..<390 { _ = e.phone(s(Double(i) / 100)) }
+        XCTAssertEqual(e.live.roll, 0, accuracy: 0.01)
+        _ = e.location(LocationFix(t: 6, lat: 47.5, lon: 12.2, speed: 0, course: 0))
+        for i in 400..<590 { _ = e.phone(s(Double(i) / 100)) }
+        XCTAssertEqual(e.live.roll, 45.5, accuracy: 1, "the speed of 4 s, not the later one")
+    }
+
+    /// N48: without GPS nobody knows the lean. It is neither 0 nor spoken nor exported as 0.
+    func testUnknownLeanStaysUnknown() throws {
+        var turns = (0..<10).map { turn(Double($0), 1, right: $0 % 2 == 0) }
+        for i in turns.indices { turns[i].inclination = nil }
+        var s = RunSummary.phone(turns: turns, config: FusionConfig())
+        XCTAssertNil(s.phone?.inclination); XCTAssertNil(s.phone?.maxInclination)
+        let o = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(s.known()))
+        XCTAssertEqual(o["phone"]?["maxInclination"], .null)
+        s.topSpeed = 10
+        var c = Coach(phone: true)
+        XCTAssertEqual(c.runFinished(FinishedRun(summary: s, turns: turns, jumps: [], track: [])), [])
+        XCTAssertFalse(CoachChat.answer("Wie war ich heute?", runs: [s], memory: CoachMemory()).contains("lean"))
+        turns[3].inclination = 25
+        XCTAssertEqual(RunSummary.phone(turns: turns, config: FusionConfig()).phone?.inclination, 25)
+        // saved before the values could be unknown
+        let old = try JSONDecoder().decode(PhoneSummary.self, from: Data(#"{"inclination":0,"maxInclination":0,"leftSeconds":1}"#.utf8))
+        XCTAssertNil(old.maxInclination); XCTAssertNil(old.inclination); XCTAssertEqual(old.leftSeconds, 1)
+        let known = try JSONDecoder().decode(PhoneSummary.self, from: Data(#"{"inclination":20,"maxInclination":31}"#.utf8))
+        XCTAssertEqual(known.maxInclination, 31); XCTAssertEqual(known.inclination, 20)
     }
 
     private func turn(_ t: Double, _ d: Double, right: Bool) -> TurnMetrics {
