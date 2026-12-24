@@ -1,0 +1,45 @@
+import MosFusion
+import XCTest
+@testable import MosCoachCore
+
+final class CoachSettingsTests: XCTestCase {
+    private func roundTrip(_ s: CoachSettings) throws -> CoachSettings {
+        // the same way the user defaults keep it
+        let data = try PropertyListSerialization.data(fromPropertyList: s.stored, format: .binary, options: 0)
+        return CoachSettings(stored: try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+    }
+
+    func testNothingSavedGivesTheDefaults() throws {
+        XCTAssertEqual(CoachSettings(stored: nil), CoachSettings())
+        XCTAssertEqual(CoachSettings(stored: [:]), CoachSettings())
+        XCTAssertEqual(try roundTrip(CoachSettings()), CoachSettings())
+    }
+
+    func testEveryValueSurvives() throws {
+        var s = CoachSettings()
+        s.mode = .pro; s.discipline = .short; s.skill = .grip; s.skillLevel = 17; s.exercise = .tracks; s.axis = .rotary
+        s.metric = .parallel; s.targetStyle = .fixed; s.fixedGoal = 95
+        s.monitorIQ = true; s.liveAudio = true; s.streakSpeech = false; s.rewardSounds = false; s.scoreOnly = true; s.liftOnly = true
+        s.reportIQ = false; s.reportFocus = true; s.reportTerrain = true; s.reportAchievements = true; s.reportAngles = true; s.reportSpeed = true
+        XCTAssertEqual(try roundTrip(s), s)
+        for mode in SkiMode.allCases {
+            var m = CoachSettings(); m.mode = mode
+            XCTAssertEqual(try roundTrip(m).mode, mode)
+        }
+    }
+
+    func testInvalidValuesFallBackOneByOne() {
+        let s = CoachSettings(stored: ["mode": "Removed mode", "metric": 7, "skillLevel": 99, "fixedGoal": -3.0, "axis": "none", "reportSpeed": "yes",
+                                       "discipline": Discipline.moguls.rawValue, "liftOnly": true, "future": [1, 2]])
+        var expected = CoachSettings()
+        expected.discipline = .moguls; expected.liftOnly = true
+        XCTAssertEqual(s, expected)
+        XCTAssertEqual(CoachSettings(stored: ["metric": Metric.angle.rawValue, "fixedGoal": 95.0]).fixedGoal, 40, "no edge angle above 90 degrees")
+        XCTAssertEqual(CoachSettings(stored: ["fixedGoal": Double.nan]).fixedGoal, 40)
+    }
+
+    func testSkillOnlyInTrainingAndSilentModesStaySilent() {
+        XCTAssertNil(CoachSettings(stored: ["mode": SkiMode.flow.rawValue, "skill": SkiSkill.grip.rawValue]).skill)
+        XCTAssertFalse(CoachSettings(stored: ["mode": SkiMode.track.rawValue, "liveAudio": true]).liveAudio)
+    }
+}

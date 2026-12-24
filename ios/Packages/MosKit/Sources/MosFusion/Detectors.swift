@@ -2,6 +2,14 @@ import Foundation
 
 public enum SkiState: String, Codable, Sendable {
     case pause = "Pause", run = "Abfahrt", lift = "Lift"
+    /// Shown in the app. The raw value stays as it is, because saved runs contain it.
+    public var title: String {
+        switch self {
+        case .pause: return "Pause"
+        case .run: return "Run"
+        case .lift: return "Lift"
+        }
+    }
 }
 
 /// State machine, one step per second.
@@ -17,9 +25,11 @@ public struct LiftDetector: Sendable {
 
     public init(config: FusionConfig = FusionConfig()) { cfg = config }
 
-    public mutating func step(altitude alt: Double?, speed: Double = 0, rollVariance: Double = 0,
+    /// `speed` nil: unknown. It is neither standing nor moving then.
+    /// `quiet`: other sensors have shown for long enough that the run is over.
+    public mutating func step(altitude alt: Double?, speed: Double? = 0, rollVariance: Double = 0,
                               edgeChanges: Int = 0, onLiftLine: Bool = false, dt: Double = 1,
-                              quickLift: Bool = false) -> SkiState {
+                              quickLift: Bool = false, quiet: Bool = false) -> SkiState {
         var rising = false
         if let alt {
             if let old = altitude {
@@ -32,9 +42,11 @@ public struct LiftDetector: Sendable {
         }
         let calm = rollVariance < 4 && edgeChanges == 0
         climb = climbRate > cfg.liftClimb && calm ? climb + dt : 0
-        near = onLiftLine && calm && speed > cfg.pauseSpeed ? near + dt : 0
-        stop = speed < cfg.pauseSpeed ? stop + dt : 0
+        near = onLiftLine && calm && (speed ?? 0) > cfg.pauseSpeed ? near + dt : 0
+        stop = speed.map { $0 < cfg.pauseSpeed } == true ? stop + dt : 0
         since += dt
+        let descending = speed.map { climbRate < cfg.runSink && $0 > cfg.runSpeed && edgeChanges >= 2 }
+            ?? (climbRate < cfg.blindSink && edgeChanges >= cfg.blindEdgeChanges)
         var want = state
         quietAscent = rising && calm && afterRun && dt <= 2 ? quietAscent + dt : 0
         let confirmed = quickLift && afterRun
@@ -42,9 +54,9 @@ public struct LiftDetector: Sendable {
             : (climb >= cfg.liftClimbSeconds || near >= cfg.stateHold)
         if confirmed {
             want = .lift
-        } else if climbRate < cfg.runSink && speed > cfg.runSpeed && edgeChanges >= 2 {
+        } else if descending {
             want = .run
-        } else if stop > cfg.pauseSeconds && climbRate <= cfg.liftClimb {
+        } else if quiet || (stop > cfg.pauseSeconds && climbRate <= cfg.liftClimb) {
             want = .pause
         }
         if want != state && since >= cfg.stateHold {
@@ -101,6 +113,10 @@ public struct SamplePairer: Sendable {
     public init() {}
 
     public mutating func add(_ samples: [SensorSample], side: Side) -> [(SensorSample, SensorSample)] {
+        // After a time sync the clock may step back. Older samples from the future would block the queue for seconds.
+        if let first = samples.first {
+            if side == .left { left.removeAll { $0.t >= first.t } } else { right.removeAll { $0.t >= first.t } }
+        }
         if side == .left { left += samples } else { right += samples }
         var out: [(SensorSample, SensorSample)] = []
         var i = 0, j = 0

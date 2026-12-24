@@ -21,6 +21,27 @@
     "type": "FeatureCollection",
     "features": []
    }
+  },
+  "section": {
+   "type": "geojson",
+   "data": {
+    "type": "FeatureCollection",
+    "features": []
+   }
+  },
+  "area": {
+   "type": "geojson",
+   "data": {
+    "type": "FeatureCollection",
+    "features": []
+   }
+  },
+  "cursor": {
+   "type": "geojson",
+   "data": {
+    "type": "FeatureCollection",
+    "features": []
+   }
   }
  },
  "layers": [
@@ -449,6 +470,20 @@
    }
   },
   {
+   "id": "section",
+   "type": "line",
+   "source": "section",
+   "layout": {
+    "line-cap": "round",
+    "line-join": "round"
+   },
+   "paint": {
+    "line-color": "#FFB020",
+    "line-width": 13,
+    "line-opacity": 0.85
+   }
+  },
+  {
    "id": "track",
    "type": "line",
    "source": "track",
@@ -480,6 +515,27 @@
      70,
      "#E0F5FF"
     ]
+   }
+  },
+  {
+   "id": "area",
+   "type": "fill",
+   "source": "area",
+   "paint": {
+    "fill-color": "#0EA5E9",
+    "fill-opacity": 0.22,
+    "fill-outline-color": "#0EA5E9"
+   }
+  },
+  {
+   "id": "cursor",
+   "type": "circle",
+   "source": "cursor",
+   "paint": {
+    "circle-radius": 7,
+    "circle-color": "#FFFFFF",
+    "circle-stroke-color": "#090B0E",
+    "circle-stroke-width": 2.5
    }
   },
   {

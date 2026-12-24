@@ -5,48 +5,71 @@ import Foundation
 @MainActor
 final class IOSDucking {
     private let audio = AVAudioSession.sharedInstance()
-    private let engine = AVAudioEngine()
-    private let music = AVAudioPlayerNode()
-    private let bell = AVAudioPlayerNode()
+    private var engine = AVAudioEngine()
+    private var music = AVAudioPlayerNode()
+    private var bell = AVAudioPlayerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate:44100,channels:1)!
     private var style = 0
     private var ticket = 0
+    /// Headphones gone or a call: the own beat stays off as well.
+    var blocked = false { didSet { if blocked { ticket += 1; bell.stop(); music.stop(); engine.stop() } } }
 
-    init() {
+    init() { connect() }
+
+    /// After a restart of the media services all audio objects are dead.
+    func rebuild() {
+        engine = AVAudioEngine()
+        music = AVAudioPlayerNode()
+        bell = AVAudioPlayerNode()
+        ticket += 1
+        connect()
+        if style > 0 { setMusic(style) }
+    }
+
+    private func connect() {
         for node in [music,bell] {
             engine.attach(node)
             engine.connect(node,to:engine.mainMixerNode,format:format)
         }
     }
 
-    func duck() throws {
+    /// Music gets quieter. While the coach speaks, a podcast pauses instead of talking at the same time.
+    func duck(speech: Bool = true) throws {
         music.volume = 0.18
-        try audio.setCategory(.playback,mode:.voicePrompt,options:.duckOthers)
+        try audio.setCategory(.playback,mode:.voicePrompt,
+                              options:speech ? [.duckOthers,.interruptSpokenAudioAndMixWithOthers] : .duckOthers)
         try audio.setActive(true)
     }
 
     func restore() {
         music.volume = 1
-        if style == 0 {
+        // the microphone has taken over the session, switching it off would cut the question
+        guard audio.category != .playAndRecord else { return }
+        if style == 0 || blocked {
             engine.stop()
             try? audio.setActive(false,options:.notifyOthersOnDeactivation)
         } else {
             try? audio.setCategory(.playback,mode:.default,options:.mixWithOthers)
             try? audio.setActive(true)
             if !engine.isRunning { try? engine.start() }
-            if engine.isRunning && !music.isPlaying { music.play() }
+            if engine.isRunning && !music.isPlaying { schedule(); music.play() }
         }
     }
 
     func setMusic(_ index: Int) {
         music.stop()
         style = (1...3).contains(index) ? index : 0
-        guard style > 0 else { restore(); return }
+        restore()
+    }
+
+    private func schedule() {
+        guard (1...3).contains(style) else { return }
+        music.stop()
         let frames = [0,27562,23625,21000][style]
         let notes = [[110,165,220,330],[131,196,262,294],[147,220,294,370]][style-1]
         let count = frames*8
         guard let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(count)),
-              let samples = buffer.floatChannelData?[0] else { style = 0; restore(); return }
+              let samples = buffer.floatChannelData?[0] else { return }
         buffer.frameLength = buffer.frameCapacity
         for i in 0..<count {
             let beat = i/frames
@@ -59,7 +82,6 @@ final class IOSDucking {
             samples[i] = Float(fade*(0.09*pad+0.14*kick))
         }
         music.scheduleBuffer(buffer,at:nil,options:.loops)
-        restore()
     }
 
     func cancelPing() {
@@ -79,7 +101,7 @@ final class IOSDucking {
             samples[i] = Float(0.21*(sin(p)+0.24*sin(2.01*p))*min(1,t*400)*exp(-38*t))
         }
         do {
-            try duck()
+            try duck(speech:false)
             if !engine.isRunning { try engine.start() }
             ticket += 1
             let id = ticket

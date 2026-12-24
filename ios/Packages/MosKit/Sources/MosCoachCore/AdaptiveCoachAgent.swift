@@ -4,13 +4,23 @@ import MosFusion
 public enum Drill: String, Codable, CaseIterable, Sendable {
     case early = "Früh aufkanten", center = "Mittig bleiben", symmetry = "Beide Seiten angleichen"
     case parallel = "Parallel führen", rhythm = "Gleichmäßiger Takt"
+    /// The raw values are keys of the stored rider profile and stay German.
+    public var title: String {
+        switch self {
+        case .early: return "Early Edging"
+        case .center: return "Stay Centered"
+        case .symmetry: return "Match Both Sides"
+        case .parallel: return "Parallel Skis"
+        case .rhythm: return "Steady Rhythm"
+        }
+    }
     public var prompt: String {
         switch self {
-        case .early: return "Baue die Kante schon vor der Falllinie auf."
-        case .center: return "Bleib bis zum Schwungende mittig über den Füßen."
-        case .symmetry: return "Fahre links und rechts mit ähnlichem Kantenwinkel."
-        case .parallel: return "Führe beide Ski parallel durch die Kurve."
-        case .rhythm: return "Halte deine Schwünge gleich lang."
+        case .early: return "Build your edge before the fall line."
+        case .center: return "Stay centered over your feet all the way through the turn."
+        case .symmetry: return "Aim for similar edge angles left and right."
+        case .parallel: return "Keep both skis parallel through the turn."
+        case .rhythm: return "Keep your turns the same length."
         }
     }
 }
@@ -21,7 +31,7 @@ public struct DrillProgress: Sendable {
     public var challenge = false
     public var complete: Bool { attempts >= 8 }
     public var target: Int { challenge ? 7 : 6 }
-    public var result: String { hits >= target ? "Geschafft" : "Noch einmal" }
+    public var result: String { hits >= target ? "Nailed it" : "One more try" }
 }
 
 private struct Evidence: Codable, Sendable {
@@ -80,6 +90,11 @@ public struct AdaptiveCoachAgent: Sendable {
     }
 
     public mutating func observe(_ m: TurnMetrics, afternoon: Bool) -> DrillProgress? {
+        guard m.reliable != false else {        // nothing is learned from it, and no comparison reaches across it
+            last = nil
+            previousSide.removeAll()
+            return progress
+        }
         var contexts = ["all",afternoon ? "pm" : "am"]
         if let grade = m.prediction?.grade { contexts.append(grade >= 18 ? "steep" : "flat") }
         var checks: [Drill:Bool] = [
@@ -127,12 +142,12 @@ public enum CoachCommand: Equatable, Sendable {
         else { self = .unknown }
     }
     public static func report(_ s: RunSummary) -> String {
-        let speed = Int((s.topSpeed*3.6).rounded())
-        guard let q = s.quality else { return "Letzte Fahrt: \(s.turnCount) Schwünge, maximal \(speed) Stundenkilometer. Kein Ski:IQ verfügbar." }
+        let speed = s.measuredTopSpeed.map { "top speed \(Int(($0*3.6).rounded())) kilometers per hour" } ?? "top speed unknown"
+        guard let q = s.quality else { return "Last run: \(s.turnCount == 0 ? "no turns recognized" : s.turnCount == 1 ? "1 turn" : "\(s.turnCount) turns"), \(speed). No \(ScoreName.title) available." }
         let values = [q.balance,q.edging,q.rotary,q.rhythm]
         let i = values.indices.min { values[$0] < values[$1] } ?? 0
         let tip = [Drill.center,.early,.parallel,.rhythm][i]
-        return "Ski:IQ \(q.iq), maximal \(Int(s.maxEdge.rounded())) Grad und \(speed) Stundenkilometer. \(tip.prompt)"
+        return "\(ScoreName.title) \(q.iq), peak edge angle \(Int(s.maxEdge.rounded())) degrees, \(speed). \(tip.prompt)"
     }
 }
 
@@ -140,9 +155,9 @@ public struct PersonalRecords: Equatable, Sendable {
     public var iq: Int?
     public var speed = 0.0, edge = 0.0, descent = 0.0
     public init(_ runs: [RunSummary]) {
-        for r in runs where r.phone?.manual != true {
-            if let value = r.quality?.iq { iq = max(iq ?? 0,value) }
-            edge = max(edge,r.maxEdge)
+        for r in runs where r.phone?.manual != true && r.countsInTotals {
+            if let value = r.moIQ ?? r.quality?.iq { iq = max(iq ?? 0,value) }
+            if r.measured && r.hasGap != true { edge = max(edge,r.maxEdge) }
             speed = max(speed,r.topSpeed)
             descent = max(descent,r.descent)
         }
