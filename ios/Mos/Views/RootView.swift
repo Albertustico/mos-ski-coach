@@ -11,8 +11,8 @@ struct CreditedMap: View {
     var fit = false
     var colour = TrackColour.edge
     var turnPins: [MapPin] = []
-    var onTurn: ((String) -> Void)?
     var cursor: ReplayPosition?
+    var onTurn: ((String) -> Void)?
     @State private var tilted = false
     @AppStorage("lightMap") private var light = true
 
