@@ -77,6 +77,7 @@ struct PisteProgressView: View {
             }.value
             loaded = true
         }
+        .scoreCurtain(.page)
     }
 
     private func note(_ text: String) -> some View {

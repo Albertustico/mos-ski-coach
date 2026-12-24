@@ -39,6 +39,7 @@ struct HomeView: View {
             .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }
         .sheet(item: $detail) { run in IQDetail(title: "Run \(run.number), \(Show.shortDay(run.start))", quality: run.summary.scoredQuality, rows: RunAnalysis.of(run).rows, run: run) }
+        .scoreCurtain(.sheet)
     }
 
     private func history(_ points: [Point]) -> some View {

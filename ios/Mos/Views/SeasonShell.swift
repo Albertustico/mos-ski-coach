@@ -82,7 +82,7 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             switch tab {
-            case .home: HomeTab(runs: runs, index: index, path: $path)
+            case .home: HomeTab(runs: runs, index: index, path: $path).scoreCurtain(.tab)
             case .coaching:
                 CoachingTab(entries: index.entries(SeasonIndex.year(of: Date())), lesson: $lesson) { tab = .ski }
             case .ski:
@@ -90,7 +90,7 @@ struct RootView: View {
                     skiStart = .none
                     if let page { more = [page]; tab = .more } else { tab = .home }
                 }
-            case .community: CommunityTab { tab = .ski }
+            case .community: CommunityTab { tab = .ski }.scoreCurtain(.tab)
             case .more: MoreTab(runs: runs, path: $more) { tab = .ski }
             }
             if tab != .ski { dock }
@@ -106,6 +106,7 @@ struct RootView: View {
         }
         .onChange(of: phase) { _, state in if state == .background { model.assistant.finish(cancel: true) } }
         .onChange(of: model.active) { _, active in if active { tab = .ski } }
+        .onChange(of: model.asksForSource) { _, asks in if asks { tab = .ski } }     // START came from Siri
         .onAppear {
             #if DEBUG
             if !seeded { seeded = true; review() }
@@ -254,7 +255,7 @@ struct RootView: View {
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
         func stage(_ state: AppModel.StagedRecording, _ start: SkiScreen.Start = .none) {
             tab = .ski
-            model.prefersPhone = false
+            model.prefer(phone: false)
             skiStart = start
             model.stage(state, from: reviewRun(nil))
         }
@@ -279,7 +280,7 @@ struct RootView: View {
         case 18: tab = .ski; model.mode = .monitor; skiStart = .metrics
         case 19: open { [.run($0.persistentModelID)] }
         case 20: tab = .ski; skiStart = .sensors
-        case 21: tab = .ski; model.prefersPhone = true; if !model.active { model.toggleSession() }
+        case 21: tab = .ski; model.prefer(phone: true); if !model.active { model.toggleSession() }
         case 22: reviewSheet = .history
         case 23: reviewTimeline = reviewRun(nil)
         case 24: reviewStudio = reviewRun(nil)
@@ -306,7 +307,7 @@ struct RootView: View {
         case 45: reviewSheet = .gapScore
         case 46: open(.phoneOnly) { [.figure($0.persistentModelID, nil, .lean)] }
         case 47: open { [.run($0.persistentModelID)] } // RunDetailView shows the 3D track
-        case 48: tab = .ski; model.prefersPhone = true; if !model.active { model.toggleSession() }; skiStart = .cockpit
+        case 48: tab = .ski; model.prefer(phone: true); if !model.active { model.toggleSession() }; skiStart = .cockpit
         case 49: path = [.profile]
         case 50: reviewSheet = .history
         case 51: tab = .more; more = [.video]

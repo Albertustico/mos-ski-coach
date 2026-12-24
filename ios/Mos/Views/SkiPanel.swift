@@ -85,9 +85,9 @@ struct SkiPanel: View {
                 }
             }.background { Capsule().fill(MosColor.background).padding(.vertical, 4) }.sensoryFeedback(.selection, trigger: section)
             switch section {
-            case .activity: activity
+            case .activity: if model.hidesScores { FocusNote() } else { activity }
             case .coaching: coaching
-            case .friends: friends
+            case .friends: if model.hidesScores { FocusNote() } else { friends }
             }
         }
         .sheet(isPresented: $crew) { CrewView() }
@@ -350,7 +350,7 @@ struct ModePicker: View {
     private func best(_ goal: String) -> String {
         switch goal {
         case "Even Edges": return "Tip both boots by the same amount, at your own pace."
-        default: return "Keep every turn the same length." + (model.bestConsistency > 0 ? " Best: \(model.bestConsistency) % even" : "")
+        default: return "Keep every turn the same length." + (model.bestConsistency > 0 && !model.hidesScores ? " Best: \(model.bestConsistency) % even" : "")
         }
     }
     private func start(_ title: String, _ text: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {

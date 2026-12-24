@@ -269,6 +269,16 @@ final class CoachTests: XCTestCase {
         XCTAssertEqual(p.focus, .balance, "stuck for 4 runs")
     }
 
+    func testChatInFocusModeNamesNoScore() {
+        var run = RunSummary(turns: (0..<12).map { turn($0) })
+        run.scoreVersion = nil; run.moIQ = 104
+        XCTAssertTrue(CoachChat.answer("How did I ski today?", runs: [run], memory: CoachMemory()).contains("104"))
+        for question in CoachChat.suggestions {
+            let text = CoachChat.answer(question, runs: [run], memory: CoachMemory(), hidingScore: true)
+            XCTAssertFalse(text.contains("104") || text.contains(ScoreName.title), text)
+        }
+    }
+
     func testChatAndMemory() throws {
         XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [], memory: CoachMemory()).contains("No runs yet"))
         let s = RunSummary(turns: (0..<12).map { turn($0) })

@@ -84,7 +84,7 @@ struct TelemetryCamera: View {
             CameraFeed(session:camera.session).ignoresSafeArea()
             VStack {
                 HStack {
-                    IQDial(score:model.live.stale ? nil : model.live.score?.value,size:72)
+                    if !model.hidesScores { IQDial(score:score,size:72) }
                     if !model.usesPhone {
                         Value(title:"L / R",value:degrees(now.edges().left)+" "+degrees(now.edges().right),size:18)
                     }
@@ -128,9 +128,11 @@ struct TelemetryCamera: View {
         return TrackPoint(t:Date().timeIntervalSince(started),lat:0,lon:0,speed:l.knownSpeed ?? -1,alt:0,
                           edgeLeft:l.stale ? .nan : l.edgeLeft,edgeRight:l.stale ? .nan : l.edgeRight,g:l.stale ? .nan : l.g)
     }
+    /// The focus mode keeps it out of the film too, because that can be watched before the recording ends.
+    private var score: Int? { model.live.stale || model.hidesScores ? nil : model.live.score?.value }
     private func sample() {
         points.append(now)
-        scores.append(model.live.stale ? nil : model.live.score?.value)
+        scores.append(score)
     }
     private func finish() {
         sample(); processing=true; recording=false; message="Saving video"; camera.stop()

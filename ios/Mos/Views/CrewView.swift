@@ -70,6 +70,7 @@ struct CrewView: View {
                 message = error.localizedDescription
             }
         }
+        .scoreCurtain(.sheet)
     }
 
     /// Everybody in the file by name. Nothing is in the list before the button is pressed.

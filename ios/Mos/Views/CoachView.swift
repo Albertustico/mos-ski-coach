@@ -75,11 +75,12 @@ struct CoachView: View {
         input = ""
         messages.append(Message(mine: true, text: q))
         if let piste = PisteQuestion.parse(q) {
+            if model.hidesScores { messages.append(Message(mine: false, text: ScoreCurtain.answer)); return }
             let input = piste == .live ? [] : PisteRuns.inputs(runs, model: model)
             Task { messages.append(Message(mine: false, text: await PisteRuns.answer(piste, q, runs: input))) }
             return
         }
         let today = runs.filter { Calendar.current.isDateInToday($0.start) }.map(\.summary).filter(\.countsInTotals)
-        messages.append(Message(mine: false, text: CoachChat.answer(q, runs: today, memory: model.memory)))
+        messages.append(Message(mine: false, text: CoachChat.answer(q, runs: today, memory: model.memory, hidingScore: model.hidesScores)))
     }
 }

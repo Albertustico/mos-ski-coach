@@ -101,7 +101,9 @@ struct RouteScreen: View {
     @Query(sort: \Run.start) private var runs: [Run]
     private func run(_ id: PersistentIdentifier) -> Run? { runs.first { $0.persistentModelID == id } }
 
-    var body: some View {
+    var body: some View { screen.scoreCurtain(.page) }
+
+    @ViewBuilder private var screen: some View {
         switch route {
         case .profile: ProfileView(runs: runs)
         case .day(let date): DayView(date: date, runs: runs.filter { Calendar.current.isDate($0.start, inSameDayAs: date) })

@@ -44,13 +44,14 @@ public struct MilestoneLedger: Codable, Equatable, Sendable {
     public init() {}
 
     /// Returns what is new. All reached marks are kept, but only the highest one is announced.
-    @discardableResult public mutating func record(_ evidence: ScoreEvidence) -> [Milestone] {
+    /// `silent`: focus mode. The marks are kept, and none of them is announced later.
+    @discardableResult public mutating func record(_ evidence: ScoreEvidence, silent: Bool = false) -> [Milestone] {
         guard runs.insert(evidence.run).inserted else { return [] }
         let fresh = Self.goals.filter { goal in
             goal <= evidence.iq && !unlocked.contains { $0.discipline == evidence.discipline && $0.goal == goal }
         }.map { Milestone(discipline: evidence.discipline, goal: $0, iq: evidence.iq, version: evidence.version, run: evidence.run) }
         unlocked += fresh
-        if let top = fresh.last, top.goal >= pending?.goal ?? 0 { pending = top }
+        if !silent, let top = fresh.last, top.goal >= pending?.goal ?? 0 { pending = top }
         return fresh
     }
     /// The announcement, once, and only while the rider is known to stand or to sit in the lift.

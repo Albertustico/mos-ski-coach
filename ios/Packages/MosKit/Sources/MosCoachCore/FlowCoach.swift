@@ -209,7 +209,8 @@ public struct LiftReview: Codable, Sendable {
         return "The biggest measured change was \(SkillAxis.allCases[i].rawValue), from \(Int(old[i].rounded())) to \(Int(scores[i].rounded()))."
     }
 
-    public static func answer(_ phrase: String, review: Self?, temperatures: [Int]) -> String? {
+    /// `hidingScore`: focus mode, see `ScoreCurtain`.
+    public static func answer(_ phrase: String, review: Self?, temperatures: [Int], hidingScore: Bool = false) -> String? {
         let s = phrase.lowercased()
         func has(_ words: String...) -> Bool { words.contains { s.contains($0) } }
         if has("warm","temperatur","sensor","cold") {
@@ -224,11 +225,13 @@ public struct LiftReview: Codable, Sendable {
             return "\(left ? "Left" : "Right") peak edge angle: \(Int(edge.rounded())) degrees."
         }
         if has("warum","why","lower","niedrig") {
+            if hidingScore { return ScoreCurtain.answer }
             if let reason = review.decline { return review.parts[0] + " " + reason }
             if review.previous == nil { return review.parts[0] + "There is no comparable earlier run." }
         }
-        if has("train","next","näch") { return review.parts.suffix(2).joined(separator:" ") }
-        return review.parts.prefix(3).joined(separator:" ")
+        let parts = hidingScore ? review.partsWithoutScore : review.parts
+        if has("train","next","näch") { return parts.suffix(2).joined(separator:" ") }
+        return parts.dropLast().joined(separator:" ")
     }
 }
 
@@ -254,11 +257,13 @@ public struct LiftBuilder {
         case .rhythm: return .nextRhythm
         }
     }
-    public mutating func build(_ review: LiftReview, runID: String, stopped: Bool, enabled: Bool) -> [Cue] {
+    /// `hidingScore`: without the first line and without a number of the score.
+    public mutating func build(_ review: LiftReview, runID: String, stopped: Bool, enabled: Bool, hidingScore: Bool = false) -> [Cue] {
         let parts = review.parts
         guard enabled, stopped, parts.count == 4, !runID.isEmpty, runID != lastRun else { return [] }
         lastRun = runID
         var result = parts.map(Cue.speech)
+        if hidingScore { result.replaceSubrange(1..., with: review.partsWithoutScore.map(Cue.speech)) }
         if review.shortRhythm == true && review.scores[3] == review.scores.max() { result[1] = Cue("sum_025") }
         let metric: OfflineCoach.Metric?
         if review.lateSwitch == true { metric = .switchLag }
@@ -275,6 +280,7 @@ public struct LiftBuilder {
                 else { result[2] = Cue(clip.id) }
             }
         }
+        if hidingScore { result.removeFirst() }
         return result
     }
 }

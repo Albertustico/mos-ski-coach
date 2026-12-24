@@ -61,6 +61,7 @@ struct IQDetail: View {
         }
         .foregroundStyle(MosColor.text).buttonStyle(.plain)
         .task { await compare() }
+        .scoreCurtain(.sheet)
     }
 
     private var content: some View {
