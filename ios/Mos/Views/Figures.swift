@@ -361,7 +361,7 @@ struct StatLink: View {
     var route: Route
     var strong = false
     var body: some View {
-        NavigationLink(value: route) { Stat(title: title, value: value, strong: strong).frame(minHeight: 40).contentShape(Rectangle()) }
+        NavigationLink(value: route) { Stat(title: title, value: value, strong: strong).frame(minHeight: 44).contentShape(Rectangle()) }
             .buttonStyle(.plain).accessibilityHint("Opens the chart")
     }
 }
