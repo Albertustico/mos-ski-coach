@@ -87,10 +87,15 @@ struct SettingsView: View {
                 Text(info.connected ? "Connected" : "Searching")
                     .font(MosFont.of(15)).foregroundStyle(info.connected ? MosColor.text : MosColor.warning)
             }
+            // checked again from time to time, because a value that is not renewed turns old
+            TimelineView(.periodic(from: .now, by: 5)) { _ in
+                let battery = info.batteryReading(at: MosClock.now)
+                if info.connected || battery != .unknown {
+                    Value(title: "Battery, estimate", value: battery.text, color: battery.warns ? MosColor.warning : MosColor.text)
+                }
+            }
             if info.connected {
                 HStack {
-                    Value(title: "Battery", value: info.battery.map { "\($0) %" } ?? "--",
-                          color: (info.battery ?? 100) < 15 ? MosColor.warning : MosColor.text)
                     Value(title: info.firmware == "2.2" ? "ESP32" : "IMU", value: info.temperature.map { "\($0) °C" } ?? "--")
                     Value(title: "Firmware", value: info.firmware ?? "--")
                 }
@@ -99,8 +104,9 @@ struct SettingsView: View {
                 }
                 HStack {
                     Button("Blink LED") { model.blink(side) }.buttonStyle(BigButtonStyle())
-                    Button("Sleep") { model.sleep(side) }.buttonStyle(BigButtonStyle())
+                    Button("Sleep") { model.sleep(side) }.buttonStyle(BigButtonStyle()).disabled(model.active)
                 }
+                if model.active { Text("Sleep is off while a run is recorded.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
             }
         }
     }

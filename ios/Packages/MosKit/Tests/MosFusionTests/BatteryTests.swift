@@ -142,4 +142,28 @@ final class BatteryTests: XCTestCase {
             XCTAssertTrue(MosProtocol.allows(c, recording: true))
         }
     }
+
+    func testTheNoticeStaysUntilTheSensorWasCharged() {
+        var watch = BatteryWatch(), t = 0.0
+        func add(_ percent: Int, _ n: Int = 3) {
+            for _ in 0..<n {
+                t += 5
+                watch.add(BatterySnapshot(side: .right, epoch: 1, receivedAt: t, millivolts: 3700, percent: percent, flaggedLow: percent <= 20))
+            }
+        }
+        add(60)
+        XCTAssertTrue(watch.isClear(.right))
+        add(18)
+        XCTAssertEqual(watch.due(at: t).map(\.sentence), ["The right sensor has about 18 percent battery left."])
+        XCTAssertEqual(BatteryWatch.sentence(.left, percent: 9, connected: false), "The left sensor had about 9 percent battery left.")
+        XCTAssertFalse(BatteryWatch.sentence(.left, percent: nil).contains { $0.isNumber })
+        for w in watch.due(at: t) { watch.acknowledge(w) }
+        add(25)
+        XCTAssertFalse(watch.isClear(.right), "only relieved, not charged")
+        add(9)
+        XCTAssertEqual(watch.due(at: t).map(\.threshold), [10])
+        add(80)
+        XCTAssertTrue(watch.isClear(.right))
+        XCTAssertTrue(watch.isClear(.left))
+    }
 }

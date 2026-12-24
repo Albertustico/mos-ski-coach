@@ -81,7 +81,8 @@ final class AppModel {
     private(set) var crew: [CrewEntry] = []
 
     let assistant = VoiceCommandEngine()
-    private static let profileKey = "mos.rider.binary.v1"
+    private static let profileKey = "mos.rider.binary.v2"
+    private static let oldProfileKey = "mos.rider.binary.v1"
     private var agent = AdaptiveCoachAgent()
     private(set) var progress: DrillProgress?
     private(set) var profileRuns = 0
@@ -159,6 +160,7 @@ final class AppModel {
     @ObservationIgnored private var changingMode = false
     /// Confirmed hits in a row for the present target.
     private(set) var streak = TurnStreak()
+    @ObservationIgnored private var turnOrder = TurnOrder()
     /// The kind of turns the present target belongs to.
     @ObservationIgnored private var context = TrainingContext()
     @ObservationIgnored private var runIndex = 0
@@ -173,11 +175,49 @@ final class AppModel {
     }
     var tips: [Tip] { tipLog.tips }
     private func remember(_ text: String) {
-        guard mode != .monitor else { return }
         tipLog.begin(Tip(text:text,time:Date(),discipline:active ? latestTurn.flatMap { Discipline($0,chosen:chosenStyle) } : nil,
-                         run:active && runIndex > 0 ? runIndex : nil,focus:focusTitle))
+                         run:active && runIndex > 0 ? runIndex : nil,focus:focusTitle),
+                     adds:mode != .monitor)       // there the voice only reads numbers
     }
-    func repeatTip(_ text:String) { if live.state != .run { restVoice(); announce(text) } }
+    /// The recommendation for a saved run. It is written down in every mode, also without sound.
+    private func recommend(_ review: LiftReview, for run: RunSummary, id: UUID) {
+        // "Alto:IQ only" asks for no advice
+        guard !scoreOnly, !isDemo, let tip = SpokenTip.recommendation(review,for:run,id:id,number:runIndex,focus:focusTitle,time:Date()) else { return }
+        tipLog.write(tip)
+    }
+
+    // MARK: what the rider asks to hear
+
+    private func refusal(byTap: Bool) -> SpokenRequest.Refusal? {
+        // a measurement that is out of date, or a pause by hand, says nothing about the movement
+        let current = active && !paused && liveAt.map { -$0.timeIntervalSinceNow <= VoicePhase.stopSpeedAge } == true
+        return SpokenRequest(recording:active,phase:current ? voicePhase(live) : .uncertain,byTap:byTap,muted:muted,
+                             silentMode:mode == .track,liftOnly:liftOnly,listening:assistant.listening).refusal
+    }
+    /// Says a tip of the list again. It stays one tip, and nothing counts as practised.
+    func repeatTip(_ text:String) {
+        if let refusal = refusal(byTap:true) { lastCue = refusal.text; return }
+        if let tip = tipLog.tips.first(where:{ $0.text == text }) { tipLog.expect(text,as:tip.id) }
+        restVoice()
+        announce(text)
+    }
+    /// For Siri: the recommendation for the last run. false: silent, the reason is on the screen.
+    @discardableResult func repeatLastTip() -> Bool {
+        let tip = started.flatMap { tipLog.current(run:runIndex,since:$0) }
+        if let refusal = refusal(byTap:false) ?? (tip == nil ? .nothing : nil) { lastCue = refusal.text; return false }
+        if let tip {
+            tipLog.expect(tip.text,as:tip.id)
+            announce(tip.text)
+        }
+        return true
+    }
+    @ObservationIgnored private var lastScore: LastRunScore?
+    /// For Siri: the Alto:IQ of the last run of this recording.
+    @discardableResult func readIQ() -> Bool {
+        if let refusal = refusal(byTap:false) { lastCue = refusal.text; return false }
+        inform(LastRunScore.sentence(lastScore,run:runIndex))
+        return true
+    }
     /// What is practised now, for the tips.
     private var focusTitle: String? {
         switch mode {
@@ -330,7 +370,29 @@ final class AppModel {
     }
     var countdown = -1
     private var lastTurn = 0.0
-    private var warned = Set<String>()
+    @ObservationIgnored private var batteryWatch = BatteryWatch()
+    /// Low batteries of the boot sensors. They stay on the screen until the sensor was charged, also without sound.
+    private var lowBattery = Set<Side>()
+    var batteryNotice: String? {
+        let notes = Side.allCases.filter(lowBattery.contains).map { side in
+            BatteryWatch.sentence(side,percent:sensors[side]?.power?.percent,connected:sensors[side]?.connected == true)
+        }
+        return notes.isEmpty ? nil : notes.joined(separator:" ")
+    }
+    private func checkBattery(_ side: Side, _ power: BatterySnapshot) {
+        batteryWatch.add(power)
+        let low = !batteryWatch.isClear(side)
+        if low != lowBattery.contains(side) { if low { lowBattery.insert(side) } else { lowBattery.remove(side) } }
+    }
+    /// Only at rest. While the coach is muted or silent the warning waits, and the screen shows it.
+    private func announceBattery(_ now: Double) {
+        guard !muted, mode != .track, !assistant.listening else { return }
+        for warning in batteryWatch.due(at:now) {
+            // the studio has a recording for the left side only
+            if warning.side == .left, voice.play(.sensorLeftBatteryLow) { lastCue = warning.sentence } else { inform(warning.sentence) }
+            batteryWatch.acknowledge(warning)
+        }
+    }
     private var absent = [Side:Double]()
     private var gpsSince: Double?
     private var indexed = true
@@ -346,7 +408,7 @@ final class AppModel {
     private func status(_ text: String) {
         guard Date().timeIntervalSince(lastStatus[text] ?? .distantPast) >= 90 else { return }
         lastStatus[text] = Date()
-        announce(text)
+        inform(text)
     }
     private func recover() {
         do {
@@ -439,6 +501,11 @@ final class AppModel {
         announce(result)
     }
 
+    /// A status or a number, which does not belong to the tips.
+    private func inform(_ text: String) {
+        tipLog.exclude(text)
+        announce(text)
+    }
     private func announce(_ text: String) {
         lastCue = text
         guard mode != .track, !assistant.listening else { return }
@@ -480,18 +547,20 @@ final class AppModel {
         guard active && !recordsWithPhone && live.state == .run else { return }
         let now = MosClock.now
         guard m.reliable == true, m.justEnded(at:now) else {
-            streak.interrupt(); focusTarget.restart(); flowCoach.interrupt(); rideCoach.interrupt(); evenChain = 0
+            agent.interrupt(); streak.interrupt(); focusTarget.restart(); flowCoach.interrupt(); rideCoach.interrupt(); evenChain = 0
             beat.pause(); voice.stopBeat()
             if mode == .challenge { challenge = Consistency(); countdown = -1 }
             return
         }
+        // level, target and streak count a turn once, also if it is delivered twice
+        guard turnOrder.admit(m) else { return }
         latestTurn = m
         voice.follow(RideMoment(live, turn: latestTurn))       // the snow of this turn already counts for what is said about it
         let pm = Calendar.current.component(.hour,from: Date()) >= 13
         if mode == .pro && progress == nil {
             progress = agent.start(steep:(m.prediction?.grade ?? 0) >= 18,afternoon:pm,challenge:false,focus:coaching)
         }
-        progress = agent.observe(m,afternoon:pm)
+        progress = agent.observe(m)
         lastTurn = now
         switch mode {
         case .track, .restart: break
@@ -631,14 +700,8 @@ final class AppModel {
                     lastCue = "The \(name) sensor is missing. Feedback paused."
                     if mode != .track && !assistant.listening { voice.play(side == .left ? .sensorLeftMissing : .sensorRightMissing) }
                 }
-                guard sensors[side]?.connected == true, let b = sensors[side]?.battery else { continue }
-                let threshold = b <= 10 ? 10 : 20
-                if b <= threshold && warned.insert(name+String(threshold)).inserted {
-                    warned.insert(name+"20")
-                    let number = String(b)
-                    status("The \(name) sensor has \(number) percent battery left.")
-                }
             }
+            announceBattery(now)
         }
         if let since = gpsSince, now-since > 10 { status("GPS accuracy is low.") }
         if let brief = pendingBrief, mode != .track, !assistant.listening, !liftOnly || l.state == .lift {
@@ -646,7 +709,10 @@ final class AppModel {
             pendingBrief = nil
             if let id = pendingReviewID, let review {
                 offered = scoreOnly ? nil : review.focus?.drill
+                let tip = tipLog.current(run:runIndex,since:started ?? .distantFuture)
                 var cues = scoreOnly ? [Cue.speech("\(ScoreName.title) \(review.iq)")] : liftBuilder.build(review,runID:id,stopped:true,enabled:!muted)
+                // the third part is the written tip, perhaps in the words of a recording
+                if !scoreOnly, cues.count > 2, let tip { tipLog.expect(voice.text(for:cues[2]),as:tip.id) }
                 if !reportIQ && !scoreOnly && !cues.isEmpty { cues.removeFirst() }
                 if reportFocus,let value = review.focusReading { cues.append(.speech(value)) }
                 if reportTerrain,let kind = review.terrain { cues.append(.speech("Mostly " + kind)) }
@@ -663,7 +729,7 @@ final class AppModel {
                 if mode == .beat { voice.play(.nextWithoutBeat) }
                 else if mode == .pro { voice.play(.nextDrill) }
                 else if !scoreOnly, let next = LiftBuilder.next(review) { voice.play(next) }
-            } else if !voice.play(runHadGap ? .dataGap : .dataTooFewTurns) { announce(brief) }
+            } else if !voice.play(runHadGap ? .dataGap : .dataTooFewTurns) { inform(brief) }
             pendingReviewID = nil
         }
         if milestones.pending != nil, mode != .track, !assistant.listening, !voice.speaking, !liftOnly || l.state == .lift,
@@ -672,10 +738,46 @@ final class AppModel {
     }
 
     func resetLearning() {
-        agent = AdaptiveCoachAgent()
+        agent.reset(now:Date())
         progress = nil
-        profileRuns = 0
-        if let data = try? agent.profile.encoded() { UserDefaults.standard.set(data,forKey: Self.profileKey) }
+        // the profile of an older version is not needed any more
+        UserDefaults.standard.removeObject(forKey:Self.oldProfileKey)
+        keepProfile()
+    }
+    /// After a run was deleted: what was learned from it goes too.
+    func relearn() {
+        agent.forget()
+        learnSavedRuns()
+        keepProfile()
+    }
+    private func keepProfile() {
+        profileRuns = agent.profile.runs
+        if let data = try? agent.profile.encoded() { UserDefaults.standard.set(data,forKey:Self.profileKey) }
+    }
+    private func loadProfile() {
+        let d = UserDefaults.standard
+        if let data = d.data(forKey:Self.profileKey) {
+            // a damaged profile starts again from now, because the time of the last reset is lost with it
+            agent = AdaptiveCoachAgent(profile:(try? RiderProfile.decode(data)) ?? RiderProfile(since:Date()))
+        } else {
+            let old = d.data(forKey:Self.oldProfileKey)
+            let saved = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.phone == nil }.map(\.mark)
+            agent = AdaptiveCoachAgent(profile:.successor(oldRuns:old.map { RiderProfile.oldRuns($0) ?? 0 },saved:saved,now:Date()))
+        }
+        learnSavedRuns()
+        keepProfile()
+    }
+    /// Saved runs the profile does not know yet, for example after a crash or a recovery.
+    private func learnSavedRuns() {
+        guard !store.isTemporary else { return }
+        let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).map { ($0,$0.mark) }.sorted { $0.1.start < $1.1.start }
+        let pending = agent.profile.learned.pending(runs.map(\.1))
+        guard !pending.isEmpty else { return }
+        for (run,mark) in runs where pending.contains(mark) {
+            // a turn that cannot be read stays as a rejected one, so that nothing is compared across it
+            let turns = run.turns.sorted { $0.start < $1.start }.map { (try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData)) ?? TurnMetrics() }
+            agent.learn(turns,of:run.summary,mark:mark,afternoon:Calendar.current.component(.hour,from:run.start) >= 13)
+        }
     }
     var sensitivity = 1.0 { didSet { updateCoaching() } }
     var edgeOffset = 0.0 { didSet { updateCoaching() } }
@@ -762,6 +864,7 @@ final class AppModel {
         crew = d.data(forKey: "crew").flatMap { try? CrewEntry.decode($0) } ?? []
         voice.muted = muted
         voice.enter(.stopped)
+        for line in voice.statusLines { tipLog.exclude(line) }
         voice.onSpoken = { [weak self] text in self?.remember(text) }
         voice.onSpokenEnd = { [weak self] complete in self?.tipLog.end(completed:complete) }
         voice.onMarker = { [weak self] in self?.markRun() }
@@ -807,29 +910,15 @@ final class AppModel {
         }
         ski.onGPS = { [weak self] ok in self?.gpsOK = ok }
         ski.onSkew = { [weak self] value in self?.skew = value }
-        if let data = d.data(forKey: Self.profileKey), let learned = try? RiderProfile.decode(data) {
-            agent = AdaptiveCoachAgent(profile: learned)
-            profileRuns = learned.runs
-        }
-        else if d.data(forKey: Self.profileKey) == nil {
-            let query = FetchDescriptor<Run>()
-            let previous = ((try? store.context.fetch(query)) ?? []).sorted { $0.start < $1.start }
-            for run in previous where run.summary.phone == nil {
-                let pm = Calendar.current.component(.hour,from: run.start) >= 13
-                for record in run.turns.sorted(by: { $0.start < $1.start }) {
-                    if let m = try? JSONDecoder().decode(TurnMetrics.self,from: record.metricsData), m.quality != nil {
-                        _ = agent.observe(m,afternoon: pm)
-                    }
-                }
-                agent.end()
-            }
-            profileRuns = agent.profile.runs
-            if let data = try? agent.profile.encoded() { d.set(data,forKey: Self.profileKey) }
-        }
+        loadProfile()
         ski.onBootTurn = { [weak self] turn in self?.evaluate(turn) }
         ski.onPing = { [weak self] _ in
             guard let self, self.ping, self.active, self.mode == .pro, self.liveAudio, !self.assistant.listening else { return }
             self.voice.markApex()
+        }
+        ski.sensors.onRefused = { [weak self] _, command in
+            guard command == .sleep else { return }
+            Task { @MainActor in self?.lastCue = Self.staysAwake }
         }
         updateCoaching()
         ski.sensors.activate()
@@ -844,6 +933,7 @@ final class AppModel {
         voice.enter(.uncertain)         // START is no proof of a standstill, the first measurement decides
         stoppedPhase = .uncertain
         rideCoach = RideCoach(); afterRun = []
+        agent.end(); turnOrder = TurnOrder(); lastScore = nil
         streak.newClock(); context = TrainingContext(); runIndex = 0; milestones.expire()
         if mode != .track {
             let hour = Calendar.current.component(.hour,from: Date())
@@ -856,8 +946,8 @@ final class AppModel {
         progress = nil
         sideResult = ""
         beat = BeatSession(); challenge = Consistency()
-        absent = [:]; warned = []; gpsSince = nil; gpsOK = false; pendingBrief = nil
-        if !indexed { indexed = true; recover() }
+        absent = [:]; gpsSince = nil; gpsOK = false; pendingBrief = nil
+        if !indexed { indexed = true; recover(); learnSavedRuns(); keepProfile() }
         recordsWithPhone = usesPhone
         lastMedia = -1
         latestTurn = nil
@@ -1020,7 +1110,11 @@ final class AppModel {
 
     func recalibrate() { ski.recalibrate() }
     func blink(_ side: Side) { ski.sensors.send(.blink, to: side) }
-    func sleep(_ side: Side) { ski.sensors.send(.sleep, to: side) }
+    func sleep(_ side: Side) {
+        guard !active, closing == nil else { lastCue = Self.staysAwake; return }
+        ski.sensors.send(.sleep, to: side)
+    }
+    private static let staysAwake = "The sensors stay awake while a recording runs."
     /// While recording, the test also plays at an unknown speed, for example indoors, but not in a run, on a lift or in motion.
     /// A tap on the screen while nothing is recorded. After a STOP without a measured standstill the voice is still silent.
     private func restVoice() { if !active { voice.enter(.stopped) } }
@@ -1039,13 +1133,13 @@ final class AppModel {
     private func show(_ l: LiveState, _ p: TrackPoint?) {
         if live.state == .run && l.state != .run {
             evenChain = 0
-            flowCoach.interrupt(); streak.interrupt()
+            agent.interrupt(); flowCoach.interrupt(); streak.interrupt()
             if mode == .monitor || mode == .active { voice.stop() }
         }
         if l.state == .run && live.state != .run {
             latestTurn = nil        // tips and the dial belong to the current run
             rideCoach.runStarted(); afterRun = []
-            runIndex += 1; streak.interrupt(); context = TrainingContext()
+            runIndex += 1; agent.interrupt(); streak.interrupt(); context = TrainingContext()
             pendingBrief = nil; pendingReviewID = nil; offered = nil; focusTarget.restart(); flowCoach.restart(); evenChain = 0
             if challenge.score != nil { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
@@ -1082,7 +1176,8 @@ final class AppModel {
     private func say(_ cues: [Cue]) {
         guard mode != .track, !assistant.listening else { return }
         for cue in cues {
-            guard let event = VoiceEvent(cue, phone: recordsWithPhone) else { continue }
+            // the battery has its own warnings, see `announceBattery`
+            guard cue.id != "battery", let event = VoiceEvent(cue, phone: recordsWithPhone) else { continue }
             if (event == .rideRhythm || event == .praiseRhythm) && !liveAudio { continue }
             voice.play(event)       // phase, cooldown and choice of the recording are decided there
         }
@@ -1098,16 +1193,10 @@ final class AppModel {
     }
 
     private func save(_ r: SkiSession.RunResult) {
-        memory = r.memory
-        store.save(memory: r.memory)
         guard let s = closing ?? session else { return }
         if r.run.summary.phone == nil {
             agent.end()
             progress = nil
-            profileRuns = agent.profile.runs
-            if let data = try? agent.profile.encoded() {
-                UserDefaults.standard.set(data,forKey: Self.profileKey)
-            }
         }
         var run = r.run
         let reference = run.summary.phone == nil && run.summary.hasGap != true ? RunReference(run.turns,restart:mode == .restart) : nil
@@ -1118,9 +1207,16 @@ final class AppModel {
             // a baseline holds only for scores that were made the same way
             run.summary.baselineIQ = run.summary.altoIQ.map { d.object(forKey:"base."+AltoScore.currentVersion+"."+key) as? Int ?? $0 }
         }
-        guard store.add(run,number:r.number,start:MosClock.date(run.summary.start),end:MosClock.date(run.summary.end),to:s,id:r.id) else {
+        let mark = RunMark(id:r.id,start:MosClock.date(run.summary.start),end:MosClock.date(run.summary.end))
+        guard store.add(run,number:r.number,start:mark.start,end:mark.end,to:s,id:r.id) else {
             indexed = false; problem = "The run could not be saved."; return
         }
+        // the coach only remembers what is on disk. A run that is recovered later is learned then
+        memory = r.memory
+        store.save(memory:r.memory)
+        lastScore = LastRunScore(run:runIndex,summary:run.summary)
+        agent.learn(run.turns,of:run.summary,mark:mark,afternoon:Calendar.current.component(.hour,from:mark.start) >= 13)
+        keepProfile()
         if let reference {
             let key = mode.rawValue + "." + reference.context
             if let base = run.summary.baselineIQ { UserDefaults.standard.set(base,forKey:"base."+AltoScore.currentVersion+"."+key) }
@@ -1155,6 +1251,7 @@ final class AppModel {
                 item.peakKPH = run.summary.measuredTopSpeed.map { Int(($0*3.6).rounded()) }
                 pendingReviewID = String(run.summary.start)
                 review = item
+                recommend(item,for:run.summary,id:r.id)
                 UserDefaults.standard.set(try? PropertyListEncoder().encode(item),forKey:"liftReview")
                 brief = item.parts.joined(separator:" ")
             } else {
@@ -1171,6 +1268,7 @@ final class AppModel {
                 if live.state != .run { feedback(live) }
             }
             else if stoppedPhase.resting, Date().timeIntervalSince(lastBrief) >= 90 {
+                if let tip = tipLog.tips.first(where:{ $0.runID == r.id }) { tipLog.expect(brief,as:tip.id) } else { tipLog.exclude(brief) }
                 announce(brief); lastBrief = Date()
                 if let mark = milestones.announce(in:stoppedPhase) { announce(mark.spoken) }
             }
@@ -1181,6 +1279,7 @@ final class AppModel {
 
     private func update(_ side: Side, _ info: SensorInfo) {
         sensors[side] = info
+        if let power = info.power { checkBattery(side, power) }
         if info.connected, let f = info.firmware, let b = info.battery { store.update(side: side, firmware: f, battery: b) }
     }
 
@@ -1265,7 +1364,7 @@ extension AppModel {
                 reply = "\(Int(60*Double(r.turnCount)/r.end.timeIntervalSince(r.start))) turns per minute."
             } else { reply = missing }
         }
-        announce(reply)
+        inform(reply)
     }
 
     func rebuildAwards(_ runs:[Run]) {
