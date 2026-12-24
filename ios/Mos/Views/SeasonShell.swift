@@ -26,12 +26,12 @@ struct SeasonIndex {
 
     /// Segments of the given runs in their order, the last segment of a run first.
     @MainActor static func load(_ runs: [Run]) async -> [Entry] {
+        await RunDigests.prepare(runs)
         var result = [Entry]()
         // a recording the rider called no ski run is in no best list either
         for run in runs where run.summary.rated && run.summary.countsInTotals {
             if Task.isCancelled { return result }
-            let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
-            let parts = SkillSegment.split(turns.sorted { $0.start < $1.start }, scoreVersion: run.summary.scoreVersion)
+            let parts = RunDigests.of(run).segments
             for i in parts.indices.reversed() {
                 result.append(Entry(day: run.start, run: run.persistentModelID, number: run.number, part: i, segment: parts[i]))
             }
@@ -99,7 +99,7 @@ struct RootView: View {
         .font(MosFont.of(15)).foregroundStyle(MosColor.text).tint(MosColor.iceBlue)
         .buttonStyle(.plain)
         .environment(\.openSki) { path = []; more = []; tab = .ski }
-        .task(id: runs.map { RunKey(id: $0.persistentModelID, summary: $0.summaryData, turns: $0.turns.count) }) { await rebuild() }
+        .task(id: runs.map { RunKey(id: $0.persistentModelID, summary: $0.summaryData, turns: $0.turnCount) }) { await rebuild() }
         .task {
             // from the sessions, not the runs: a day whose last run was deleted may still have to leave Health
             HealthExport.resume((try? model.store.context.fetch(FetchDescriptor<Session>())) ?? [])
@@ -140,6 +140,7 @@ struct RootView: View {
     }
 
     /// An answer to "Was this a ski run?" or a new version of a run changes the season without changing the number of runs.
+    /// `turns` is the stored number: counting them would load every turn of the season.
     private struct RunKey: Equatable { let id: PersistentIdentifier; let summary: Data; let turns: Int }
 
     private func rebuild() async {
