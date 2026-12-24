@@ -174,6 +174,7 @@ struct DayView: View {
                     }
                     bestByStyle
                     DaySummary(date: date, runs: runs)
+                    TrainedSkillsCard(date: date)
                     if !runs.isEmpty {
                         DayNoteCard(date: date)
                         RecordingNotesCard(runs: runs)
