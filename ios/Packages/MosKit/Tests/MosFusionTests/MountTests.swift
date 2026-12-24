@@ -111,6 +111,62 @@ final class MountTests: XCTestCase {
         XCTAssertEqual(feed(&c, from: 31, seconds: 3) { self.sample($0) }, [.calibrated])
     }
 
+    /// The whole engine with a remembered mounting: `stand` s without movement, then a descent with turns of 1 s.
+    private func session(stand: Double, tilted: Double = 0, away: Range<Double>? = nil) -> (turns: [TurnMetrics], confirmed: [Double], run: FinishedRun?) {
+        var config = FusionConfig()
+        config.minTurn = 0.4
+        let e = SessionEngine(config: config)
+        e.enforceQuality = true
+        for side in Side.allCases { e.restoreCalibration(MountCalibration(rBS: .identity, theta0: 0), side: side) }
+        var turns: [TurnMetrics] = [], confirmed: [Double] = [], run: FinishedRun?
+        func take(_ events: [SessionEngine.Event], _ t: Double) {
+            for x in events {
+                switch x {
+                case .turn(let m): turns.append(m)
+                case .calibrated: confirmed.append(t)
+                case .runFinished(let r): run = r
+                default: break
+                }
+            }
+        }
+        let tilt = Mat3(Vec3(1, 0, 0), Vec3(0, cos(tilted * rad), -sin(tilted * rad)), Vec3(0, sin(tilted * rad), cos(tilted * rad)))
+        for i in 0..<Int((stand + 40) * 104) {
+            let t = Double(i) / 104
+            if away?.contains(t) != true {
+                for side in Side.allCases {
+                    var s = t < stand ? standing(t) : riding(t - stand)
+                    s.t = t
+                    if t < stand { s.q = Quat(matrix: tilt); s.acc = tilt.transposed * Vec3(0, 0, 9.81) }
+                    e.health.add([s], side: side, arrival: t + 0.02)
+                    take(e.sensor([s], side: side), t)
+                }
+            }
+            if i % 104 == 0 {
+                let ridden = max(0, t - stand)
+                take(e.barometer(altitude: 2000 - 3 * ridden, t: t), t)
+                take(e.location(LocationFix(t: t, lat: 47 - ridden * 6 * 9e-6, lon: 12, speed: t < stand ? 0 : 6, course: 180, accuracy: 4)), t)
+            }
+        }
+        take(e.finish(), stand + 40)
+        return (turns, confirmed, run)
+    }
+
+    func testARememberedMountingRatesTurnsOnlyAfterItWasConfirmed() throws {
+        let good = session(stand: 4)
+        XCTAssertEqual(good.confirmed.count, 2)
+        XCTAssertNotNil(good.run?.summary.altoIQ)
+        for bad in [session(stand: 0.5), session(stand: 4, tilted: 15)] {
+            XCTAssertTrue(bad.confirmed.isEmpty)
+            XCTAssertGreaterThan(bad.turns.count, 20)
+            XCTAssertTrue(bad.turns.allSatisfy { $0.reliable == false && $0.quality == nil })
+            XCTAssertNil(try XCTUnwrap(bad.run).summary.altoIQ)
+        }
+        // gone for 12 s in the descent: the turns after it are not rated, because the sensor may sit differently
+        let gone = session(stand: 4, away: 20..<32)
+        XCTAssertTrue(gone.turns.contains { $0.end < 20 && $0.reliable == true })
+        XCTAssertFalse(gone.turns.contains { $0.start > 32 && $0.reliable == true })
+    }
+
     // MARK: evidence
 
     /// Legs that roll about the long axis `x` of the sensor, with the matching turn rate.
