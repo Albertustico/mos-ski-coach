@@ -112,10 +112,12 @@ final class EndToEndTests: XCTestCase {
     func testSlipIsDetected() {
         var c = Calibrator()
         c.restore(MountCalibration(rBS: MountCalibration.matrix(x: Vec3(1, 0, 0), z: Vec3(0, 0, 1)), theta0: 0))
+        var n = 0                       // the clock goes on from turn to turn, otherwise it is a gap
         func turn(axis: Vec3) -> Calibrator.Event? {
+            defer { n += 104 }
             for i in 0..<104 {
                 let w = axis * (2 * cos(.pi * Double(i) / 104))
-                _ = c.process(SensorSample(t: Double(i) / 104, q: Quat(), acc: Vec3(0, 0, 15), gyro: w), speed: 8)
+                _ = c.process(SensorSample(t: Double(n + i) / 104, q: Quat(), acc: Vec3(0, 0, 15), gyro: w), speed: 8)
             }
             return c.turnFinished()
         }

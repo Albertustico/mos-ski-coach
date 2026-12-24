@@ -15,6 +15,15 @@ public struct FusionConfig: Sendable {
     public var axisMinSpeed = 3.0         // m/s
     public var refineAlpha = 0.02
     public var slipAngle = 10.0           // deg
+    /// After so many s without samples the sensor may have been taken off and attached again.
+    public var remountGap = 10.0
+    /// deg between the stored and the measured vertical while standing, up to which a stored mounting counts as unchanged.
+    /// The same as `mountDoubtAngle`, not checked with real boots. Standing on a slope can exceed it, then the check waits.
+    public var mountCheckAngle = 8.0
+    public var maxGyroBias = 20.0         // deg/s, the same limit as in the firmware
+    /// deg/s by which the orientation may turn during a window that is taken for standing still. The orientation already
+    /// has the offset of the firmware removed, so a turn that shows here is real and not an error of the gyroscope.
+    public var stillTurnRate = 1.0
     public var slipTurns = 3              // consecutive turns that must agree before the mounting is dropped
 
     public var mountDoubtAngle = 8.0      // deg, constant difference between the boots in turns to both sides
@@ -27,6 +36,9 @@ public struct FusionConfig: Sendable {
     public var edgeDwell = 0.06           // s beyond the hysteresis before an edge change counts
     public var maxRoll = 90.0             // deg, beyond this the boot lies on its side or upside down: a fall
     public var maxPitch = 75.0            // deg, near 90 the roll angle is undefined
+
+    /// Share of a turn that may be missing or interpolated. One lost packet in the shortest turn is just below it.
+    public var maxMissing = 0.1
 
     // Metrics
     public var aFrameDiff = 8.0           // deg
@@ -50,6 +62,10 @@ public struct FusionConfig: Sendable {
     public var landingG = 2.0
     public var minAirTime = 0.15
     public var landingWindow = 0.3
+    /// s between two samples. Five are missing then, and a flight that nobody measured is no flight.
+    public var jumpMaxGap = 0.05
+    /// s. A sensor that shows no force for longer is broken: nobody falls for three seconds on skis.
+    public var maxAirTime = 3.0
 
     // Index
     public var minScoredTurns = 8

@@ -46,7 +46,8 @@ public struct MotionAnalyzer: Sendable {
             departure = t
         }
         energyMG = nil; crossings = nil
-        guard let l, let r else { candidate = .unknown; snow = .unknown; return }
+        // 255 is the end of the range of both numbers: at least that much, how much nobody knows
+        guard let l, let r, [l, r].allSatisfy({ $0 & 255 < 255 && $0 >> 8 < 255 }) else { candidate = .unknown; snow = .unknown; return }
         let rms = (Int(l & 255) + Int(r & 255)) * 2 // mg, 4 mg/LSB
         let zcr = (Int(l >> 8) + Int(r >> 8)) / 2 // crossings/s
         normalizer.update(t, rms: Double(rms))

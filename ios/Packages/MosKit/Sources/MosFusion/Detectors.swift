@@ -69,10 +69,12 @@ public struct LiftDetector: Sendable {
     }
 }
 
+/// A passive estimate, never checked with real jumps: nothing may praise, rank or ask for it. `t` is the take-off.
 public struct Jump: Codable, Equatable, Sendable {
     public var t: Double
     public var airTime: Double
     public init(t: Double, airTime: Double) { self.t = t; self.airTime = airTime }
+    /// Only for a landing as high as the take-off. On a slope this is not the height above the snow, so it is not shown.
     public var height: Double { 9.81 * airTime * airTime / 8 }
 }
 
@@ -81,15 +83,25 @@ public struct JumpDetector: Sendable {
     private var start: Double?
     private var landingEnd: Double?
     private var air = 0.0
+    private var last: Double?
+    /// A force was measured since the last interruption. A flight whose beginning is unknown has no length.
+    private var grounded = false
     public init(config: FusionConfig = FusionConfig()) { cfg = config }
 
+    /// Forgets an open flight or landing. For everything that interrupts the measurement.
+    public mutating func reset() { start = nil; landingEnd = nil; air = 0; last = nil; grounded = false }
+
     public mutating func push(t: Double, gLeft: Double, gRight: Double) -> Jump? {
+        guard t.isFinite, gLeft.isFinite, gRight.isFinite else { reset(); return nil }
+        if let last, t <= last || t - last > cfg.jumpMaxGap { reset() }
+        last = t
         if gLeft < cfg.freefallG && gRight < cfg.freefallG {
-            if start == nil { start = t }
+            if start == nil, grounded { start = t }
             return nil
         }
+        grounded = true
         if let s = start {
-            if t - s > cfg.minAirTime {
+            if t - s > cfg.minAirTime, t - s <= cfg.maxAirTime {
                 landingEnd = t
                 air = t - s
             }

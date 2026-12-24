@@ -51,6 +51,8 @@ public enum MosProtocol {
         public var samples: [SensorSample]
     }
 
+    /// Only the time of the first sample was taken by the sensor. The others are numbered on at the nominal rate, so readings that
+    /// were skipped inside a packet do not show in it. `PacketClock` notices them at the next packet, from about 5 ms on.
     static let streamPeriod = 2 * 4808e-6
 
     public static func decodeImu(_ data: Data) -> ImuPacket? {
@@ -131,7 +133,7 @@ struct PacketRecovery {
         }
         previous = packet
         let dt = b.t - a.t
-        guard distance == 2, !a.lowRate, !b.lowRate, !a.clockUncertain, !b.clockUncertain, a.q.isUnit, b.q.isUnit,
+        guard distance == 2, !b.afterTimeGap, !a.lowRate, !b.lowRate, !a.clockUncertain, !b.clockUncertain, a.q.isUnit, b.q.isUnit,
               abs(dt - 5.0/104) < 0.009 else { return packet.samples }
         let x = a.q, y = b.q
         let dot = x.w*y.w + x.x*y.x + x.y*y.y + x.z*y.z

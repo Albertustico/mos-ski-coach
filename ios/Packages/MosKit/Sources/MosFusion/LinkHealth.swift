@@ -12,7 +12,7 @@ public struct LinkHealth {
         var a = frames.removeValue(forKey:side) ?? []
         if let old = a.last, last.t < old.t - 1 { a = [] }     // one wrong time stamp must not block the side for good
         for s in samples where s.t > (a.last?.t ?? -.infinity) {
-            let valid = !s.reconstructed && s.q.isUnit && s.acc.norm < 15.9*9.81 && s.gyro.norm < 34.8
+            let valid = !s.reconstructed && !s.clipped && s.q.isUnit && s.acc.norm < 15.9*9.81 && s.gyro.norm < 34.8
             a.append(Frame(t:s.t,delay:arrival-last.t,valid:valid))
         }
         if let n = a.firstIndex(where:{ $0.t >= last.t-10 }), n > 0 { a.removeFirst(n) }
