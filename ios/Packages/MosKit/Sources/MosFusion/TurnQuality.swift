@@ -107,7 +107,8 @@ public struct TurnQuality: Codable, Equatable, Sendable {
         if l+r > 0.05*Double(apexRows.count) { m.outsideLoadShare = 100*(m.isRight ? l : r)/(l+r) }
         let jerk = sqrt(sumSquared/max(elapsed, 0.001))
         m.lateralJerk = jerk
-        m.wedge = spread > 10 && m.maxEdge < 30
+        m.wedge = m.maxEdge < 30 && Self.standsOnInsideEdges(rows, m, by: config.aFrameDiff)
+        if m.wedge == true { m.aFrame = false }     // the boots differ because of the snowplough, not because of the knees
         m.drift = jerk > 24 || spread > 12
         let center = mean(mid), tail = exit.isEmpty ? center : mean(exit)
         m.backseat = m.backseat || tail < config.backseatAngle
@@ -124,6 +125,19 @@ public struct TurnQuality: Codable, Equatable, Sendable {
                             rotary: clamp(steering-penalty,0,100), rhythm: 50)
         q.time(m, previous: [])
         return q
+    }
+
+    /// A snowplough as far as the boots show it: for most of the turn both stand on their inside edges, so the inside one is tipped away
+    /// from the turn. That the boots turn at a different rate is no sign of it, because in a steady snowplough they do not.
+    /// How far the skis point towards each other is not known: there is no compass, and no sensor sits on a ski.
+    private static func standsOnInsideEdges(_ rows: [PairedSample], _ m: TurnMetrics, by least: Double) -> Bool {
+        let toward = m.isRight ? 1.0 : -1.0
+        let middle = rows.filter { (0.1...0.9).contains(($0.t - m.start)/m.duration) }
+        let apart = middle.filter {
+            let outside = toward*((m.isRight ? $0.left : $0.right).roll - $0.beta), inside = toward*((m.isRight ? $0.right : $0.left).roll - $0.beta)
+            return outside > 0 && inside < 0 && outside - inside > least
+        }
+        return 2*apart.count > middle.count
     }
 
     /// Acceleration to the side without the part that belongs to the turn itself, m/s^2. The load to the inside grows and fades in every

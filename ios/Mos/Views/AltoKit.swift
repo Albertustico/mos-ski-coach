@@ -292,7 +292,7 @@ extension Metric {
         case .angle: return "The largest edge angle of the outside boot during the turn."
         case .early: return "How early in the turn you reach most of your edge angle."
         case .similarity: return "How closely the edge angles of both boots match during the turn."
-        case .parallel: return "How parallel your boots stay during the turn."
+        case .parallel: return "How alike both boots turn and tip during the turn."
         case .shape: return "How evenly the edge angle builds and releases, without extra corrections."
         case .separation: return "How much your upper body and boots rotate against each other. Needs the iPhone fixed to the chest."
         case .duration: return "Time from one edge change to the next."
@@ -311,7 +311,7 @@ extension Exercise {
         case .tracks: return ["Leave two parallel lines in the snow.", "Tip both edges early and at the same rate.", "The app scores matching angles and early edging."]
         case .outside: return ["Guide both boots in the same direction.", "Stand on the outside ski through the finish.", "The app scores the angle between the boots, not pressure."]
         case .leapers: return ["Change both edges at the same moment.", "Stay light through the transition.", "The app scores the time between left and right boot, not a jump."]
-        case .pivot: return ["Turn both boots evenly with little edge angle.", "Stay in a narrow corridor.", "The app scores parallel rotation at a low edge angle."]
+        case .pivot: return ["Turn both boots evenly with little edge angle.", "Stay in a narrow corridor.", "The app scores how alike both boots turn, at a low edge angle."]
         case .steps: return ["Take small steps through the whole turn.", "Keep the beat even.", "The app scores the rhythm of your turns only."]
         }
     }

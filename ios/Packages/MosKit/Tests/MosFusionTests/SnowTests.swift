@@ -215,7 +215,10 @@ final class SnowTests: XCTestCase {
     func testASnowploughIsNoCrookedSensor() {
         let plough = ride(12, edge: 9, turn: 2, rate: 25) { _, _, a, b in a.roll += 10; b.roll -= 10 }
         XCTAssertFalse(plough.engine.live.mountDoubt)
-        XCTAssertGreaterThan(plough.turns.filter { $0.reliable == true }.count, 9)
+        let rated = plough.turns.filter { $0.reliable == true }
+        XCTAssertGreaterThan(rated.count, 9)
+        // both boots turn at the same rate in it, and still nobody may call it parallel
+        XCTAssertTrue(rated.allSatisfy { $0.wedge == true && !$0.aFrame && $0.parallelism < 80 })
     }
 
     func testACrookedSensorIsStillFound() {
