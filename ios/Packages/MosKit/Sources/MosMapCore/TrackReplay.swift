@@ -105,7 +105,9 @@ public struct TrackReplay: Sendable {
         guard t.isFinite else { return nil }
         let n = after(t, in: points)
         let near = [n - 1, n].filter(points.indices.contains).map { points[$0] }.min { abs($0.t - t) < abs($1.t - t) }
-        return near.flatMap { abs($0.t - t) <= Self.valueAge ? $0 : nil }
+        // with the iPhone alone the rows are a second apart: between two such neighbours there is no gap
+        let steady = n > 0 && n < points.count && points[n].t - points[n - 1].t <= ReplayCursor.rowAge
+        return near.flatMap { abs($0.t - t) <= (steady ? ReplayCursor.rowAge / 2 : Self.valueAge) ? $0 : nil }
     }
 
     public func position(at t: Double) -> ReplayPosition? {

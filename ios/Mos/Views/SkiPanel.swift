@@ -114,9 +114,12 @@ struct SkiPanel: View {
     private func tile(_ title: String, _ entry: SeasonIndex.Entry?, _ empty: String) -> some View {
         Button { detail = entry.map { RouteSheet(route: $0.route) } } label: {
             VStack(spacing: 13) {
-                ScoreText(score: entry?.segment.iq, size: 26)
+                ScoreText(score: entry?.segment.iq, size: 26, label: "Segment")
                 Caps(title, size: 11, color: MosColor.text)
-                if entry == nil { Text(empty).font(MosFont.of(11)).foregroundStyle(MosColor.secondary) }
+                if let entry {
+                    Text("\(entry.segment.discipline.rawValue), " + (Calendar.current.isDateInToday(entry.day) ? "run \(entry.number)" : Show.shortDay(entry.day)))
+                        .font(MosFont.of(11)).foregroundStyle(MosColor.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                } else { Text(empty).font(MosFont.of(11)).foregroundStyle(MosColor.secondary) }
             }.frame(maxWidth: .infinity, minHeight: 140).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
         }.disabled(entry == nil).accessibilityHint(entry == nil ? "" : "Opens the segment")
     }
