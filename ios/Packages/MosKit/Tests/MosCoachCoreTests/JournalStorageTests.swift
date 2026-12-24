@@ -102,6 +102,18 @@ final class JournalStorageTests: XCTestCase {
     }
 
     /// Paused by hand after a few metres, resumed 20 s later, then the app crashed.
+    /// One point has no duration, so there was nothing to interrupt.
+    func testASinglePointIsNoRun() throws {
+        let j = try RunJournal(url)
+        try j.begin(epoch: day, phone: false)
+        try j.append(.init(point: point(0)))
+        try j.flush()
+        XCTAssertTrue(try RunJournal(url).recover().isEmpty)
+        try j.append(.init(point: point(1)))
+        try j.flush()
+        XCTAssertEqual(try RunJournal(url).recover().first?.run.track.count, 2)
+    }
+
     func testPointsBeforeAPauseDoNotJoinTheNextRun() throws {
         let j = try RunJournal(url)
         try j.begin(epoch: day, phone: false)

@@ -673,12 +673,12 @@ final class AppModel {
         }
         if mode == .challenge && challenge.start != nil {
             if l.state != .run || now-lastTurn > 6 || (skew ?? 1) > 0.03 {
-                if challenge.score == nil { challenge = Consistency() }
+                if !challenge.isOver { challenge = Consistency() }
             } else if let n = challenge.tick(now), countdown != n {
                 countdown = n
                 if liveAudio && !assistant.listening { voice.latest(n == 0 ? "Start" : String(n)) }
             }
-            if let start = challenge.start, challenge.score == nil, liveAudio, !assistant.listening {
+            if let start = challenge.start, !challenge.isOver, liveAudio, !assistant.listening {
                 if (15..<16).contains(now-start) { voice.play(.challengeHalfway) }
                 if (20..<21).contains(now-start) { voice.play(.challengeTenSeconds) }
             }
@@ -1157,7 +1157,7 @@ final class AppModel {
             rideCoach.runStarted(); afterRun = []
             runIndex += 1; agent.interrupt(); streak.interrupt(); context = TrainingContext()
             pendingBrief = nil; pendingReviewID = nil; offered = nil; focusTarget.restart(); flowCoach.restart(); evenChain = 0
-            if challenge.score != nil { challenge = Consistency() }
+            if challenge.isOver { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
         }
         if active, l.turnsTotal > live.turnsTotal, l.turnsTotal.isMultiple(of:10) { feedbackMotor.tap() }

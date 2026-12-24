@@ -384,6 +384,9 @@ public final class SessionEngine {
 
     // MARK: processing
 
+    /// s between two samples, beyond which nothing is said about the time between them.
+    private static let maxHole = 0.075
+
     /// Entry point for calibrated samples, also used by the tests.
     public func process(t: Double, _ left: BodySample, _ right: BodySample, measured: Bool = true) -> [Event] {
         guard !isPaused else { return [] }
@@ -407,7 +410,10 @@ public final class SessionEngine {
                 events.append(.jump(j))
             }
         } else { jumper.reset() }
-        let k = 1 - exp(-2 * .pi * cfg.gLowPass / cfg.sampleRate)
+        // One step per sample, but after a hole the time that has really passed: what was measured before it soon says nothing.
+        let elapsed = buffer.last.map { t - $0.t } ?? 0
+        let k = 1 - exp(-2 * .pi * cfg.gLowPass * (elapsed > Self.maxHole ? elapsed : 1 / cfg.sampleRate))
+        if usesPhone, elapsed > Self.maxHole { segmenter.reset() }      // the next turn begins with a change of direction that was seen
         let fl = (gl ?? l.g) + k * (l.g - (gl ?? l.g))
         let fr = (gr ?? r.g) + k * (r.g - (gr ?? r.g))
         gl = fl; gr = fr
@@ -488,14 +494,14 @@ public final class SessionEngine {
 
     private func closeTurn(_ span: TurnSpan) -> [Event] {
         if span.start < excludedUntil { return [] }
-        if !usesPhone {
-            // Avoid scoring across an unrecovered radio outage or a lift-rate segment.
-            for i in buffer.indices.dropFirst() where buffer[i].t >= span.start && buffer[i-1].t <= span.end {
-                if buffer[i].t - buffer[i-1].t > 0.075 {
-                    if unexplained(buffer[i-1].t, buffer[i].t) > 0.075 { missingData = true }
-                    _ = calLeft.turnFinished(trusted: false); _ = calRight.turnFinished(trusted: false)
-                    return []
-                }
+        // Avoid scoring across an unrecovered radio outage or a lift-rate segment. Several turns may be hidden in the hole,
+        // so the phone has not measured one either.
+        for i in buffer.indices.dropFirst() where buffer[i].t >= span.start && buffer[i-1].t <= span.end {
+            if buffer[i].t - buffer[i-1].t > Self.maxHole {
+                if usesPhone { return [] }
+                if unexplained(buffer[i-1].t, buffer[i].t) > Self.maxHole { missingData = true }
+                _ = calLeft.turnFinished(trusted: false); _ = calRight.turnFinished(trusted: false)
+                return []
             }
         }
         guard var m = TurnAnalyzer.analyze(buffer, span: span, config: cfg) else { return [] }

@@ -47,6 +47,9 @@ public struct RunExport: Codable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decode(Int.self, forKey: .version)
+        guard (1...2).contains(version) else {
+            throw DecodingError.dataCorruptedError(forKey: .version, in: c, debugDescription: "Unknown version \(version)")
+        }
         start = try c.decode(Date.self, forKey: .start)
         summary = try StoredRun.filled(c.decode(JSONValue.self, forKey: .summary), blank: RunSummary())
         let unknown = TrackPoint(t: 0, lat: 0, lon: 0, speed: -1, alt: 0, edgeLeft: 0, edgeRight: 0, g: 0)
