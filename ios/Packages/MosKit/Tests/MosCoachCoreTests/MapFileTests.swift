@@ -53,7 +53,7 @@ final class MapFileTests: XCTestCase {
             for (name, source) in sources where source["type"] as? String == "vector" {
                 XCTAssertEqual(source["url"] as? String, "pmtiles://file:///m/x.pmtiles", name)
             }
-            XCTAssertEqual(Set(["track", "section", "area", "cursor"]).subtracting(sources.keys), [])
+            XCTAssertEqual(Set(["track", "track_open", "section", "area", "cursor"]).subtracting(sources.keys), [])
         }
         let server = Data(String(decoding: try template, as: UTF8.self)
             .replacingOccurrences(of: "{{GLYPHS}}", with: "https://example.org").utf8)
@@ -94,5 +94,10 @@ final class MapFileTests: XCTestCase {
         let colour = (layers.first { $0["id"] as? String == "track" }?["paint"] as? [String: Any])?["line-color"] as? [Any]
         XCTAssertEqual(colour?.first as? String, "case")
         XCTAssertEqual(colour?.last as? String, "#9AA5B1")
+        // the open end of a recording looks like the rest of the line
+        var end = try XCTUnwrap(layers.first { $0["id"] as? String == "track_open" })
+        XCTAssertEqual(end["source"] as? String, "track_open")
+        end["id"] = "track"; end["source"] = "track"
+        XCTAssertEqual(end as NSDictionary, try XCTUnwrap(layers.first { $0["id"] as? String == "track" }) as NSDictionary)
     }
 }

@@ -49,7 +49,7 @@ public enum StyleBuilder {
             sources[name] = nil
             layers.removeAll { $0["source"] as? String == name }
         }
-        for i in layers.indices where layers[i]["id"] as? String == "track" {
+        for i in layers.indices where ["track", "track_open"].contains(layers[i]["id"] as? String) {
             var paint = layers[i]["paint"] as? [String: Any] ?? [:]
             paint["line-color"] = TrackScale.expression(daylight: daylight)
             layers[i]["paint"] = paint
