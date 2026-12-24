@@ -215,8 +215,9 @@ public struct RunReference: Codable, Sendable {
 }
 
 public extension TurnQuality {
+    /// The lowest part. A rhythm that nobody measured is no reason to work on it.
     var focusIndex: Int {
-        let scores = [balance,edging,rotary,rhythm]
+        let scores = [balance,edging,rotary] + (rhythmKnown == false ? [] : [rhythm])
         return scores.indices.min { scores[$0] < scores[$1] } ?? 0
     }
     var focusAdvice: String {

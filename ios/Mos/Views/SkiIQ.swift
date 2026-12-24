@@ -183,7 +183,7 @@ struct IQDetail: View {
     }
 
     private func pillar(_ i: Int, _ explained: ScoreExplanation) -> some View {
-        let v = quality.map { scores($0)[i] }
+        let v = quality.flatMap { i == 3 && $0.rhythmKnown == false ? nil : scores($0)[i] }
         return Card {
             if let id = run?.persistentModelID {
                 NavigationLink(value: Route.figure(id, nil, .pillar(i), turn: turn)) { head(i, v, explained.pointsText(i), arrow: true) }.accessibilityHint("Opens the chart")

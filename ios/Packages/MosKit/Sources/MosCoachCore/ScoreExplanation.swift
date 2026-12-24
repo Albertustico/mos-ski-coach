@@ -93,7 +93,8 @@ public struct ScoreExplanation: Sendable {
     }
     /// "Counts 25%: 24.0 of 40 points"
     public func pointsText(_ part: Int) -> String? {
-        points(part).map { "Counts \(Int(($0.most / 1.6).rounded()))%: \(String(format: "%.1f", $0.points)) of \(Int($0.most.rounded())) points" }
+        if part == 3, quality?.rhythmKnown == false { return points(part) == nil ? nil : "Not measured in this turn, counts as a neutral 50" }
+        return points(part).map { "Counts \(Int(($0.most / 1.6).rounded()))%: \(String(format: "%.1f", $0.points)) of \(Int($0.most.rounded())) points" }
     }
 
     /// "Counts in Rotary · 8 of 8 turns". What the value has to do with the score, only where its version is known, and
