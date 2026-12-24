@@ -129,7 +129,7 @@ import SwiftData
     static func addFriends(_ model: AppModel) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("review_crew.json")
         guard let data = try? CrewEntry.encode(friends), (try? data.write(to: url, options: .atomic)) != nil else { return }
-        try? model.importCrew(url)
+        if let checked = try? model.readCrew(url) { model.addFriends(checked) }
     }
 
     /// Report after STOP, with a saved descent or with a recording that contains none.

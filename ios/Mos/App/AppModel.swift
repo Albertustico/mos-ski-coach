@@ -1317,7 +1317,7 @@ final class AppModel {
         let moguls = onRough.comparableScores.max() ?? 0
         let me = CrewEntry(id: userID, name: userName, msi: best, edge: Int(edge.rounded()), moguls: moguls, updated: Date(),
                            msiGroup: all.comparableGroup, mogulsGroup: onRough.comparableGroup)
-        crew = CrewEntry.merge(crew, [me])
+        crew = CrewEntry.merge(crew.filter { !isMe($0) }, [me])       // also after the clock was set back
         saveCrew()
     }
 
@@ -1331,11 +1331,16 @@ final class AppModel {
         return try ExportFiles.shared.write([("alto-friends", "json", CrewEntry.encode([me]))])[0]
     }
 
-    func importCrew(_ url: URL) throws {
+    /// Checks a file from a friend. The list only changes with `addFriends`.
+    func readCrew(_ url: URL) throws -> CrewImport {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let others = try CrewEntry.decode(Data(contentsOf: url)).filter { $0.id != userID }
-        crew = CrewEntry.merge(crew, others)
+        return try CrewImport(CrewImport.read(url), into: crew, me: userID)
+    }
+
+    /// The rider has seen what is in the file and wants it.
+    func addFriends(_ checked: CrewImport) {
+        crew = checked.applied(to: crew)
         saveCrew()
     }
 
