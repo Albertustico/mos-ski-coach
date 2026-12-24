@@ -55,7 +55,7 @@ struct PhoneMotion: Sendable {
         let down = s.gravity.unit
         // counterclockwise about "up" is a left turn, so the rate about "down" is positive to the right
         let right = s.rotation.dot(down) * deg
-        let k = 1 - exp(-2 * .pi * cfg.phoneLowPass * clamp(s.t - (last ?? s.t), 0, 0.1))
+        let k = 1 - exp(-2 * .pi * cfg.phoneLowPass * max(s.t - (last ?? s.t), 0))      // after a hole the old rate fades with it
         last = s.t
         a += k * (right - a)
         b += k * (a - b)

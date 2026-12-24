@@ -120,8 +120,12 @@ final class ProgramTests: XCTestCase {
         var c = Consistency()
         c.begin(0)
         for i in 4...7 { _ = c.tick(Double(i),duration:1) }
+        XCTAssertFalse(c.isOver)
         _ = c.tick(33)
-        XCTAssertEqual(c.score,0)
+        XCTAssertNil(c.score,"four turns are too few to judge, that is not zero percent")
+        XCTAssertTrue(c.isOver)
+        XCTAssertNil(c.tick(34,duration:1))
+        XCTAssertEqual(c.turnCount,4)
     }
     func testBeat() throws {
         var b = BeatSession()
@@ -162,6 +166,13 @@ final class ProgramTests: XCTestCase {
         let decoded = try d.decode(RunExport.self,from:item.data("json"))
         XCTAssertEqual(decoded.track,points)
         XCTAssertEqual(decoded.turns.first?.separationChange,18)
+        // a layout that this version does not know is refused and not guessed
+        let text = String(decoding:try item.data("json"),as:UTF8.self)
+        for unknown in ["0","3"] {
+            let other = text.replacingOccurrences(of:#""version"\s*:\s*2"#,with:"\"version\":\(unknown)",options:.regularExpression)
+            XCTAssertNotEqual(other,text)
+            XCTAssertThrowsError(try d.decode(RunExport.self,from:Data(other.utf8)))
+        }
     }
     #if canImport(SQLite3)
     func testSnapshotIncludesCommittedTail() throws {

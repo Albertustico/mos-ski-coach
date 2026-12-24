@@ -141,7 +141,9 @@ public extension TurnMetrics {
 
 public struct Consistency: Sendable {
     public private(set) var start: Double?
+    /// nil also after the 30 seconds, if there were fewer than 5 turns to judge.
     public private(set) var score: Int?
+    public private(set) var isOver = false
     private var samples = [Double]()
     public var turnCount:Int { samples.count }
     private var matches = [Double]()
@@ -150,7 +152,7 @@ public struct Consistency: Sendable {
     public init() {}
     public mutating func begin(_ now: Double) { self = Self(); start = now+3 }
     public mutating func tick(_ now: Double, duration: Double? = nil, similarity: Double? = nil) -> Int? {
-        guard let start, score == nil else { return nil }
+        guard let start, !isOver else { return nil }
         if now < start { return Int(ceil(start-now)) }
         if now < start+30 {
             if let d = duration, now-d >= start {
@@ -159,9 +161,10 @@ public struct Consistency: Sendable {
             }
             return 0
         }
+        isOver = true
+        guard samples.count >= 5 else { return nil }
         let m = middle(samples)
-        let hits = samples.filter { abs($0/m-1) <= 0.1 }.count
-        score = samples.count >= 5 ? 100*hits/samples.count : 0
+        score = 100*samples.filter { abs($0/m-1) <= 0.1 }.count/samples.count
         return nil
     }
 }

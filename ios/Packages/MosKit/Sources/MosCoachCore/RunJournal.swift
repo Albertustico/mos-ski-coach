@@ -327,7 +327,8 @@ public final class RunJournal {
                 }
             }
             tail = []
-            guard !points.isEmpty || !turns.isEmpty else { return }
+            // a single point has no duration and is no run
+            guard points.contains(where: { $0.t > points[0].t }) || !turns.isEmpty else { return }
             entries.append(Entry(epoch: epoch, run: FinishedRun(interrupted: turns, track: points, phone: phone)))
         }
         for r in records {
