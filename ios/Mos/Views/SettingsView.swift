@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var crew = false
     @State private var chat = false
     @State private var export: URL?
+    @State private var exportError = ""
     @State private var resetProfile = false
     @State private var confirmDelete = false
 
@@ -53,8 +54,11 @@ struct SettingsView: View {
                 Button("Create offline copy") {
                     Task {
                         do {
-                            snapshot = try await Task.detached { try RunJournal().snapshot() }.value
-                        } catch { snapshotError = error.localizedDescription }
+                            let copy = try await Task.detached { try RunJournal().snapshot() }.value
+                            // deleting the raw data may have removed it in the meantime
+                            snapshot = FileManager.default.fileExists(atPath: copy.path) ? copy : nil
+                            snapshotError = ""
+                        } catch { snapshot = nil; snapshotError = error.localizedDescription }
                     }
                 }.buttonStyle(BigButtonStyle()).disabled(model.active)
                 if let snapshot { ShareLink(item:snapshot) { Text("Export journal") }.buttonStyle(BigButtonStyle()) }
@@ -155,9 +159,15 @@ struct SettingsView: View {
         Card {
             Text("Data export").font(MosFont.of(18, .semibold))
             if let export {
-                ShareLink(item: export) { Text("Share export file") }.buttonStyle(BigButtonStyle(filled: true))
-            } else {
-                Button("Create export (JSON)") { export = try? model.store.export() }.buttonStyle(BigButtonStyle())
+                ShareLink(item: export) { Text("Share \(export.lastPathComponent)") }.buttonStyle(BigButtonStyle(filled: true))
+            }
+            // the file shows the runs at the time it was made
+            Button(export == nil ? "Create export (JSON)" : "Create a new export") {
+                do { export = try model.store.export(); exportError = "" } catch { export = nil; exportError = error.localizedDescription }
+            }.buttonStyle(BigButtonStyle())
+            if !exportError.isEmpty { Text(exportError).font(MosFont.of(13)).foregroundStyle(MosColor.warning) }
+            if !ExportFiles.problemAtLaunch.isEmpty {
+                Text(ExportFiles.problemAtLaunch).font(MosFont.of(13)).foregroundStyle(MosColor.warning)
             }
             if model.store.isTemporary {
                 Text("The database could not be opened. New runs will be lost when you close the app.")
