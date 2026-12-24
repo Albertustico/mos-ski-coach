@@ -53,6 +53,9 @@ public final class MosVoice: NSObject {
     }
     public var onMuteToggle: (() -> Void)?
 
+    /// The greeting says it, but only if an iOS voice speaks everything: a second voice in a recording sounds wrong.
+    public var riderName = ""
+
     private let folder: URL
     private var gate = SpeechGate()
     private var watcher: Task<Void, Never>?
@@ -358,7 +361,12 @@ public final class MosVoice: NSObject {
         let cue = rest.removeFirst()
         fallback = text(for:cue)
         advice = cue.spoken == nil && (cue.id.hasPrefix("mx_") || triggerOf[cue.id].flatMap(VoiceEvent.init)?.isAdvice == true)
-        if selectedVoice != nil, let line = words(cue) {
+        if selectedVoice != nil, var line = words(cue) {
+            if triggerOf[cue.id]?.hasPrefix("greeting.") == true { line = SpokenText.greet(line, name: riderName) }
+            if gate.phase == .ride {
+                guard let fits = RideSpeech.line(line, clip: cue.id, voice: voiceKey, pace: pace) else { playNextCue(); return }
+                line = fits
+            }
             if let trigger = triggerOf[cue.id] { remember(trigger, cue.id) }
             speakFallback(line)
             return
@@ -375,6 +383,11 @@ public final class MosVoice: NSObject {
             }
             player = nil
         }
+        if gate.phase == .ride {
+            // no recording: a number or a target. Rather nothing than a sentence that takes too long
+            guard let fits = RideSpeech.line(fallback, clip: cue.spoken == nil ? cue.id : nil, voice: voiceKey, pace: pace) else { playNextCue(); return }
+            fallback = fits
+        }
         speakFallback(fallback)
     }
 
@@ -385,6 +398,7 @@ public final class MosVoice: NSObject {
             guard let self, self.generation == g else { return }
             self.player?.stop()
             self.player = nil
+            self.measure()
             self.currentSpeech = nil
             self.synthesizer.stopSpeaking(at: .immediate)
             self.playNextCue()
@@ -419,9 +433,30 @@ public final class MosVoice: NSObject {
         let u = AVSpeechUtterance(string: SpokenText.prepare(text))
         u.voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "en-US")
         currentSpeech = u
+        speechBegan = now
         synthesizer.speak(u)
         history.played(text); sentenceBegins(text)
-        watch(generation, seconds: 6 + Double(text.count) / 6)
+        // the measured pace may be wrong, so the limit of the descent also holds for the clock
+        watch(generation, seconds: gate.phase == .ride ? RideSpeech.longest : 6 + Double(text.count) / 6)
+    }
+
+    private static let paceKey = "voicePace.v1"
+    private var speechBegan = 0.0
+    private lazy var pace = Self.savedPace
+    private static var savedPace: SpeechPace {
+        UserDefaults.standard.data(forKey: paceKey).flatMap { try? JSONDecoder().decode(SpeechPace.self, from: $0) } ?? SpeechPace()
+    }
+    private var voiceKey: String { selectedVoice?.identifier ?? "en-US" }
+    /// Learns how fast the voice reads, from the sentence that has just ended.
+    private func measure() {
+        guard let u = currentSpeech, pace.learn(u.speechString, voice: u.voice?.identifier == selectedVoice?.identifier ? voiceKey : "en-US", seconds: now - speechBegan) else { return }
+        UserDefaults.standard.set(try? JSONEncoder().encode(pace), forKey: Self.paceKey)
+    }
+    /// For the settings: how long the hints of the descent take with the chosen voice. nil: the recordings speak.
+    public var ridePaceNote: String? {
+        guard selectedVoice != nil else { return nil }
+        let clips = catalog.triggers.values.filter { $0.phases.contains(.ride) }.flatMap(\.clips).filter { catalog.clips[$0]?.isSound != true }
+        return RideSpeech.note(Dictionary(clips.map { ($0, text(for: Cue($0))) }) { a, _ in a }, voice: voiceKey, pace: pace)
     }
 
     // MARK: calls, headphones, restart of the media services
@@ -542,6 +577,7 @@ extension MosVoice: AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
         let id = ObjectIdentifier(utterance)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.speaking, let current = self.currentSpeech, ObjectIdentifier(current) == id else { return }
+            self.measure()
             self.currentSpeech = nil
             self.heard = true
             self.playNextCue()

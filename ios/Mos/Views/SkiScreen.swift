@@ -342,6 +342,7 @@ struct LastRunCard: View {
                 if let iq = recap.iq { ScoreText(score: iq, size: 26, label: ScoreName.title) }
             }
             if let change = recap.change { Text(change).font(MosFont.of(13, .medium)).lineSpacing(3) }
+            if let practice = recap.practice { Text(practice).font(MosFont.of(13, .medium)).lineSpacing(3) }
             if let text = recap.text { Text(text).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).lineSpacing(3) }
             if let drill = recap.drill, model.mode != .restart, model.mode != .pro || model.card != nil || model.exercise != drill {
                 Button("TRY \(drill.rawValue.uppercased())") { model.acceptDrill(drill) }.buttonStyle(MainPillStyle(outlined: true))

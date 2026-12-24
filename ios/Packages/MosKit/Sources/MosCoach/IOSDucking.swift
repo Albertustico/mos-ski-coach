@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVFoundation
 import Foundation
+import MosCoachCore
 
 @MainActor
 final class IOSDucking {
@@ -60,29 +61,17 @@ final class IOSDucking {
 
     func setMusic(_ index: Int) {
         music.stop()
-        style = (1...3).contains(index) ? index : 0
+        style = BeatTrack(rawValue:index)?.rawValue ?? 0
         restore()
     }
 
     private func schedule() {
-        guard (1...3).contains(style) else { return }
+        guard let loop = BeatTrack(rawValue:style)?.loop else { return }
         music.stop()
-        let frames = [0,27562,23625,21000][style]
-        let notes = [[110,165,220,330],[131,196,262,294],[147,220,294,370]][style-1]
-        let count = frames*8
-        guard let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(count)),
+        guard let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(loop.count)),
               let samples = buffer.floatChannelData?[0] else { return }
         buffer.frameLength = buffer.frameCapacity
-        for i in 0..<count {
-            let beat = i/frames
-            let t = Double(i%frames)/44100
-            let f = Double(notes[(beat*style+beat/4)%4])
-            let phase = 2*Double.pi*t
-            let pad = (sin(phase*f)+0.4*sin(phase*f*1.5))*exp(-5*t)
-            let kick = sin(phase*(52+65*exp(-20*t)))*exp(-14*t)
-            let fade = min(1,min(t*150,Double(frames-i%frames)/400))
-            samples[i] = Float(fade*(0.09*pad+0.14*kick))
-        }
+        for (i,value) in loop.enumerated() { samples[i] = value }
         music.scheduleBuffer(buffer,at:nil,options:.loops)
     }
 

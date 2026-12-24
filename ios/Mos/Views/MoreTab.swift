@@ -259,6 +259,7 @@ struct VoicesPage: View {
                     }
                 }
                 Text(MosVoice.choice(voice).note).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                if !voice.isEmpty, let note = model.ridePaceNote { Text(note).font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
                 VStack(alignment: .leading, spacing: 9) {
                     Caps("Private recordings").padding(.leading, 20)
                     PrivateRecordings().padding(20).instrumentCard()

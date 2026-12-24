@@ -557,6 +557,7 @@ private struct OtherTip: View {
 struct TrainedSkillsCard: View {
     @Environment(AppModel.self) private var model
     let date: Date
+    private func kind(_ practice: Practice) -> String { if case .card(let card) = practice { return card.discipline.rawValue } else { return "Drill" } }
     var body: some View {
         let entries = model.trainingDays.entries(on: date)
         if !entries.isEmpty {
@@ -565,12 +566,15 @@ struct TrainedSkillsCard: View {
                 ForEach(entries) { entry in
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(entry.card.title).font(MosFont.of(14, .medium))
-                            Text("\(entry.card.discipline.rawValue) \u{00B7} \(entry.turns) counted turn\(entry.turns == 1 ? "" : "s")" + (entry.earned == nil ? " \u{00B7} no new level" : ""))
+                            Text(entry.practice.title).font(MosFont.of(14, .medium))
+                            Text("\(kind(entry.practice)) \u{00B7} \(entry.turns) counted turn\(entry.turns == 1 ? "" : "s")" + (entry.earned == nil ? " \u{00B7} no new level" : ""))
                                 .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                         }
                         Spacer(minLength: 0)
-                        if let level = entry.earned { LevelBadge(level: level, width: 44) }
+                        // the shield belongs to the 30 levels of a skill, a drill has 20 of its own
+                        if let level = entry.earned {
+                            if case .card = entry.practice { LevelBadge(level: level, width: 44) } else { Text("Drill level \(level)").font(MosFont.of(12, .medium)) }
+                        }
                     }.accessibilityElement(children: .combine)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(22).instrumentCard()

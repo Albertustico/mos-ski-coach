@@ -87,7 +87,7 @@ final class VoiceCommandEngine {
     private var task: SFSpeechRecognitionTask?
     private var generation = 0
     private var hasTap = false
-    private var transcript = ""
+    private var ear = Listening(wake:false)
     private var answer: ((String) -> Void)?
     private var silence: Task<Void,Never>?
 
@@ -101,7 +101,7 @@ final class VoiceCommandEngine {
         }
         generation += 1
         let token = generation
-        transcript = ""
+        ear = Listening(wake:wake)
         answer = callback
         running = true
         armed = wake
@@ -149,33 +149,31 @@ final class VoiceCommandEngine {
                     let failed = error != nil
                     Task { @MainActor in
                         guard let self, self.generation == token else { return }
-                        if self.armed {
-                            guard let text, Wake.tail(text) != nil else {
-                                if final || failed { self.finish(cancel:true) }
-                                return
+                        for step in self.ear.hear(text,final:final,failed:failed) {
+                            switch step {
+                            case .cancel: self.finish(cancel:true)
+                            case .woke:
+                                self.armed = false
+                                self.listening = true
+                                self.message = "Listening…"
+                                self.confirm()
+                                self.timeout(Listening.patience,token)
+                            case .heard(let words):
+                                self.message = words
+                                self.silence?.cancel()
+                                self.silence = Task {
+                                    try? await Task.sleep(for: .seconds(Listening.pause))
+                                    if !Task.isCancelled && self.generation == token { self.finish() }
+                                }
+                            case .finish: self.finish()
                             }
-                            self.armed = false
-                            self.listening = true
-                            self.message = "Listening…"
-                            self.confirm()
-                            self.timeout(6,token)
                         }
-                        if let text = wake ? text.flatMap(Wake.tail) : text, !text.isEmpty {
-                            self.transcript = text
-                            self.message = text
-                            self.silence?.cancel()
-                            self.silence = Task {
-                                try? await Task.sleep(for: .milliseconds(1300))
-                                if !Task.isCancelled && self.generation == token { self.finish() }
-                            }
-                        }
-                        if final || failed { self.finish() }
                     }
                 }
                 audio.prepare()
                 try audio.start()
                 message = wake ? "Hey Coach · on" : "Listening…"
-                timeout(wake ? 48 : 6,token)
+                timeout(wake ? Listening.wait : Listening.patience,token)
             } catch { finish(error: "On-device recognition isn't available.") }
         }
     }
@@ -200,10 +198,10 @@ final class VoiceCommandEngine {
         // the coach may have started to speak meanwhile, then the session is no longer ours
         let session = AVAudioSession.sharedInstance()
         if session.category == .playAndRecord { try? session.setActive(false,options: .notifyOthersOnDeactivation) }
-        let callback = answer
+        let callback = answer, question = ear.question
         answer = nil
-        message = cancel ? "" : error ?? (transcript.isEmpty ? "Didn't catch a question. Tap to try again." : "")
-        if !cancel && error == nil && !transcript.isEmpty { callback?(transcript) }
-        transcript = ""
+        ear = Listening(wake:false)         // before the answer, which may open the microphone again
+        message = cancel ? "" : error ?? (question.isEmpty ? "Didn't catch a question. Tap to try again." : "")
+        if !cancel && error == nil && !question.isEmpty { callback?(question) }
     }
 }

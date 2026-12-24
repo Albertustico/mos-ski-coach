@@ -199,7 +199,7 @@ struct SkiView: View {
     private var coachCard: some View {
         VStack(alignment: .leading,spacing: 8) {
             Button { options = true } label: { VStack(spacing: 8) {
-                if model.mode == .pro { LevelProgress(window:model.window) }
+                if model.mode == .pro { LevelProgress() }
                 HStack {
                     VStack(alignment: .leading,spacing: 3) {
                         Text(model.mode.menuTitle).font(MosFont.of(20,.semibold))
@@ -411,8 +411,8 @@ struct ProgramView: View {
                         }.padding(.leading,16)
                     }
                     if mode == .pro {
-                        LevelProgress(window:model.window)
-                        LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:5)) {
+                        LevelProgress()
+                        if model.card == nil { LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:5)) {
                             ForEach(1...20,id:\.self) { n in
                                 Button { model.selectLevel(n) } label: {
                                     Text(String(n)).font(MosFont.number(17)).frame(maxWidth:.infinity,minHeight:48)
@@ -420,14 +420,11 @@ struct ProgramView: View {
                                         .background(n == model.window.level ? MosColor.iceBlue : MosColor.card,in:Capsule())
                                 }
                             }
-                        }
+                        } }
                         ForEach(Exercise.allCases,id:\.self) { item in
-                            Button(item.rawValue) { model.card = nil; model.exercise = item }.buttonStyle(BigButtonStyle(filled:model.exercise == item))
+                            Button(item.rawValue) { model.card = nil; model.exercise = item }.buttonStyle(BigButtonStyle(filled:model.card == nil && model.exercise == item))
                         }.padding(.leading,16)
-                        ForEach(model.exercise.steps,id:\.self) { Text($0) }
-                        if let drill = model.progress {
-                            Text("\(drill.drill.title): \(drill.hits) hits in \(drill.attempts) of 8 turns")
-                        }
+                        if let card = model.card { Text(card.tip); Text(card.basis) } else { ForEach(model.exercise.steps,id:\.self) { Text($0) } }
                         Text("16 hits in 20 valid turns unlock the next level.")
                     }
                     if mode != .track && mode != .flow && mode != .restart {
@@ -455,9 +452,7 @@ struct ProgramView: View {
             }
             Picker("Music",selection:$model.music) {
                 Text("Other app").tag(0)
-                Text("Glide").tag(1)
-                Text("Pulse").tag(2)
-                Text("Summit").tag(3)
+                ForEach(BeatTrack.allCases,id:\.self) { Text($0.title).tag($0.rawValue) }
             }
             Picker("Coach audio",selection:Binding(get:{ model.muted ? 2 : model.liveAudio ? 1 : 0 },set:{ n in
                 model.muted = n == 2
@@ -477,21 +472,26 @@ struct ProgramView: View {
     }
 }
 
+/// Level and window of what is practised now: the chosen card, or the exercise.
 struct LevelProgress: View {
-    let window: LevelWindow
+    @Environment(AppModel.self) private var model
     var body: some View {
+        let hits = model.card == nil ? model.window.window : model.training.hits
         VStack(alignment:.leading,spacing:9) {
             HStack {
-                Text("Drill level \(window.level) of 20").font(.headline)
+                VStack(alignment:.leading,spacing:2) {
+                    Text(model.practice.title).font(.headline)
+                    Text(model.card == nil ? "Drill level \(model.window.level) of 20" : "Skill level \(model.training.level) of 30").font(.subheadline)
+                }
                 Spacer()
-                Text("\(window.hits) of 20, target 16").monospacedDigit()
+                Text("\(hits.filter { $0 }.count) of 20, target 16").monospacedDigit()
             }
             HStack(spacing:3) {
                 ForEach(0..<20,id:\.self) { i in
-                    Capsule().fill(i < window.window.count ? (window.window[i] ? MosColor.teal : MosColor.warning) : MosColor.tile)
+                    Capsule().fill(i < hits.count ? (hits[i] ? MosColor.teal : MosColor.warning) : MosColor.tile)
                         .frame(height:i == 15 ? 18 : 12)
                 }
-            }.animation(.spring(response:0.3,dampingFraction:0.9),value:window.window)
+            }.animation(.spring(response:0.3,dampingFraction:0.9),value:hits)
         }.padding(.vertical,6)
     }
 }

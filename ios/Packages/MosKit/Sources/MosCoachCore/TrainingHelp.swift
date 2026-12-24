@@ -91,24 +91,25 @@ public struct TrainingDays: Codable, Equatable, Sendable {
         public var earned: Int?
     }
     public struct Entry: Equatable, Identifiable, Sendable {
-        public let card: PathSkill
+        public let practice: Practice
         public let turns: Int
         public let earned: Int?
-        public var id: String { card.key }
+        public var id: String { practice.key }
     }
     private var days = [String: [String: Work]]()
     public init() {}
     /// Call it once for every turn that counted. `earned`: the level this turn completed.
-    public mutating func record(_ card: PathSkill, earned: Int?, at date: Date, _ zone: TimeZone = .current) {
-        guard card.leveled else { return }
-        var work = days[SkiDayBook.key(date, zone)]?[card.key] ?? Work()
+    public mutating func record(_ practice: Practice, earned: Int?, at date: Date, _ zone: TimeZone = .current) {
+        if case .card(let card) = practice, !card.leveled { return }
+        var work = days[SkiDayBook.key(date, zone)]?[practice.key] ?? Work()
         work.turns += 1
         if let earned { work.earned = max(earned, work.earned ?? 0) }
-        days[SkiDayBook.key(date, zone), default: [:]][card.key] = work
+        days[SkiDayBook.key(date, zone), default: [:]][practice.key] = work
     }
-    /// In the order of the training paths.
+    /// In the order of the training paths, then the exercises.
     public func entries(on date: Date, _ zone: TimeZone = .current) -> [Entry] {
         guard let day = days[SkiDayBook.key(date, zone)] else { return [] }
-        return PathSkill.all.compactMap { card in day[card.key].map { Entry(card: card, turns: $0.turns, earned: $0.earned) } }
+        return (PathSkill.all.map(Practice.card) + Exercise.allCases.map(Practice.drill))
+            .compactMap { item in day[item.key].map { Entry(practice: item, turns: $0.turns, earned: $0.earned) } }
     }
 }

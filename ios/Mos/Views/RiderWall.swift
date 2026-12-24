@@ -39,12 +39,15 @@ struct RiderWall: View {
                     }
                     Stepper("Boot flex \(flex)",value:$flex,in:40...170,step:5)
                 }
-                Section("Personal bests") {
+                Section("Personal bests, all seasons") {
                     let evenest = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.max { $0.summary.edgeSimilarity < $1.summary.edgeSimilarity }
                     let today = runs.counted.filter { Calendar.current.isDateInToday($0.shownStart) }.reduce(0.0) { $0 + $1.descent }
                     link("\(ScoreName.title), best run",ranking.first.map { String($0.score) },ranking.first.map { .run($0.id) })
                     link("Edge similarity, best run",evenest.map { Show.int($0.summary.edgeSimilarity) + " %" },evenest.map { .metric($0.persistentModelID,nil,.similarity) })
                     LabeledContent("Active Coach streak",value:model.longest > 0 || runs.contains { $0.summary.rated } ? "\(model.longest)" : "--")
+                    if model.symBest > 0 { LabeledContent("Symmetry of one turn",value:"\(model.symBest) %") }
+                    if model.evenBest > 0 { LabeledContent("Controlled turns in a row",value:"\(model.evenBest)") }
+                    if model.bestConsistency > 0 { LabeledContent("30 s Rhythm & Carve",value:"\(model.bestConsistency) %") }
                     link("Vertical today",today > 0 ? Show.height(today) : nil,.day(Calendar.current.startOfDay(for:Date())))
                 }
                 Section {
@@ -64,15 +67,14 @@ struct RiderWall: View {
                     ForEach(marks.sorted { $0.goal > $1.goal }) { mark in Label(mark.title,systemImage:"medal.fill") }
                 } header: { Text("\(ScoreName.title) marks") }
                 footer: { Text("Personal marks, not a rank. A mark needs eight turns in a row in one style and stays once unlocked.") }
-                Section("Season badges") {
-                    let now = Date()
-                    let season = runs.counted.filter { SeasonIndex.year(of: $0.shownStart) >= SeasonIndex.year(of: now) }
-                    badge("10,000 vertical metres",season.reduce(0.0) { $0 + $1.descent } >= 10000)
-                    badge("\(ScoreName.title) Club, 120",season.contains { ($0.summary.altoIQ ?? 0) >= 120 })
-                    badge("98 % symmetry",model.symBest >= 98)
-                    badge("10 controlled turns in a row, even edges",model.evenBest >= 10)
-                    badge("30 s Rhythm & Carve",model.bestConsistency > 0)
-                }
+                Section {
+                    let season = SeasonIndex.year(of: Date())
+                    ForEach(SeasonBadge.allCases,id:\.self) { badge in row(badge,day:model.badges.day(badge,season:season)) }
+                    ForEach(model.badges.earlier(than:season),id:\.self) { year in
+                        LabeledContent(SeasonIndex.name(year),value:"\(model.badges.count(season:year)) of \(SeasonBadge.allCases.count)")
+                    }
+                } header: { Text("Season badges · \(SeasonIndex.name(SeasonIndex.year(of: Date())))") }
+                footer: { Text("Every season begins without badges. Those of earlier seasons stay.") }
                 Section("Your ten best runs, \(ScoreName.title)") {
                     let top = Array(ranking.prefix(10))
                     if top.isEmpty { Text("No scored run yet. A score needs both boot sensors.").foregroundStyle(MosColor.secondary) }
@@ -94,7 +96,12 @@ struct RiderWall: View {
         else { LabeledContent(title,value:value ?? "--") }
     }
 
-    private func badge(_ title:String,_ won:Bool) -> some View {
-        Label(title,systemImage:won ? "medal.fill" : "circle")
+    private func row(_ badge:SeasonBadge,day:Date?) -> some View {
+        let earned:String? = day.map { Show.shortDay($0) }
+        let symbol = day == nil ? "circle" : "medal.fill"
+        let state = earned.map { "earned on " + $0 } ?? "not earned this season"
+        return LabeledContent { Text(earned ?? "") } label: { Label(badge.title,systemImage:symbol) }
+            .accessibilityElement(children:.ignore)
+            .accessibilityLabel("\(badge.title), \(state)")
     }
 }
