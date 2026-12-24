@@ -5,17 +5,24 @@ import MosFusion
 public struct ScoreContext: Codable, Equatable, Sendable {
     /// `RunSummary.scoreVersion`
     public let version: String
-    public let discipline: Discipline
+    /// nil: medium turns. They are a style of their own, unless the rider trains carving or short turns.
+    public let discipline: Discipline?
     /// Kind of turn, snow and slope of the run (`RunReference.context`). nil: not clear enough.
     public let conditions: String?
-    public init(version: String, discipline: Discipline, conditions: String?) {
-        self.version = version; self.discipline = discipline; self.conditions = conditions
+    /// `AltoScore.contract`. Medium turns of a rider who trains short ones count as short, but with the standard weights.
+    public let contract: String?
+    public init(version: String, discipline: Discipline?, conditions: String?, contract: String? = nil) {
+        self.version = version; self.discipline = discipline; self.conditions = conditions; self.contract = contract
     }
     /// nil: no score, or one of an older version of the app, which cannot be compared.
     public init?(_ run: RunSummary, chosen: Discipline? = nil, conditions: String?) {
-        guard run.altoIQ != nil, let score = run.score, let discipline = Discipline(score, chosen: chosen) else { return nil }
-        self.init(version: score.version, discipline: discipline, conditions: conditions)
+        guard run.altoIQ != nil, let score = run.score else { return nil }
+        let discipline = Discipline(score, chosen: chosen)
+        guard discipline != nil || score.style == .medium && score.uneven != true else { return nil }
+        self.init(version: score.version, discipline: discipline, conditions: conditions, contract: score.contract)
     }
+    /// "Carving", "Short Turns" or "Medium turns".
+    public var title: String { discipline?.rawValue ?? TurnStyle.medium.title }
     /// For "5 points up" and for reasons.
     public func comparable(to other: Self?) -> Bool { conditions != nil && self == other }
 }
@@ -49,7 +56,8 @@ public extension Sequence where Element == RunSummary {
 
 /// "Did I improve since yesterday?" The best of both days, only for one style and one score version.
 public struct DayComparison: Equatable, Sendable {
-    public let discipline: Discipline
+    /// `ScoreContext.title`
+    public let style: String
     public let now, before: Int
     /// `today` newest first. The style skied last that both days have wins. nil: nothing comparable.
     public init?(today: [RunSummary], before: [RunSummary]) {
@@ -57,18 +65,22 @@ public struct DayComparison: Equatable, Sendable {
             guard let c = ScoreContext(run, conditions: nil) else { continue }
             func best(_ runs: [RunSummary]) -> Int? { runs.filter { ScoreContext($0, conditions: nil) == c }.compactMap(\.altoIQ).max() }
             guard let a = best(today), let b = best(before) else { continue }
-            discipline = c.discipline; now = a; self.before = b
+            style = c.title; now = a; self.before = b
             return
         }
         return nil
     }
 }
 
-/// Best scores of the runs, for each style and score version on its own.
+/// Best scores of the runs, for each style, score version and set of weights on its own.
 public struct RunBests: Codable, Equatable, Sendable {
     private var best: [String: Int] = [:]
     public init() {}
-    private static func key(_ c: ScoreContext) -> String { c.version + "/" + c.discipline.rawValue }
+    /// The weights only where they are not those of the style, so that the best scores saved before keep their place.
+    private static func key(_ c: ScoreContext) -> String {
+        let other = c.contract.flatMap { $0 == (c.discipline?.contract ?? .standard).id ? nil : "/" + $0 } ?? ""
+        return c.version + "/" + c.title + other
+    }
     public subscript(context: ScoreContext) -> Int? { best[Self.key(context)] }
     /// Returns the best score before this run, nil for the first one of this style.
     @discardableResult public mutating func record(_ iq: Int, _ context: ScoreContext) -> Int? {
@@ -89,8 +101,10 @@ public extension LiftReview {
     }
     /// One sentence about the record, always with the style. nil: there is no comparable record.
     func recordLines() -> [String] {
-        guard let before = recordBefore, let style = context?.discipline.rawValue.lowercased() else { return [] }
+        guard let before = recordBefore, let style = context?.title.lowercased() else { return [] }
         let gap = before - iq
+        // the last run was the best one: `change` has just said how far apart they are
+        if gap != 0, previous == before { return [gap > 0 ? "Your best for \(style) is \(before)." : "New best for \(style)."] }
         if gap > 0 { return ["Your best for \(style) is \(before).", "\(gap) points to your best for \(style)."] }
         if gap == 0 { return ["You matched your best for \(style)."] }
         return ["You beat your best for \(style) by \(-gap).", "New best for \(style), up \(-gap) points."]

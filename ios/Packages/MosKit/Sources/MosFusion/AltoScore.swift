@@ -5,7 +5,7 @@ import Foundation
 public struct AltoScore: Codable, Equatable, Sendable {
     /// Change it whenever the selection, the weights or the parts of `TurnQuality` change. Values of different versions
     /// must not be compared.
-    public static let currentVersion = "alto-iq.best8.4"
+    public static let currentVersion = "alto-iq.best8.5"
     public static let turnsNeeded = 8
     /// Neighbouring turns share their edge change. Anything longer is a movement that was not recognised or rejected.
     public static let maxPause = 0.25              // s
@@ -17,7 +17,7 @@ public struct AltoScore: Codable, Equatable, Sendable {
     public let value: Int
     /// `ScoreContract.id`. nil in scores of older versions, which used the standard weights for every style.
     public private(set) var contract: String?
-    /// Mean of the 8 turns.
+    /// Of the 8 turns, see `quality(of:version:)`.
     public let quality: TurnQuality
     /// Compare only scores of the same style.
     public let style: TurnStyle
@@ -53,12 +53,17 @@ public struct AltoScore: Codable, Equatable, Sendable {
             let first = i + 1 - turnsNeeded, window = turns[first...i]
             let uneven = window.map { $0.prediction?.uneven }
             guard Set(uneven.compactMap { $0 }).count <= 1, let style = style(of: window.compactMap { $0.prediction?.style }),
-                  let quality = TurnQuality.average(window.compactMap(\.quality)) else { continue }
+                  let quality = TurnQuality.window(window) else { continue }
             let contract = ScoreContract.of(style)
             all.append(AltoScore(value: contract.value(quality), contract: contract.id, quality: quality, style: style, uneven: uneven.contains(nil) ? nil : uneven[0],
                                  firstTurn: first, start: turns[first].start, end: turns[i].end))
         }
         return all
+    }
+
+    /// The parts that a score of this version gives these 8 turns. Up to best8.4 the evenness depended on the turns before the window.
+    public static func quality(of turns: ArraySlice<TurnMetrics>, version: String) -> TurnQuality? {
+        version == currentVersion ? .window(turns) : .average(turns.compactMap(\.quality))
     }
 
     /// Medium turns go together with short or with long ones. Short and long turns, or skidded and others, never do.

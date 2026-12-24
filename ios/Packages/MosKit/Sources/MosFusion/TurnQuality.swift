@@ -6,17 +6,30 @@ public struct TurnQuality: Codable, Equatable, Sendable {
     /// With the standard weights, whatever the style. The Alto:IQ of a run is `AltoScore.value`.
     public var iq: Int { ScoreContract.standard.value(self) }
 
+    /// `previous`: the turns before it. Only for the turn itself, a run is timed by `window`.
     mutating func time(_ m: TurnMetrics, previous: [TurnMetrics]) {
-        let durations = previous.suffix(5).map(\.duration)
-        let reference = median(durations)
+        rhythm = Self.rhythm(m, reference: median(previous.suffix(5).map(\.duration)))
+    }
+    /// 60 parts for a turn as long as the others, 40 for the time of the edge change. What is unknown leaves its place to the other one.
+    private static func rhythm(_ m: TurnMetrics, reference: Double) -> Double {
         let cadence: Double? = reference > 0 ? clamp(1 - abs(m.duration/reference - 1)/0.5) : nil
         let change = m.transitionMS.map { clamp((550 - Double($0))/400) }
         switch (cadence, change) {
-        case let (a?, b?): rhythm = 60*a + 40*b
-        case let (a?, nil): rhythm = 100*a
-        case let (nil, b?): rhythm = 100*b
-        default: rhythm = 50 // no previous turn or observed crossing yet
+        case let (a?, b?): return 60*a + 40*b
+        case let (a?, nil): return 100*a
+        case let (nil, b?): return 100*b
+        default: return 50 // no previous turn or observed crossing yet
         }
+    }
+
+    /// The four parts of turns that belong together. Their evenness is measured among themselves. The turns before them do not count,
+    /// so that a stop, a second recording or a lost turn cannot make the same turns look better.
+    static func window(_ turns: ArraySlice<TurnMetrics>) -> TurnQuality? {
+        let known = turns.compactMap(\.quality)
+        guard known.count == turns.count, var all = average(known) else { return nil }
+        let reference = median(turns.map(\.duration))
+        all.rhythm = mean(turns.map { rhythm($0, reference: reference) })
+        return all
     }
 
     /// Edging and rotary are harder to keep clean on ice, soft and uneven snow. The steepness of the slope never counts,

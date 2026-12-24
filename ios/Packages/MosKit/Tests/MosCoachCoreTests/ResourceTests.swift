@@ -49,16 +49,16 @@ final class ResourceTests: XCTestCase {
 
     func testDebriefBuilderRoutingAndReplay() {
         var builder = LiftBuilder()
-        var review = LiftReview(iq:99,previous:107,left:44,right:43,scores:[55,80,74,85])
-        review.previousScores = [78,81,69,85]
+        var review = LiftReview(iq:99,previous:107,left:44,right:43,scores:[74,80,55,85])
+        review.previousScores = [69,81,78,85]
         review.edgeGap = true
         XCTAssertTrue(builder.build(review,runID:"1",stopped:false,enabled:true).isEmpty)
         XCTAssertTrue(builder.build(review,runID:"1",stopped:true,enabled:false).isEmpty)
         let cues = builder.build(review,runID:"1",stopped:true,enabled:true)
-        XCTAssertEqual(cues.count,4)
+        XCTAssertEqual(cues.count,3,"the exercise is said by `tasks`")
         XCTAssertEqual(cues[2].id,"sum_037")
         XCTAssertTrue(builder.build(review,runID:"1",stopped:true,enabled:true).isEmpty)
-        XCTAssertTrue(LiftReview.answer("Warum niedriger?",review:review,temperatures:[])!.contains("balance"))
+        XCTAssertTrue(LiftReview.answer("Warum niedriger?",review:review,temperatures:[])!.contains("rotary, from 78 to 55"))
     }
 
     func testSeasonSkillsTopFiveOfLastFifty() {

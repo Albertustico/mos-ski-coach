@@ -7,7 +7,7 @@ final class AltoScoreTests: XCTestCase {
     private func prediction(_ kind: SwingKind = .medium, sure: Int = 85, uneven: Bool? = false) -> SwingPrediction {
         SwingPrediction(kind: kind, confidence: sure, highBand: 0.1, chopped: uneven)
     }
-    /// Turns of 1 s that follow each other, `level` for all four parts.
+    /// Turns of 1 s that follow each other, `level` for all four parts. The time of the edge change fits to a rhythm of 60 or more.
     private func row(_ levels: [Double], from start: Double = 100, right: Bool = true,
                      _ change: (Int, inout TurnMetrics) -> Void = { _, _ in }) -> [TurnMetrics] {
         levels.indices.map { i in
@@ -15,6 +15,7 @@ final class AltoScoreTests: XCTestCase {
             m.start = start + Double(i); m.duration = 1; m.isRight = (i % 2 == 0) == right
             m.maxEdge = 40; m.speed = 10; m.reliable = true
             m.quality = TurnQuality(balance: levels[i], edging: levels[i], rotary: levels[i], rhythm: levels[i])
+            m.transitionMS = 550 - 10 * Int(max(0, levels[i] - 60).rounded())
             m.prediction = prediction()
             change(i, &m)
             return m
@@ -46,7 +47,7 @@ final class AltoScoreTests: XCTestCase {
         XCTAssertEqual(s.end, 128)
         // inside one long row too, by comparison with every window
         let levels = (0..<40).map { 50 + 30 * sin(Double($0) * 0.7) + Double($0 % 5) }
-        let all = (0...32).map { TurnQuality.average(row(levels)[$0..<($0 + 8)].compactMap(\.quality))!.iq }
+        let all = (0...32).map { TurnQuality.window(row(levels)[$0..<($0 + 8)])!.iq }
         XCTAssertEqual(AltoScore.best(row(levels))?.value, all.max())
         XCTAssertEqual(AltoScore.best(row(levels))?.firstTurn, all.firstIndex(of: all.max()!))
     }
@@ -128,7 +129,7 @@ final class AltoScoreTests: XCTestCase {
     func testTheMedianIsTheMiddleOfTheSameWindows() throws {
         let levels = (0..<40).map { 50 + 30 * sin(Double($0) * 0.7) + Double($0 % 5) }
         let turns = row(levels)
-        let all = (0...32).map { TurnQuality.average(turns[$0..<($0 + 8)].compactMap(\.quality))!.iq }.sorted()
+        let all = (0...32).map { TurnQuality.window(turns[$0..<($0 + 8)])!.iq }.sorted()
         XCTAssertEqual(AltoScore.windows(turns).map(\.value).sorted(), all)
         XCTAssertEqual(AltoMedian(turns)?.value, all[16])
         XCTAssertLessThan(try XCTUnwrap(AltoMedian(turns)).value, try XCTUnwrap(AltoScore.best(turns)).value)

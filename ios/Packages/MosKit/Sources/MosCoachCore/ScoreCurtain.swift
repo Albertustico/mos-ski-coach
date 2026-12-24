@@ -26,8 +26,5 @@ public struct ScoreCurtain: Equatable, Sendable {
 
 public extension LiftReview {
     /// The same review without a number of the score. As in `parts`, nothing is there if the areas are not known.
-    var partsWithoutScore: [String] {
-        guard parts.count == 4, let focus else { return [] }
-        return [parts[1], (evidence ?? "Next, work on \(focus.rawValue).") + " " + focus.advice(variant ?? 0), parts[3]]
-    }
+    var partsWithoutScore: [String] { words(nil, unmeasured: focus.map { "Next, work on \($0.rawValue)." }) }
 }

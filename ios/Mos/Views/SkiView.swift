@@ -46,7 +46,7 @@ struct SkiView: View {
                     if !model.active {
                         VStack(alignment: .leading,spacing: 8) {
                             Label("Ask the coach", systemImage: "waveform").font(MosFont.of(18,.semibold))
-                            Text("Tap the microphone and ask how your last run was. Questions are understood in German only, for example „Wie war mein letzter Run?“")
+                            Text("Tap the microphone and ask in English, for example “How was my last run?” or “Why was it lower?”")
                                 .font(MosFont.of(16)).foregroundStyle(MosColor.secondary)
                         }.frame(maxWidth: .infinity,alignment: .leading).padding(14)
                     } else {

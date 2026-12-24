@@ -9,7 +9,7 @@ final class ScoreExplanationTests: XCTestCase {
             var t = TurnMetrics()
             t.start = 2 * Double(i); t.duration = 2; t.isRight = i % 2 == 0; t.reliable = true; t.maxEdge = 40
             t.edgeSimilarity = i < weak ? 20 : similarity
-            t.parallelism = 90
+            t.parallelism = 90; t.transitionMS = i < weak ? 550 : 250       // a rhythm of 60 and 90
             t.quality = i < weak ? TurnQuality(balance: 20, edging: 20, rotary: 20, rhythm: 20) : TurnQuality(balance: 80, edging: 70, rotary: 60, rhythm: 90)
             t.prediction = SwingPrediction(kind: kind, confidence: 90, styleConfidence: 90, cleanConfidence: 90, surface: surface,
                                            surfaceConfidence: surface == nil ? nil : 90, grade: nil, highBand: 0, chopped: false)
@@ -25,7 +25,7 @@ final class ScoreExplanationTests: XCTestCase {
         XCTAssertEqual(Metric.similarity.meanValue(e.turns), 80)
         XCTAssertEqual(Metric.similarity.meanValue(all), 50)
         XCTAssertEqual(e.discipline, .short)
-        XCTAssertEqual(e.scopeText, "Turns 9 to 16 of the run, the 8 behind the score. Short turns, score version best8.4.")
+        XCTAssertEqual(e.scopeText, "Turns 9 to 16 of the run, the 8 behind the score. Short turns, score version best8.5.")
     }
 
     func testTurnsThatDoNotFitTheScoreAreNotCalledItsTurns() {
@@ -86,7 +86,7 @@ final class ScoreExplanationTests: XCTestCase {
 
     func testMissingValuesAreCountedAndNeverZero() {
         var all = turns()
-        for i in 8..<11 { all[i].transitionMS = 200 }
+        for i in all.indices { all[i].transitionMS = (8..<11).contains(i) ? 200 : nil }
         let e = ScoreExplanation(RunSummary(turns: all), turns: all)
         XCTAssertEqual(e.note(.metric(.transition)), "Counts in Rhythm · 3 of 8 turns")
         XCTAssertEqual(Metric.transition.meanValue(e.turns), 200)
@@ -147,7 +147,7 @@ final class ScoreExplanationTests: XCTestCase {
 
     func testTheUsualValueNeedsAllScoredTurnsAndNeverIsAnAngle() throws {
         var partly = turns()
-        for i in 8..<15 { partly[i].transitionMS = 100 }
+        for i in partly.indices { partly[i].transitionMS = (8..<15).contains(i) ? 100 : nil }
         let runs = (1...5).map { input($0, partly) }
         let usual = try XCTUnwrap(PersonalReference(for: input(9, turns()), others: runs))
         XCTAssertNil(usual.usual(.transition))

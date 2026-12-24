@@ -12,7 +12,8 @@ public struct SpeechGate: Sendable {
         /// Only `test` sets it.
         fileprivate(set) public var isTest = false
     }
-    public enum Hold: Hashable, Sendable { case muted, interruption, headphones }
+    /// `silentMode`: the mode without audio. Nothing gets past it, whoever asks.
+    public enum Hold: Hashable, Sendable { case muted, silentMode, interruption, headphones }
     /// What the player has to do now. `stop` always comes before `start`.
     public struct Step: Equatable, Sendable {
         public var stop = false

@@ -63,4 +63,7 @@ public enum VoiceEvent: String, CaseIterable, Codable, Sendable {
     case soundRecord = "sound.record", soundBadge = "sound.badge", soundDrillStart = "sound.drillStart"
     case soundListenStart = "sound.listenStart", soundListenEnd = "sound.listenEnd"
     case soundNotUnderstood = "sound.notUnderstood", soundRecordingError = "sound.recordingError"
+
+    /// A correction or an idea for the next run. Only that belongs to "Today's Tips", no praise, status, number or answer.
+    public var isAdvice: Bool { rawValue.hasPrefix("ride.") || rawValue.hasPrefix("next.") || self == .debriefRhythm }
 }

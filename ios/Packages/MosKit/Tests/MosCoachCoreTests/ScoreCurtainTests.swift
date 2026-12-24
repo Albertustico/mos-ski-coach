@@ -60,8 +60,8 @@ final class ScoreCurtainTests: XCTestCase {
         var open = LiftBuilder(), hidden = LiftBuilder()
         let all = open.build(review(), runID: "a", stopped: true, enabled: true)
         let cues = hidden.build(review(), runID: "a", stopped: true, enabled: true, hidingScore: true)
-        XCTAssertEqual(all.count, 4)
-        XCTAssertEqual(cues.count, 3)
+        XCTAssertEqual(all.count, 3)
+        XCTAssertEqual(cues.count, 2)
         cues.compactMap(\.spoken).forEach { assertNoScore($0) }
         var moving = LiftBuilder()
         XCTAssertEqual(moving.build(review(), runID: "a", stopped: false, enabled: true, hidingScore: true), [], "it unlocks nothing")
