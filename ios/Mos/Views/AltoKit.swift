@@ -30,7 +30,7 @@ struct ScoreText: View {
         return VStack(spacing: 1) {
             Text(score.map(String.init) ?? "--").font(MosFont.of(size, .medium)).monospacedDigit()
                 .contentTransition(.numericText())
-            Text(label).font(MosFont.of(max(9, size * 0.42))).lineLimit(1).fixedSize().opacity(bed == nil ? 0.7 : 1)
+            Text(label).font(MosFont.of(max(9, size * 0.42))).lineLimit(1).fixedSize().opacity(bed == nil && contrast != .increased ? 0.7 : 1)
                 .background { Capsule().fill(under).padding(-5).blur(radius: 2) }
         }
         .foregroundStyle(color)
@@ -73,11 +73,11 @@ struct ScoreTile: View {
     var score: Int?
     var color = Color.white
     var label: String = ScoreName.title
-    /// nil on a dark card, where the pale tile of the reference is readable as it is.
+    /// nil for the pale tile of the reference.
     var tone: Color? = WhiteTextBed.teal
     @Environment(\.colorSchemeContrast) private var contrast
     private var back: Color {
-        guard let tone, color == .white else { return color.opacity(0.18) }
+        guard let tone, color == .white else { return Color.white.opacity(0.18) }
         return tone.opacity(WhiteTextBed.opacity(WhiteTextBed.tile, contrast))
     }
     var body: some View {

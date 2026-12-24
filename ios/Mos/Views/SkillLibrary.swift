@@ -24,6 +24,7 @@ extension PathSkill {
 struct CoachingTab: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorSchemeContrast) private var contrast
     let entries: [SeasonIndex.Entry]
     private var segments: [SkillSegment] { entries.map(\.segment) }
     @Binding var lesson: SkillRoute?
@@ -119,22 +120,21 @@ struct CoachingTab: View {
     /// White is hard to read on the orange and on the grey without a score.
     private static func seasonText(_ best: Int?) -> Color { (best ?? 0) >= 120 ? .white : Color(hex: 0x25262F) }
 
-    /// The tile takes the tone of its card. The dark card of 120 to 159 needs none.
-    private static func seasonTone(_ best: Int?) -> Color? {
-        guard let best else { return MosColor.navy }
-        return best >= 160 ? WhiteTextBed.teal : best >= 120 ? nil : Color(hex: 0x5A2E14)
-    }
-
     private func seasonBest(_ report: SkillReport) -> some View {
         let best = report.best[discipline]
+        // As the reference in the normal view. With Increase Contrast dark text on the same gradient, at least 6 to 1;
+        // the dark card of 120 to 159 keeps white, which is readable there.
+        let dark = best.map { $0 >= 120 && $0 < 160 } ?? false
+        let ink: Color? = contrast == .increased && !dark ? Color(hex: 0x041441) : nil
+        let caption: Color = ink ?? Self.seasonText(best)
         return Button { leaders = true } label: {
             HStack {
-                ScoreTile(score: best, label: "Segment", tone: Self.seasonTone(best))
+                ScoreTile(score: best, color: ink ?? .white, label: "Segment", tone: nil)
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
-                    Caps("Season best", size: 14, color: Self.seasonText(best))
-                    if let gain { Text("+\(gain) since season start").font(MosFont.of(12, .medium)).foregroundStyle(Self.seasonText(best)) }
-                }.modifier(SeasonBed(on: (best ?? 0) >= 160)).padding(.trailing, 12)
+                    Caps("Season best", size: 14, color: caption)
+                    if let gain { Text("+\(gain) since season start").font(MosFont.of(12, .medium)).foregroundStyle(caption) }
+                }.padding(.trailing, 12)
             }
             .padding(13).frame(minHeight: 105)
             .background(Self.seasonFill(best), in: RoundedRectangle(cornerRadius: 38, style: .continuous))
@@ -587,13 +587,5 @@ struct TipJournal: View {
                 .pageTitle("Today's tips", color: MosColor.tile, root: true)
                 .toolbar { Button("Done") { dismiss() } }
         }
-    }
-}
-
-/// Only the bright gradient of a best season needs the bed, the dark and the orange card do not.
-private struct SeasonBed: ViewModifier {
-    let on: Bool
-    func body(content: Content) -> some View {
-        if on { content.whiteTextBed() } else { content }
     }
 }
