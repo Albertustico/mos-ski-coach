@@ -67,7 +67,7 @@ public extension RunSummary {
         if rated { return nil }
         if phone != nil { return "Recorded with the iPhone only. Technique needs both boot sensors." }
         if turnCount == 0 { return "No turns were detected, so no technique was measured." }
-        if hasGap == true { return "The sensor data has a gap, so this run gets no technique values and no score." }
+        if hasGap == true { return "Part of this run was not measured reliably, so it gets no technique values and no score." }
         return "No reliable boot measurement. Edge angles and technique are unknown for this run."
     }
 }

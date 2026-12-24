@@ -17,8 +17,15 @@ public final class MosVoice: NSObject {
             }
         }
     }
-    /// A sentence begins.
-    public var onSpoken: ((String) -> Void)?
+    /// The mode without audio: nothing is spoken and no tone sounds, whoever asks.
+    public var silent = false {
+        didSet {
+            guard silent != oldValue else { return }
+            if silent { stop(); perform(gate.hold(.silentMode, now: now)) } else { gate.release(.silentMode) }
+        }
+    }
+    /// A sentence begins. true: it is advice, see `VoiceEvent.isAdvice`.
+    public var onSpoken: ((String, Bool) -> Void)?
     /// The sentence that began last has ended. true: it was played to the end.
     public var onSpokenEnd: ((Bool) -> Void)?
     private var sentence = false
@@ -27,7 +34,7 @@ public final class MosVoice: NSObject {
         sentenceEnds()
         sentence = true
         heard = false
-        onSpoken?(text)
+        onSpoken?(text, advice)
     }
     private func sentenceEnds() {
         guard sentence else { return }
@@ -55,6 +62,7 @@ public final class MosVoice: NSObject {
     private let mix = IOSDucking()
     private var currentSpeech: AVSpeechUtterance?
     private var fallback = ""
+    private var advice = false              // of the current cue
     private let english: [String:String]
     public private(set) var speaking = false
     private var history = RecentCueHistory()
@@ -128,9 +136,6 @@ public final class MosVoice: NSObject {
         if catalog.clips[cue.id]?.isSound == true { return "" }
         return cue.spoken ?? english[cue.id] ?? catalog.clips[cue.id]?.text ?? cue.id.replacingOccurrences(of:"_",with:" ")
     }
-
-    /// What the voice says about sensors, saving and the like. None of it is a tip.
-    public var statusLines: [String] { english.filter { $0.key.hasPrefix("sys_") }.map(\.value) }
 
     public func music(_ index: Int) { stop(); mix.setMusic(index) }
     /// One tone for a confirmed hit. Without the private recording it is the built-in one.
@@ -352,6 +357,7 @@ public final class MosVoice: NSObject {
         }
         let cue = rest.removeFirst()
         fallback = text(for:cue)
+        advice = cue.spoken == nil && (cue.id.hasPrefix("mx_") || triggerOf[cue.id].flatMap(VoiceEvent.init)?.isAdvice == true)
         if cue.spoken == nil, let url = files[cue.id], let clip = try? AVAudioPlayer(contentsOf:url) {
             player = clip
             clip.delegate = self

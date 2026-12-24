@@ -390,7 +390,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 break       // an estimate that was never checked with real jumps: it is stored, but nobody is praised for it
             case .state(let new, _):
                 if engine?.usesPhone == false { for side in Side.allCases { sensors.send(.liftMode(new == .lift), to: side) } }
-                if new == .run && !runOpen {
+                // after a short stop the same run goes on, see `RunCounter`
+                if new == .run, !runOpen || engine?.live.turns == 0 {
                     runOpen = true
                     if let cue = coach.runStarted(t: t) { say([cue]) }
                 }

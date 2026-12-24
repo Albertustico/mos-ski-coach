@@ -90,7 +90,7 @@ final class SeasonFiguresTests: XCTestCase {
         XCTAssertTrue(new(70).rated)
         var gap = new(70); gap.hasGap = true
         XCTAssertFalse(gap.rated)
-        XCTAssertTrue(gap.unratedReason!.contains("gap"))
+        XCTAssertTrue(gap.unratedReason!.contains("not measured reliably"))
         XCTAssertTrue(RunSummary().unratedReason!.contains("No turns"))
     }
 

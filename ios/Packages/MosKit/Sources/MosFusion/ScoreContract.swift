@@ -27,6 +27,11 @@ public struct ScoreContract: Equatable, Sendable {
         version != nil && version != "alto-iq.best8.1" && version != "alto-iq.best8.2"
     }
 
+    /// The weights a score was made with, by `AltoScore.contract`. nil: unknown.
+    public static func named(_ id: String?) -> ScoreContract? { [standard, short].first { $0.id == id } }
+    /// In the order balance, edging, rotary, rhythm.
+    public var weights: [Double] { [balance, edging, rotary, rhythm] }
+
     /// 0...160
     public func value(_ q: TurnQuality) -> Int {
         let weighted = balance * q.balance + edging * q.edging + rotary * q.rotary + rhythm * q.rhythm

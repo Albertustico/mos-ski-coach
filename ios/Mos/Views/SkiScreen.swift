@@ -109,8 +109,7 @@ struct SkiScreen: View {
                     Button("Training and challenges", systemImage: "medal") { sheet = .programs }
                     Button("Audio coaching", systemImage: "waveform") { leave(.audio) }
                     Button(model.muted ? "Unmute coach" : "Mute coach", systemImage: model.muted ? "speaker.wave.2" : "speaker.slash") { model.muted.toggle() }
-                    Button(model.focusOnly ? "End focus mode" : "Focus mode, hide scores", systemImage: model.focusOnly ? "eye" : "eye.slash") { model.setFocusOnly(!model.focusOnly) }
-                        .disabled(!model.canSwitchFocusOnly)
+                    FocusModeButton()
                     Button("Map style", systemImage: "map") { sheet = .layers }
                     Button("Calibration and diagnostics", systemImage: "gyroscope") { leave(.diagnostics) }
                 } label: { Image(systemName: "gearshape").font(.system(size: 18)).frame(width: 40, height: 44) }.accessibilityLabel("Settings")
@@ -202,15 +201,13 @@ struct SkiScreen: View {
                         Text(hint).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if model.offersSensors { sensorsReady }
-                    if model.active { live }
-                    if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
+                    if model.active { LiveNumbers() }
+                    if let recap = model.recap { LastRunCard(recap: recap) }
+                    if model.active && !model.usesPhone { DoubtNotice() }
                     if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem ?? (model.active ? model.batteryNotice : nil)) {
                         Text(problem).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     SkiPanel(index: index, section: $section)
-                    if let drill = model.offered {
-                        Button("START \(drill.rawValue.uppercased())") { model.acceptDrill() }.buttonStyle(MainPillStyle(outlined: true))
-                    }
                 }.padding(.horizontal, 15).padding(.bottom, 14)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -240,17 +237,6 @@ struct SkiScreen: View {
         .overlay(alignment: .topLeading) { MapCredit().offset(y: -26).opacity(tall ? 0 : 1) }
     }
 
-    private var live: some View {
-        HStack {
-            TimelineView(.periodic(from: .now, by: 1)) { clock in
-                Stat(title: "Time", value: Show.time(model.recordingTime(at: clock.date)))
-            }
-            Stat(title: "Turns", value: String(model.live.turnsTotal))
-            Stat(title: "Vert", value: Show.height(model.live.descent))
-            Stat(title: "Speed", value: (model.paused ? nil : model.live.knownSpeed).map { Show.speed($0) } ?? "--")
-        }.padding(.horizontal, 20).frame(minHeight: 62).background(MosColor.tile, in: Capsule())
-    }
-
     private func begin() {
         guard !RawDataCleaner.shared.working else { return }
         withAnimation(.spring(duration: 0.35)) { model.toggleSession() }
@@ -262,6 +248,57 @@ struct SkiScreen: View {
             Label("Both boot sensors are connected", systemImage: "sensor").font(MosFont.of(16, .medium))
             Text("Alto is set to record with the iPhone, without edge angles and \(ScoreName.title).").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             Button("USE BOOT SENSORS") { withAnimation { _ = model.prefer(phone: false) } }.buttonStyle(MainPillStyle(outlined: true))
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+}
+
+// `model.live` changes ten times a second. Only these small views read it, so that the map and the panel are not built anew each time.
+
+private struct LiveNumbers: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        HStack {
+            TimelineView(.periodic(from: .now, by: 1)) { clock in
+                Stat(title: "Time", value: Show.time(model.recordingTime(at: clock.date)))
+            }
+            Stat(title: "Turns", value: String(model.live.turnsTotal))
+            Stat(title: "Vert", value: Show.height(model.live.descent))
+            Stat(title: "Speed", value: (model.paused ? nil : model.live.knownSpeed).map { Show.speed($0) } ?? "--")
+        }.padding(.horizontal, 20).frame(minHeight: 62).background(MosColor.tile, in: Capsule())
+    }
+}
+private struct FocusModeButton: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Button(model.focusOnly ? "End focus mode" : "Focus mode, hide scores", systemImage: model.focusOnly ? "eye" : "eye.slash") { model.setFocusOnly(!model.focusOnly) }
+            .disabled(!model.canSwitchFocusOnly)
+    }
+}
+private struct DoubtNotice: View {
+    @Environment(AppModel.self) private var model
+    var body: some View { if model.live.mountDoubt { MountDoubt() } }
+}
+
+/// The last run at a stop, on the lift and after STOP: score, why it changed, and what to do next. It goes when the next run begins.
+struct LastRunCard: View {
+    @Environment(AppModel.self) private var model
+    let recap: RunRecap
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Caps("Last run · \(recap.run)", size: 11, color: MosColor.text)
+                    if let best = recap.best { Label(best, systemImage: "medal").font(MosFont.of(13, .medium)).foregroundStyle(MosColor.deepTeal) }
+                }
+                Spacer(minLength: 0)
+                if let iq = recap.iq { ScoreText(score: iq, size: 26, label: ScoreName.title) }
+            }
+            if let change = recap.change { Text(change).font(MosFont.of(13, .medium)).lineSpacing(3) }
+            if let text = recap.text { Text(text).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).lineSpacing(3) }
+            if let drill = recap.drill, model.mode != .restart, model.mode != .pro || model.card != nil || model.exercise != drill {
+                Button("TRY \(drill.rawValue.uppercased())") { model.acceptDrill(drill) }.buttonStyle(MainPillStyle(outlined: true))
+                    .accessibilityHint(drill.instruction)
+            }
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 }

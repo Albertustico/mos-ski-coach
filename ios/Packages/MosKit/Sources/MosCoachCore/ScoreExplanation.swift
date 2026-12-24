@@ -55,7 +55,7 @@ public struct ScoreExplanation: Sendable {
     private static func made(_ score: AltoScore, of turns: ArraySlice<TurnMetrics>) -> Bool {
         guard let first = turns.first, let last = turns.last, turns.allSatisfy({ $0.reliable == true && $0.quality != nil }),
               abs(first.start - score.start) < 0.01, abs(last.end - score.end) < 0.01,
-              let q = TurnQuality.average(turns.compactMap(\.quality)) else { return false }
+              let q = AltoScore.quality(of: turns, version: score.version) else { return false }
         return zip([q.balance, q.edging, q.rotary, q.rhythm], [score.quality.balance, score.quality.edging, score.quality.rotary, score.quality.rhythm])
             .allSatisfy { abs($0 - $1) < 0.01 }
     }
