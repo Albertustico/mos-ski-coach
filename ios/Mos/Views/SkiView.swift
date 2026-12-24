@@ -1,4 +1,5 @@
 import MosCoachCore
+import MosBLE
 import MosFusion
 import SwiftUI
 
