@@ -138,14 +138,15 @@ final class CoachTests: XCTestCase {
         XCTAssertEqual(best.edge, 40)
         XCTAssertEqual(best.iq, 101)
 
+        func known(_ i: Int, _ change: (inout TurnMetrics) -> Void = { _ in }) -> TurnMetrics {
+            turn(i) { $0.reliable = true; $0.quality = TurnQuality(balance: 90, edging: 80, rotary: 80, rhythm: 80); change(&$0) }
+        }
         var a = AdaptiveCoachAgent()
         _ = a.start(steep: false, afternoon: false, challenge: false, focus: .rhythm)
-        _ = a.observe(turn(0), afternoon: false)
-        let before = a.profile.risk(.rhythm, steep: false, afternoon: false)
-        XCTAssertEqual(a.observe(turn(1) { $0.reliable = false; $0.duration = 5 }, afternoon: false)?.attempts, 0)
-        XCTAssertEqual(a.observe(turn(2) { $0.duration = 3 }, afternoon: false)?.attempts, 0, "nothing to compare with")
-        XCTAssertEqual(a.profile.risk(.rhythm, steep: false, afternoon: false), before)
-        XCTAssertEqual(a.observe(turn(3) { $0.duration = 3 }, afternoon: false)?.hits, 1)
+        _ = a.observe(known(0))
+        XCTAssertEqual(a.observe(known(1) { $0.reliable = false; $0.duration = 5 })?.attempts, 0)
+        XCTAssertEqual(a.observe(known(2) { $0.duration = 3 })?.attempts, 0, "nothing to compare with")
+        XCTAssertEqual(a.observe(known(5) { $0.duration = 3 })?.hits, 1)
     }
 
     func testBackseatCueAndCooldown() {

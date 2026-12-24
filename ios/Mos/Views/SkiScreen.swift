@@ -129,7 +129,9 @@ struct SkiScreen: View {
 
     private var equipment: some View {
         let count = SensorPair.connected(model)
-        let battery = model.sensors.values.filter { $0.connected }.compactMap(\.battery).min()
+        // the weaker of the current values, old ones do not stand here
+        let readings = model.sensors.values.map { $0.batteryReading(at: MosClock.now) }
+        let battery = readings.compactMap(\.currentPercent).min()
         return HStack(spacing: 8) {
             if model.prefersPhone {
                 Image(systemName: "iphone").font(.system(size: 20))
@@ -140,7 +142,7 @@ struct SkiScreen: View {
                 }
                 if let battery {
                     Image(systemName: "battery.\(min(4, max(0, (battery + 12) / 25)) * 25)percent").font(.system(size: 18))
-                        .foregroundStyle(battery < 15 ? MosColor.warning : Color(hex: 0x1E9E5A))
+                        .foregroundStyle(readings.contains(where: \.warns) ? MosColor.warning : Color(hex: 0x1E9E5A))
                 }
             }
         }.frame(minWidth: 48, minHeight: 44)
@@ -194,9 +196,13 @@ struct SkiScreen: View {
             ScrollView {
                 VStack(spacing: 13) {
                     if model.paused { PauseNotice() }
+                    if !model.active && !model.prefersPhone && SensorPair.connected(model) > 0,
+                       let hint = BatteryPreflight(model.sensors, at: MosClock.now).hint {
+                        Text(hint).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if model.active { live }
                     if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
-                    if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem) {
+                    if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem ?? (model.active ? model.batteryNotice : nil)) {
                         Text(problem).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     SkiPanel(index: index, section: $section)

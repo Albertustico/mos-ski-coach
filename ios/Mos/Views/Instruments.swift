@@ -1,3 +1,4 @@
+import MosBLE
 import SwiftUI
 import MosFusion
 import Charts
@@ -123,5 +124,34 @@ struct TraceChart: View {
         .chartYScale(domain: lo...max(lo + 0.1, hi))
         .chartXScale(range: .plotDimension(padding: 0))
         .padding(.vertical, 4)
+    }
+}
+
+extension BatteryReading {
+    /// The percentage is an estimate from the voltage. An old value is named as such, an unknown one is never 0.
+    var text: String {
+        switch self {
+        case .unknown: return "--"
+        case .current(let s): return s.percent.map { "\($0) %" } ?? "--"
+        case .lastKnown(let s): return s.percent.map { "\($0) % last known" } ?? "--"
+        }
+    }
+    var currentPercent: Int? { isCurrent ? snapshot?.percent : nil }
+    var warns: Bool { isCurrent && (snapshot?.level ?? .normal) > .normal }
+}
+
+extension BatteryPreflight {
+    /// A line to read before the run. nil if both sensors are ready. It never keeps anybody from starting.
+    var hint: String? {
+        let lines = [Side.left, .right].compactMap { side -> String? in
+            let name = side == .left ? "Left" : "Right"
+            switch self[side] {
+            case .ready: return nil
+            case .low: return "\(name) sensor battery is low."
+            case .critical: return "\(name) sensor battery is very low. Charge it before the run."
+            case .unknown: return "\(name) sensor battery is unknown."
+            }
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
     }
 }

@@ -42,13 +42,20 @@ struct StartSki: AppIntent {
         return .result(dialog:"\(answer)")
     }
 }
+/// Siri would read a dialog aloud, past the mute button and during the descent. So both answers come from the coach, who
+/// knows when to be silent. The reason for a silence is on the screen.
 struct ReadIQ: AppIntent {
     static var title: LocalizedStringResource = "Ask for Alto:IQ"
-    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
-        let model = CoachDevice.model
-        let value = model.active ? model.latestTurn?.quality?.iq : nil
-        let answer = value.map { "Your last turn has \(ScoreName.title) \($0)." } ?? "No scored turn yet."
-        return .result(dialog:"\(answer)")
+    @MainActor func perform() async throws -> some IntentResult {
+        CoachDevice.model.readIQ()
+        return .result()
+    }
+}
+struct RepeatSkiTip: AppIntent {
+    static var title: LocalizedStringResource = "Repeat the last tip"
+    @MainActor func perform() async throws -> some IntentResult {
+        CoachDevice.model.repeatLastTip()
+        return .result()
     }
 }
 struct SkiFlow: AppIntent {
@@ -64,6 +71,7 @@ struct SkiShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent:StartSki(),phrases:["Start skiing with \(.applicationName)"],shortTitle:"Start skiing",systemImageName:"figure.skiing.downhill")
         AppShortcut(intent:ReadIQ(),phrases:["What is my current IQ in \(.applicationName)"],shortTitle:"Alto:IQ",systemImageName:"gauge")
+        AppShortcut(intent:RepeatSkiTip(),phrases:["Repeat the tip in \(.applicationName)"],shortTitle:"Repeat tip",systemImageName:"arrow.counterclockwise")
         AppShortcut(intent:SkiFlow(),phrases:["Switch to Flow in \(.applicationName)"],shortTitle:"Flow",systemImageName:"speaker.slash")
     }
 }
