@@ -147,11 +147,13 @@ struct Highlight: Identifiable {
     @MainActor static func day(_ runs: [Run]) -> [Highlight] {
         let counted = runs.counted
         var out = [Highlight]()
-        var best: (route: Route, iq: Int)?
-        for run in counted {
-            for (i, s) in RunAnalysis.of(run).segments.enumerated() where s.iq > (best?.iq ?? Int.min) { best = (.segment(run.persistentModelID, i), s.iq) }
+        // newest first, of the style skied last
+        let segments = counted.sorted { $0.start > $1.start }.flatMap { run in
+            RunAnalysis.of(run).segments.enumerated().reversed().map { i, s in (route: Route.segment(run.persistentModelID, i), segment: s) }
         }
-        if let best { out.append(Highlight(symbol: "star", title: "Best segment", value: "Score \(best.iq)", route: best.route)) }
+        if let best = segments.bestLikeNewest(\.segment) {
+            out.append(Highlight(symbol: "star", title: "Best segment", value: "\(best.segment.discipline.rawValue), \(best.segment.iq)", route: best.route))
+        }
         if let run = counted.max(by: { $0.descent < $1.descent }), run.descent > 0 {
             out.append(Highlight(symbol: "arrow.down.right", title: "Longest descent", value: "Run \(run.number), \(Show.height(run.descent))", route: .trace(run.persistentModelID, nil, .altitude)))
         }
@@ -165,8 +167,8 @@ struct Highlight: Identifiable {
     @MainActor static func season(_ runs: [Run], _ entries: [SeasonIndex.Entry]) -> [Highlight] {
         let counted = runs.counted
         var out = [Highlight]()
-        if let best = SeasonIndex.comparable(entries).max(by: { $0.segment.iq < $1.segment.iq }) {
-            out.append(Highlight(symbol: "star", title: "Best segment", value: "Score \(best.segment.iq), \(Show.shortDay(best.day))", route: best.route))
+        if let best = entries.bestLikeNewest(\.segment) {
+            out.append(Highlight(symbol: "star", title: "Best segment", value: "\(best.segment.discipline.rawValue), \(best.segment.iq), \(Show.shortDay(best.day))", route: best.route))
         }
         if let top = SeasonDays.most(counted, date: \.start, total: { $0.reduce(0.0) { $0 + $1.descent } }) {
             out.append(Highlight(symbol: "arrow.down.right", title: "Day with the most vertical", value: "\(Show.shortDay(top.day)), \(Show.height(top.value))", route: .day(top.day)))
@@ -494,12 +496,13 @@ struct RecapView: View {
     private func totals(_ loaded: Loaded) -> some View {
         let counted = season.counted
         let days = Set(counted.map { Calendar.current.startOfDay(for: $0.start) }).count
+        let best = loaded.entries.bestLikeNewest(\.segment)?.segment
         return VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 14) {
-                ScoreTile(score: SeasonIndex.comparable(loaded.entries).map(\.segment.iq).max(), label: "Segment")
+                ScoreTile(score: best?.iq, label: "Segment")
                 VStack(alignment: .leading, spacing: 5) {
                     Caps(SeasonIndex.name(year), size: 14, color: .white)
-                    Caps("Season best", size: 10, color: .white)
+                    Caps(best.map { "Season best, " + $0.discipline.rawValue } ?? "Season best", size: 10, color: .white)
                 }
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible())], alignment: .leading, spacing: 12) {
@@ -539,8 +542,7 @@ struct RecapView: View {
     }
 
     @ViewBuilder private func styles(_ entries: [SeasonIndex.Entry]) -> some View {
-        let ranked = SeasonIndex.comparable(entries)
-        let best = Discipline.allCases.compactMap { d in ranked.filter { $0.segment.discipline == d }.max { $0.segment.iq < $1.segment.iq } }
+        let best = Discipline.allCases.compactMap { d in entries.comparable(\.segment).filter { $0.segment.discipline == d }.max { $0.segment.iq < $1.segment.iq } }
         if !best.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Caps("Best segment per style", size: 12, color: MosColor.text).padding(.bottom, 8)

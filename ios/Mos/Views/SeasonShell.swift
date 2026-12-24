@@ -16,8 +16,6 @@ struct SeasonIndex {
         /// Position of the segment in its run.
         let part: Int
         let segment: SkillSegment
-        /// How the scores of the run were made, see `ScoreVersions`.
-        let version: String?
         var route: Route { .segment(run, part) }
     }
     var entries: [Entry] = []
@@ -31,12 +29,11 @@ struct SeasonIndex {
         var result = [Entry]()
         // a recording the rider called no ski run is in no best list either
         for run in runs where run.summary.rated && run.summary.countsInTotals {
-            let version = run.summary.scoreVersion
             if Task.isCancelled { return result }
             let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
-            let parts = SkillSegment.split(turns.sorted { $0.start < $1.start })
+            let parts = SkillSegment.split(turns.sorted { $0.start < $1.start }, scoreVersion: run.summary.scoreVersion)
             for i in parts.indices.reversed() {
-                result.append(Entry(day: run.start, run: run.persistentModelID, number: run.number, part: i, segment: parts[i], version: version))
+                result.append(Entry(day: run.start, run: run.persistentModelID, number: run.number, part: i, segment: parts[i]))
             }
             await Task.yield()
         }
@@ -44,16 +41,15 @@ struct SeasonIndex {
     }
 
     func entries(_ year: Int) -> [Entry] { entries.filter { Self.year(of: $0.day) == year } }
-    /// The entries that may be ranked against each other.
-    static func comparable(_ entries: [Entry]) -> [Entry] { ScoreVersions.latest(entries, date: \.day, version: \.version) }
-    func segments(_ year: Int) -> [SkillSegment] { Self.comparable(entries(year)).map(\.segment) }
+    func segments(_ year: Int) -> [SkillSegment] { entries(year).map(\.segment) }
     func best(on day: Date) -> Int? {
         top(on: day)?.segment.iq
     }
     func top(on day: Date) -> Entry? {
-        ActivityPick.best(entries, on: day, date: \.day, score: \.segment.iq)
+        entries.filter { Calendar.current.isDate($0.day, inSameDayAs: day) }.bestLikeNewest(\.segment)
     }
-    var top: Entry? { Self.comparable(entries).max { $0.segment.iq < $1.segment.iq } }
+    /// The best of the style skied last. Styles are not ranked against each other.
+    var top: Entry? { entries.bestLikeNewest(\.segment) }
     var best: SkillSegment? { top?.segment }
 }
 

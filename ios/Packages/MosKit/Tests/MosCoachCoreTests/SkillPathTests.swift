@@ -182,6 +182,49 @@ final class SkillPathTests: XCTestCase {
         XCTAssertNil(s.average(Discipline.moguls.path[2]))
     }
 
+    /// Edging 100, everything else 50: the old carving weights gave 116, the contract gives 104.
+    private func edgy(_ kind: SwingKind) -> [TurnMetrics] {
+        (0..<3).map { i in turn(i, 50, kind: kind) { $0.quality?.edging = 100 } }
+    }
+
+    func testSegmentsUseTheContractOfTheAltoIQ() throws {
+        for (kind, contract) in [(SwingKind.medium, ScoreContract.standard), (.gs, .standard), (.drift, .standard), (.short, .short)] {
+            let turns = edgy(kind), s = try XCTUnwrap(SkillSegment.split(turns).first)
+            XCTAssertEqual(s.iq, contract.value(try XCTUnwrap(turns[0].quality)), kind.rawValue)
+            XCTAssertEqual(s.scale, contract.id)
+        }
+        for d in Discipline.allCases { XCTAssertLessThanOrEqual(d.contract.edging, 0.30, d.rawValue) }
+    }
+
+    func testSegmentsOfOlderRunsKeepTheirValue() throws {
+        for version in [nil, "alto-iq.best8.1", "alto-iq.best8.2"] {
+            let carving = try XCTUnwrap(SkillSegment.split(edgy(.medium), scoreVersion: version).first)
+            XCTAssertEqual(carving.iq, 116)
+            XCTAssertEqual(carving.scale, SkillSegment.earlier)
+            XCTAssertEqual(SkillSegment.split(edgy(.short), scoreVersion: version).first?.iq, 96)
+        }
+        XCTAssertEqual(SkillSegment.split(edgy(.medium)).first?.iq, 104)
+    }
+
+    func testSegmentsOfTwoScalesAreNeverCompared() {
+        func part(_ iq: Int, _ d: Discipline = .carving, old: Bool = false) -> SkillSegment {
+            SkillSegment(discipline: d, iq: iq, metrics: [.grip: Double(iq)], scale: old ? SkillSegment.earlier : nil)
+        }
+        let newestFirst = [part(100), part(90), part(150, old: true), part(120, .short, old: true)]
+        let report = SkillReport(newestFirst: newestFirst, discipline: .carving)
+        XCTAssertEqual(report.best, [.carving: 100, .short: 120], "a style without a new segment keeps its older best")
+        XCTAssertEqual(report.leaders, [100, 90])
+        XCTAssertEqual(report.averages[.grip], 95)
+        XCTAssertEqual(SkillReport(newestFirst: [part(150, old: true)], discipline: .carving).leaders, [150])
+        XCTAssertEqual(newestFirst.bestLikeNewest { $0 }?.iq, 100)
+    }
+
+    func testTheBestSegmentIsOneOfTheStyleSkiedLast() {
+        let list = [80, 95, 95].map { SkillSegment(discipline: .short, iq: $0, metrics: [:]) } + [SkillSegment(discipline: .carving, iq: 140, metrics: [:])]
+        XCTAssertEqual(Array(list.enumerated()).bestLikeNewest(\.element)?.offset, 1, "of equal ones the newest")
+        XCTAssertNil([SkillSegment]().bestLikeNewest { $0 })
+    }
+
     // MARK: Active Coach with one metric
 
     func testOneMetricAsFocus() {

@@ -76,4 +76,17 @@ public struct Trophy:Identifiable,Equatable {
         list.append(Trophy(name:"All-Weather Carver",goal:4,value:conditions))
         return list
     }
+    /// The same with the runs behind the score, the oldest first. A club opens with one valid Alto:IQ of the present version that
+    /// reaches it, in whatever style: every run stands for itself. Until then the progress is the best of the style skied last.
+    /// `earned`: names that were unlocked before. They stay, also after a new score version.
+    public static func wall(runs:[RunSummary],earned:Set<String>,even:Int,chain:Int,vertical:Int,early:Bool,conditions:Int)->[Trophy] {
+        let valid = runs.filter { $0.countsInTotals && $0.interrupted != true && $0.altoIQ != nil && $0.score?.version == AltoScore.currentVersion }
+        let top = valid.compactMap(\.altoIQ).max() ?? 0
+        let list = wall(iq:valid.comparableScores.max() ?? 0,even:even,chain:chain,vertical:vertical,early:early,conditions:conditions)
+        let clubs = list.filter { $0.name.hasPrefix("Ski:IQ") }
+        let kept = clubs.filter { earned.contains($0.name) }.map(\.goal).max() ?? 0
+        return list.map { t in
+            clubs.contains(t) && t.goal <= max(top,kept) ? Trophy(name:t.name,goal:t.goal,value:max(t.goal,t.value)) : t
+        }
+    }
 }

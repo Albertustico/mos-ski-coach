@@ -90,7 +90,7 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var leaders: some View {
-        let scored = ScoreVersions.latest(season.filter { $0.summary.rated && value($0) != nil }, date: \.start, version: \.summary.scoreVersion)
+        let scored = ScoreVersions.latest(season.filter { $0.summary.rated && value($0) != nil }, date: \.start) { $0.summary.scoreGroup }
         if !scored.isEmpty {
             RowGroup(title: "Best run by estimated surface") {
                 ForEach([false, true], id: \.self) { rough in

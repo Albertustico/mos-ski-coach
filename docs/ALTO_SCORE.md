@@ -24,4 +24,10 @@ Die beiden PDF-Dokumente wurden über einen Textauszug gelesen, dessen Spalten b
 - Kein Vertrag gewichtet Edging über 30 oder Rhythm über 15.
 - Der Stil steht vor dem Wert fest. Es wird nie mit mehreren Gewichtungen gerechnet, um die beste zu nehmen: Die gemeinsamen Standardgewichte bestimmen wie bisher, in welchem Stil der Lauf zählt, danach konkurrieren nur Fenster dieses Stils.
 - Gespeicherte Läufe behalten Wert und Version. Verglichen wird nur bei gleicher Version und gleichem Stil (`scoreGroup`, `ScoreContext`).
-- Die Segmentwerte (`Discipline.weights`) sind kein Alto:IQ. Ihre Gewichte haben keine Quelle und wurden nicht übernommen.
+- Segmentwerte sind kein Alto:IQ, sie brauchen nur drei Schwünge.
+
+## Segmente, Bestwert und Trophäen
+- Segmente neuer Läufe nutzen dieselben Verträge. Segmentwerte sind nicht gespeichert, sie werden aus den Schwüngen berechnet. Läufe vor `best8.3` werden darum weiter mit den damaligen Gewichten (`Discipline.weights`) gerechnet und tragen `scale = segment.1`.
+- `comparable` lässt je Stil nur die Skala des neuesten Segments zu. `bestLikeNewest` nimmt den besten Wert im zuletzt gefahrenen Stil. Stile stehen nebeneinander, nie in einer Rangfolge.
+- Bester Alto:IQ (Ansage, Coach, Bestenliste): nur Stil und Version des letzten gewerteten Laufs.
+- Trophäen: ein einzelner Lauf mit gültigem Alto:IQ der aktuellen Version genügt, gleich in welchem Stil. Verdiente bleiben.

@@ -31,7 +31,7 @@ struct RunAnalysis {
         a.rows = run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
         a.track = run.track
         a.technique = summary.rated
-        if a.technique { a.segments = SkillSegment.split(a.rows) } else {
+        if a.technique { a.segments = SkillSegment.split(a.rows, scoreVersion: summary.scoreVersion) } else {
             // a gap or a missing boot measurement makes every technique value of the run unusable, not only the turns next to it
             for i in a.rows.indices { a.rows[i].reliable = false }
         }
@@ -196,9 +196,10 @@ struct DayView: View {
     private typealias Best = (style: Discipline, score: Int, key: (run: Run, segment: Int))
 
     private var best: [Best] {
-        DayBest.perStyle(runs.counted.flatMap { run in
-            RunAnalysis.of(run).segments.enumerated().map { i, s in (style: s.discipline, score: s.iq, key: (run: run, segment: i)) }
-        })
+        let all = runs.counted.sorted { $0.start < $1.start }.flatMap { run in
+            RunAnalysis.of(run).segments.enumerated().map { i, s in (segment: s, key: (run: run, segment: i)) }
+        }
+        return DayBest.perStyle(all.reversed().comparable(\.segment).reversed().map { (style: $0.segment.discipline, score: $0.segment.iq, key: $0.key) })
     }
 
     @ViewBuilder private var bestByStyle: some View {
@@ -501,6 +502,7 @@ struct SegmentView: View {
                 NavigationLink(value: Route.figure(id, index, .surface)) { surface(a) }
             }.fixedSize(horizontal: false, vertical: true)
             highlights(segment, id)
+            SegmentHalvesCard(turns: rows)
             HStack(alignment: .top, spacing: 0) {
                 NavigationLink(value: Route.figure(id, index, .tempo)) { figure("metronome", "Tempo", RunAnalysis.tempo(rows).map { Show.int($0) + " tpm" }) }
                 divider

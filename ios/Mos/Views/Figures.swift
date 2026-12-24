@@ -557,8 +557,9 @@ struct StyleView: View {
         ScrollView {
             LazyVStack(spacing: 14) {
                 if let entries {
+                    let rated = entries.comparable(\.segment)
                     HStack {
-                        ScoreTile(score: SeasonIndex.comparable(entries).map(\.segment.iq).max(), label: "Segment")
+                        ScoreTile(score: rated.map(\.segment.iq).max(), label: "Segment")
                         Spacer()
                         VStack(spacing: 10) {
                             Caps("Best ever", size: 12, color: .white)
@@ -573,11 +574,14 @@ struct StyleView: View {
                         }.padding(28).frame(maxWidth: .infinity).instrumentCard()
                     } else {
                         VStack(alignment: .leading, spacing: 17) {
-                            let ranked = SeasonIndex.comparable(entries)
-                            Caps("Last \(min(20, ranked.count)) segments", size: 12, color: MosColor.text)
-                            SegmentBars(entries: Array(ranked.prefix(20).reversed()))
+                            Caps("Last \(min(20, rated.count)) segments", size: 12, color: MosColor.text)
+                            SegmentBars(entries: Array(rated.prefix(20).reversed()))
                         }.padding(22).instrumentCard()
-                        ForEach(entries.indices, id: \.self) { i in row(entries[i]) }
+                        if rated.count < entries.count {
+                            Text("Runs marked \"earlier scoring\" keep their values and are not compared with newer ones.")
+                                .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                        }
+                        ForEach(entries.indices, id: \.self) { i in row(entries[i], earlier: entries[i].segment.scale != rated.first?.segment.scale) }
                     }
                 } else { ProgressView().padding(40) }
             }
@@ -591,13 +595,13 @@ struct StyleView: View {
         }
     }
 
-    private func row(_ entry: SeasonIndex.Entry) -> some View {
+    private func row(_ entry: SeasonIndex.Entry, earlier: Bool) -> some View {
         NavigationLink(value: entry.route) {
             HStack(spacing: 16) {
                 ScoreText(score: entry.segment.iq, size: 19, label: "Segment")
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Run \(entry.number)").font(MosFont.of(15, .medium))
-                    Text("\(Show.shortDay(entry.day)) · \(Show.turnText(entry.segment.turnRange.count))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                    Text("\(Show.shortDay(entry.day)) · \(Show.turnText(entry.segment.turnRange.count))\(earlier ? " · earlier scoring" : "")").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))

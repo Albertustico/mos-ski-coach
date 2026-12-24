@@ -274,6 +274,36 @@ public struct PisteDirectory: Sendable {
         return Visit(area: area, pistes: ridden.filter { area != nil && entries[$0].area == area })
     }
 
+    static let maxFixGap = 3.0          // s, between two positions and at both ends of a stretch of time
+
+    /// The one named piste on which the whole stretch from `start` to `end` (clock of the track) was skied. Stricter than
+    /// `visit`: every position has to lie on that piste and clearly beside every other one. nil for anything else.
+    public func pisteOfWhole(_ track: [TrackPoint], from start: Double, to end: Double) -> Int? {
+        let window = track.filter { $0.t >= start && $0.t <= end }
+        var fixes: [(t: Double, lat: Double, lon: Double)] = []
+        for p in window {
+            guard p.hasPosition, (p.accuracy ?? 0) <= Self.maxAccuracy else { return nil }
+            if let last = fixes.last, last.lat == p.lat && last.lon == p.lon { continue }
+            fixes.append((p.fixTime ?? p.t, p.lat, p.lon))
+        }
+        guard let first = fixes.first, let last = fixes.last, first.t <= start + Self.maxFixGap, last.t >= end - Self.maxFixGap,
+              zip(fixes, fixes.dropFirst()).allSatisfy({ $1.t - $0.t <= Self.maxFixGap }) else { return nil }
+        var piste: Int?
+        for f in fixes {
+            let around = near(f.lat, f.lon, 150).filter { !entries[$0.key].isLift }.sorted { $0.value < $1.value }
+            guard let closest = around.first, closest.value <= Self.onPiste,
+                  around.count == 1 || around[1].value - closest.value >= Self.clearance,
+                  piste == nil || piste == closest.key else { return nil }
+            piste = closest.key
+        }
+        // along the piste, not across it
+        let moved = Self.distance(first.lat, first.lon, last.lat, last.lon)
+        guard let piste, entries[piste].isNamed, moved >= Self.step,
+              let a = foot(first.lat, first.lon, on: piste), let b = foot(last.lat, last.lon, on: piste),
+              Self.distance(a.lat, a.lon, b.lat, b.lon) >= Self.alignment * moved else { return nil }
+        return piste
+    }
+
     public struct Progress: Equatable, Sendable {
         public var days = 0, runs = 0
         /// Metres of descent, 0 if none was measured.

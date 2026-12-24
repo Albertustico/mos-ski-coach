@@ -228,6 +228,7 @@ public enum CoachCommand: Equatable, Sendable {
 public struct PersonalRecords: Equatable, Sendable {
     public var iq: Int?
     public var speed = 0.0, edge = 0.0, descent = 0.0
+    /// `runs` in order of time, the oldest first. `iq` is of the style skied last.
     public init(_ runs: [RunSummary]) {
         iq = runs.filter { $0.phone?.manual != true && $0.countsInTotals }.comparableScores.max()
         for r in runs where r.phone?.manual != true && r.countsInTotals {

@@ -38,7 +38,10 @@ public enum Discipline: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    // Local weights, ordered balance / edging / rotary / rhythm.
+    /// How the Alto:IQ and the segments of new runs weigh the four parts.
+    public var contract: ScoreContract { self == .short ? .short : .standard }
+    // Only for segments of runs saved before the contracts, so that their values stay as they were. No source for the numbers.
+    // Ordered balance / edging / rotary / rhythm.
     public var weights: [Double] {
         switch self {
         case .parallel: return [0.30,0.15,0.35,0.20]
@@ -48,7 +51,7 @@ public enum Discipline: String, CaseIterable, Codable, Sendable {
         case .powder: return [0.40,0.10,0.15,0.35]
         }
     }
-    func score(_ quality: TurnQuality) -> Int {
+    func earlierScore(_ quality: TurnQuality) -> Int {
         Int((zip(quality.axes,weights).reduce(0.0) { $0 + $1.0 * $1.1 }*1.6).rounded())
     }
 }
@@ -125,16 +128,20 @@ public enum SkiSkill: String, CaseIterable, Sendable {
 
 public struct SkillSegment: Sendable {
     public let discipline: Discipline
-    /// Value for comparing segments of one style, from 3 turns on. It is no Alto:IQ, see `AltoScore`.
+    /// Value for comparing segments of one style and one `scale`, from 3 turns on. It is no Alto:IQ, see `AltoScore`.
     public let iq: Int
+    /// What made the value: the id of the `ScoreContract`, or `earlier`. Values of different scales are never compared.
+    public let scale: String
+    public static let earlier = "segment.1"
     public let metrics: [SkiSkill:Double]
     /// Mean of the readings behind the skills of `Discipline.path` that are no `SkiSkill`.
     public let readings: [Metric:Double]
     public private(set) var turnRange = 0..<0
     /// Seconds between two turns that still belong together.
     static let longestGap = 2.0
-    public init(discipline: Discipline, iq: Int, metrics: [SkiSkill:Double], readings: [Metric:Double] = [:]) {
+    public init(discipline: Discipline, iq: Int, metrics: [SkiSkill:Double], readings: [Metric:Double] = [:], scale: String? = nil) {
         self.discipline = discipline
+        self.scale = scale ?? discipline.contract.id
         self.iq = iq
         self.metrics = metrics
         self.readings = readings
@@ -147,8 +154,10 @@ public struct SkillSegment: Sendable {
         }
     }
 
-    /// Input is one run in chronological order. Break at gaps and changes of style.
-    public static func split(_ turns:[TurnMetrics]) -> [Self] {
+    /// Input is one run in chronological order. Break at gaps and changes of style. `scoreVersion`: that of the run. The
+    /// values are not stored, so a run of an older version is weighed the way it was then.
+    public static func split(_ turns:[TurnMetrics], scoreVersion: String? = AltoScore.currentVersion) -> [Self] {
+        let contracts = ScoreContract.applies(to: scoreVersion)
         var segments = [Self]()
         var group = [TurnMetrics]()
         var style: Discipline?
@@ -163,7 +172,8 @@ public struct SkillSegment: Sendable {
             }
             var readings = [Metric:Double]()
             for metric in [Metric.shape,.similarity,.sync] { readings[metric] = metric.meanValue(group) }
-            var result = Self(discipline:style,iq:style.score(quality),metrics:metrics,readings:readings)
+            var result = Self(discipline:style,iq:contracts ? style.contract.value(quality) : style.earlierScore(quality),
+                              metrics:metrics,readings:readings,scale:contracts ? style.contract.id : earlier)
             result.turnRange = startIndex..<(startIndex + group.count)
             segments.append(result)
         }
@@ -178,6 +188,25 @@ public struct SkillSegment: Sendable {
         }
         emit()
         return segments
+    }
+}
+
+/// Both need the elements in order of time, the newest first.
+public extension Sequence {
+    /// Without the values that cannot be compared with newer ones: in each style only the scale of its newest segment stays.
+    func comparable(_ segment: (Element) -> SkillSegment) -> [Element] {
+        var scales = [Discipline:String]()
+        return filter { element in
+            let s = segment(element)
+            if scales[s.discipline] == nil { scales[s.discipline] = s.scale }
+            return scales[s.discipline] == s.scale
+        }
+    }
+    /// The best one among those of the same style and scale as the newest one. Styles are not ranked against each other.
+    func bestLikeNewest(_ segment: (Element) -> SkillSegment) -> Element? {
+        let all = comparable(segment)
+        guard let style = all.first.map({ segment($0).discipline }) else { return nil }
+        return all.filter { segment($0).discipline == style }.max { segment($0).iq < segment($1).iq }
     }
 }
 
@@ -196,8 +225,8 @@ public struct SkillReport: Sendable {
     public let included: Int
     public init(newestFirst: [SkillSegment], discipline: Discipline) {
         self.discipline = discipline
-        let window = newestFirst.prefix(50)
-        best = Dictionary(grouping:newestFirst,by:\.discipline).compactMapValues { $0.map(\.iq).max() }
+        let window = newestFirst.prefix(50).comparable { $0 }
+        best = Dictionary(grouping:newestFirst.comparable { $0 },by:\.discipline).compactMapValues { $0.map(\.iq).max() }
         let same = window.filter { $0.discipline == discipline }.sorted { $0.iq > $1.iq }
         let top = same.prefix(5)
         count = same.count

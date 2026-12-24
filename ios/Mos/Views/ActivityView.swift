@@ -55,7 +55,7 @@ struct ActivityView: View {
 
     private var records: some View {
         let summaries = runs.map(\.summary).filter(\.countsInTotals)
-        let all = PersonalRecords(summaries)
+        let all = PersonalRecords(summaries.reversed())
         // a best value for edge angle would ask for more of it, so the evenness of both boots stands here
         let even = summaries.filter { $0.rated && $0.turnCount >= 8 && $0.phone?.manual != true }.map(\.edgeSimilarity).max()
         // Alto:IQ records only compare runs of the same group as the latest scored run
