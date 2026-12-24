@@ -65,6 +65,7 @@ struct SettingsView: View {
                 if !snapshotError.isEmpty { Text(snapshotError) }
             }
             RawDataCard { snapshot = nil }
+            DeleteAllCard()
             Button("Ask the coach") { chat = true }.buttonStyle(BigButtonStyle())
             Button("Friends") { crew = true }.buttonStyle(BigButtonStyle())
             Card {
@@ -158,6 +159,7 @@ struct SettingsView: View {
     private var data: some View {
         Card {
             Text("Data export").font(MosFont.of(18, .semibold))
+            Text("Runs and their values. Photos, notes and raw data are not in it.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             if let export {
                 ShareLink(item: export) { Text("Share \(export.lastPathComponent)") }.buttonStyle(BigButtonStyle(filled: true))
             }
