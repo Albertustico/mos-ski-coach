@@ -57,7 +57,7 @@ final class RunDigestTests: XCTestCase {
     }
 
     func testDigestEqualsReadingEveryTurnAgain() throws {
-        var g = SplitMix(41), rowsOfTwo = 0, styles = 0
+        var g = SplitMix(41), rowsOfTwo = 0, styles = 0, terrains = Set<String>()
         for i in 0..<300 {
             let rows = try randomRun(&g), version = i % 5 == 0 ? nil : i % 7 == 0 ? "best8.3" : AltoScore.currentVersion
             let digest = RunDigest(stored: rows, scoreVersion: version), old = before(rows)
@@ -73,12 +73,16 @@ final class RunDigestTests: XCTestCase {
                 XCTAssertEqual(a.metrics, b.metrics); XCTAssertEqual(a.readings, b.readings); XCTAssertEqual(a.turnRange, b.turnRange)
                 XCTAssertEqual(a.wedgeChecked, b.wedgeChecked); XCTAssertEqual(a.wedgeSuspected, b.wedgeSuspected)
             }
+            // as `SnowBestCard` did it
+            XCTAssertEqual(digest.terrain, SnowBest.estimate(turns.filter { $0.reliable == true }.compactMap { $0.prediction?.terrainLabel }))
+            if let t = digest.terrain { terrains.insert(t) }
             rowsOfTwo += old.chain > 1 ? 1 : 0
             styles += Set(parts.map(\.discipline)).count > 1 ? 1 : 0
         }
         // otherwise the comparison would say nothing
         XCTAssertGreaterThan(rowsOfTwo, 100)
         XCTAssertGreaterThan(styles, 30)
+        XCTAssertGreaterThan(terrains.count, 1)
     }
 
     func testRunWithoutTurnsHasAnEmptyDigest() {

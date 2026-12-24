@@ -83,7 +83,7 @@ struct HomeView: View {
                 StatLink(title: "Turns", value: Show.turns(season.reduce(0) { $0 + $1.turnCount }), route: .season(year, .turns))
             }
             HStack {
-                StatLink(title: "Segments", value: String(season.reduce(0) { $0 + RunAnalysis.of($1).segments.count }), route: .season(year, .segments))
+                StatLink(title: "Segments", value: String(season.reduce(0) { $0 + RunDigests.segmentCount($1) }), route: .season(year, .segments))
                 StatLink(title: "Vertical", value: Show.height(season.reduce(0.0) { $0 + $1.descent }), route: .season(year, .vertical))
                 StatLink(title: "Distance", value: Show.distance(season.reduce(0.0) { $0 + $1.distance }), route: .season(year, .distance))
             }

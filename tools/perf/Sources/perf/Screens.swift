@@ -33,7 +33,7 @@ private func rows(_ turns: [TurnMetrics?]) -> (clean: Int, even: Int, snow: Set<
     return (best, bestEven, snow)
 }
 
-func screenMeasurements(turnData: [Data], summaries: [Data]) {
+func screenMeasurements(turnData: [Data], summaries: [Data], track: Data) {
     let runs = 100, version = Fixture.run(3, seconds: 480).summary.scoreVersion
     let stored = turnData.enumerated().map { (start: Double($0.offset), data: $0.element) }
 
@@ -47,6 +47,15 @@ func screenMeasurements(turnData: [Data], summaries: [Data]) {
         for _ in 0..<runs {
             let r = rows(stored.map { try? JSONDecoder().decode(TurnMetrics.self, from: $0.data) })
             s.add(r.clean); s.add(r.even); s.add(r.snow.count)
+        }
+    }
+    // the score history counts the segments of the season in every drawing, also while a finger moves over its chart. `RunAnalysis` keeps
+    // 40 runs, so with more than that every one was read again
+    measure("season.segments one drawing, 100 runs", times: 3) { s in
+        for _ in 0..<runs {
+            let turns = stored.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.data) }.sorted { $0.start < $1.start }
+            _ = (TrackCodec.decode(track), AltoMedian(turns))
+            s.add(SkillSegment.split(turns, scoreVersion: version).count)
         }
     }
     measure("season.open first time, 100 runs", times: 3) { s in open(&s) }
@@ -64,6 +73,7 @@ func screenMeasurements(turnData: [Data], summaries: [Data]) {
     }
     if known.isEmpty { known = Dictionary(uniqueKeysWithValues: (0..<runs).map { ($0, RunDigest(stored: stored, scoreVersion: version)) }) }
     measure("season.open again, 100 runs", times: 3) { s in open(&s) { known[$0]! } }
+    measure("season.segments one drawing, 100 runs", times: 3) { s in for i in 0..<runs { s.add(known[i]!.segments.count) } }
     #endif
 
     // one property of the summary for each run in a list

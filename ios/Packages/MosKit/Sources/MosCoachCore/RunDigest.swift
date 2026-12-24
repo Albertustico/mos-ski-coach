@@ -24,10 +24,13 @@ public struct RunDigest: Sendable {
     public let clean: Int, even: Int
     /// Kinds of snow with clean turns.
     public let snow: Set<String>
+    /// Estimated terrain of the run, see `SnowBest.estimate`.
+    public let terrain: String?
 
     /// `turns`: the stored turns in order of time, nil for one that cannot be read. `scoreVersion`: that of the run.
     public init(_ turns: [TurnMetrics?], scoreVersion: String?) {
         segments = SkillSegment.split(turns.compactMap { $0 }, scoreVersion: scoreVersion)
+        terrain = SnowBest.estimate(turns.compactMap { $0?.reliable == true ? $0?.prediction?.terrainLabel : nil })
         var row = 0, evenRow = 0, best = 0, bestEven = 0, end: Double?, snow = Set<String>()
         for turn in turns {
             guard let m = turn, m.reliable == true else { row = 0; evenRow = 0; continue }

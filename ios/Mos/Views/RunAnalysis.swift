@@ -23,7 +23,7 @@ struct RunAnalysis {
 
     @MainActor static func of(_ run: Run) -> RunAnalysis {
         let id = run.persistentModelID
-        let revision = Revision(summary: run.summaryData, turns: run.turns.count)
+        let revision = Revision(summary: run.summaryData, turns: run.turnCount)
         if let known = cache[id], known.revision == revision { return known.analysis }
         let summary = run.summary
         let decoder = JSONDecoder()

@@ -25,6 +25,9 @@ public enum RunDigests {
         return digest
     }
 
+    /// Number of style segments, 0 if the run has no technique values. Cheap enough for a list of a whole season that is being drawn.
+    public static func segmentCount(_ run: Run) -> Int { run.summary.rated ? of(run).segments.count : 0 }
+
     /// Reads what is missing away from the main thread, with a context of its own. A season has more than 100000 turns, which would stop
     /// the app for seconds. What it does not find, for example a run that is not saved yet, is left to `of`.
     public static func prepare(_ runs: [Run]) async {

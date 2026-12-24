@@ -379,7 +379,7 @@ enum SeasonValue: String, CaseIterable, Hashable {
         case .vertical: return runs.reduce(0) { $0 + $1.descent }
         case .distance: return runs.reduce(0) { $0 + $1.distance }
         case .speed: return runs.map(\.topSpeed).max() ?? 0
-        case .segments: return Double(runs.reduce(0) { $0 + RunAnalysis.of($1).segments.count })
+        case .segments: return Double(runs.reduce(0) { $0 + RunDigests.segmentCount($1) })
         case .skiing: return SkiTime.skiing(runs)
         case .recording: return SkiTime.recording(runs)
         case .altitude: return Peak.highest(runs)?.metres ?? 0

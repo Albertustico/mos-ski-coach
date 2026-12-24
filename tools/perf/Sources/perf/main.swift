@@ -91,7 +91,7 @@ if let index = try? Data(contentsOf: maps.appendingPathComponent("ski_index_at.j
     measure("pistes.search") { s in for e in directory.search("hopfgarten") { s.add(e.id) } }
 }
 
-screenMeasurements(turnData: turnData, summaries: library)
+screenMeasurements(turnData: turnData, summaries: library, track: coded)
 
 #if canImport(SQLite3)
 try journalMeasurements()
