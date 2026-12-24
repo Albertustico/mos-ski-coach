@@ -38,7 +38,13 @@ public struct MotionMesh: Sendable {
     }
 
     static func volume(_ p: [Vec3], _ t: ArraySlice<UInt32>) -> Double {
-        stride(from: t.startIndex, to: t.endIndex, by: 3).reduce(0) { $0 + p[Int(t[$1])].dot(p[Int(t[$1 + 1])].cross(p[Int(t[$1 + 2])])) / 6 }
+        // Written out, because Xcode gives up on type-checking this as a single expression in the release build.
+        var sum = 0.0
+        for k in stride(from: t.startIndex, to: t.endIndex, by: 3) {
+            let a: Vec3 = p[Int(t[k])], b: Vec3 = p[Int(t[k + 1])], c: Vec3 = p[Int(t[k + 2])]
+            sum += a.dot(b.cross(c)) / 6
+        }
+        return sum
     }
 
     private mutating func cap(_ ring: [Vec3], reversed: Bool) {
