@@ -564,6 +564,7 @@ final class AppModel {
         }
         // level, target and streak count a turn once, also if it is delivered twice
         guard turnOrder.admit(m) else { return }
+        let missing = latestTurn.map { m.start - $0.end > AltoScore.maxPause } ?? false      // a turn before this one was not measured
         latestTurn = m
         voice.follow(RideMoment(live, turn: latestTurn))       // the snow of this turn already counts for what is said about it
         let pm = Calendar.current.component(.hour,from: Date()) >= 13
@@ -663,6 +664,7 @@ final class AppModel {
             }
         case .challenge:
             let clean = (m.edgeReversal ?? 100) < 5 && m.parallelism >= 90 && m.prediction?.kind != .drift
+            if missing { evenChain = 0; challenge = Consistency(); countdown = -1 }
             evenChain = clean && m.evenEdges ? evenChain+1 : 0
             if evenChain > evenBest { evenBest = evenChain; UserDefaults.standard.set(evenBest,forKey:"evenChain") }
             let similarity = Int(m.edgeSimilarity.rounded(.down))

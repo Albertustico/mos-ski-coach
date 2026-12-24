@@ -36,7 +36,8 @@ public struct TurnStreak: Sendable {
         guard turn.start.isFinite, turn.duration.isFinite, turn.duration > 0 else { interrupt(); return 0 }
         if let lastEnd {
             guard turn.end > lastEnd + Self.overlap, turn.start >= lastEnd - Self.overlap else { return nil }
-            if turn.start - lastEnd > SkillSegment.longestGap { count = 0 }
+            // a turn that was not measured is dropped without a word, and nobody knows if it was a hit
+            if turn.start - lastEnd > AltoScore.maxPause { count = 0 }
         }
         lastEnd = turn.end
         if scope != self.scope { count = 0; self.scope = scope }
