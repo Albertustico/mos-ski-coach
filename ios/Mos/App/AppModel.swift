@@ -468,7 +468,30 @@ final class AppModel {
         lastStatus[text] = Date()
         inform(text)
     }
+    /// The database was damaged, and an empty one has taken its place. The journal still has every finished run.
+    /// What the rider had answered about a run is not in there. Interrupted, it goes on at the next start.
+    private func restoreRuns() async {
+        do {
+            let journal = try RunJournal()
+            var known = try store.context.fetch(FetchDescriptor<Run>()).map(\.mark), sessions = [Int64:Session](), count = 0
+            for (recording,record) in try journal.finishedRuns() {
+                guard let entry = try journal.finishedRun(record) else { continue }
+                let mark = entry.mark
+                if known.contains(where:{ $0.covers(mark,cutOff:entry.cutOff) }) { continue }
+                guard let s = store.restore(entry.run,id:entry.id ?? UUID(),start:mark.start,end:mark.end,into:sessions[recording]) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                sessions = [recording:s]
+                known.append(mark)
+                count += 1
+                await Task.yield()          // a season takes a while, and the app has to stay usable
+            }
+            store.restored()
+            problem = "The run database was damaged. \(count) \(count == 1 ? "run was" : "runs were") restored from the journal. The damaged file is kept."
+        } catch { problem = "The run database was damaged. Restoring the runs from the journal did not finish and goes on at the next start." }
+    }
     private func recover() {
+        if store.isRebuilt, !store.isTemporary { Task { await restoreRuns() } }
         do {
             let journal = try RunJournal()
             let entries = try journal.recover()
@@ -1506,21 +1529,10 @@ extension AppModel {
             let s = r.summary
             guard s.phone == nil, s.hasGap != true else { continue }
             rated.append(s)
-            var streak = 0, evenStreak = 0
-            var end:Double?
-            for rec in r.turns.sorted(by:{$0.start < $1.start}) {
-                guard let m = try? JSONDecoder().decode(TurnMetrics.self,from:rec.metricsData), m.reliable == true else { streak = 0; evenStreak = 0; continue }
-                if let end, m.start-end > AltoScore.maxPause { streak = 0; evenStreak = 0 }
-                end = m.end
-                let clean = m.parallelism >= 90 && (m.edgeReversal ?? 100) < 5 && m.prediction != nil && m.prediction?.kind != .drift
-                streak = clean ? streak+1 : 0
-                chain = max(chain,streak)
-                evenStreak = clean && m.evenEdges ? evenStreak+1 : 0
-                even = max(even,evenStreak)
-                if clean,let p = m.prediction,(p.surfaceConfidence ?? 0) >= 55, let surface = p.surface {
-                    snow.insert(p.chopped == true ? "bumps" : surface == .ice ? "ice" : surface == .soft ? "soft" : "groomed")
-                }
-            }
+            let turns = RunDigests.of(r)
+            chain = max(chain,turns.clean)
+            even = max(even,turns.even)
+            snow.formUnion(turns.snow)
         }
         // a new score version does not take a trophy back
         let earned = Set(UserDefaults.standard.stringArray(forKey:"awards29") ?? [])

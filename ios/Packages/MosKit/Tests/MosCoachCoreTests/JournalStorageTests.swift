@@ -466,7 +466,7 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertEqual(after.raw, 0)
         XCTAssertEqual(after.points, before.points)
         XCTAssertEqual(after.turns, before.turns)
-        XCTAssertEqual(after.runs, before.runs)
+        XCTAssertEqual(after.runs, before.runs + 1)     // the one that was cut off has a record of its own since the end mark
     }
 
     /// The app can be ended at any byte of the deletion.
