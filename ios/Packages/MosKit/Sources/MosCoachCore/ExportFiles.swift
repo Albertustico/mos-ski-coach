@@ -110,7 +110,7 @@ public struct ExportFiles: Sendable {
         }
         var failed = [String]()
         for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        where made(name, "Mos-", ".sqlite") || made(name, "mos_", ".mp4") || name == "mos_export.json" {
+        where made(name, "Mos-", ".sqlite") || made(name, "mos_", ".mp4") || ["mos_export.json", "mos_crew.json"].contains(name) {
             do { try FileManager.default.removeItem(at: folder.appendingPathComponent(name)) } catch { failed.append(name) }
         }
         if !failed.isEmpty { throw NotDeleted(names: failed.sorted()) }

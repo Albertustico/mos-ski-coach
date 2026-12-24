@@ -1297,11 +1297,10 @@ final class AppModel {
 
     func isMe(_ e: CrewEntry) -> Bool { e.id == userID }
 
-    func crewFile() -> URL? {
-        guard let me = crew.first(where: isMe), let d = try? CrewEntry.encode([me]) else { return nil }
-        let u = FileManager.default.temporaryDirectory.appendingPathComponent("mos_crew.json")
-        do { try d.write(to: u, options: .atomic) } catch { return nil }
-        return u
+    /// Every call is a new snapshot, a file that was shared is never written again. nil while there is no own entry.
+    func crewFile() throws -> URL? {
+        guard let me = crew.first(where: isMe) else { return nil }
+        return try ExportFiles.shared.write([("alto-friends", "json", CrewEntry.encode([me]))])[0]
     }
 
     func importCrew(_ url: URL) throws {

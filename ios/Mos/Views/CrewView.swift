@@ -109,6 +109,7 @@ struct CrewView: View {
 
     private func refresh() {
         model.updateCrew()
-        file = model.crewFile()
+        file = nil
+        do { file = try model.crewFile() } catch { message = "Your scores could not be prepared for sharing: \(error.localizedDescription)" }
     }
 }

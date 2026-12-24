@@ -74,8 +74,10 @@ final class ExportFilesTests: XCTestCase {
     func testOnlyExactLeftoverNamesGo() throws {
         let snapshot = try original("Mos-\(UUID().uuidString).sqlite")
         let others = try [original("Mos-notes.sqlite"), original("Piste-v1.sqlite"), original("mos_\(UUID().uuidString).mov")]
+        let friends = try original("mos_crew.json")
         try ExportFiles.removeLeftovers(in: folder)
         XCTAssertFalse(exists(snapshot))
+        XCTAssertFalse(exists(friends))
         for url in others { XCTAssertTrue(exists(url)) }
     }
 }
