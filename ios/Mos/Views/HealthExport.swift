@@ -1,4 +1,5 @@
 import HealthKit
+import MosCoachCore
 import MosFusion
 import MosStore
 import SwiftUI
@@ -21,149 +22,186 @@ enum HealthExport {
         return store.authorizationStatus(for:HKObjectType.workoutType()) == .sharingAuthorized
     }
 
-    /// What Health should hold for one ski day, copied before the asynchronous work starts.
-    private struct SkiDay {
-        struct Descent { let start: Date, end: Date, distance: Double }
-        let start: Date, end: Date, height: Double, runs: [Descent]
-        @MainActor init?(_ session: Session) {
-            guard let end = session.end, end > session.start else { return nil }
-            // a manual phone recording is no descent unless the rider says so
-            let counted = session.runs.filter {
-                let s = $0.summary
-                return $0.end > $0.start && s.countsInTotals && (s.phone?.manual != true || s.confirmed == true)
-            }
-            start = session.start
-            self.end = end
-            height = counted.reduce(0) { $0 + $1.descent }
-            runs = counted.map { Descent(start: $0.start, end: $0.end, distance: $0.distance) }
+    /// What Health should hold for one ski day, copied before the asynchronous work starts. nil while the day is open.
+    private static func copy(_ session: Session) -> HealthDay? {
+        guard let end = session.end, end > session.start else { return nil }
+        // a manual phone recording is no descent unless the rider says so
+        let counted = session.runs.filter {
+            let s = $0.summary
+            return $0.end > $0.start && s.countsInTotals && (s.phone?.manual != true || s.confirmed == true)
         }
+        return HealthDay(start: session.start, end: end, height: counted.reduce(0) { $0 + $1.descent },
+                         runs: counted.map { .init(start: $0.start, end: $0.end, distance: $0.distance) })
     }
 
-    // Ski days handed to Health, and those whose last write is not confirmed. The value says if it corrects an older entry.
-    private static let daysKey = "healthDays", openKey = "healthOpenDays"
-    private static func name(_ session: Session) -> String { String(Int((session.start.timeIntervalSinceReferenceDate * 1000).rounded())) }
-    private static var days: [String] { UserDefaults.standard.stringArray(forKey: daysKey) ?? [] }
-    private static var waiting: [String: Bool] {
-        get { UserDefaults.standard.dictionary(forKey: openKey) as? [String: Bool] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: openKey) }
+    // The rules are in HealthLedger. It is stored before anything is asked of Health.
+    private static let ledgerKey = "healthLedger", resultKey = "healthResult"
+    /// nil if the stored ledger cannot be read. Then nothing is written or deleted: without the IDs a copy could appear.
+    private static var ledger: HealthLedger? {
+        guard let data = UserDefaults.standard.data(forKey: ledgerKey) else { return HealthLedger() }
+        return try? JSONDecoder().decode(HealthLedger.self, from: data)
     }
+    @discardableResult private static func change<T>(_ edit: (inout HealthLedger) -> T) -> T? {
+        guard var l = ledger else { report("The list of ski days in Health cannot be read. Nothing was changed there."); return nil }
+        let answer = edit(&l)
+        guard let data = try? JSONEncoder().encode(l) else { return nil }
+        UserDefaults.standard.set(data, forKey: ledgerKey)
+        return answer
+    }
+    private static func report(_ text: String) { UserDefaults.standard.set(text, forKey: resultKey) }
     private static var enabled: Bool { UserDefaults.standard.bool(forKey: "exportSkiHealth") }
     private static var last: Task<Void, Never>?
 
+    /// The rider switched the export off. Queued writes save nothing from now on.
+    static func optOut() { change { $0.optOut() } }
+
     /// Writes the finished ski day. Unconfirmed runs stay out until the rider counts them.
     static func finish(_ session: Session) {
-        guard available, enabled else { return }
-        let key = name(session)
-        if !days.contains(key) { UserDefaults.standard.set(days + [key], forKey: daysKey) }
-        write(session, correction: false)
+        guard available, let day = copy(session) else { return }
+        if change({ $0.finish(day, enabled: enabled) }) == true { write(day) }
     }
 
-    /// The rider counted or rejected a run. Only days that went through the export are touched.
+    /// The rider counted, rejected or deleted a run. Only days that went through the export are touched.
     static func decided(_ session: Session, counts: Bool) {
-        guard available, days.contains(name(session)), enabled || !counts else { return }
-        write(session, correction: true)
+        guard available, let day = copy(session) else { return }
+        if ledger?.entry(day.key) == nil {
+            // days saved by an earlier version carry no ID, so nothing of them can be deleted safely
+            let old = String(Int((session.start.timeIntervalSinceReferenceDate * 1000).rounded()))
+            if UserDefaults.standard.stringArray(forKey: "healthDays")?.contains(old) == true {
+                report("This ski day was saved by an earlier version of Alto. Please correct it in the Health app.")
+            }
+            return
+        }
+        if change({ $0.changed(day, enabled: enabled) }) == true { write(day) }
     }
 
     /// Repeats writes that failed or were cut off by closing the app.
     static func resume(_ sessions: [Session]) {
-        guard available, !waiting.isEmpty else { return }
-        var seen = Set<String>()
-        for session in sessions where seen.insert(name(session)).inserted {
-            if let correction = waiting[name(session)], correction || enabled { write(session, correction: correction, resuming: true) }
+        guard available, let open = ledger?.pending, !open.isEmpty else { return }
+        for session in sessions {
+            if let day = copy(session), open.contains(day.key) { write(day) }
         }
     }
 
-    /// Every write marks its objects with a new revision. Old entries of the day go only after the new one is stored.
-    /// `written` keeps the stored revision until they are gone, so a repeat then only cleans up and never adds a copy.
-    private static let revisionKey = "AltoRevision", writtenKey = "healthWrittenDays"
-    private static var written: [String: String] {
-        get { UserDefaults.standard.dictionary(forKey: writtenKey) as? [String: String] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: writtenKey) }
-    }
-    /// Newest revision per day in this app run. An older write still in the queue is skipped.
-    private static var newest: [String: String] = [:]
-
-    private static func write(_ session: Session, correction: Bool, resuming: Bool = false) {
-        guard let day = SkiDay(session) else { return }
-        let key = name(session), before = last
-        // a new answer changes the day, so an entry stored for the state before it is outdated
-        if !resuming { written[key] = nil }
-        let stored = written[key]
-        let revision = stored ?? UUID().uuidString
-        newest[key] = revision
-        waiting[key] = correction || waiting[key] == true
+    private static func write(_ day: HealthDay) {
+        let before = last
         last = Task {
             await before?.value
-            guard newest[key] == revision else { return }
-            var saved = stored != nil
+            guard let step = ledger?.step(day, enabled: enabled) else { return }
             do {
-                // Without read access Health still returns the app's own entries, but it has to be asked for once.
-                try await store.requestAuthorization(toShare: types, read: types)
-                // looked up first: if this fails, nothing is written and no copy can appear
-                let old = try await entries(of: day, except: revision)
-                if !saved, !day.runs.isEmpty {
-                    try await save(day, revision: revision)
-                    saved = true
-                    if newest[key] == revision { written[key] = revision }
+                switch step {
+                case .hold: report("Apple Health still holds an earlier state of a ski day. Switch the export on to correct it.")
+                case .remove(let ticket): try await remove(ticket)
+                case .save(let ticket): try await store(day, ticket)
                 }
-                try await remove(old)
-                // a newer answer for this day is still to be written
-                guard newest[key] == revision else { return }
-                waiting[key] = nil
-                written[key] = nil
-                UserDefaults.standard.set(correction ? "Ski day corrected" : day.runs.isEmpty ? "No confirmed run to save yet" : "Last ski day saved", forKey: "healthResult")
+            } catch is CancellationError {
+                // a newer answer or the switch stopped it, the day stays open in the ledger
             } catch {
-                let text = saved ? "The ski day is saved, but its older entry is still in Health. Alto tries again at the next start. "
-                    : correction ? "The ski day could not be corrected in Health. " : ""
-                UserDefaults.standard.set(text + error.localizedDescription, forKey: "healthResult")
+                report("Apple Health is not up to date. Alto tries again at the next start. \(error.localizedDescription)")
             }
         }
     }
 
-    /// What the app wrote for this day, except the given revision. Entries of older versions carry no revision.
-    /// The query uses only the documented period predicate. Source and revision are compared here.
-    private static func entries(of day: SkiDay, except revision: String) async throws -> [HKSample] {
-        let period = HKQuery.predicateForSamples(withStart: day.start.addingTimeInterval(-1), end: day.end.addingTimeInterval(1), options: [.strictStartDate, .strictEndDate])
+    private static func remove(_ t: HealthLedger.Ticket) async throws {
+        // Without read access Health still returns the app's own entries, but it has to be asked for once.
+        try await store.requestAuthorization(toShare: types, read: types)
+        let found = try await objects(t.session)
+        guard ledger?.isCurrent(t) == true else { throw CancellationError() }
+        let plan = HealthCleanup(found.map(describe), session: t.session, revision: t.revision)
+        try await delete(plan.outdated + plan.leftovers, of: found)
+        change { $0.done(t, holdsDay: false) }
+        report("Ski day removed from Health")
+    }
+
+    private static func store(_ day: HealthDay, _ t: HealthLedger.Ticket) async throws {
+        try check(t)
+        try await store.requestAuthorization(toShare: types, read: types)
+        try check(t)
+        // looked up first: if this fails, nothing is written and no copy can appear
+        var found = try await objects(t.session)
+        try check(t)
+        var plan = HealthCleanup(found.map(describe), session: t.session, revision: t.revision)
+        if !plan.stored {
+            try await delete(plan.leftovers, of: found)
+            try check(t)
+            try await save(day, t)
+            change { $0.stored(t) }
+            found = try await objects(t.session)
+            plan = HealthCleanup(found.map(describe), session: t.session, revision: t.revision)
+            // not visible yet, for example on a locked phone: the earlier entry stays until the new one is seen
+            guard plan.stored else { report("The ski day is not confirmed by Health yet. Alto checks at the next start."); return }
+        }
+        change { $0.stored(t) }
+        try await delete(plan.outdated, of: found)
+        change { $0.done(t, holdsDay: true) }
+        report("Ski day saved in Health")
+    }
+
+    private static func check(_ t: HealthLedger.Ticket) throws {
+        guard ledger?.maySave(t, enabled: enabled) == true else { throw CancellationError() }
+    }
+
+    private static let sessionKey = "AltoSession", revisionKey = "AltoRevision"
+
+    /// What the app wrote for this ski day. Only the ID decides, never a time.
+    private static func objects(_ session: UUID) async throws -> [HKSample] {
+        let marked = HKQuery.predicateForObjects(withMetadataKey: sessionKey, allowedValues: [session.uuidString])
         let own = HKSource.default().bundleIdentifier
         var found = [HKSample]()
         for type in [HKObjectType.workoutType(), distance, energy] as [HKSampleType] {
-            // Without permission for distance or energy nothing can be deleted there. The workout alone is still handled.
-            guard type == HKObjectType.workoutType() || store.authorizationStatus(for: type) == .sharingAuthorized else { continue }
-            let query = HKSampleQueryDescriptor(predicates: [.sample(type: type, predicate: period)], sortDescriptors: [])
+            let query = HKSampleQueryDescriptor(predicates: [.sample(type: type, predicate: marked)], sortDescriptors: [])
             found += try await query.result(for: store)
         }
-        return found.filter { $0.sourceRevision.source.bundleIdentifier == own && $0.metadata?[revisionKey] as? String != revision }
+        return found.filter { $0.sourceRevision.source.bundleIdentifier == own }
     }
 
-    /// Deletes exactly these objects, all or none. Health lets an app delete only its own.
-    private static func remove(_ old: [HKSample]) async throws {
-        guard !old.isEmpty else { return }
-        try await store.delete(old)
+    private static func describe(_ s: HKSample) -> HealthObject {
+        HealthObject(id: s.uuid, session: (s.metadata?[sessionKey] as? String).flatMap(UUID.init(uuidString:)),
+                     revision: (s.metadata?[revisionKey] as? NSNumber)?.intValue, isWorkout: s is HKWorkout)
     }
 
-    private static func save(_ day: SkiDay, revision: String) async throws {
+    /// One type at a time, so that a missing permission for distance does not keep the workout. Health lets an app delete only its own.
+    private static func delete(_ ids: [UUID], of found: [HKSample]) async throws {
+        var failure: Error?
+        let gone = found.filter { ids.contains($0.uuid) }
+        for same in Dictionary(grouping: gone, by: \.sampleType).values {
+            do { try await store.delete(same) } catch { failure = error }
+        }
+        if let failure { throw failure }
+    }
+
+    private static func save(_ day: HealthDay, _ t: HealthLedger.Ticket) async throws {
+        guard store.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else {
+            throw HKError(.errorAuthorizationDenied)
+        }
         let kg = UserDefaults.standard.double(forKey: "skiWeight")
         let config = HKWorkoutConfiguration()
         config.activityType = .downhillSkiing
         config.locationType = .outdoor
         let builder = HKWorkoutBuilder(healthStore: store, configuration: config, device: .local())
-        let mark = [revisionKey: revision]
+        // With a sync identifier Health replaces an object by a later version instead of keeping both.
+        func mark(_ part: String) -> [String: Any] {
+            [sessionKey: t.session.uuidString, revisionKey: t.revision,
+             HKMetadataKeySyncIdentifier: "alto.\(t.session.uuidString).\(part)", HKMetadataKeySyncVersion: t.revision]
+        }
         var samples = [HKSample]()
         for run in day.runs {
             if run.distance > 0, store.authorizationStatus(for: distance) == .sharingAuthorized {
-                samples.append(HKQuantitySample(type: distance, quantity: HKQuantity(unit: .meter(), doubleValue: run.distance), start: run.start, end: run.end, metadata: mark))
+                samples.append(HKQuantitySample(type: distance, quantity: HKQuantity(unit: .meter(), doubleValue: run.distance), start: run.start, end: run.end, metadata: mark("distance.\(run.key)")))
             }
             if kg > 0, store.authorizationStatus(for: energy) == .sharingAuthorized {
                 // Compendium 19150, active minutes only, less resting metabolic rate.
                 let kcal = 3.3 * kg * run.end.timeIntervalSince(run.start) / 3600
-                samples.append(HKQuantitySample(type: energy, quantity: HKQuantity(unit: .kilocalorie(), doubleValue: kcal), start: run.start, end: run.end, metadata: mark))
+                samples.append(HKQuantitySample(type: energy, quantity: HKQuantity(unit: .kilocalorie(), doubleValue: kcal), start: run.start, end: run.end, metadata: mark("energy.\(run.key)")))
             }
         }
         do {
             try await builder.beginCollection(at: day.start)
-            try await builder.addMetadata(mark)
+            try check(t)
+            try await builder.addMetadata(mark("workout"))
             // 0 means the height is unknown
             if day.height > 0 { try await builder.addMetadata([HKMetadataKeyElevationDescended: HKQuantity(unit: .meter(), doubleValue: day.height)]) }
+            try check(t)
             if !samples.isEmpty {
                 try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
                     builder.add(samples) { success, error in
@@ -172,11 +210,17 @@ enum HealthExport {
                         else { result.resume(throwing: CocoaError(.fileWriteUnknown)) }
                     }
                 }
+                try check(t)
             }
             try await builder.endCollection(at: day.end)
+            try check(t)
             _ = try await builder.finishWorkout()
         } catch {
             builder.discardWorkout()
+            // Samples handed to the builder may already be stored. What of this revision is left goes again.
+            if let found = try? await objects(t.session) {
+                try? await delete(HealthCleanup(found.map(describe), session: t.session, revision: t.revision).leftovers, of: found)
+            }
             throw error
         }
     }
@@ -190,7 +234,7 @@ struct HealthSettings: View {
         if HealthExport.available {
             Card {
                 Toggle("Ski days in Apple Health",isOn:Binding(get:{enabled},set:{ on in
-                    guard on else { enabled=false; return }
+                    guard on else { enabled=false; HealthExport.optOut(); return }
                     Task {
                         do {
                             enabled = try await HealthExport.authorize()
