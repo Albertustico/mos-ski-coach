@@ -62,9 +62,7 @@ enum SkiTime {
         }
     }
     static func highest(_ runs: [Run]) -> (run: Run, metres: Double)? {
-        var best: (run: Run, metres: Double)?
-        for run in runs { if let v = of(run), v > (best?.metres ?? -.infinity) { best = (run, v) } }
-        return best
+        RunParts.highest(runs.map { (key: $0, metres: of($0)) }).map { (run: $0.key, metres: $0.metres) }
     }
 }
 
