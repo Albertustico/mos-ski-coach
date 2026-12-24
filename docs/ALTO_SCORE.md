@@ -1,0 +1,27 @@
+# Gewichtung des Alto:IQ je Fahrstil
+
+Version `alto-iq.best8.3`, Verträge in `ScoreContract.swift`. Eigene Formel, keine Carv-Formel. Nicht auf Schnee geprüft.
+
+| Stil (vom Schwung geschätzt) | Vertrag | Balance | Edging | Rotary | Rhythm |
+|---|---|---|---|---|---|
+| Kurz | `short.1` | 30 | 25 | 30 | 15 |
+| Mittel, lang, gerutscht, einzelner Schwung | `standard.1` | 30 | 30 | 25 | 15 |
+
+`standard.1` sind die Gewichte aller früheren Versionen. Ohne klaren Stil gibt es keinen Alto:IQ (wie bisher), der Bereich zwischen kurz und lang ist "Medium" und zählt mit `standard.1`.
+
+## Belege
+- **Kurz: mehr Rotary, weniger Edging.** Der Deutsche Skilehrerverband ordnet kurzen Kurven ("S") Drehbewegungen und mittleren ("M") Kantbewegungen zu ([Fahrphilosophie 2023](https://skilehrerverband.de/wp-content/uploads/2024/04/Forum-Profi-Schule-2023_Fahrphilosophie.pdf), Prüfungsaufgabe Motorik, Level 1 und 2). PSIA-RM verlangt bei kurzen Schwüngen, dass das Drehen aus den Beinen kommt ([IDP Skiing, November 2025](https://www.psia-rm.org/download/resources/alpine-documents/IDP-Skiing-Updated-November-2025.pdf)). Rotary misst davon nur, ob sich beide Schuhe gemeinsam und ruhig drehen, nicht die Trennung von Bein und Oberkörper.
+- **Annahme:** die Größe der Verschiebung (5 von 100 Punkten). Keine Quelle nennt Zahlen.
+- **Rhythmus bleibt bei 15.** PSIA-RM nennt bei kurzen Schwüngen ausdrücklich gleichmäßigen Rhythmus. 40 % des Teilwerts belohnen aber einen schnellen Kantenwechsel, und das soll in keinem Stil mehr zählen als bisher.
+- **Mittel und lang:** Die Quellen betonen das Kanten. Der Teilwert enthält Kantwinkel (25 von 100) und Belastung in g, darum steigt sein Gewicht nicht.
+- **Gerutscht:** Schuh-Sensoren erkennen gerutschte Schwünge schlechter (Trefferquote 0,83 gegen 0,99 bei geschnittenen, [Martínez u. a.](https://pmc.ncbi.nlm.nih.gov/articles/PMC7739568)). Kein Beleg für eigene Gewichte.
+- **Buckel und Tiefschnee:** keine eigene Gewichtung. Zwei Schuh-Sensoren erkennen beides nicht sicher, und eine vergleichbare Studie mit Schuh-Sensoren hat beides nicht geprüft ([Snyder u. a. 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8199039)). Die Wahl im Training ändert den Alto:IQ nicht.
+- Dieselbe Studie zeigt die Grenze solcher Werte: Der Laufwert hing mit der bewerteten Dynamik zusammen (r = 0,71), mit der Gesamtqualität nicht gesichert (r = 0,59, p = 0,12).
+
+Die beiden PDF-Dokumente wurden über einen Textauszug gelesen, dessen Spalten bei PSIA-RM durcheinander waren.
+
+## Regeln
+- Kein Vertrag gewichtet Edging über 30 oder Rhythm über 15.
+- Der Stil steht vor dem Wert fest. Es wird nie mit mehreren Gewichtungen gerechnet, um die beste zu nehmen: Die gemeinsamen Standardgewichte bestimmen wie bisher, in welchem Stil der Lauf zählt, danach konkurrieren nur Fenster dieses Stils.
+- Gespeicherte Läufe behalten Wert und Version. Verglichen wird nur bei gleicher Version und gleichem Stil (`scoreGroup`, `ScoreContext`).
+- Die Segmentwerte (`Discipline.weights`) sind kein Alto:IQ. Ihre Gewichte haben keine Quelle und wurden nicht übernommen.

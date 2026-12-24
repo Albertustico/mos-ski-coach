@@ -263,7 +263,8 @@ final class AltoScoreTests: XCTestCase {
         let s = try XCTUnwrap(ride().run)
         let score = try XCTUnwrap(s.summary.score)
         XCTAssertEqual(s.summary.altoIQ, score.value)
-        XCTAssertEqual(TurnQuality.average(s.turns[score.turnRange].compactMap(\.quality))?.iq, score.value)
+        XCTAssertEqual(score.style, .short)
+        XCTAssertEqual(TurnQuality.average(s.turns[score.turnRange].compactMap(\.quality)).map(ScoreContract.short.value), score.value)
         XCTAssertEqual(score.start, s.turns[score.firstTurn].start)
     }
 
@@ -280,6 +281,7 @@ final class AltoScoreTests: XCTestCase {
     func testOrdinaryRunsAroundTheBordersGetAScore() throws {
         var random = Seeded(s: 88_172_645_463_325_252)
         var before = 0, after = 0, runs = 0, styles: [TurnStyle: Int] = [:]
+        var shifts: [(style: TurnStyle, old: Int, new: Int)] = []
         for speed in [5.5, 6.5, 8, 9] {
             for length in [1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.35] {
                 var config = FusionConfig()
@@ -314,13 +316,24 @@ final class AltoScoreTests: XCTestCase {
                 if clear.count >= 8, (0...(clear.count - 8)).contains(where: { i in
                     clear[i] != nil && clear[i..<(i + 8)].allSatisfy { $0 == clear[i] }
                 }) { before += 1 }
-                if let s = r.summary.score { after += 1; styles[s.style, default: 0] += 1 }
+                if let s = r.summary.score {
+                    after += 1; styles[s.style, default: 0] += 1
+                    // version 2: the same windows, all with the standard weights
+                    let old = try XCTUnwrap(AltoScore.windows(r.turns).map(\.quality.iq).max())
+                    XCTAssertEqual(AltoScore.windows(r.turns).first { $0.quality.iq == old }?.style, s.style)
+                    shifts.append((s.style, old, s.value))
+                }
             }
         }
         print("synthetic ordinary runs with an Alto:IQ: \(before) -> \(after) of \(runs),",
               styles.map { "\($0.key.rawValue) \($0.value)" }.sorted().joined(separator: ", "))
         XCTAssertLessThan(before, runs)
         XCTAssertEqual(after, runs)
+        let shift = shifts.map { $0.new - $0.old }.sorted()
+        print("Alto:IQ, standard weights -> weights of the style: median \(median(shifts.map { Double($0.old) })) ->",
+              "\(median(shifts.map { Double($0.new) })), change \(shift.first ?? 0)...\(shift.last ?? 0), changed \(shift.filter { $0 != 0 }.count) of \(runs)")
+        XCTAssertTrue(shifts.allSatisfy { $0.style == .short || $0.old == $0.new })
+        XCTAssertTrue(shift.allSatisfy { abs($0) <= 8 })     // 5 of 100 points of weight move: 0.05 * 100 * 1.6
     }
 }
 

@@ -475,6 +475,52 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(DayComparison(today: [short, new], before: [new])?.discipline, .carving)
     }
 
+    /// Runs of the version before the weights by style: same terrain, same turns, another scale.
+    func testScoresBeforeTheWeightsByStyleStayApart() throws {
+        let new = try summary(9) { $0.prediction?.kind = .short; $0.quality?.rotary = 100 }
+        XCTAssertEqual(new.altoIQ, 138)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(new)) as? [String: Any])
+        var score = try XCTUnwrap(json["score"] as? [String: Any])
+        score["version"] = "alto-iq.best8.2"; score["value"] = 150; score["contract"] = nil
+        json["score"] = score; json["scoreVersion"] = "alto-iq.best8.2"
+        let old = try JSONDecoder().decode(RunSummary.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(old.altoIQ, 150)
+        XCTAssertNotEqual(old.scoreGroup, new.scoreGroup)
+        XCTAssertEqual([old, new].comparableScores, [138])
+        XCTAssertEqual([old].comparableScores, [150], "nothing disappears before the first new score")
+        XCTAssertNil(DayComparison(today: [new], before: [old]))
+        XCTAssertNil(ScoreEvidence(old, id: UUID()), "no new milestone from an old scale")
+        let a = try XCTUnwrap(ScoreContext(old, conditions: "x")), b = try XCTUnwrap(ScoreContext(new, conditions: "x"))
+        XCTAssertFalse(b.comparable(to: a))
+        var bests = RunBests()
+        bests.record(150, a)
+        XCTAssertNil(bests.record(138, b))
+        XCTAssertTrue(try XCTUnwrap(old.scoreWeighting).contains("earlier version"))
+    }
+
+    func testTheRidersChoiceChangesNoScore() throws {
+        let bumps = try summary(9) { $0.prediction?.kind = .short; $0.prediction?.chopped = true; $0.quality?.rotary = 100 }
+        XCTAssertNil(ScoreContext(bumps, conditions: "x"))
+        let chosen = try XCTUnwrap(ScoreEvidence(bumps, id: UUID(), chosen: .moguls))
+        XCTAssertEqual(chosen.discipline, .moguls)
+        XCTAssertEqual(chosen.iq, bumps.altoIQ)
+    }
+
+    func testTheWeightingIsExplained() throws {
+        let long = try XCTUnwrap(try summary(9).scoreWeighting), short = try XCTUnwrap(try summary(9) { $0.prediction?.kind = .short }.scoreWeighting)
+        XCTAssertTrue(long.hasPrefix("Long turns: Balance 30%, Edging 30%, Rotary 25%, Rhythm 15%. These are the standard weights."))
+        XCTAssertTrue(short.hasPrefix("Short turns: Balance 30%, Edging 25%, Rotary 30%, Rhythm 15%. In short turns"))
+        XCTAssertTrue(short.contains("not tested on snow"))
+        XCTAssertNil(try summary(7).scoreWeighting)
+    }
+
+    func testBestAndMostRecentAreOfOneStyle() throws {
+        let long = try summary(9), short = try summary(9) { $0.prediction?.kind = .short; $0.quality?.rotary = 60 }
+        XCTAssertEqual(short.altoIQ, 118)
+        let text = CoachChat.answer("How did I ski today?", runs: [long, short], memory: CoachMemory())
+        XCTAssertTrue(text.contains("Best Alto:IQ 118, most recent 118"), text)
+    }
+
     func testTheExportCarriesTheNumberTheAppShows() throws {
         XCTAssertEqual(try summary(9).known()["altoIQ"], .int(128))
         XCTAssertEqual(try summary(7).known()["altoIQ"], .null)

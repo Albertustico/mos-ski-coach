@@ -13,10 +13,12 @@ struct RiderWall: View {
     @AppStorage("skiStyle") private var ski = 0
     @AppStorage("bootFlex") private var flex = 100
     private struct Ranked: Identifiable { let id: PersistentIdentifier; let score: Int; let day: Date }
+    /// Only runs scored like the most recent one: same style, same way of computing it.
     private var ranking: [Ranked] {
-        runs.compactMap { run in
+        let group = runs.filter { $0.summary.altoIQ != nil }.max { $0.start < $1.start }?.summary.scoreGroup
+        return runs.compactMap { run in
             let s = run.summary
-            guard let score = s.altoIQ else { return nil }
+            guard let score = s.altoIQ, s.scoreGroup == group else { return nil }
             return Ranked(id: run.persistentModelID, score: score, day: run.start)
         }.sorted { $0.score > $1.score }
     }

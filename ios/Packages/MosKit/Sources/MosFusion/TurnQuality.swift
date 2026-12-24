@@ -3,10 +3,8 @@ import Foundation
 /// Local training model. IMUs estimate motion, not contact pressure or slip angle.
 public struct TurnQuality: Codable, Equatable, Sendable {
     public var balance, edging, rotary, rhythm: Double
-    public var iq: Int {
-        let weighted = 0.30 * balance + 0.30 * edging + 0.25 * rotary + 0.15 * rhythm
-        return Int((1.6 * weighted).rounded())
-    }
+    /// With the standard weights, whatever the style. The Alto:IQ of a run is `AltoScore.value`.
+    public var iq: Int { ScoreContract.standard.value(self) }
 
     mutating func time(_ m: TurnMetrics, previous: [TurnMetrics]) {
         let durations = previous.suffix(5).map(\.duration)

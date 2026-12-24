@@ -16,30 +16,27 @@ struct SeasonIndex {
         /// Position of the segment in its run.
         let part: Int
         let segment: SkillSegment
+        /// How the scores of the run were made, see `ScoreVersions`.
+        let version: String?
         var route: Route { .segment(run, part) }
     }
     var entries: [Entry] = []
 
-    static func start(of year: Int) -> Date {
-        Calendar.current.date(from: DateComponents(year: year, month: 7, day: 1)) ?? .distantPast
-    }
-    /// A season runs from July to June and is named after its first year.
-    static func year(of date: Date) -> Int {
-        let c = Calendar.current
-        return c.component(.year, from: date) - (c.component(.month, from: date) < 7 ? 1 : 0)
-    }
-    static func name(_ year: Int) -> String { String(format: "Season %02d | %02d", year % 100, (year + 1) % 100) }
+    static func start(of year: Int) -> Date { SeasonCalendar.start(of: year) }
+    static func year(of date: Date) -> Int { SeasonCalendar.year(of: date) }
+    static func name(_ year: Int) -> String { SeasonCalendar.name(year) }
 
     /// Segments of the given runs in their order, the last segment of a run first.
     @MainActor static func load(_ runs: [Run]) async -> [Entry] {
         var result = [Entry]()
         // a recording the rider called no ski run is in no best list either
         for run in runs where run.summary.rated && run.summary.countsInTotals {
+            let version = run.summary.scoreVersion
             if Task.isCancelled { return result }
             let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
             let parts = SkillSegment.split(turns.sorted { $0.start < $1.start })
             for i in parts.indices.reversed() {
-                result.append(Entry(day: run.start, run: run.persistentModelID, number: run.number, part: i, segment: parts[i]))
+                result.append(Entry(day: run.start, run: run.persistentModelID, number: run.number, part: i, segment: parts[i], version: version))
             }
             await Task.yield()
         }
@@ -47,14 +44,16 @@ struct SeasonIndex {
     }
 
     func entries(_ year: Int) -> [Entry] { entries.filter { Self.year(of: $0.day) == year } }
-    func segments(_ year: Int) -> [SkillSegment] { entries(year).map(\.segment) }
+    /// The entries that may be ranked against each other.
+    static func comparable(_ entries: [Entry]) -> [Entry] { ScoreVersions.latest(entries, date: \.day, version: \.version) }
+    func segments(_ year: Int) -> [SkillSegment] { Self.comparable(entries(year)).map(\.segment) }
     func best(on day: Date) -> Int? {
         top(on: day)?.segment.iq
     }
     func top(on day: Date) -> Entry? {
         ActivityPick.best(entries, on: day, date: \.day, score: \.segment.iq)
     }
-    var top: Entry? { entries.max { $0.segment.iq < $1.segment.iq } }
+    var top: Entry? { Self.comparable(entries).max { $0.segment.iq < $1.segment.iq } }
     var best: SkillSegment? { top?.segment }
 }
 

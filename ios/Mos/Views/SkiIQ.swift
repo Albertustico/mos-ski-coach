@@ -99,6 +99,9 @@ struct IQDetail: View {
                 ForEach(Metric.groups.indices,id:\.self) { i in
                     pillar(i)
                 }
+                if let text = single ? (quality == nil ? nil : "A single turn always uses the standard weights, whatever the style.") : run?.summary.scoreWeighting {
+                    Text(text).font(.footnote).foregroundStyle(MosColor.secondary)
+                }
             }
             Text("Local estimate from motion data. Each line is compared with your best measurement of the same kind. Load share comes from acceleration, turn shape from edge movement. Separation needs the iPhone fixed to your chest. Missing values show --.")
                 .font(.footnote).foregroundStyle(MosColor.secondary)

@@ -268,12 +268,7 @@ struct VideoView: View {
         var data = HUDData(track: points, turnEnds: turns.map(\.end), msi: summary.altoIQ, focus: focus.title,
                            focusProgress: summary.rated ? share(focus, summary.sub) : phoneRhythm)
         if summary.rated, turns.contains(where: { $0.quality != nil }) {
-            var i = 0
-            data.scores = points.map { p -> Int? in
-                while i < turns.count && turns[i].end < p.t { i += 1 }
-                guard i < turns.count, turns[i].start <= p.t else { return nil }
-                return turns[i].reliable == false ? nil : turns[i].quality?.iq
-            }
+            data.scores = ScoreLine.turnScores(at: points.map(\.t), turns: turns)
         }
         do {
             let out = try await VideoOverlay.render(video: video, sync: match, data: data) { p in progress = p }

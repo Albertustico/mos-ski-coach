@@ -1,11 +1,11 @@
 import Foundation
 
-/// The Alto:IQ of a run: the best 8 consecutive turns. An own formula (`TurnQuality.iq`) on an own estimate of motion.
-/// The four parts weigh the same in every style. Every window lies within one style, one kind of terrain and one unbroken stretch of time.
+/// The Alto:IQ of a run: the best 8 consecutive turns. An own formula (`ScoreContract`) on an own estimate of
+/// motion. The style of the window decides how the four parts weigh. Every window lies within one style, one kind of terrain and one unbroken stretch of time.
 public struct AltoScore: Codable, Equatable, Sendable {
     /// Change it whenever the selection, the weights or the parts of `TurnQuality` change. Values of different versions
     /// must not be compared.
-    public static let currentVersion = "alto-iq.best8.2"
+    public static let currentVersion = "alto-iq.best8.3"
     public static let turnsNeeded = 8
     /// Neighbouring turns share their edge change. Anything longer is a movement that was not recognised or rejected.
     static let maxPause = 0.25              // s
@@ -13,7 +13,10 @@ public struct AltoScore: Codable, Equatable, Sendable {
     static let clearTurns = 6
 
     public private(set) var version = AltoScore.currentVersion
+    /// By the weights of `contract`.
     public let value: Int
+    /// `ScoreContract.id`. nil in scores of older versions, which used the standard weights for every style.
+    public private(set) var contract: String?
     /// Mean of the 8 turns.
     public let quality: TurnQuality
     /// Compare only scores of the same style.
@@ -28,8 +31,17 @@ public struct AltoScore: Codable, Equatable, Sendable {
 
     /// All turns of one run in order of time, with the rejected ones. nil without 8 in a row that count. Of equal windows
     /// the first one stays, so that the score does not move while nothing gets better.
+    /// Values of different contracts are never ranked against each other: the standard weights, the same for all windows, decide
+    /// which style the run is scored in, and only windows of that style compete with their own weights.
     public static func best(_ turns: [TurnMetrics]) -> AltoScore? {
-        windows(turns).reduce(nil) { best, w in w.value > best?.value ?? -1 ? w : best }
+        let all = windows(turns)
+        guard let style = first(all, by: \.quality.iq)?.style else { return nil }
+        return first(all.filter { $0.style == style }, by: \.value)
+    }
+
+    /// The first of the windows with the highest value.
+    private static func first(_ windows: [AltoScore], by value: (AltoScore) -> Int) -> AltoScore? {
+        windows.reduce(nil) { best, w in value(w) > best.map(value) ?? -1 ? w : best }
     }
 
     /// Every window of 8 turns that counts, in order of time. Neighbouring ones share 7 turns.
@@ -42,7 +54,8 @@ public struct AltoScore: Codable, Equatable, Sendable {
             let uneven = window.map { $0.prediction?.uneven }
             guard Set(uneven.compactMap { $0 }).count <= 1, let style = style(of: window.compactMap { $0.prediction?.style }),
                   let quality = TurnQuality.average(window.compactMap(\.quality)) else { continue }
-            all.append(AltoScore(value: quality.iq, quality: quality, style: style, uneven: uneven.contains(nil) ? nil : uneven[0],
+            let contract = ScoreContract.of(style)
+            all.append(AltoScore(value: contract.value(quality), contract: contract.id, quality: quality, style: style, uneven: uneven.contains(nil) ? nil : uneven[0],
                                  firstTurn: first, start: turns[first].start, end: turns[i].end))
         }
         return all

@@ -68,33 +68,6 @@ enum SkiTime {
     }
 }
 
-/// Share of each turn type. Only reliable turns have one, all others are counted as unknown.
-struct TurnTypes {
-    struct Share: Identifiable {
-        let kind: TurnStyle
-        let count: Int
-        /// Turns per minute.
-        let tempo: Double?
-        var id: TurnStyle { kind }
-    }
-    let shares: [Share]
-    let total: Int
-    var unknown: Int { total - shares.reduce(0) { $0 + $1.count } }
-
-    /// A turn between two styles has none.
-    static func kind(_ turn: TurnMetrics) -> TurnStyle? { turn.reliable == true ? turn.prediction?.style : nil }
-
-    /// `total` also counts turns of runs without technique, whose rows are not in `rows`.
-    init(_ rows: [TurnMetrics], total: Int? = nil) {
-        self.total = max(total ?? 0, rows.count)
-        let groups = Dictionary(grouping: rows.filter { Self.kind($0) != nil }) { Self.kind($0) }
-        shares = TurnStyle.allCases.compactMap { kind in
-            guard let turns = groups[kind], !turns.isEmpty else { return nil }
-            return Share(kind: kind, count: turns.count, tempo: RunAnalysis.tempo(turns))
-        }
-    }
-}
-
 /// Value whose daily average can be followed over a season.
 enum TrendValue: Hashable {
     case metric(Metric), figure(TurnFigure)
@@ -114,14 +87,10 @@ enum TrendValue: Hashable {
         case .figure(let f): return f.definition
         }
     }
-    func mean(_ rows: [TurnMetrics]) -> Double? {
+    func mean(_ day: TurnDay) -> Double? {
         switch self {
-        case .metric(let m): return m.meanValue(rows)
-        case .figure(.tempo): return RunAnalysis.tempo(rows.filter { $0.reliable == true })
-        case .figure(.smoothness): return EdgingSmoothness.of(rows)?.value
-        case .figure(let f):
-            let values = rows.compactMap { f.reading($0) }
-            return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+        case .metric(let m): return m.meanValue(day.rows)
+        case .figure(let f): return f.seasonMean(day)
         }
     }
     func text(_ v: Double?) -> String {
@@ -138,57 +107,29 @@ enum TrendValue: Hashable {
         case .figure(.iq): return min(80, ((values.min() ?? 80) / 20).rounded(.down) * 20)...160
         case .figure(.pillar), .figure(.smoothness): return 0...100
         case .metric(let m) where m.unit == "%": return 0...100
-        default: return 0...TurnBars.limit(high)
+        default: return 0...ChartScale.limit(high)
         }
     }
 }
 
-/// Turns of the rated runs of one ski day.
-struct TrendDay: Identifiable {
-    let id: Date
-    let rows: [TurnMetrics]
-
-    /// Oldest day first. Runs without technique are left out, they are not zero.
-    @MainActor static func load(_ runs: [Run]) async -> [TrendDay] {
-        var days = [Date: [TurnMetrics]]()
+extension TurnDay {
+    /// Turns of the rated runs of each ski day, see `TurnDay.group`.
+    @MainActor static func load(_ runs: [Run]) async -> [TurnDay] {
+        var rated = [(start: Date, version: String?, turns: [TurnMetrics])]()
         for run in runs {
             let summary = run.summary
             guard summary.rated, summary.countsInTotals else { continue }
             if Task.isCancelled { return [] }
             let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
-            days[Calendar.current.startOfDay(for: run.start), default: []] += turns
+            rated.append((run.start, summary.scoreVersion, turns))
             await Task.yield()
         }
-        return days.map { TrendDay(id: $0.key, rows: $0.value) }.sorted { $0.id < $1.id }
+        return group(rated)
     }
 }
 
 // MARK: Goals
 
-/// The part of a chart that belongs to the next level of a skill. The levels are Alto's own, not values of other skiers.
-struct SkillGoal {
-    let level: Int
-    let value: Double
-    let text: String
-
-    /// Edge angle and G-force get no goal, because nobody should ski for a higher number there.
-    static func of(_ skill: SkiSkill?, average: Double?, trained: Int?) -> SkillGoal? {
-        guard let skill, skill.leveled, let average, average.isFinite else { return nil }
-        let level = trained ?? min(30, skill.level(average) + 1)
-        return skill.target(level).map { SkillGoal(level: level, value: $0, text: skill.text($0)) }
-    }
-}
-
-extension Metric {
-    /// Skill whose level is measured with exactly this value.
-    var skill: SkiSkill? {
-        switch self {
-        case .parallel: return .parallel
-        case .early: return .grip
-        default: return nil
-        }
-    }
-}
 extension AppModel {
     func goal(_ skill: SkiSkill?, average: Double?) -> SkillGoal? {
         .of(skill, average: average, trained: skill != nil && skill == card?.skill ? training.level : nil)
@@ -209,7 +150,7 @@ struct Highlight: Identifiable {
         let counted = runs.counted
         var out = [Highlight]()
         var best: (route: Route, iq: Int)?
-        for run in runs {
+        for run in counted {
             for (i, s) in RunAnalysis.of(run).segments.enumerated() where s.iq > (best?.iq ?? Int.min) { best = (.segment(run.persistentModelID, i), s.iq) }
         }
         if let best { out.append(Highlight(symbol: "star", title: "Best segment", value: "Score \(best.iq)", route: best.route)) }
@@ -225,18 +166,15 @@ struct Highlight: Identifiable {
 
     @MainActor static func season(_ runs: [Run], _ entries: [SeasonIndex.Entry]) -> [Highlight] {
         let counted = runs.counted
-        let days = Dictionary(grouping: counted) { Calendar.current.startOfDay(for: $0.start) }
         var out = [Highlight]()
-        if let best = entries.max(by: { $0.segment.iq < $1.segment.iq }) {
+        if let best = SeasonIndex.comparable(entries).max(by: { $0.segment.iq < $1.segment.iq }) {
             out.append(Highlight(symbol: "star", title: "Best segment", value: "Score \(best.segment.iq), \(Show.shortDay(best.day))", route: best.route))
         }
-        let height = days.mapValues { $0.reduce(0.0) { $0 + $1.descent } }
-        if let top = height.max(by: { $0.value < $1.value }), top.value > 0 {
-            out.append(Highlight(symbol: "arrow.down.right", title: "Day with the most vertical", value: "\(Show.shortDay(top.key)), \(Show.height(top.value))", route: .day(top.key)))
+        if let top = SeasonDays.most(counted, date: \.start, total: { $0.reduce(0.0) { $0 + $1.descent } }) {
+            out.append(Highlight(symbol: "arrow.down.right", title: "Day with the most vertical", value: "\(Show.shortDay(top.day)), \(Show.height(top.value))", route: .day(top.day)))
         }
-        let turns = days.mapValues { $0.reduce(0) { $0 + $1.turnCount } }
-        if let top = turns.max(by: { $0.value < $1.value }), top.value > 0 {
-            out.append(Highlight(symbol: "point.topleft.down.to.point.bottomright.curvepath", title: "Day with the most turns", value: "\(Show.shortDay(top.key)), \(Show.turnText(top.value))", route: .day(top.key)))
+        if let top = SeasonDays.most(counted, date: \.start, total: { Double($0.reduce(0) { $0 + $1.turnCount }) }) {
+            out.append(Highlight(symbol: "point.topleft.down.to.point.bottomright.curvepath", title: "Day with the most turns", value: "\(Show.shortDay(top.day)), \(Show.turnText(Int(top.value)))", route: .day(top.day)))
         }
         if let top = Peak.highest(counted) { out.append(peak(top.run, top.metres)) }
         return out
@@ -460,7 +398,7 @@ struct TrendView: View {
     let year: Int
     @State var value: TrendValue
     let runs: [Run]
-    @State private var days: [TrendDay]?
+    @State private var days: [TurnDay]?
     @State private var pick: Date?
 
     var body: some View {
@@ -482,13 +420,13 @@ struct TrendView: View {
         .background(MosColor.background).foregroundStyle(MosColor.text)
         .pageTitle(SeasonIndex.name(year))
         .task {
-            let all = await TrendDay.load(runs.filter { SeasonIndex.year(of: $0.start) == year })
+            let all = await TurnDay.load(runs.filter { SeasonIndex.year(of: $0.start) == year })
             if !Task.isCancelled { days = all }
         }
     }
 
-    @ViewBuilder private func content(_ days: [TrendDay]) -> some View {
-        let points = days.compactMap { day in value.mean(day.rows).map { TrendChart.Point(id: day.id, value: $0) } }
+    @ViewBuilder private func content(_ days: [TurnDay]) -> some View {
+        let points = days.compactMap { day in value.mean(day).map { TrendChart.Point(id: day.id, value: $0) } }
         let chosen = points.first { $0.id == pick } ?? points.last
         VStack(alignment: .leading, spacing: 16) {
             Text("Your \(value.title) over time").font(MosFont.of(17, .medium))
@@ -497,7 +435,7 @@ struct TrendView: View {
                     .font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
             } else {
                 TrendChart(points: points, value: value, pick: Binding(get: { chosen?.id }, set: { pick = $0 }))
-                Text("Average of all reliable turns of a day\(points.count < days.count ? ". \(days.count - points.count) days have no value" : "").")
+                Text("Average of all reliable turns of a day\(points.count < days.count ? ". \(days.count - points.count == 1 ? "1 day has" : "\(days.count - points.count) days have") no value" : "").")
                     .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
@@ -523,7 +461,7 @@ struct RecapView: View {
     let year: Int
     let runs: [Run]
     @State private var loaded: Loaded?
-    private struct Loaded { var entries: [SeasonIndex.Entry]; var days: [TrendDay]; var highlights: [Highlight]; var types: TurnTypes; var peak: Double }
+    private struct Loaded { var entries: [SeasonIndex.Entry]; var days: [TurnDay]; var highlights: [Highlight]; var types: TurnTypes; var peak: Double }
 
     private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == year } }
 
@@ -546,7 +484,7 @@ struct RecapView: View {
         .task {
             let season = season, counted = season.counted
             let entries = await SeasonIndex.load(season.reversed())
-            let days = await TrendDay.load(season)
+            let days = await TurnDay.load(season)
             await Peak.prepare(counted)
             if Task.isCancelled { return }
             let turns = counted.reduce(0) { $0 + $1.turnCount }
@@ -560,7 +498,7 @@ struct RecapView: View {
         let days = Set(counted.map { Calendar.current.startOfDay(for: $0.start) }).count
         return VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 14) {
-                ScoreTile(score: loaded.entries.map(\.segment.iq).max(), label: "Segment")
+                ScoreTile(score: SeasonIndex.comparable(loaded.entries).map(\.segment.iq).max(), label: "Segment")
                 VStack(alignment: .leading, spacing: 5) {
                     Caps(SeasonIndex.name(year), size: 14, color: .white)
                     Caps("Season best", size: 10, color: .white)
@@ -585,9 +523,9 @@ struct RecapView: View {
         StatLink(title: title, value: value.text(counted.map { value.total($0) } ?? known), route: .season(year, value), strong: true)
     }
 
-    @ViewBuilder private func score(_ days: [TrendDay]) -> some View {
+    @ViewBuilder private func score(_ days: [TurnDay]) -> some View {
         let value = TrendValue.figure(.iq)
-        let points = days.compactMap { day in value.mean(day.rows).map { TrendChart.Point(id: day.id, value: $0) } }
+        let points = days.compactMap { day in value.mean(day).map { TrendChart.Point(id: day.id, value: $0) } }
         VStack(alignment: .leading, spacing: 16) {
             NavigationLink(value: Route.trend(year, value)) {
                 HStack {
@@ -603,7 +541,8 @@ struct RecapView: View {
     }
 
     @ViewBuilder private func styles(_ entries: [SeasonIndex.Entry]) -> some View {
-        let best = Discipline.allCases.compactMap { d in entries.filter { $0.segment.discipline == d }.max { $0.segment.iq < $1.segment.iq } }
+        let ranked = SeasonIndex.comparable(entries)
+        let best = Discipline.allCases.compactMap { d in ranked.filter { $0.segment.discipline == d }.max { $0.segment.iq < $1.segment.iq } }
         if !best.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Caps("Best segment per style", size: 12, color: MosColor.text).padding(.bottom, 8)
