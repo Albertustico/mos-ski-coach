@@ -113,16 +113,9 @@ enum TrendValue: Hashable {
 extension TurnDay {
     /// Turns of the rated runs of each ski day, see `TurnDay.comparable`.
     @MainActor static func load(_ runs: [Run]) async -> [TurnDay] {
-        var rated = [(start: Date, summary: RunSummary, turns: [TurnMetrics])]()
-        for run in runs {
-            let summary = run.summary
-            guard summary.rated, summary.countsInTotals else { continue }
-            if Task.isCancelled { return [] }
-            let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
-            rated.append((run.start, summary, turns))
-            await Task.yield()
-        }
-        return comparable(rated)
+        let counted = runs.filter { $0.summary.rated && $0.summary.countsInTotals }
+        guard let turns = await RunDigests.turns(counted) else { return [] }
+        return comparable(counted.map { ($0.start, $0.summary, turns[$0.persistentModelID] ?? []) })
     }
 }
 

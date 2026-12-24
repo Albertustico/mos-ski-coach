@@ -8,7 +8,7 @@ import SwiftData
 /// version in its summary the run is read again.
 @MainActor
 public enum RunDigests {
-    private struct Known { let version: String?; let digest: RunDigest }
+    private struct Known: Sendable { let version: String?; let digest: RunDigest }
     private static var known = [PersistentIdentifier: Known]()
 
     private static func isMissing(_ run: Run) -> Bool {
@@ -33,23 +33,47 @@ public enum RunDigests {
             let s = run.summary
             return s.phone == nil && s.hasGap != true && s.countsInTotals && isMissing(run)
         }.sorted { $0.start < $1.start }
-        guard let container = missing.first?.modelContext?.container else { return }
-        // in parts, so that a season never lies in memory as a whole and a cancelled task keeps what it has
-        for part in stride(from: 0, to: missing.count, by: 20) {
+        // in parts, so that a cancelled task keeps what it has
+        for part in stride(from: 0, to: missing.count, by: block) {
             if Task.isCancelled { return }
-            let some = missing[part..<min(part + 20, missing.count)]
-            let ids = Set(some.map(\.persistentModelID)), from = some.first!.start, to = some.last!.start
-            let made = await Task.detached(priority: .userInitiated) { () -> [(PersistentIdentifier, Known)] in
-                let context = ModelContext(container)
-                var wanted = FetchDescriptor<Run>(predicate: #Predicate { $0.start >= from && $0.start <= to })
-                wanted.relationshipKeyPathsForPrefetching = [\.turns]
-                return ((try? context.fetch(wanted)) ?? []).filter { ids.contains($0.persistentModelID) }.map { run in
-                    let version = run.summary.scoreVersion
-                    return (run.persistentModelID, Known(version: version, digest: RunDigest(stored: run.turns.map { ($0.start, $0.metricsData) }, scoreVersion: version)))
-                }
-            }.value
+            let made = await read(Array(missing[part..<min(part + block, missing.count)])) { run in
+                let version = run.summary.scoreVersion
+                return Known(version: version, digest: RunDigest(stored: run.turns.map { ($0.start, $0.metricsData) }, scoreVersion: version))
+            }
             for (id, digest) in made { known[id] = digest }
         }
+    }
+
+    /// The turns of each run in order of time, read away from the main thread and not kept. nil if the task was cancelled.
+    public static func turns(_ runs: [Run]) async -> [PersistentIdentifier: [TurnMetrics]]? {
+        let sorted = runs.sorted { $0.start < $1.start }
+        var all = [PersistentIdentifier: [TurnMetrics]]()
+        for part in stride(from: 0, to: sorted.count, by: block) {
+            if Task.isCancelled { return nil }
+            for (id, turns) in await read(Array(sorted[part..<min(part + block, sorted.count)]), { decoded($0) }) { all[id] = turns }
+        }
+        for run in sorted where all[run.persistentModelID] == nil { all[run.persistentModelID] = decoded(run) }
+        return all
+    }
+
+    /// Runs at a time, so that the records of a season never lie in memory as a whole.
+    private static let block = 20
+
+    nonisolated private static func decoded(_ run: Run) -> [TurnMetrics] {
+        let decoder = JSONDecoder()
+        return run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
+    }
+
+    /// `runs`: in order of time. A run that is not saved yet is missing in the result.
+    private static func read<T: Sendable>(_ runs: [Run], _ make: @escaping @Sendable (Run) -> T) async -> [(PersistentIdentifier, T)] {
+        guard let from = runs.first?.start, let to = runs.last?.start, let container = runs.first?.modelContext?.container else { return [] }
+        let ids = Set(runs.map(\.persistentModelID))
+        return await Task.detached(priority: .userInitiated) {
+            let context = ModelContext(container)
+            var wanted = FetchDescriptor<Run>(predicate: #Predicate { $0.start >= from && $0.start <= to })
+            wanted.relationshipKeyPathsForPrefetching = [\.turns]
+            return ((try? context.fetch(wanted)) ?? []).filter { ids.contains($0.persistentModelID) }.map { ($0.persistentModelID, make($0)) }
+        }.value
     }
 }
 #endif
