@@ -228,7 +228,8 @@ public final class MosStore {
 
     /// All runs as readable JSON, without the track. Values that were not measured are null.
     public func export() throws -> URL {
-        struct Row: Encodable { var start: Date; var end: Date; var number: Int; var summary: JSONValue; var riderNotes: [SegmentNote]? }
+        struct Recording: Encodable { var start: Date; var skis: String?; var boots: String?; var note: String? }
+        struct Row: Encodable { var start: Date; var end: Date; var number: Int; var summary: JSONValue; var riderNotes: [SegmentNote]?; var recording: Recording? }
         let book = SkiDayBook()
         let runs = try context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start)]))
         let e = JSONEncoder()
@@ -236,7 +237,13 @@ public final class MosStore {
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try e.encode(runs.map { run -> Row in
             let said = book.segmentNotes(of: run.mark)
-            return Row(start: run.start, end: run.end, number: run.number, summary: try run.summary.known(), riderNotes: said.isEmpty ? nil : said)
+            // equipment the rider entered for the recording this run belongs to, not measured per run
+            let recording = run.session.flatMap { session -> Recording? in
+                let n = book.note(recording: session.start)
+                guard !n.isEmpty else { return nil }
+                return Recording(start: session.start, skis: n.skis.isEmpty ? nil : n.skis, boots: n.boots.isEmpty ? nil : n.boots, note: n.text.isEmpty ? nil : n.text)
+            }
+            return Row(start: run.start, end: run.end, number: run.number, summary: try run.summary.known(), riderNotes: said.isEmpty ? nil : said, recording: recording)
         })
         return try ExportFiles.shared.write([("alto-runs", "json", data)])[0]
     }

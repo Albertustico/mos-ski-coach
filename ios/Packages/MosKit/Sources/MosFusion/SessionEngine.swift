@@ -124,6 +124,7 @@ public final class SessionEngine {
     private var gaps: [(from: Double, to: Double)] = []     // of the boots, in the current run
     private var bootDifference: [Bool: [Double]] = [:]     // left minus right roll, by turn direction
     private var pairer = SamplePairer()
+    private var freeze: FreezeDetector
     private var segmenter: TurnSegmenter
     private var jumper: JumpDetector
     private var lift: LiftDetector
@@ -173,6 +174,7 @@ public final class SessionEngine {
         calLeft = Calibrator(config: config)
         calRight = Calibrator(config: config)
         segmenter = TurnSegmenter(config: config)
+        freeze = FreezeDetector(config: config)
         jumper = JumpDetector(config: config)
         lift = LiftDetector(config: config)
         slope = SlopeEstimator(index: index, config: config)
@@ -204,10 +206,12 @@ public final class SessionEngine {
     public var onFoot = false
     // MARK: inputs
 
-    public func sensor(_ samples: [SensorSample], side: Side) -> [Event] {
+    public func sensor(_ received: [SensorSample], side: Side) -> [Event] {
         guard !isPaused else { return [] }
+        let (samples, frozenFrom) = freeze.check(received, side: side)
+        if let frozenFrom { forget(from: frozenFrom, side: side) }
         var events: [Event] = []
-        if let t = samples.last?.t { advance(t) }
+        if let t = received.last?.t { advance(t) }
         let speed = live.knownSpeed, accelerating = startedFromStop && speed != nil
         for s in samples {
             let e: Calibrator.Event?, m: MountCalibration?
@@ -222,7 +226,7 @@ public final class SessionEngine {
         }
         updateCalibrationText()
         // the clock also runs here, because without GPS and barometer nothing else calls `tick`
-        if !usesPhone, let t = samples.last?.t, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
+        if !usesPhone, let t = received.last?.t, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
         for (l, r) in pairer.add(samples, side: side) {
             guard var bl = calLeft.body(l), var br = calRight.body(r) else { continue }
             bl.roll += edgeOffset
@@ -236,6 +240,13 @@ public final class SessionEngine {
             events += process(t: t, bl, br, measured: !l.reconstructed && !r.reconstructed)
         }
         return events
+    }
+
+    /// What a frozen sensor repeated is treated like packets that never came: a hole, with everything that follows from one.
+    private func forget(from t: Double, side: Side) {
+        health.discard(side, from: t)
+        buffer.removeAll { $0.t >= t }
+        if let last = lastPair, last >= t { lastPair = buffer.last?.t ?? t }
     }
 
     /// Motion of the iPhone, only with `phone: true`.
@@ -366,6 +377,7 @@ public final class SessionEngine {
         health = LinkHealth()
         apex = ApexDetector()
         pairer = SamplePairer()
+        freeze = FreezeDetector(config: cfg)
         segmenter = TurnSegmenter(config: cfg)
         jumper = JumpDetector(config: cfg)
         lift = LiftDetector(config: cfg)
@@ -385,7 +397,7 @@ public final class SessionEngine {
     // MARK: processing
 
     /// s between two samples, beyond which nothing is said about the time between them.
-    private static let maxHole = 0.075
+    static let maxHole = 0.075
 
     /// Entry point for calibrated samples, also used by the tests.
     public func process(t: Double, _ left: BodySample, _ right: BodySample, measured: Bool = true) -> [Event] {

@@ -3,7 +3,7 @@ import Foundation
 /// Differential minimum transport latency estimates residual clock skew.
 /// It cannot disambiguate a persistent one-sided radio delay from clock drift.
 public struct LinkHealth {
-    private struct Frame { let t, delay: Double; let valid: Bool }
+    private struct Frame { let t, delay: Double; var valid: Bool }
     private var frames = [Side:[Frame]]()
     public init() {}
     public mutating func add(_ samples: [SensorSample], side: Side, arrival: Double) {
@@ -16,6 +16,12 @@ public struct LinkHealth {
             a.append(Frame(t:s.t,delay:arrival-last.t,valid:valid))
         }
         if let n = a.firstIndex(where:{ $0.t >= last.t-10 }), n > 0 { a.removeFirst(n) }
+        frames[side] = a
+    }
+    /// The packets came in time, but they contain no new measurement.
+    mutating func discard(_ side: Side, from t: Double) {
+        guard var a = frames.removeValue(forKey: side) else { return }
+        for i in a.indices.reversed() { if a[i].t < t { break }; a[i].valid = false }
         frames[side] = a
     }
     public var skew: Double? {

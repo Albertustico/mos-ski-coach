@@ -140,9 +140,9 @@ final class PracticeTests: XCTestCase {
             return s
         }
         var s = four()
-        XCTAssertEqual(s.record(turn(0, start: 7.2 + 1.9), hit: true, scope: scope()), 5, "still connected")
+        XCTAssertEqual(s.record(turn(0, start: 7.2 + 0.2), hit: true, scope: scope()), 5, "still connected")
         s = four()
-        XCTAssertEqual(s.record(turn(0, start: 7.2 + 2.1), hit: true, scope: scope()), 1)
+        XCTAssertEqual(s.record(turn(0, start: 7.2 + 1.6), hit: true, scope: scope()), 1, "two short turns were not measured")
         s = four(); s.interrupt()
         XCTAssertEqual(s.record(turn(4), hit: true, scope: scope()), 1)
         s = four(); s.newClock()
