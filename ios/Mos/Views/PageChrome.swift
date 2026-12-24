@@ -17,6 +17,16 @@ extension View {
         modifier(PageTitle(title: title, line: line, color: color, first: root))
     }
 
+    /// A bar button without the glass circle that iOS 26 puts behind it, as in the reference. Older versions draw none.
+    @ViewBuilder func barButton<Item: View>(_ placement: ToolbarItemPlacement, show: Bool = true, @ViewBuilder content: () -> Item) -> some View {
+        let item = content()
+        if #available(iOS 26.0, *) {
+            toolbar { if show { ToolbarItem(placement: placement) { item }.sharedBackgroundVisibility(.hidden) } }
+        } else {
+            toolbar { if show { ToolbarItem(placement: placement) { item } } }
+        }
+    }
+
     /// Pages that start with a map have no bar, only a round button on the map.
     func mapPage() -> some View { modifier(MapPageChrome()) }
 }
@@ -41,16 +51,14 @@ private struct PageTitle: ViewModifier {
                 ToolbarItem(placement: .principal) {
                     Text(title).font(MosFont.of(15, .semibold)).foregroundStyle(MosColor.text).lineLimit(1).accessibilityAddTraits(.isHeader)
                 }
-                if !root {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { dismiss() } label: {
-                            HStack(spacing: 7) {
-                                Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                                Text("Back").font(MosFont.of(15, .medium))
-                            }.fixedSize()   // the bar of iOS 26 squeezes it into a circle, and the word breaks to "B..."
-                                .foregroundStyle(MosColor.text).frame(minHeight: 44).contentShape(Rectangle())
-                        }
-                    }
+            }
+            .barButton(.topBarLeading, show: !root) {
+                Button { dismiss() } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                        Text("Back").font(MosFont.of(15, .medium))
+                    }.fixedSize()   // the bar of iOS 26 squeezes it into a circle, and the word breaks to "B..."
+                        .foregroundStyle(MosColor.text).frame(minHeight: 44).contentShape(Rectangle())
                 }
             }
     }

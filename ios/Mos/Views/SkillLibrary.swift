@@ -51,13 +51,12 @@ struct CoachingTab: View {
             }
             .background(MosColor.background)
             .pageTitle("Coaching", root: true)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Today's tips", systemImage: "text.bubble") { tips = true }
-                        Button("Recent performance", systemImage: "chart.bar") { leaders = true }
-                    } label: { Image(systemName: "ellipsis").foregroundStyle(MosColor.text) }.accessibilityLabel("More coaching options")
-                }
+            .barButton(.topBarTrailing) {
+                Menu {
+                    Button("Today's tips", systemImage: "text.bubble") { tips = true }
+                    Button("Recent performance", systemImage: "chart.bar") { leaders = true }
+                } label: { Image(systemName: "ellipsis").foregroundStyle(MosColor.text).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .accessibilityLabel("More coaching options")
             }
             .navigationDestination(item: $lesson) { route in
                 SkillLesson(route: route, report: SkillReport(newestFirst: segments, discipline: route.card.discipline), openSki: openSki)
