@@ -101,4 +101,53 @@ final class SkiDayBookTests: XCTestCase {
         XCTAssertEqual(SkiDayBook(file).note(on: day, zone), sample())
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains("damaged") }.count, 1)
     }
+
+    func testTwoRecordingsOfADayKeepTheirOwnEquipment() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("book-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let morning = Date(timeIntervalSinceReferenceDate: 800_000_000.25), noon = morning.addingTimeInterval(3 * 3600)
+        var day = SkiDayNote()
+        day.skis = "Day skis"
+        day.snow = [.groomed]
+        var a = SkiDayNote(), b = SkiDayNote()
+        a.skis = "Slalom"; a.boots = "Boot A"
+        b.skis = "All mountain"; b.boots = "Boot B"; b.text = "wider"
+        var book = SkiDayBook(url)
+        try book.set(day, on: morning)
+        try book.set(a, recording: morning)
+        try book.set(b, recording: noon)
+        try book.set(b, recording: noon)
+
+        var again = SkiDayBook(url)
+        XCTAssertEqual(again.note(recording: morning), a)
+        XCTAssertEqual(again.note(recording: noon), b)
+        XCTAssertEqual(again.note(on: morning), day)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual((root["recordings"] as? [String: Any])?.count, 2)
+
+        b.boots = "Boot C"
+        try again.set(b, recording: noon)
+        XCTAssertEqual(again.note(recording: morning), a)
+        XCTAssertEqual(again.note(on: morning), day)
+
+        // a change of the day note leaves the recordings alone, and an emptied entry is gone
+        day.text = "good day"
+        try again.set(day, on: morning)
+        try again.set(SkiDayNote(), recording: noon)
+        let last = SkiDayBook(url)
+        XCTAssertEqual(last.note(recording: morning), a)
+        XCTAssertTrue(last.note(recording: noon).isEmpty)
+        XCTAssertEqual(last.note(on: morning), day)
+    }
+
+    func testDayDataIsNotDividedAmongRecordings() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("book-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(#"{"version":1,"days":{"2027-01-03":{"skis":"Old skis"}}}"#.utf8).write(to: url)
+        let zone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-03T10:00:00Z"))
+        let book = SkiDayBook(url)
+        XCTAssertEqual(book.note(on: date, zone).skis, "Old skis")
+        XCTAssertTrue(book.note(recording: date).isEmpty)
+    }
 }

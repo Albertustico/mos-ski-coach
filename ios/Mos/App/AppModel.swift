@@ -267,6 +267,10 @@ final class AppModel {
     @discardableResult func saveDayNote(_ note: SkiDayNote, on date: Date) -> Bool {
         do { try dayBook.set(note, on: date); return true } catch { return false }
     }
+    /// Equipment and note of one recording. false: not saved, nothing has changed.
+    @discardableResult func saveRecordingNote(_ note: SkiDayNote, started start: Date) -> Bool {
+        do { try dayBook.set(note, recording: start); return true } catch { return false }
+    }
     /// What the rider said about one segment. false: not saved, nothing has changed.
     @discardableResult func saveSegmentNote(_ note: SegmentNote, of run: RunMark) -> Bool {
         do { try dayBook.set(note, of: run); return true } catch { return false }
