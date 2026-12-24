@@ -23,6 +23,7 @@ extension PathSkill {
 
 struct CoachingTab: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let entries: [SeasonIndex.Entry]
     private var segments: [SkillSegment] { entries.map(\.segment) }
     @Binding var lesson: SkillRoute?
@@ -149,7 +150,7 @@ struct CoachingTab: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 8) {
                     Caps("Skill \(i + 1)" + (recommended ? " (recommended)" : "") + (estimated ? " · estimate" : ""), size: 11)
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .lineLimit(typeSize >= .xLarge ? nil : 1).minimumScaleFactor(0.7).multilineTextAlignment(.leading)   // "estimate" is never cut off
                     Text(item.title).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
                 }
                 Spacer()

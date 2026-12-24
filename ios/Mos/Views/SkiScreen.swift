@@ -12,6 +12,7 @@ struct SkiScreen: View {
         var id: String { rawValue }
     }
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("lightMap") private var light = true
     @AppStorage("speedPath") private var speed = false
     let index: SeasonIndex
@@ -190,7 +191,7 @@ struct SkiScreen: View {
             Button { sheet = focus.sheet } label: {
                 HStack(spacing: 8) {
                     Caps("Focus", size: 9)
-                    Text(focus.text).font(MosFont.of(13, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(focus.text).font(MosFont.of(13, .medium)).lineLimit(typeSize >= .xLarge ? nil : 1).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 12))
                 }.padding(.horizontal, 17).frame(maxWidth: .infinity, minHeight: 48).background(MosColor.tile, in: Capsule()).contentShape(Capsule())
