@@ -176,6 +176,7 @@ struct DayView: View {
                     DaySummary(date: date, runs: runs)
                     if !runs.isEmpty {
                         DayNoteCard(date: date)
+                        RecordingNotesCard(runs: runs)
                         DayPhotosCard(date: date)
                     }
                 }

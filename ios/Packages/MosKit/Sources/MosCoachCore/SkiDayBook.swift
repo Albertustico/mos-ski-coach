@@ -75,20 +75,21 @@ public struct SkiDayBook {
         return n
     }
 
+    private static func clean(_ s: String, _ limit: Int) -> String? {
+        let t = String(s.trimmingCharacters(in: .whitespacesAndNewlines).prefix(limit))
+        return t.isEmpty ? nil : t
+    }
+
     /// Writes the file at once. If this throws, nothing has changed.
     public mutating func set(_ note: SkiDayNote, on date: Date, _ zone: TimeZone = .current) throws {
         if problem == .newerVersion { throw Problem.newerVersion }
         let key = Self.key(date, zone)
-        func clean(_ s: String, _ limit: Int) -> String? {
-            let t = String(s.trimmingCharacters(in: .whitespacesAndNewlines).prefix(limit))
-            return t.isEmpty ? nil : t
-        }
         var day = days[key] ?? [:]
         let unknown = (day["snow"] as? [Any] ?? []).compactMap { $0 as? String }.filter { SkiDayNote.Snow(rawValue: $0) == nil }
         let snow = SkiDayNote.Snow.allCases.filter(note.snow.contains).map(\.rawValue) + unknown
-        day["text"] = clean(note.text, Self.textLimit)
-        day["skis"] = clean(note.skis, Self.nameLimit)
-        day["boots"] = clean(note.boots, Self.nameLimit)
+        day["text"] = Self.clean(note.text, Self.textLimit)
+        day["skis"] = Self.clean(note.skis, Self.nameLimit)
+        day["boots"] = Self.clean(note.boots, Self.nameLimit)
         day["snow"] = snow.isEmpty ? nil : snow
         var next = days
         next[key] = day.isEmpty ? nil : day
@@ -148,6 +149,36 @@ public struct SkiDayBook {
         var root = rest
         root["days"] = days
         root["segments"] = all.isEmpty ? nil : all
+        try write(root)
+    }
+
+    private var recordings: [String: Any] { rest["recordings"] as? [String: Any] ?? [:] }
+
+    /// Equipment and note of one recording, found by the time it started. A day can hold several.
+    /// What was written for the whole day stays with the day and is never divided among them.
+    public func note(recording start: Date) -> SkiDayNote {
+        var n = SkiDayNote()
+        guard let entry = recordings[HealthDay.key(start)] as? [String: Any] else { return n }
+        n.text = entry["text"] as? String ?? ""
+        n.skis = entry["skis"] as? String ?? ""
+        n.boots = entry["boots"] as? String ?? ""
+        return n
+    }
+
+    /// One entry per recording, a new choice replaces it. Snow belongs to the day and is not kept here.
+    /// Writes the file at once. If this throws, nothing has changed.
+    public mutating func set(_ note: SkiDayNote, recording start: Date) throws {
+        if problem == .newerVersion { throw Problem.newerVersion }
+        let key = HealthDay.key(start)
+        var all = recordings
+        var entry = all[key] as? [String: Any] ?? [:]
+        entry["text"] = Self.clean(note.text, Self.textLimit)
+        entry["skis"] = Self.clean(note.skis, Self.nameLimit)
+        entry["boots"] = Self.clean(note.boots, Self.nameLimit)
+        all[key] = entry.isEmpty ? nil : entry
+        var root = rest
+        root["days"] = days
+        root["recordings"] = all.isEmpty ? nil : all
         try write(root)
     }
 
