@@ -93,14 +93,62 @@ public struct SkiDayBook {
         var next = days
         next[key] = day.isEmpty ? nil : day
         var root = rest
-        root["version"] = Self.version
         root["days"] = next
+        try write(root)
+        days = next
+    }
+
+    private mutating func write(_ new: [String: Any]) throws {
+        if problem == .newerVersion { throw Problem.newerVersion }
+        var root = new
+        root["version"] = Self.version
         let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: file, options: .atomic)
-        days = next
         rest = root
         problem = nil
+    }
+
+    // MARK: segments
+
+    /// The same file as the day notes, under "segments". A run is found like in the journal, by its ID or else its start.
+    private static func key(_ run: RunMark) -> String { run.id?.uuidString ?? "t\(Int64((run.start.timeIntervalSince1970 * 1000).rounded()))" }
+    private var segments: [String: Any] { rest["segments"] as? [String: Any] ?? [:] }
+
+    /// Everything said about segments of this run, also about segments that no longer exist in this form.
+    public func segmentNotes(of run: RunMark) -> [SegmentNote] {
+        (segments[Self.key(run)] as? [Any] ?? []).compactMap {
+            guard let data = try? JSONSerialization.data(withJSONObject: $0) else { return nil }
+            return try? JSONDecoder().decode(SegmentNote.self, from: data)
+        }
+    }
+
+    public func segmentNote(of run: RunMark, range: SegmentNote.Range) -> SegmentNote? {
+        segmentNotes(of: run).first { $0.range.matches(range) }
+    }
+
+    /// Replaces the answer for these turns. An empty note removes it. Writes at once; if this throws, nothing has changed.
+    public mutating func set(_ note: SegmentNote, of run: RunMark) throws {
+        var notes = segmentNotes(of: run).filter { !$0.range.matches(note.range) }
+        if !note.isEmpty { notes.append(note) }
+        try replace(notes, of: run)
+    }
+
+    /// Call when a run is deleted.
+    public mutating func removeSegmentNotes(of run: RunMark) throws {
+        guard segments[Self.key(run)] != nil else { return }
+        try replace([], of: run)
+    }
+
+    private mutating func replace(_ notes: [SegmentNote], of run: RunMark) throws {
+        var all = segments
+        all[Self.key(run)] = notes.isEmpty ? nil : try notes.sorted { $0.range.from < $1.range.from }.map {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode($0))
+        }
+        var root = rest
+        root["days"] = days
+        root["segments"] = all.isEmpty ? nil : all
+        try write(root)
     }
 
     /// The skis and boots of the last day before this one, as a suggestion. The rider has to accept it.

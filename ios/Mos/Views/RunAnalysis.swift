@@ -503,6 +503,7 @@ struct SegmentView: View {
             }.fixedSize(horizontal: false, vertical: true)
             highlights(segment, id)
             SegmentHalvesCard(turns: rows)
+            if let range = SegmentNote.Range(rows) { SegmentNoteCard(run: run.mark, range: range) }
             HStack(alignment: .top, spacing: 0) {
                 NavigationLink(value: Route.figure(id, index, .tempo)) { figure("metronome", "Tempo", RunAnalysis.tempo(rows).map { Show.int($0) + " tpm" }) }
                 divider

@@ -185,7 +185,7 @@ struct SettingsView: View {
     private var data: some View {
         Card {
             Text("Data export").font(MosFont.of(18, .semibold))
-            Text("Runs and their values. Photos, notes and raw data are not in it.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            Text("Runs, their values and your segment notes. Photos, day notes and raw data are not in it.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             if let export {
                 ShareLink(item: export) { Text("Share \(export.lastPathComponent)") }.buttonStyle(BigButtonStyle(filled: true))
             }
