@@ -97,6 +97,16 @@ public struct SensorInfo: Equatable, Sendable {
     public var packets = 0
     public init() {}
 
+    /// A status of this connection. A sensor of the other side or with an unknown firmware counts as faulty, so its readings are not used.
+    mutating func take(_ s: MosProtocol.Status, as side: Side, at now: Double) {
+        firmware = s.firmware
+        temperature = s.temperature == -128 ? nil : s.temperature
+        power = side == s.side ? BatterySnapshot(s, epoch: epoch, receivedAt: now) : nil
+        battery = power?.percent
+        flashError = s.flashError
+        imuError = s.imuError || side != s.side || !s.firmware.hasPrefix("2.")
+    }
+
     /// The sensor left out readings itself, so this is not about the radio. Two packets are needed to compare their times.
     public var timeGapText: String {
         guard packets >= 2 else { return "Skipped readings: not checked yet" }
