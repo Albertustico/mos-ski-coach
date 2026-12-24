@@ -48,9 +48,7 @@ struct RunAnalysis {
     }
 
     func track(_ segment: Int?) -> [TrackPoint] {
-        let part = turns(segment)
-        guard segment != nil, let a = part.first?.start, let b = part.last?.end else { return track }
-        return track.filter { $0.t >= a && $0.t <= b }
+        segment == nil || turns(segment).isEmpty ? track : RunParts.track(track, during: turns(segment))
     }
 
     func range(_ segment: Int?) -> Range<Int> {
@@ -60,14 +58,7 @@ struct RunAnalysis {
 
     /// The turn at the point of the track that was tapped.
     func turn(_ lat: Double, _ lon: Double, within metres: Double) -> Int? {
-        let k = cos(lat * .pi / 180)
-        var best: (t: Double, d: Double)?
-        for p in track where p.lat.isFinite && p.lon.isFinite && (p.lat != 0 || p.lon != 0) {
-            let d = hypot(p.lat - lat, (p.lon - lon) * k) * 111_320
-            if d <= metres, d < (best?.d ?? .infinity) { best = (p.t, d) }
-        }
-        guard let best else { return nil }
-        return rows.firstIndex { $0.start <= best.t && best.t < $0.end }
+        RunParts.turn(rows, on: track, lat: lat, lon: lon, within: metres)
     }
 
     /// Most common snow type with the mean certainty of its turns.
@@ -82,33 +73,10 @@ struct RunAnalysis {
     /// Turns that belong to no segment, for example because the style changed too often.
     var leftover: Int { rows.count - segments.reduce(0) { $0 + $1.turnRange.count } }
 
-    static func drop(_ part: [TrackPoint]) -> Double? {
-        let heights = part.compactMap(\.shownAltitude)
-        guard heights.count > 1, let a = heights.first, let b = heights.last else { return nil }
-        return max(0, a - b)
-    }
-    static func top(_ part: [TrackPoint]) -> Double? { part.compactMap(\.shownSpeed).max() }
+    static func drop(_ part: [TrackPoint]) -> Double? { RunParts.drop(part) }
+    static func top(_ part: [TrackPoint]) -> Double? { RunParts.topSpeed(part) }
     /// Turns per minute.
     static func tempo(_ part: [TurnMetrics]) -> Double? { TurnAverages.tempo(part.map(\.duration)) }
-}
-
-extension RunSummary {
-    /// Technique and score may be shown and compared: measured with both boots and without a data gap.
-    var rated: Bool { measured && hasGap != true }
-    /// Why there is no technique and no score. nil if there is.
-    var unratedReason: String? {
-        if rated { return nil }
-        if phone != nil { return "Recorded with the iPhone only. Technique needs both boot sensors." }
-        if turnCount == 0 { return "No turns were detected, so no technique was measured." }
-        if hasGap == true { return "The sensor data has a gap, so this run gets no technique values and no score." }
-        return "No reliable boot measurement. Edge angles and technique are unknown for this run."
-    }
-}
-
-extension TrackPoint {
-    /// 0 stands for an altitude that was not recorded.
-    var shownAltitude: Double? { alt.isFinite && alt != 0 ? alt : nil }
-    var shownSpeed: Double? { speed.isFinite && speed >= 0 ? speed : nil }
 }
 
 enum Route: Hashable {
@@ -892,16 +860,9 @@ struct TurnBars: View {
     private static let bubbleSize = CGSize(width: 95, height: 60)
     private let axis: CGFloat = 34
 
-    /// The next round number above the highest value.
-    static func limit(_ highest: Double) -> Double {
-        guard highest > 0 else { return 1 }
-        let base = pow(10, floor(log10(highest)))
-        return ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].first { $0 * base >= highest } ?? 10) * base
-    }
-
     var body: some View {
         let shown = series.values
-        let limit = series.top ?? Self.limit(shown.compactMap { $0 }.max() ?? 0)
+        let limit = series.top ?? ChartScale.limit(shown.compactMap { $0 }.max() ?? 0)
         VStack(spacing: 14) {
             if shown.compactMap({ $0 }).isEmpty {
                 Text(series.missing).multilineTextAlignment(.center).font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
@@ -927,7 +888,7 @@ struct TurnBars: View {
                     }.frame(maxWidth: .infinity)
                 }
                 if let goal = series.goal {
-                    Text("Shaded: goal of level \(goal.level), from \(goal.text). Alto's own levels.")
+                    Text("Shaded: goal of level \(goal.level), from \(goal.skill.text(goal.value)). Alto's own levels.")
                         .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).frame(maxWidth: .infinity)
                 }
             }

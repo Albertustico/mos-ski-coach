@@ -1,68 +1,9 @@
 import AVFoundation
+import MosCoachCore
 import MosFusion
 import MosMapCore
 import MosStore
 import SwiftUI
-
-/// Scores along the video. Turns without a reliable score leave a gap, nothing is drawn across it.
-struct ScoreLine {
-    struct Point: Identifiable, Equatable {
-        let id: Int             // turn in the run
-        let time: Double        // seconds in the video, middle of the turn
-        let score: Int
-    }
-    struct Mark: Identifiable, Equatable {
-        let id: Int
-        let time: Double
-    }
-    /// Lines without a gap inside.
-    private(set) var parts: [[Point]] = []
-    private(set) var marks: [Mark] = []
-    let low: Int
-    let high: Int
-    /// Usual length of a turn, s. It sets the scale of the drawing.
-    let step: Double
-
-    /// Longest time between two turns that still counts as one line, s.
-    private static let pause = 2.0
-
-    init(turns: [TurnMetrics], rated: Bool, sync: VideoSync) {
-        var last: TurnMetrics?
-        for (i, turn) in turns.enumerated() {
-            let middle = sync.videoTime((turn.start + turn.end) / 2)
-            marks.append(Mark(id: i, time: middle))
-            guard rated, turn.reliable == true, let score = turn.quality?.iq else { last = nil; continue }
-            let point = Point(id: i, time: middle, score: score)
-            if let last, turn.start - last.end <= Self.pause { parts[parts.count - 1].append(point) } else { parts.append([point]) }
-            last = turn
-        }
-        let scores = parts.joined().map(\.score)
-        low = min(80, (scores.min() ?? 80) / 20 * 20)
-        high = max(160, ((scores.max() ?? 160) + 19) / 20 * 20)
-        let lengths = turns.map { $0.end - $0.start }.filter { $0 > 0 }.sorted()
-        step = lengths.isEmpty ? 1.5 : lengths[lengths.count / 2]
-    }
-
-    var isEmpty: Bool { parts.isEmpty }
-
-    /// Height of the line at this moment, nil inside a gap.
-    func value(at t: Double) -> Double? {
-        for part in parts {
-            guard let first = part.first, let end = part.last, t >= first.time, t <= end.time else { continue }
-            guard let next = part.firstIndex(where: { $0.time >= t }), next > 0 else { return Double(first.score) }
-            let a = part[next - 1], b = part[next]
-            guard b.time > a.time else { return Double(b.score) }
-            return Double(a.score) + Double(b.score - a.score) * (t - a.time) / (b.time - a.time)
-        }
-        return nil
-    }
-
-    /// The scored turn closest to a moment, at most one turn away.
-    func point(near t: Double) -> Point? {
-        guard let best = parts.joined().min(by: { abs($0.time - t) < abs($1.time - t) }), abs(best.time - t) <= step else { return nil }
-        return best
-    }
-}
 
 /// The matched video on the full screen. The line runs under a fixed dot, so the dot is always the picture on screen.
 struct VideoCoach: View {

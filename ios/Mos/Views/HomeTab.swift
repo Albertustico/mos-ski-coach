@@ -17,8 +17,11 @@ struct HomeTab: View {
     private struct Month: Identifiable { let id: Date; let days: [Day] }
 
     private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == year } }
-    private var earlier: Int? { runs.map { SeasonIndex.year(of: $0.start) }.filter { $0 < year }.max() }
-    private var later: Int? { ([SeasonIndex.year(of: Date())] + runs.map { SeasonIndex.year(of: $0.start) }).filter { $0 > year }.min() }
+    private var neighbours: (earlier: Int?, later: Int?) {
+        SeasonCalendar.neighbours(of: year, seasonsWithRuns: runs.map { SeasonIndex.year(of: $0.start) }, current: SeasonIndex.year(of: Date()))
+    }
+    private var earlier: Int? { neighbours.earlier }
+    private var later: Int? { neighbours.later }
 
     private var months: [Month] {
         let calendar = Calendar.current

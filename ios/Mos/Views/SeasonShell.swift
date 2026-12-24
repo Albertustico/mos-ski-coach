@@ -20,15 +20,9 @@ struct SeasonIndex {
     }
     var entries: [Entry] = []
 
-    static func start(of year: Int) -> Date {
-        Calendar.current.date(from: DateComponents(year: year, month: 7, day: 1)) ?? .distantPast
-    }
-    /// A season runs from July to June and is named after its first year.
-    static func year(of date: Date) -> Int {
-        let c = Calendar.current
-        return c.component(.year, from: date) - (c.component(.month, from: date) < 7 ? 1 : 0)
-    }
-    static func name(_ year: Int) -> String { String(format: "Season %02d | %02d", year % 100, (year + 1) % 100) }
+    static func start(of year: Int) -> Date { SeasonCalendar.start(of: year) }
+    static func year(of date: Date) -> Int { SeasonCalendar.year(of: date) }
+    static func name(_ year: Int) -> String { SeasonCalendar.name(year) }
 
     /// Segments of the given runs in their order, the last segment of a run first.
     @MainActor static func load(_ runs: [Run]) async -> [Entry] {

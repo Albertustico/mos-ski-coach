@@ -29,7 +29,7 @@ public struct CoachSettings: Equatable, Sendable {
     public var reportIQ = true
     public var reportFocus = false
     public var reportTerrain = false
-    public var reportAchievements = false
+    public var reportAchievements = true
     public var reportAngles = false
     public var reportSpeed = false
 
