@@ -91,6 +91,8 @@ public struct SensorInfo: Equatable, Sendable {
     public var imuError = false
     /// The sensor could not store its calibration or offset.
     public var flashError = false
+    /// How often the sensor skipped readings in this connection, as far as `PacketClock` notices it. For tests on the bench.
+    public var timeGaps = 0
     public init() {}
 
     /// `now` on `MosClock`.

@@ -243,7 +243,7 @@ extension SensorManager: CBPeripheralDelegate {
         }
         guard service.uuid == Self.service else { return }
         link.attempt = 0
-        if !link.info.connected { link.info.epoch += 1 }
+        if !link.info.connected { link.info.epoch += 1; link.info.timeGaps = 0 }
         link.info.connected = true
         onInfo?(side, link.info)
         syncTime(side)
@@ -257,6 +257,7 @@ extension SensorManager: CBPeripheralDelegate {
             guard link.checked, !link.info.imuError, let p = MosProtocol.decodeImu(data) else { return }
             let now = MosClock.now
             let samples = link.recovery.accept(link.clock.align(p, arrival: now))
+            if samples.first?.afterTimeGap == true { link.info.timeGaps += 1 }      // reported with the next status
             // a write without response can get lost, do not wait for the next regular one
             if link.clock.needsSync, now - link.syncedAt > 2 { syncTime(side) }
             packetArrival = now

@@ -373,8 +373,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
                     main { $0.onBootTurn?(m) }
                 }
                 if engine?.live.state == .run, let cue = coach.turn(m, t: t, motion: engine?.live.motion) { say([cue]) }
-            case .jump(let j):
-                if engine?.live.state == .run, let cue = coach.jump(j, t: t) { say([cue]) }
+            case .jump:
+                break       // an estimate that was never checked with real jumps: it is stored, but nobody is praised for it
             case .state(let new, _):
                 if engine?.usesPhone == false { for side in Side.allCases { sensors.send(.liftMode(new == .lift), to: side) } }
                 if new == .run && !runOpen {
