@@ -66,6 +66,7 @@ struct VideoView: View {
 
     var body: some View {
         Screen(title: "Video overlay") {
+            if video == nil { Card { FilmingGuideText() } }
             Card {
                 Text("Choose a video that was filmed during run \(run.number).").font(MosFont.of(16))
                 Button(video == nil ? "Choose from Photos" : "Choose another video") { picking = true }.buttonStyle(BigButtonStyle())
@@ -102,7 +103,7 @@ struct VideoView: View {
         .fullScreenCover(isPresented: $full) {
             if let clock {
                 VideoCoach(run: run, turns: turns, clock: clock, player: player, line: ScoreLine(turns: turns, rated: run.summary.rated, sync: measured),
-                           measured: measured != nil, progress: progress, message: message) { Task { await export(sharing: true) } }
+                           sync: measured, progress: progress, message: message) { Task { await export(sharing: true) } }
                     .sheet(item: $shared, onDismiss: removeShared) { ShareFile(url: $0.url) }
             }
         }
@@ -282,7 +283,7 @@ struct VideoView: View {
         let summary = run.summary
         let focus = summary.phone == nil ? model.focus : .rhythm
         let points = replay.points, phoneRhythm = summary.phone.flatMap { $0.rhythm == nil ? nil : share(.rhythm, summary.sub) }
-        var data = HUDData(track: points, turnEnds: turns.map(\.end), msi: summary.altoIQ, focus: focus.title,
+        var data = HUDData(track: points, turnEnds: turns.map(\.end), focus: focus.title,
                            focusProgress: summary.rated ? share(focus, summary.sub) : phoneRhythm)
         if summary.rated, turns.contains(where: { $0.quality != nil }) {
             data.scores = ScoreLine.turnScores(at: points.map(\.t), turns: turns)
@@ -321,6 +322,18 @@ struct VideoView: View {
         case .parallel: return (s.parallel + s.similarity) / 200
         case .rhythm: return s.rhythm / 100
         }
+    }
+}
+
+/// The rules for filming, above every button that records or imports a video.
+struct FilmingGuideText: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(FilmingGuide.title).font(MosFont.of(15, .semibold)).accessibilityAddTraits(.isHeader)
+            ForEach(FilmingGuide.rules, id: \.self) { rule in
+                Text("• " + rule).font(MosFont.of(13)).fixedSize(horizontal: false, vertical: true)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

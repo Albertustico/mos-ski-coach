@@ -7,6 +7,8 @@ import MosCoachCore
 struct IQDial: View {
     let score: Int?
     var size: CGFloat = 94
+    /// A single turn has a turn quality, not an Alto:IQ.
+    var label = ScoreName.title
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         ZStack {
@@ -17,7 +19,7 @@ struct IQDial: View {
                 .animation(reduced ? nil : .spring(response: 0.42, dampingFraction: 0.87), value: score)
             VStack(spacing: 0) {
                 Text(score.map(String.init) ?? "--").font(MosFont.of(size*0.29,.medium)).monospacedDigit().foregroundStyle(MosColor.text)
-                Text(ScoreName.title).font(MosFont.of(size*0.115)).foregroundStyle(MosColor.secondary)
+                Text(label).font(MosFont.of(size*0.115)).foregroundStyle(MosColor.secondary)
             }
         }.frame(width:size,height:size).padding(4).accessibilityElement(children:.combine)
     }
@@ -78,7 +80,8 @@ struct IQDetail: View {
             if let quality {
                 Card {
                     HStack(spacing:20) {
-                        IQDial(score:single ? quality.iq : run?.summary.altoIQ ?? quality.iq,size:115)
+                        IQDial(score:single ? quality.iq : run?.summary.altoIQ ?? quality.iq,size:115,
+                               label:single ? "Turn quality" : ScoreName.title)
                         VStack(alignment:.leading,spacing:6) {
                             Text("PRIMARY FOCUS").font(.caption.bold()).tracking(1)
                             Text(Metric.pillars[quality.focusIndex]).font(.title2.bold())

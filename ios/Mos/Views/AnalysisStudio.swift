@@ -117,6 +117,7 @@ private struct PosePane: View {
                 if let pose {
                     Text("Hips \(pose.hip)°\nShoulders \(pose.shoulders)°\nKnee axes Δ \(pose.knees)°")
                         .font(MosFont.number(14)).foregroundStyle(MosColor.text)
+                    Text("Estimated from the picture, not measured by the sensors").font(MosFont.of(11)).foregroundStyle(MosColor.secondary)
                 } else {
                     Text("No reliable pose").font(MosFont.of(14))
                 }
@@ -279,6 +280,7 @@ struct AnalysisStudio: View {
                     Text("Choose a local video with one person visible from shoulders to ski boots.")
                 }
             }
+            Card { FilmingGuideText() }
             if loading { ProgressView() }
             if !message.isEmpty { Text(message).foregroundStyle(MosColor.warning) }
             HStack {

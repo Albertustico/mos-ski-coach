@@ -126,7 +126,7 @@ struct RootView: View {
         .sheet(item: $reviewVideo) { run in VideoView(run: run, track: RunAnalysis.of(run).track) }
         .sheet(item: $reviewStudio) { run in
             let a = RunAnalysis.of(run)
-            NavigationStack { AnalysisStudio(markers: a.rows.map { $0.start - run.summary.start }, telemetry: a.track, origin: run.summary.start) }
+            NavigationStack { AnalysisStudio(markers: a.rows.map { $0.start - run.summary.start }, telemetry: a.technique ? a.track : [], origin: run.summary.start) }
         }
         .overlay {
             if UserDefaults.standard.bool(forKey: "checkMotion") {
