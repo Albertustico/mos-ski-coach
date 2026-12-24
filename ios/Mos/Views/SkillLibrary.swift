@@ -39,7 +39,7 @@ struct CoachingTab: View {
                 styles.padding(.bottom, 9)
                 ScrollView {
                     VStack(spacing: 16) {
-                        seasonBest(report)
+                        if !model.hidesScores { seasonBest(report) }
                         ForEach(Array(discipline.cards.enumerated()), id: \.element) { i, item in
                             Button { lesson = SkillRoute(card: item) } label: { card(i, item, report) }
                         }
@@ -64,7 +64,7 @@ struct CoachingTab: View {
             }
         }
         .sheet(isPresented: $tips) { TipJournal() }
-        .sheet(isPresented: $leaders) { performance(report) }
+        .sheet(isPresented: $leaders) { performance(report).scoreCurtain(.sheet) }
         .onAppear {
             discipline = lesson?.card.discipline ?? model.discipline
             #if DEBUG

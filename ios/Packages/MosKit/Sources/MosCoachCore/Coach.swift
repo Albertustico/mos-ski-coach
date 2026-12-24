@@ -331,7 +331,8 @@ public enum CoachChat {
                                      "Am I in the backseat?", "How fast was I?"]
 
     /// `all`: the runs of today, oldest first. A descent that may have been a gondola or a bus counts only after a yes.
-    public static func answer(_ question: String, runs all: [RunSummary], memory: CoachMemory) -> String {
+    /// `hidingScore`: focus mode, see `ScoreCurtain`.
+    public static func answer(_ question: String, runs all: [RunSummary], memory: CoachMemory, hidingScore: Bool = false) -> String {
         let runs = all.filter(\.countsInTotals)
         if runs.isEmpty, all.contains(where: \.needsConfirmation) {
             return "I only have a descent without recognized turns today. It counts once you confirm that it was a ski run."
@@ -366,7 +367,9 @@ public enum CoachChat {
         let scores = runs.comparableScores
         let heights = runs.compactMap(\.measuredDescent)
         var text = "Today: \(count(runs.count, "run")), \(turns(runs)), \(vertical(heights, of: runs.count))."
-        if let best = scores.max(), let now = scores.last {
+        if hidingScore {
+            text += " " + ScoreCurtain.answer
+        } else if let best = scores.max(), let now = scores.last {
             text += " Best \(ScoreName.title) \(best), most recent \(now)."
         } else {
             text += " I need more reliable turns for your \(ScoreName.title)."

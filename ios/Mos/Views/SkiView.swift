@@ -93,6 +93,7 @@ struct SkiView: View {
         .sheet(isPresented:$inspect) {
             IQDetail(title:"Last turn",quality:model.latestTurn?.quality,rows:model.latestTurn.map { [$0] } ?? [],single:true)
         }
+        .overlay { if model.asksForSource { SensorsMissing { settings = true } } }
         .sheet(isPresented: $overview) { HomeView() }
         .sheet(isPresented: $settings) { SettingsView() }
         .sheet(isPresented: $options) { coachOptions.presentationDetents([.large]).presentationDragIndicator(.visible).presentationCornerRadius(30) }
@@ -137,14 +138,14 @@ struct SkiView: View {
             }.padding(16).instrumentCard()
             HStack {
                 Value(title: "km/h", value: l.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 36)
-                Button { inspect = true } label: {
+                if !model.hidesScores { Button { inspect = true } label: {
                     VStack(spacing: 2) {
                         IQDial(score:l.score?.value,size:86)
                         // the score of a run needs 8 reliable turns in a row
                         if l.score == nil && !model.usesPhone { Text("\(l.scoreTurns) of 8 turns").font(MosFont.of(10)).foregroundStyle(MosColor.secondary) }
                     }
                 }
-                    .buttonStyle(.plain).accessibilityLabel("Open score details")
+                    .buttonStyle(.plain).accessibilityLabel("Open score details") }
                 Value(title: "GPS", value: model.gpsOK ? "OK" : "--", size: 22)
             }
             if model.active {
@@ -189,7 +190,7 @@ struct SkiView: View {
     private var source: some View {
         HStack(spacing: 8) {
             ForEach([true,false],id: \.self) { phone in
-                Button(phone ? "iPhone" : "Boot sensors") { model.prefersPhone = phone }
+                Button(phone ? "iPhone" : "Boot sensors") { model.prefer(phone: phone) }
                     .buttonStyle(BigButtonStyle(filled: model.prefersPhone == phone))
             }
         }
@@ -249,14 +250,14 @@ struct SkiView: View {
     }
 
     private var connected: Int { Side.allCases.filter { model.sensors[$0]?.connected == true }.count }
-    private var ready: Bool { model.problem == nil && (model.usesPhone ? model.prefersPhone || model.active : connected == 2 && model.sensorProblem == nil) }
+    private var ready: Bool { model.problem == nil && (model.usesPhone || connected == 2 && model.sensorProblem == nil) }
     private var status: String {
         if let p = model.problem { return p }
         if model.paused { return "Nothing is recorded" }
         if model.sensors.values.contains(where:{ $0.connected && $0.imuError }) { return "Sensor error. Check sides and firmware." }
         if model.usesPhone {
             if model.active { return "The iPhone is recording. Lock the screen and put it away." }
-            return model.prefersPhone ? "Press START, then put the iPhone in your thigh pocket" : "No sensor connected, the iPhone records"
+            return model.offersSensors ? "The iPhone records. Both boot sensors are connected too." : "Press START, then put the iPhone in your thigh pocket"
         }
         if let p = model.sensorProblem { return p }
         guard connected == 2 else { return "\(connected) of 2 sensors connected" }
@@ -363,7 +364,7 @@ extension AppModel {
         case .flow: return "The first valid run sets your baseline. Then one tip on the lift."
         case .restart: return "Choose a familiar slope. Balance and parallel skis."
         case .monitor:
-            if monitorIQ { return "\(ScoreName.title) of each turn" }
+            if monitorIQ { return hidesScores ? "Silent in focus mode" : "\(ScoreName.title) of each turn" }
             if targetStyle == .monitor { return metric.label }
             let value = targetStyle == .fixed ? fixedGoal : focusTarget.target
             return metric.label + ", " + (value.map { "target " + metric.text($0) } ?? "calibrating") + ", streak \(streak.count)"
@@ -375,8 +376,8 @@ extension AppModel {
             if countdown > 0 && challenge.start != nil { return "Starts in \(countdown)" }
             if challenge.isOver, challenge.score == nil { return "Fewer than 5 turns in 30 s, not rated" }
             if legacyGoal == "Even Edges" { return "30 s, edges " + (challenge.edgeMatch.map { "\($0) % alike" } ?? "--") }
-            if let result = challenge.score { return "\(result) % even, best \(bestConsistency) %" }
-            return "30 seconds, best \(bestConsistency) % even"
+            if let result = challenge.score { return "\(result) % even" + (hidesScores ? "" : ", best \(bestConsistency) %") }
+            return hidesScores ? "30 seconds" : "30 seconds, best \(bestConsistency) % even"
         }
     }
 }
@@ -446,9 +447,11 @@ struct ProgramView: View {
                         .buttonStyle(BigButtonStyle(filled:model.mode == item))
                 }
                 Text(model.programDetail)
-                Text("98 % symmetry, best \(model.symBest) %")
-                Text("10 controlled turns with even edges, streak \(model.evenChain), best \(model.evenBest)")
-                Text("30 s Rhythm & Carve, best \(model.bestConsistency) %")
+                if !model.hidesScores {
+                    Text("98 % symmetry, best \(model.symBest) %")
+                    Text("10 controlled turns with even edges, streak \(model.evenChain), best \(model.evenBest)")
+                    Text("30 s Rhythm & Carve, best \(model.bestConsistency) %")
+                }
             }
             Picker("Music",selection:$model.music) {
                 Text("Other app").tag(0)

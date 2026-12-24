@@ -5,7 +5,7 @@ import MosFusion
 /// and for Siri. The voice still has the last word, for example during a call.
 public struct SpokenRequest: Equatable, Sendable {
     public enum Refusal: Equatable, Sendable {
-        case muted, silentMode, listening, moving, liftOnly, notRecording, nothing
+        case muted, silentMode, listening, moving, liftOnly, notRecording, nothing, scoreHidden
         /// For the screen. A refusal is never spoken.
         public var text: String {
             switch self {
@@ -16,6 +16,7 @@ public struct SpokenRequest: Equatable, Sendable {
             case .liftOnly: return "The coach only speaks on the lift."
             case .notRecording: return "Start a recording first."
             case .nothing: return "Nothing to repeat for this run."
+            case .scoreHidden: return ScoreCurtain.answer
             }
         }
     }

@@ -25,7 +25,6 @@ struct SkiScreen: View {
     @State private var tilted = false
     @State private var recenter = 0
     @State private var stop = false
-    @State private var missing = false
     @State private var camera = false
     @GestureState private var pull: CGFloat = 0
 
@@ -40,7 +39,7 @@ struct SkiScreen: View {
                 case .modes: sheet = .modes
                 case .coaching: section = .coaching
                 case .metrics: sheet = .metric
-                case .sensors: missing = true
+                case .sensors: model.asksForSource = true
                 case .cockpit: sheet = .cockpit
                 case .none: if model.mode == .pro { section = .coaching }
                 }
@@ -87,7 +86,7 @@ struct SkiScreen: View {
                     .allowsHitTesting(tall).onTapGesture { withAnimation(.spring(duration: 0.4)) { tall = false } }.accessibilityHidden(true)
                 panel(panelHeight).frame(maxWidth: 620)
             }
-            if missing { sensorsMissing }
+            if model.asksForSource && sheet != .cockpit { SensorsMissing { leave(.diagnostics) }.transition(.opacity) }
         }
     }
 
@@ -110,6 +109,8 @@ struct SkiScreen: View {
                     Button("Training and challenges", systemImage: "medal") { sheet = .programs }
                     Button("Audio coaching", systemImage: "waveform") { leave(.audio) }
                     Button(model.muted ? "Unmute coach" : "Mute coach", systemImage: model.muted ? "speaker.wave.2" : "speaker.slash") { model.muted.toggle() }
+                    Button(model.focusOnly ? "End focus mode" : "Focus mode, hide scores", systemImage: model.focusOnly ? "eye" : "eye.slash") { model.setFocusOnly(!model.focusOnly) }
+                        .disabled(!model.canSwitchFocusOnly)
                     Button("Map style", systemImage: "map") { sheet = .layers }
                     Button("Calibration and diagnostics", systemImage: "gyroscope") { leave(.diagnostics) }
                 } label: { Image(systemName: "gearshape").font(.system(size: 18)).frame(width: 40, height: 44) }.accessibilityLabel("Settings")
@@ -133,7 +134,7 @@ struct SkiScreen: View {
         let readings = model.sensors.values.map { $0.batteryReading(at: MosClock.now) }
         let battery = readings.compactMap(\.currentPercent).min()
         return HStack(spacing: 8) {
-            if model.prefersPhone {
+            if model.usesPhone {
                 Image(systemName: "iphone").font(.system(size: 20))
             } else {
                 SensorPair().overlay(alignment: .topTrailing) {
@@ -196,10 +197,11 @@ struct SkiScreen: View {
             ScrollView {
                 VStack(spacing: 13) {
                     if model.paused { PauseNotice() }
-                    if !model.active && !model.prefersPhone && SensorPair.connected(model) > 0,
+                    if !model.active && !model.usesPhone && SensorPair.connected(model) > 0,
                        let hint = BatteryPreflight(model.sensors, at: MosClock.now).hint {
                         Text(hint).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    if model.offersSensors { sensorsReady }
                     if model.active { live }
                     if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
                     if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem ?? (model.active ? model.batteryNotice : nil)) {
@@ -251,29 +253,42 @@ struct SkiScreen: View {
 
     private func begin() {
         guard !RawDataCleaner.shared.working else { return }
-        if !model.prefersPhone && SensorPair.connected(model) < 2 { withAnimation(.spring(duration: 0.35)) { missing = true } }
-        else { model.toggleSession() }
+        withAnimation(.spring(duration: 0.35)) { model.toggleSession() }
     }
 
-    private var sensorsMissing: some View {
+    /// The iPhone stays chosen until the rider taps. That also corrects a choice from an earlier day.
+    private var sensorsReady: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Label("Both boot sensors are connected", systemImage: "sensor").font(MosFont.of(16, .medium))
+            Text("Alto is set to record with the iPhone, without edge angles and \(ScoreName.title).").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            Button("USE BOOT SENSORS") { withAnimation { _ = model.prefer(phone: false) } }.buttonStyle(MainPillStyle(outlined: true))
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+}
+
+/// START with boot sensors that are not both connected. Nothing is recorded until the rider has chosen.
+struct SensorsMissing: View {
+    @Environment(AppModel.self) private var model
+    let connect: () -> Void
+    private func close() { withAnimation { model.asksForSource = false } }
+
+    var body: some View {
         ZStack {
-            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea().onTapGesture { withAnimation { missing = false } }
+            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea().onTapGesture(perform: close)
             VStack(spacing: 17) {
                 SensorPair(size: 2)
                 Text("Sensors not connected").font(MosFont.of(20, .medium))
                 Text("\(SensorPair.connected(model)) of 2 found. Without both sensors there is no \(ScoreName.title) and no technique value.")
                     .font(MosFont.of(14)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
-                Button("CONNECT SENSORS") { leave(.diagnostics) }.buttonStyle(MainPillStyle())
-                Button("RECORD WITH THE IPHONE") {
-                    missing = false
-                    model.prefersPhone = true
-                    if !model.active { model.toggleSession() }
-                }.buttonStyle(MainPillStyle(outlined: true)).disabled(RawDataCleaner.shared.working)
-                Button { withAnimation { missing = false } } label: {
+                Button("CONNECT SENSORS") { close(); connect() }.buttonStyle(MainPillStyle())
+                Button("RECORD WITH THE IPHONE") { model.recordOnceWithPhone() }.buttonStyle(MainPillStyle(outlined: true)).disabled(RawDataCleaner.shared.working)
+                Text("The iPhone then measures this recording only. Next time Alto uses the boot sensors again.")
+                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                Button(action: close) {
                     Text("Cancel").font(MosFont.of(15, .medium)).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }.padding(26).frame(maxWidth: 405).instrumentCard(38).padding(.horizontal, 15).frame(maxHeight: .infinity)
-        }.transition(.opacity)
+        }
     }
 }
 

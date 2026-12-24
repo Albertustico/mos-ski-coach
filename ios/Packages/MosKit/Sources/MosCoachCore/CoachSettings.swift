@@ -32,6 +32,8 @@ public struct CoachSettings: Equatable, Sendable {
     public var reportAchievements = true
     public var reportAngles = false
     public var reportSpeed = false
+    /// Focus mode, see `ScoreCurtain`.
+    public var focusOnly = false
 
     public init() {}
 
@@ -57,7 +59,7 @@ public struct CoachSettings: Equatable, Sendable {
         ("monitorIQ", \.monitorIQ), ("liveAudio", \.liveAudio), ("streakSpeech", \.streakSpeech), ("rewardSounds", \.rewardSounds),
         ("scoreOnly", \.scoreOnly), ("liftOnly", \.liftOnly), ("reportIQ", \.reportIQ), ("reportFocus", \.reportFocus),
         ("reportTerrain", \.reportTerrain), ("reportAchievements", \.reportAchievements), ("reportAngles", \.reportAngles),
-        ("reportSpeed", \.reportSpeed)
+        ("reportSpeed", \.reportSpeed), ("focusOnly", \.focusOnly)
     ]
 
     /// From the dictionary in the user defaults, nil if nothing was saved yet.

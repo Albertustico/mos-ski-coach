@@ -28,8 +28,9 @@ public struct SpokenTip: Codable, Identifiable, Equatable, Sendable {
 
 public extension SpokenTip {
     /// The one written recommendation for a saved run, whether or not the voice may speak. nil: the run does not support one.
-    static func recommendation(_ review: LiftReview, for run: RunSummary, id: UUID, number: Int, focus: String?, time: Date) -> SpokenTip? {
-        guard run.countsInTotals, run.interrupted != true, let iq = run.altoIQ, iq == review.iq, let text = review.advice else { return nil }
+    static func recommendation(_ review: LiftReview, for run: RunSummary, id: UUID, number: Int, focus: String?, time: Date, hidingScore: Bool = false) -> SpokenTip? {
+        guard run.countsInTotals, run.interrupted != true, let iq = run.altoIQ, iq == review.iq, let advice = review.advice else { return nil }
+        let text = hidingScore ? review.partsWithoutScore[1] : advice
         return SpokenTip(text: text, time: time, discipline: review.context?.discipline, run: number, focus: focus, runID: id)
     }
 }

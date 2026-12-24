@@ -11,12 +11,13 @@ public struct StopSummary: Equatable, Sendable {
 
     /// `debrief`: what `LiftBuilder` made of the run, its first line is the score. It is not used with `scoreOnly`.
     /// A value that was not measured adds nothing.
-    public func cues(_ review: LiftReview, debrief: [Cue], phase: VoicePhase) -> [Cue] {
-        var cues = scoreOnly ? [Cue.speech("\(ScoreName.title) \(review.iq)")] : debrief
-        if !score && !scoreOnly && !cues.isEmpty { cues.removeFirst() }
+    /// `hidingScore`: focus mode. `debrief` then comes without the score line, and no best value is added.
+    public func cues(_ review: LiftReview, debrief: [Cue], phase: VoicePhase, hidingScore: Bool = false) -> [Cue] {
+        var cues = !scoreOnly ? debrief : hidingScore ? [] : [Cue.speech("\(ScoreName.title) \(review.iq)")]
+        if !score && !scoreOnly && !hidingScore && !cues.isEmpty { cues.removeFirst() }
         if focus, let value = review.focusReading { cues.append(.speech(value)) }
         if terrain, let kind = review.terrain { cues.append(.speech("Mostly " + kind)) }
-        if scoreOnly, achievements, review.personalBest == true, let line = review.recordLines().first { cues.append(.speech(line)) }
+        if scoreOnly, !hidingScore, achievements, review.personalBest == true, let line = review.recordLines().first { cues.append(.speech(line)) }
         if angles, let left = review.left, let right = review.right {
             cues.append(.speech("Left \(Int(left.rounded())), right \(Int(right.rounded())) degrees."))
         }
@@ -25,7 +26,7 @@ public struct StopSummary: Equatable, Sendable {
     }
 
     /// The ways to say how the run stands against the best of its style, for the one that was not heard lately.
-    public func recordLines(_ review: LiftReview) -> [String] {
-        !scoreOnly && achievements ? review.recordLines() : []
+    public func recordLines(_ review: LiftReview, hidingScore: Bool = false) -> [String] {
+        !hidingScore && !scoreOnly && achievements ? review.recordLines() : []
     }
 }

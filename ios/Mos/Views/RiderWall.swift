@@ -88,6 +88,7 @@ struct RiderWall: View {
             .toolbar { Button("Save") { complete = true; dismiss() } }
             .navigationDestination(for:Route.self) { RouteScreen(route:$0) }
         }
+        .scoreCurtain(.sheet)
     }
 
     /// Row that opens where the value comes from. Without a value there is nothing to open.

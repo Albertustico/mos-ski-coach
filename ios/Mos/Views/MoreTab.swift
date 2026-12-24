@@ -19,7 +19,7 @@ struct MorePageView: View {
         case .hardware: HardwarePage(done: openSki)
         case .map: MapPage()
         case .resorts: ResortsView()
-        case .history: ActivityView()
+        case .history: ActivityView().scoreCurtain(.page)
         case .video: AnalysisStudio().pageTitle("")
         case .programs: ProgramView().pageTitle("")
         case .chat: CoachView().pageTitle("")
@@ -125,6 +125,7 @@ struct SettingsHub: View {
                 RowGroup(title: "Feedback") {
                     NavigationLink(value: MorePage.audio) { RowLabel(title: "Audio coaching", symbol: "waveform") }
                     NavigationLink(value: MorePage.voices) { RowLabel(title: "Coach voices", symbol: "speaker.wave.2") }
+                    FocusModeSwitch()
                 }
                 RowGroup(title: "Map") {
                     NavigationLink(value: MorePage.map) { RowLabel(title: "Map style and path colour", symbol: "map") }
@@ -150,7 +151,7 @@ struct SettingsHub: View {
 struct SensorPair: View {
     var size: CGFloat = 1
     static func connected(_ model: AppModel) -> Int { model.sensors.values.filter { $0.connected }.count }
-    static func status(_ model: AppModel) -> String { model.prefersPhone ? "iPhone" : "\(connected(model)) of 2 connected" }
+    static func status(_ model: AppModel) -> String { model.usesPhone ? "iPhone" : "\(connected(model)) of 2 connected" }
     var body: some View {
         HStack(spacing: 3 * size) {
             ForEach(0..<2, id: \.self) { _ in
@@ -173,8 +174,7 @@ struct HardwarePage: View {
                 option(true, "iPhone only", "Records route, speed, vertical and turns. No edge angles and no \(ScoreName.title).")
                 if !phone { NavigationLink(value: MorePage.diagnostics) { RowLabel(title: "Check and calibrate sensors", symbol: "gyroscope", value: SensorPair.status(model)).instrumentCard() } }
                 Button("SELECT") {
-                    model.prefersPhone = phone
-                    done()
+                    if model.prefer(phone: phone) { done() }
                 }.buttonStyle(MainPillStyle()).disabled(model.active).opacity(model.active ? 0.4 : 1).padding(.top, 14)
                 if model.active { Text("Stop the recording to change this.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary) }
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
