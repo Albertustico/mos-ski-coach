@@ -1,4 +1,5 @@
 import MosCoachCore
+import MosStore
 import SwiftUI
 
 /// What the rider wrote down about a ski day. It never changes a measured value.
