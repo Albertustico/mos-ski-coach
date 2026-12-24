@@ -130,23 +130,21 @@ public final class RunJournal {
 
     // MARK: writing
 
+    /// Snapshots and deleting raw data never run at the same time: a copy either holds no deleted data or goes with it.
+    private static let copies = NSLock()
+
     /// Consistent snapshot, including WAL pages. Never copy a live SQLite main file by itself.
-    public func snapshot() throws -> URL {
-        let files = FileManager.default
-        Self.removeSnapshots()
-        let target = files.temporaryDirectory.appendingPathComponent("Mos-\(UUID().uuidString).sqlite")
+    /// The earlier copy goes only when the new one is complete: it is as large as the journal and contains the location.
+    public func snapshot(into files: ExportFiles = .shared) throws -> URL {
+        Self.copies.lock()
+        defer { Self.copies.unlock() }
+        let target = try files.reserve("alto-journal", extension: "sqlite", kind: .journal)
         do { try sql("VACUUM INTO '\(target.path.replacingOccurrences(of: "'", with: "''"))'") } catch {
-            try? files.removeItem(at: target)
+            try? files.remove(target)
             throw error
         }
+        try files.removeAll([.journal], keeping: target)
         return target
-    }
-
-    /// Earlier copies are as large as the journal and contain the location.
-    private static func removeSnapshots() {
-        let files = FileManager.default
-        for old in (try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
-        where old.lastPathComponent.hasPrefix("Mos-") && old.pathExtension == "sqlite" { try? files.removeItem(at: old) }
     }
 
     /// If this throws, the start is kept and written together with the first rows.
@@ -243,12 +241,15 @@ public final class RunJournal {
 
     /// Deletes the raw data of closed recordings for good. Runs, turns, points and everything after the last end mark stay.
     /// It can be interrupted at any time and called again. Only for a tap of the user, not during a recording and not on the main thread.
-    /// If this throws, nothing but raw data is gone, and `rawDataSize()` tells what is left.
-    public func deleteRawData() throws {
+    /// If this throws, nothing but raw data is gone, and `rawDataSize()` tells what is left. A copy that could not be deleted
+    /// is reported after the raw data itself is gone.
+    public func deleteRawData(copies files: ExportFiles = .shared) throws {
+        Self.copies.lock()
+        defer { Self.copies.unlock() }
         try removeRawRecords()
-        Self.removeSnapshots()
         // hands the space back to the system
         try sql("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+        try files.removeAll([.journal])
     }
 
     /// Small transactions: each one is either complete or did not happen.

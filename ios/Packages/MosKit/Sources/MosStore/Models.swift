@@ -119,6 +119,7 @@ public final class MosStore {
             container = try! ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
             isTemporary = true
         }
+        _ = ExportFiles.problemAtLaunch       // once per start: nothing of an earlier start is still open
         closeInterruptedSessions()
     }
 
@@ -226,9 +227,8 @@ public final class MosStore {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mos_export.json")
-        try e.encode(runs.map { Row(start: $0.start, end: $0.end, number: $0.number, summary: try $0.summary.known()) }).write(to: url, options: .atomic)
-        return url
+        let data = try e.encode(runs.map { Row(start: $0.start, end: $0.end, number: $0.number, summary: try $0.summary.known()) })
+        return try ExportFiles.shared.write([("alto-runs", "json", data)])[0]
     }
 }
 #endif

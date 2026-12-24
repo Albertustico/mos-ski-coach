@@ -1,4 +1,5 @@
 import AVFoundation
+import MosCoachCore
 import MosFusion
 import SwiftUI
 import UniformTypeIdentifiers
@@ -234,7 +235,7 @@ struct AnalysisStudio: View {
                     Text("Offset B: \(Show.decimal(offset)) s").font(MosFont.number(16))
                     Slider(value: $offset,in: (-min(5,first.duration*0.8))...min(5,(second?.duration ?? 1)*0.8),step: 0.05)
                         .onChange(of: offset) { _,_ in seek(time) }
-                    Button("Close comparison") { pause(); second = nil; offset = 0 }.buttonStyle(BigButtonStyle())
+                    Button("Close comparison") { pause(); if let url = second?.url { drop(url) }; second = nil; offset = 0 }.buttonStyle(BigButtonStyle())
                 } else {
                     Button("Compare a second run") { compare = true; pause(); picking = true }.buttonStyle(BigButtonStyle())
                 }
@@ -324,14 +325,23 @@ struct AnalysisStudio: View {
             let asset = AVURLAsset(url: url)
             guard let duration = try? await asset.load(.duration), duration.seconds.isFinite,
                   duration.seconds > 0.1, let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty else {
-                message = "The video could not be read."; return
+                message = "The video could not be read."
+                drop(url)
+                return
             }
             let clip = Clip(url,duration: duration.seconds)
+            let replaced = isB ? [second] : [first, second]
             if isB { second = clip }
             else { first = clip; second = nil }
             offset = 0
             message = ""
             seek(0)
+            for old in replaced { if let old { drop(old.url) } }
         }
+    }
+    /// Removes Alto's own copy of an imported video that is no longer shown. Camera recordings and originals stay.
+    private func drop(_ url: URL) {
+        guard ExportFiles.shared.owns(url) else { return }
+        do { try ExportFiles.shared.remove(url) } catch { message = error.localizedDescription }
     }
 }

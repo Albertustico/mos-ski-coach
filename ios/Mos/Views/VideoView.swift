@@ -118,9 +118,7 @@ struct VideoView: View {
                 let source = try result.get()
                 let scoped = source.startAccessingSecurityScopedResource()
                 defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
-                try FileManager.default.copyItem(at: source, to: url)
-                picked(url, nil)
+                picked(try ExportFiles.shared.copy(source, stem: "video", kind: .video), nil)
             } catch { message = error.localizedDescription }
         }
         .sheet(isPresented: $picking) {
@@ -231,10 +229,12 @@ struct VideoView: View {
     private func picked(_ url: URL?, _ date: Date?) {
         picking = false
         guard let url else { return }
+        let before = video
         video = url
         clock = nil; recorded = nil; anchors = []; shift = 0; picture = 0; message = nil
         player.replaceCurrentItem(with: AVPlayerItem(url: url))
         player.isMuted = true
+        if let before { drop(before) }
         Task {
             do {
                 let own = await VideoOverlay.creationDate(of: url)
@@ -247,8 +247,15 @@ struct VideoView: View {
                 guard video == url else { return }
                 video = nil
                 message = error.localizedDescription
+                drop(url)
             }
         }
+    }
+
+    /// Removes Alto's own copy of a video that is no longer shown. The original stays.
+    private func drop(_ url: URL) {
+        guard ExportFiles.shared.owns(url) else { return }
+        do { try ExportFiles.shared.remove(url) } catch { message = error.localizedDescription }
     }
 
     private func export(sharing: Bool = false) async {
@@ -336,9 +343,7 @@ struct VideoPicker: UIViewControllerRepresentable {
                 // the file is only valid inside of this block
                 var copy: URL?
                 if let url {
-                    let target = FileManager.default.temporaryDirectory
-                        .appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
-                    if (try? FileManager.default.copyItem(at: url, to: target)) != nil { copy = target }
+                    copy = try? ExportFiles.shared.copy(url, stem: "video", kind: .video)     // nil is reported by the caller
                 }
                 // second source for the recording time, only if the photo library may be read
                 var date: Date?
