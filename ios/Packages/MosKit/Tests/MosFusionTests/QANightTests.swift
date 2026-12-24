@@ -121,6 +121,27 @@ final class QANightTests: XCTestCase {
         XCTAssertEqual(cut.run.summary.hasGap, true)
     }
 
+    /// Half the packets of one boot are missing for 0.8 s. Over 10 s that is little, and both clocks fit, but the turn in it is
+    /// half made up. The other boot sending everything does not help.
+    func testOneBootWithHalfItsPacketsCannotCarryATurn() throws {
+        for side in Side.allCases {
+            var n = 0
+            let r = try descent(lost: { t, s in
+                guard s == side, (50..<50.8).contains(t) else { return false }
+                n += 1
+                return n % 2 == 0
+            })
+            let hit = try XCTUnwrap(r.run.turns.max { a, b in
+                min(a.end, 50.8) - max(a.start, 50) < min(b.end, 50.8) - max(b.start, 50)
+            })
+            XCTAssertNotEqual(hit.reliable, true, "\(side)")
+            XCTAssertNil(hit.quality, "\(side)")
+            let far = r.run.turns.filter { $0.start > 15 && ($0.end < 49.8 || $0.start > 51) }
+            XCTAssertFalse(far.isEmpty)
+            XCTAssertTrue(far.allSatisfy { $0.reliable == true }, "\(side)")
+        }
+    }
+
     func testARunWithFaultsInMostTurnsHasNoValue() throws {
         let r = try descent(skipped: { t, _ in t > 30 && Int((t * 26).rounded()) % 26 == 0 })
         XCTAssertLessThan(r.rated, 0.5)

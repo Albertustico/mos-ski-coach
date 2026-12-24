@@ -84,6 +84,24 @@ final class SensorRegressionTests: XCTestCase {
         XCTAssertGreaterThan(pairs, 200)
     }
 
+    /// The nearest measurement of the other boot may be the nearest one of two. It must not count for both.
+    func testNoMeasurementIsPairedTwice() {
+        for (rate, delay) in [(52.0, 0.0), (52, 0.004), (104, 0.0048), (208, 0.001)] {
+            var p = SamplePairer(), pairs = [(SensorSample, SensorSample)]()
+            for k in 0..<100 {
+                pairs += p.add((0..<4).map { sample(10 + Double(4 * k + $0) / 104) }, side: .left)
+                let n = Int(rate / 26)
+                pairs += p.add((0..<n).map { sample(10 + delay + Double(n * k + $0) / rate) }, side: .right)
+            }
+            XCTAssertGreaterThan(pairs.count, Int(min(rate, 104) / 104 * 380), "\(rate)")
+            for (a, b) in zip(pairs, pairs.dropFirst()) {
+                XCTAssertGreaterThan(b.0.t, a.0.t)
+                XCTAssertGreaterThan(b.1.t, a.1.t)
+            }
+            XCTAssertTrue(pairs.allSatisfy { abs($0.0.t - $0.1.t) <= p.tolerance })
+        }
+    }
+
     func testHealthRecoversAfterAWrongClock() {
         var h = LinkHealth()
         h.add([sample(50_000)], side: .left, arrival: 1)

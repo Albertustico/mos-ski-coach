@@ -5,6 +5,8 @@ found     a turn in the same direction that covers at least half of the longer o
 rated     found and trusted by the app, so that it can count for the score
 double    a further turn inside one that was found already
 extra     a turn where nobody turned
+right     share of the turns of the app that were found ones, so without double, wrong and extra. The number of turns alone
+          proves nothing: a missed and an invented one cancel each other
 """
 import json, pathlib, sys
 from collections import defaultdict
@@ -81,7 +83,7 @@ def line(name, r):
     mid = lambda v, q=50: f"{np.percentile(v, q):+.2f}" if len(v) else "  -  "
     size = lambda v, q=50: f"{np.percentile(np.abs(v), q):.2f}" if len(v) else "  - "
     return (f"{name:18s} {int(n):5d} cal {int(r['calibrated']):3d}/{int(r['rides']):<3d} found {pc(f, n)} rated {pc(r['rated'], n)} | after cal found {pc(r['found_open'], r['open'])}"
-            f" rated {pc(r['rated_open'], r['open'])} | dbl {int(r['double']):3d} wrong {int(r['wrong']):3d} extra {int(r['extra']):3d} (run {int(r['extra_in_run'])}, rated {int(r['extra_rated'])})"
+            f" rated {pc(r['rated_open'], r['open'])} | right {pc(f, f + r['double'] + r['wrong'] + r['extra'])} dbl {int(r['double']):3d} wrong {int(r['wrong']):3d} extra {int(r['extra']):3d} (run {int(r['extra_in_run'])}, rated {int(r['extra_rated'])})"
             f" | start {mid(l['start'])} {size(l['start'])}/{size(l['start'], 90)} end {mid(l['end'])} {size(l['end'])}/{size(l['end'], 90)}"
             f" late {mid(l['late'])}/{mid(l['late'], 90)} edge {mid(l['edge'])} {size(l['edge'], 90)} | slip {int(r['slips'])} doubt {r['doubt']:.0f}s runs {int(r['scored'])}/{int(r['runs'])}")
 

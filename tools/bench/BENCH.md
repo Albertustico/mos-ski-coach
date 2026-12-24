@@ -46,6 +46,8 @@ Akkuziel sind 6 bis 8 Stunden mit 20 % Reserve. Das ist ein Ziel und keine Zusag
 
 Das genaue Vorgehen für A11 und für das iPhone steht im nächsten Abschnitt.
 
+Für den ersten Lauf auf Schnee mit Film gibt es `turns/film_check.py`, siehe `turns/README.md`. Es vergleicht jeden einzelnen Schwung mit dem Film und nicht nur die Anzahl.
+
 Alles bestanden heißt nur: funktioniert innen mit genau diesem Stand. Es ist keine Freigabe für die Piste.
 
 ## Akku messen (A11 und iPhone)
