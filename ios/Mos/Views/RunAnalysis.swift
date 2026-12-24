@@ -477,7 +477,8 @@ struct SegmentView: View {
     private func pins(_ a: RunAnalysis) -> [MapPin] {
         a.range(index).compactMap { i in
             a.rows[i].position(on: a.track).map {
-                MapPin(id: String(i), title: "Turn \(i + 1)", lat: $0.0, lon: $0.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
+                MapPin(id: String(i), title: "Turn \(i + 1)", lat: $0.0, lon: $0.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left",
+                       small: a.range(index).count > 6)
             }
         }
     }

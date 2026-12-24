@@ -176,7 +176,7 @@ struct RunDetailView: View {
             path = TrackReplay(a.track, rated: a.technique)
             turnPins = a.technique ? a.rows.indices.compactMap { i in
                 guard let point = a.rows[i].position(on: a.track) else { return nil }
-                return MapPin(id: String(i), title: "Turn \(i + 1)", lat: point.0, lon: point.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
+                return MapPin(id: String(i), title: "Turn \(i + 1)", lat: point.0, lon: point.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left", small: a.rows.count > 6)
             } : []
             if a.technique, let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo {
                 plots = (AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().left ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),

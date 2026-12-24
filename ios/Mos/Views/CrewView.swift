@@ -29,7 +29,7 @@ struct CrewView: View {
     var body: some View {
         @Bindable var model = model
         Screen(title: "Friends") {
-            Text("Places only count for the same kind of turns and the same score version. A friend with an older file has to share again.").font(.footnote)
+            Text("Places only count for the same kind of turns and the same score version. A friend with an older file has to share again.").font(MosFont.of(13))
             HStack(spacing: 8) {
                 ForEach(Board.allCases, id: \.self) { b in
                     Button(b.title) { board = b }.buttonStyle(BigButtonStyle(filled: board == b))

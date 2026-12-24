@@ -47,7 +47,8 @@ private struct PageTitle: ViewModifier {
                             HStack(spacing: 7) {
                                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                                 Text("Back").font(MosFont.of(15, .medium))
-                            }.foregroundStyle(MosColor.text).frame(minHeight: 44).contentShape(Rectangle())
+                            }.fixedSize()   // the bar of iOS 26 squeezes it into a circle, and the word breaks to "B..."
+                                .foregroundStyle(MosColor.text).frame(minHeight: 44).contentShape(Rectangle())
                         }
                     }
                 }
