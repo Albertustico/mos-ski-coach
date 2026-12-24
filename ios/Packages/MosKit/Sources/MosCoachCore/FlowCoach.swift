@@ -1,7 +1,7 @@
 import Foundation
 import MosFusion
 
-public enum SkillAxis: String, CaseIterable, Sendable {
+public enum SkillAxis: String, CaseIterable, Codable, Sendable {
     case balance, edging, rotary, rhythm
     public var drill: Exercise {
         switch self {
@@ -39,6 +39,18 @@ private extension Metric {
     var limit: Double { self == .stability ? 1 : self == .sync ? 3 : 97 }
 }
 
+extension SkillAxis {
+    /// The area with the lowest score. If `usual` is about as low, the order is not clear and the focus stays there. "About" is what
+    /// `FocusTarget` takes for no change.
+    /// `even`: the turns took the same time, so rhythm is no area to work on, see `LiftReview.focus`.
+    static func weakest(_ scores: [Double], even: Bool, usual: SkillAxis?) -> SkillAxis? {
+        let open = allCases.indices.filter { scores.indices.contains($0) && (!even || allCases[$0] != .rhythm) }
+        guard let low = open.min(by: { scores[$0] < scores[$1] }) else { return nil }
+        if let usual, let i = open.first(where: { allCases[$0] == usual }), scores[i]-scores[low] < FocusTarget.smallest { return usual }
+        return allCases[low]
+    }
+}
+
 public struct ActiveCoach: Sendable {
     public private(set) var streak = 0
     public private(set) var target: Double?
@@ -50,6 +62,8 @@ public struct ActiveCoach: Sendable {
     public private(set) var version = 0
     private var baseline = [[Double]](), durations = [Double]()
     private var tier = 0
+    /// The area before the last restart.
+    private var last: SkillAxis?
     /// The answer to one turn, judged by the target that was valid before it.
     public struct Result: Equatable, Sendable {
         public let ping, raised: Bool
@@ -64,12 +78,14 @@ public struct ActiveCoach: Sendable {
     }
     /// Another focus or style: a new baseline, and the target after it is a new version.
     public mutating func restart() {
-        let next = version + 1
+        let next = version + 1, before = axis ?? last
         self = Self()
         version = next
+        last = before
     }
     /// `duration`: of the turn. Even turns are not asked for more rhythm unless the rider chose it, see `LiftReview.focus`.
-    public mutating func turn(_ scores: [Double], duration: Double? = nil, selected: SkillAxis? = nil, adjustment: Double = 0) -> Result {
+    /// `usual`: what the last run was about. It stays the focus if another area is hardly lower.
+    public mutating func turn(_ scores: [Double], duration: Double? = nil, selected: SkillAxis? = nil, usual: SkillAxis? = nil, adjustment: Double = 0) -> Result {
         if metric != nil { restart() }
         guard scores.count == 4, scores.allSatisfy({ (0...100).contains($0) }) else {
             interrupt()
@@ -82,8 +98,8 @@ public struct ActiveCoach: Sendable {
             if baseline.count == 10 {
                 let even = durations.count == 10 && LiftReview.isEven(durations) == true
                 let medians = (0..<4).map { i in OfflineCoach.median(baseline.map { $0[i] }) ?? 0 }
-                let index = selected.flatMap { SkillAxis.allCases.firstIndex(of:$0) }
-                    ?? medians.indices.filter { !even || SkillAxis.allCases[$0] != .rhythm }.min(by:{ medians[$0] < medians[$1] }) ?? 0
+                let area = selected ?? SkillAxis.weakest(medians,even:even,usual:last ?? usual)
+                let index = area.flatMap { SkillAxis.allCases.firstIndex(of:$0) } ?? 0
                 self.axis = SkillAxis.allCases[index]
                 self.target = min(97,max(1,medians[index].rounded()+2+adjustment))
             }
@@ -160,12 +176,16 @@ public struct LiftReview: Codable, Sendable {
     public var edgeGap: Bool?
     /// The turns took about the same time. nil: not measured, or saved by an older version.
     public var evenTiming: Bool?
+    /// The area the rider chose, otherwise that of the run before. It stays the focus if another one is hardly lower.
+    public var usual: SkillAxis?
     /// Which wording of the advice is due, see `SkillAxis.advices`. nil: the first one.
     public var variant: Int?
     /// nil: saved by an older version, or not clear enough. Then nothing is compared with it.
     public var context: ScoreContext?
 
-    public mutating func analyze(_ valid: [TurnMetrics], prior: Self?) {
+    /// `chosen`: the area the rider picked for this run.
+    public mutating func analyze(_ valid: [TurnMetrics], prior: Self?, chosen: SkillAxis? = nil) {
+        usual = chosen ?? prior?.focus
         let lag = valid.compactMap { $0.syncMS.map { abs(Double($0)) } }
         let durations = valid.map(\.duration)
         if valid.count >= 6 {
@@ -213,8 +233,8 @@ public struct LiftReview: Codable, Sendable {
     /// is asked to hurry, so that rhythm is no area to work on.
     /// nil: nothing to correct, or the areas are not known.
     public var focus: SkillAxis? {
-        guard let i = scores.indices.filter({ evenTiming != true || SkillAxis.allCases[$0] != .rhythm }).min(by:{scores[$0] < scores[$1]}) else { return nil }
-        return scores[i] < Self.good ? SkillAxis.allCases[i] : lateSwitch == true ? .rotary : nil
+        guard !scores.isEmpty, let low = SkillAxis.weakest(scores,even:evenTiming == true,usual:usual.flatMap { score($0) < Self.good ? $0 : nil }) else { return nil }
+        return score(low) < Self.good ? low : lateSwitch == true ? .rotary : nil
     }
     /// What the words, the recording, the exercise and the idea for the next run are about. One run gets one theme.
     enum Theme: Equatable { case area(SkillAxis), switching, edgeGap, keep }
@@ -271,8 +291,8 @@ public struct LiftReview: Codable, Sendable {
         return (iq < previous ? [fall, rise] : [rise, fall]).compactMap { $0 }.joined(separator:" ")
     }
 
-    /// `hidingScore`: focus mode, see `ScoreCurtain`.
-    public static func answer(_ phrase: String, review: Self?, temperatures: [Int], hidingScore: Bool = false) -> String? {
+    /// `hidingScore`: focus mode, see `ScoreCurtain`. `mode`: decides whether another exercise is offered, see `tasks`.
+    public static func answer(_ phrase: String, review: Self?, temperatures: [Int], mode: SkiMode = .flow, hidingScore: Bool = false) -> String? {
         let s = phrase.lowercased()
         func has(_ words: String...) -> Bool { words.contains { s.contains($0) } }
         if has("warm","temperatur","sensor","cold") {
@@ -289,9 +309,9 @@ public struct LiftReview: Codable, Sendable {
         if has("warum","why","lower","niedrig") {
             if hidingScore { return ScoreCurtain.answer }
             if review.previous == nil { return review.parts[0] + " There is no comparable earlier run." }
-            return ([review.parts[0]] + review.parts.dropFirst(2)).joined(separator:" ")
+            return ([review.parts[0]] + review.parts(in: mode).dropFirst(2)).joined(separator:" ")
         }
-        let parts = hidingScore ? review.partsWithoutScore : review.parts
+        let parts = review.parts(in: mode, hidingScore: hidingScore)
         if has("train","next","näch") { return parts.dropFirst(hidingScore ? 1 : 2).joined(separator:" ") }
         return parts.prefix(hidingScore ? 2 : 3).joined(separator:" ")
     }
@@ -358,6 +378,34 @@ public extension LiftReview {
         guard let drill, mode != .restart else { return mode == .beat ? [.idea(.nextWithoutBeat)] : idea }
         return (variant ?? 0) % 2 == 1 ? idea + [.offer(drill)] : [.offer(drill)]
     }
+    /// The words about the run, with the offer only in a mode that offers an exercise.
+    func parts(in mode: SkiMode, hidingScore: Bool = false) -> [String] {
+        let all = hidingScore ? partsWithoutScore : parts
+        guard let drill, exercise(in: mode) == nil else { return all }
+        return all.filter { $0 != Self.offer(drill) }
+    }
+    /// The exercise to choose after the run: the one the voice offers, and none where it offers none.
+    func exercise(in mode: SkiMode) -> Exercise? {
+        for case .offer(let drill) in tasks(in: mode) { return drill }
+        return nil
+    }
+}
+
+/// The exercise a tap or a yes accepts: only one that was heard to the end.
+public struct HeardOffer: Equatable, Sendable {
+    public private(set) var drill: Exercise?
+    private var saying: Exercise?
+    public init() {}
+    /// A sentence begins. `drill`: the exercise of the last run.
+    public mutating func begin(_ text: String, drill: Exercise?) {
+        saying = drill.flatMap { text.hasSuffix(LiftReview.offer($0)) ? $0 : nil }
+    }
+    public mutating func end(completed: Bool) {
+        if completed, let saying { drill = saying }
+        saying = nil
+    }
+    /// Another run, another mode, silence, or it was accepted.
+    public mutating func clear() { self = Self() }
 }
 
 public enum TargetStyle:String,CaseIterable,Sendable {
@@ -372,7 +420,7 @@ public struct FocusTarget:Sendable {
     public private(set) var version = 0
     private var block = [Double]()
     /// Smaller changes than this keep the target, so that it does not jump back and forth.
-    private static let smallest = 2.0
+    static let smallest = 2.0
     public init() {}
     /// Another style: an adaptive target starts again with a new baseline.
     public mutating func restart() {

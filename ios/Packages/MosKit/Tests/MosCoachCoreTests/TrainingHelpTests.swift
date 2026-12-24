@@ -12,6 +12,7 @@ final class TrainingHelpTests: XCTestCase {
         var m = TurnMetrics()
         m.duration = 1.2
         m.reliable = reliable
+        m.consistency = rhythm
         if let rhythm { m.quality = TurnQuality(balance: 80, edging: 80, rotary: 80, rhythm: rhythm) }
         if let style {
             var p = SwingPrediction(kind: style == .short ? .short : .gs, confidence: 90, highBand: 0.1, chopped: false)

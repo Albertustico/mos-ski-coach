@@ -350,7 +350,7 @@ final class PracticeTests: XCTestCase {
         XCTAssertNil(review(100, a, nil).reason)
         // what the reasons say adds up: each part is worth 1.6 times its weight
         let answer = LiftReview.answer("Why was it lower?", review: reason(score(a), a, from: score(b), b), temperatures: [])!
-        XCTAssertTrue(answer.contains("Rhythm cost 6 points.") && answer.contains("Javelin Turns"), answer)
+        XCTAssertTrue(answer.contains("Rhythm cost 6 points.") && answer.contains("Railroad Tracks"), "all areas are equal, so the focus stays on edging: \(answer)")
     }
 
     /// Words, recording, exercise and the idea for the next run are about one thing.
@@ -415,6 +415,43 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(axis(even), .edging)
         XCTAssertEqual(axis(even, selected: .rhythm), .rhythm, "the choice of the rider counts")
         XCTAssertEqual(axis((0..<10).map { $0 % 2 == 0 ? 1.3 : 1.95 }), .rhythm)
+    }
+
+    /// Two areas about as low as each other are no reason to change the subject.
+    func testAnUnclearOrderKeepsTheFocus() {
+        let before = review(140, [70, 80, 90, 90], nil)
+        func focus(_ scores: [Double], chosen: SkillAxis? = nil) -> SkillAxis? {
+            var r = review(140, scores, nil)
+            r.analyze([], prior: before, chosen: chosen)
+            return r.focus
+        }
+        XCTAssertEqual(focus([71, 70, 90, 90]), .balance)
+        XCTAssertEqual(focus([73, 70, 90, 90]), .edging, "clearly lower")
+        XCTAssertEqual(focus([71, 70, 71, 90], chosen: .rotary), .rotary)
+        XCTAssertEqual(focus([71, 70, 80, 90], chosen: .rotary), .edging)
+        XCTAssertEqual(focus([85.5, 84, 90, 90]), .edging, "an area that is good needs no work")
+        // Active, also after a change of style
+        var coach = ActiveCoach()
+        for _ in 0..<10 { _ = coach.turn([71, 70, 90, 90], usual: .balance) }
+        XCTAssertEqual(coach.axis, .balance)
+        coach.restart()
+        for _ in 0..<10 { _ = coach.turn([71, 70, 90, 90]) }
+        XCTAssertEqual(coach.axis, .balance)
+        coach.restart()
+        for _ in 0..<10 { _ = coach.turn([75, 70, 90, 90], usual: .balance) }
+        XCTAssertEqual(coach.axis, .edging)
+    }
+
+    /// The drill promises the length of the turns only. A slow edge change is no miss.
+    func testThousandStepsScoresTheLengthOfTheTurnsOnly() throws {
+        var m = TurnMetrics()
+        m.reliable = true; m.consistency = 100; m.transitionMS = 900
+        m.quality = TurnQuality(balance: 80, edging: 80, rotary: 80, rhythm: 60)
+        XCTAssertEqual(Exercise.steps.check(m, level: 20), true)
+        m.consistency = 50
+        XCTAssertEqual(Exercise.steps.check(m, level: 1), false)
+        m.consistency = nil
+        XCTAssertNil(Exercise.steps.check(m, level: 1))
     }
 
     func testTheNextRunGetsOneTask() {
