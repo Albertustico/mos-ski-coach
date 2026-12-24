@@ -251,14 +251,13 @@ final class SkiSession: NSObject, @unchecked Sendable {
         location.allowsBackgroundLocationUpdates = false
         activity.stopActivityUpdates()
         altimeter.stopRelativeAltitudeUpdates()
-        if !phone {
-            // whoever goes on without a recording must not teach the sensors a long bend as their offset
-            for side in Side.allCases { sensors.send(.liftMode(false), to: side) }
-            sensors.setStreaming(false)
-        }
+        if !phone { sensors.setStreaming(false) }
         queue.async { [self] in
             guard let e = engine else { return }
             handle(e.finish())
+            // Whoever goes on without a recording must not teach the sensors a long bend as their offset. Here, because packets that
+            // were still waiting may have asked for the opposite.
+            if !e.usesPhone { for side in Side.allCases { sensors.send(.liftMode(false), to: side) } }
             if e.usesPhone {
                 var c = e.phoneCheck
                 c.accuracy = accuracy
