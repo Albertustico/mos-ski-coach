@@ -543,7 +543,7 @@ struct SegmentView: View {
                 Text(mean.map { Show.int($0) + "°" } ?? "--").font(MosFont.of(15, .medium))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(18).instrumentCard()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(18).frame(minHeight: 102).instrumentCard()
         .accessibilityElement(children: .combine)
     }
 
@@ -559,7 +559,7 @@ struct SegmentView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(18).instrumentCard()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(18).frame(minHeight: 102).instrumentCard()
         .accessibilityElement(children: .combine)
     }
 
@@ -865,6 +865,7 @@ struct TurnBars: View {
     private let plotHeight: CGFloat = 182
     private let top: CGFloat = 84
     private static let bubbleSize = CGSize(width: 95, height: 60)
+    private static let bubbleMark = "bubble"
     private let axis: CGFloat = 34
 
     var body: some View {
@@ -881,10 +882,15 @@ struct TurnBars: View {
                     ZStack(alignment: .topLeading) {
                         if let goal = series.goal, goal.value < limit { zone(goal, limit, width: geo.size.width) }
                         grid(limit, width: geo.size.width)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            bars(shown, limit: limit, step: step, room: room)
+                        ScrollViewReader { proxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                bars(shown, limit: limit, step: step, room: room)
+                            }
+                            .scrollDisabled(step * CGFloat(shown.count) <= room + 1)
+                            // a long run scrolls, the bubble of the picked turn must not be cut at the edge
+                            .onAppear { proxy.scrollTo(Self.bubbleMark) }
+                            .onChange(of: pick) { _, _ in withAnimation { proxy.scrollTo(Self.bubbleMark) } }
                         }
-                        .scrollDisabled(step * CGFloat(shown.count) <= room + 1)
                         .frame(width: room).offset(x: axis)
                     }
                 }.frame(height: top + plotHeight + 22)
@@ -955,6 +961,11 @@ struct TurnBars: View {
             if let pick, shown.indices.contains(pick) {
                 bubble(pick, shown[pick], x: step * (CGFloat(pick) + 0.5), total: total,
                        barTop: top + plotHeight * (1 - CGFloat(min(1, max(0, (shown[pick] ?? 0) / limit)))))
+                // Takes the place of the bubble in the layout, an offset alone would not be found by scrollTo.
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: bubbleLeft(step * (CGFloat(pick) + 0.5), total), height: 1)
+                    Color.clear.frame(width: Self.bubbleSize.width, height: 1).id(Self.bubbleMark)
+                }.allowsHitTesting(false)
             }
         }
         .frame(width: total, height: top + plotHeight + 22, alignment: .topLeading)

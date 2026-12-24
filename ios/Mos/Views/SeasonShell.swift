@@ -172,10 +172,9 @@ struct RootView: View {
         }
         .padding(.horizontal, 6).padding(.bottom, -14)
         .frame(maxWidth: 620).frame(maxWidth: .infinity)
-        .background(alignment: .top) {
-            MosColor.card.ignoresSafeArea(edges: .bottom)
-            Rectangle().fill(MosColor.line).frame(height: 1)
-        }
+        .background { MosColor.card.ignoresSafeArea(edges: .bottom) }
+        // Its own overlay: two views in one background are centred, and the line then crossed the symbols.
+        .overlay(alignment: .top) { Rectangle().fill(MosColor.line).frame(height: 1).allowsHitTesting(false) }
         .sensoryFeedback(.selection, trigger: tab)
     }
 
