@@ -234,7 +234,7 @@ struct SkiView: View {
         let sensor = model.sensors[side]
         let online = sensor?.connected == true
         return EdgeGauge(name: side == .left ? "Left" : "Right",
-                         angle: measured(side, degrees), battery: online ? sensor?.battery : nil,
+                         angle: measured(side, degrees), battery: sensor?.batteryReading(at: MosClock.now).currentPercent,
                          temperature: online ? sensor?.temperature : nil,
                          source: sensor?.firmware == "2.2" ? "ESP32" : "IMU")
     }
