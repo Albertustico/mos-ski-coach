@@ -108,7 +108,7 @@ public struct CrewEntry: Codable, Equatable, Identifiable, Sendable {
         return try c.encode(e)
     }
 
-    /// Reads a file from another phone. Implausible values and over-long names are cut.
+    /// Reads the list saved on this phone. Files from others go through `CrewImport`.
     public static func decode(_ data: Data) throws -> [CrewEntry] {
         let c = JSONDecoder()
         c.dateDecodingStrategy = .iso8601
@@ -128,7 +128,7 @@ public struct CrewEntry: Codable, Equatable, Identifiable, Sendable {
     public static func merge(_ a: [CrewEntry], _ b: [CrewEntry]) -> [CrewEntry] {
         var all: [UUID: CrewEntry] = [:]
         for e in a + b where (all[e.id]?.updated ?? .distantPast) <= e.updated { all[e.id] = e }
-        return all.values.sorted { $0.msi > $1.msi }
+        return all.values.sorted { ($0.msi, $1.name, $1.id.uuidString) > ($1.msi, $0.name, $0.id.uuidString) }
     }
 }
 
@@ -144,10 +144,11 @@ public struct CrewRanking: Sendable {
     /// The rider's own score sets the kind. Without one it is that of the entry updated last.
     public init(_ crew: [CrewEntry], me: UUID, score: (CrewEntry) -> Int, group: (CrewEntry) -> String?) {
         let known = crew.filter { score($0) > 0 && Self.style(group($0)) != nil }
-        let wanted = (known.first { $0.id == me } ?? known.max { $0.updated < $1.updated }).flatMap(group)
-        ranked = known.filter { group($0) == wanted }.sorted { (score($0), $1.name) > (score($1), $0.name) }
+        let wanted = (known.first { $0.id == me } ?? known.max { ($0.updated, $0.id.uuidString) < ($1.updated, $1.id.uuidString) }).flatMap(group)
+        ranked = known.filter { group($0) == wanted }
+            .sorted { (score($0), $1.name, $1.id.uuidString) > (score($1), $0.name, $0.id.uuidString) }
         let placed = Set(ranked.map(\.id))
-        others = crew.filter { !placed.contains($0.id) }.sorted { $0.name < $1.name }
+        others = crew.filter { !placed.contains($0.id) }.sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
         style = Self.style(wanted)
     }
 
