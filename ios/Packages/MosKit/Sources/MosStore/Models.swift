@@ -228,12 +228,16 @@ public final class MosStore {
 
     /// All runs as readable JSON, without the track. Values that were not measured are null.
     public func export() throws -> URL {
-        struct Row: Encodable { var start: Date; var end: Date; var number: Int; var summary: JSONValue }
+        struct Row: Encodable { var start: Date; var end: Date; var number: Int; var summary: JSONValue; var riderNotes: [SegmentNote]? }
+        let book = SkiDayBook()
         let runs = try context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start)]))
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try e.encode(runs.map { Row(start: $0.start, end: $0.end, number: $0.number, summary: try $0.summary.known()) })
+        let data = try e.encode(runs.map { run -> Row in
+            let said = book.segmentNotes(of: run.mark)
+            return Row(start: run.start, end: run.end, number: run.number, summary: try run.summary.known(), riderNotes: said.isEmpty ? nil : said)
+        })
         return try ExportFiles.shared.write([("alto-runs", "json", data)])[0]
     }
 }

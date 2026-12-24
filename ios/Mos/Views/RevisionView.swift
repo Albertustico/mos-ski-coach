@@ -35,6 +35,7 @@ struct Markup: View {
 }
 
 struct RevisionView: View {
+    @Environment(AppModel.self) private var model
     let run: Run
     @State private var original: RunExport?
     @State private var replay: TrackReplay?
@@ -51,7 +52,10 @@ struct RevisionView: View {
 
     private func export(_ r: Run) -> RunExport {
         let turns = r.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }.sorted { $0.start < $1.start }
-        return RunExport(start:r.start,summary:r.summary,track:r.track,turns:turns)
+        var out = RunExport(start:r.start,summary:r.summary,track:r.track,turns:turns)
+        let said = model.dayBook.segmentNotes(of:r.mark)
+        out.riderNotes = said.isEmpty ? nil : said
+        return out
     }
     private func load() {
         guard original == nil else { return }

@@ -11,6 +11,8 @@ public struct RunExport: Codable {
     /// Set on a file that does not hold the run as it was recorded. The summary and its score are never recalculated, so the file
     /// has to say what they belong to.
     public private(set) var scope: Scope?
+    /// What the rider said about segments of this run, each with the turns it was said for.
+    public var riderNotes: [SegmentNote]?
 
     public struct Scope: Codable, Equatable {
         public enum Kind: String, Codable { case section, part, joined }
@@ -24,6 +26,8 @@ public struct RunExport: Codable {
     }
 
     private mutating func describe(_ kind: Scope.Kind) {
+        let held = riderNotes?.filter { note in turns.filter { $0.start >= note.range.from - 0.001 && $0.end <= note.range.to + 0.001 }.count == note.range.turns }
+        riderNotes = held?.isEmpty == false ? held : nil
         let joined = kind == .joined || scope?.summaryCovers == "firstRunOnly"
         let times = track.map(\.t) + turns.flatMap { [$0.start, $0.end] }.filter { $0.isFinite }
         scope = Scope(kind: joined ? .joined : kind, summaryCovers: joined ? "firstRunOnly" : "originalRun",
@@ -53,6 +57,7 @@ public struct RunExport: Codable {
         track = try c.decode([JSONValue].self, forKey: .track).map { try StoredRun.filled($0, blank: unknown) }
         turns = try c.decode([JSONValue].self, forKey: .turns).map { try StoredRun.filled($0, blank: TurnMetrics()) }
         scope = try c.decodeIfPresent(Scope.self, forKey: .scope)
+        riderNotes = try c.decodeIfPresent([SegmentNote].self, forKey: .riderNotes)
     }
     public func split(at index: Int) -> [Self] {
         guard index > 0 && index < track.count else { return [self] }
@@ -67,6 +72,8 @@ public struct RunExport: Codable {
         var copy = self
         copy.track += next.track
         copy.turns += next.turns
+        let notes = (riderNotes ?? []) + (next.riderNotes ?? [])
+        copy.riderNotes = notes.isEmpty ? nil : notes
         copy.describe(.joined)
         return copy
     }
@@ -189,6 +196,7 @@ extension RunExport {
                                       "summary": try summary.known(), "track": .array(points),
                                       "turns": .array(try turns.map { try $0.known() })]
         if let scope { o["scope"] = try JSONValue(scope) }
+        if let riderNotes { o["riderNotes"] = try JSONValue(riderNotes) }
         return .object(o)
     }
 }
