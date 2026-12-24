@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var exportError = ""
     @State private var resetProfile = false
     @State private var confirmDelete = false
+    @State private var forgetting: Side?
 
     var body: some View {
         Screen(title: "Sensors and options") {
@@ -112,7 +113,28 @@ struct SettingsView: View {
                     Button("Sleep") { model.sleep(side) }.buttonStyle(BigButtonStyle()).disabled(model.active)
                 }
                 if model.active { Text("Sleep is off while a run is recorded.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
+                Text(info.timeGapText).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             }
+            pairing(side)
+        }
+    }
+
+    @ViewBuilder private func pairing(_ side: Side) -> some View {
+        let name = side == .left ? "left" : "right"
+        switch model.pairings[side] ?? .unpaired {
+        case .paired:
+            Button("Forget sensor", role: .destructive) { forgetting = side }
+                .font(MosFont.of(15)).frame(minHeight: 44).disabled(model.active)
+                .confirmationDialog("Forget the \(name) sensor? Pairing, mounting and battery state are deleted. Your runs stay.",
+                                    isPresented: Binding(get: { forgetting == side }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible) {
+                    Button("Forget sensor", role: .destructive) { model.forgetSensor(side) }
+                }
+        case .awaitingReplacement:
+            Text("The old sensor is ignored. Switch on the new \(name) sensor, it is paired by itself.")
+                .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            Button("Use the old sensor again") { model.useForgottenSensor(side) }.font(MosFont.of(15)).frame(minHeight: 44)
+        case .unpaired:
+            EmptyView()
         }
     }
 

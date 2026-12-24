@@ -306,6 +306,17 @@ final class SkiSession: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Pairing and mounting of this side. `done` tells whether it was possible: not while anything is recorded or paused.
+    func forget(_ side: Side, done: @escaping @MainActor (Bool) -> Void) {
+        queue.async { [self] in
+            guard engine == nil, sensors.forget(side) else { main { _ in done(false) }; return }
+            mounts.remounted(side)
+            calibrated.remove(side)
+            restored.remove(side)
+            main { _ in done(true) }
+        }
+    }
+
     // MARK: inputs, on `queue`
 
     private func samples(_ s: [SensorSample], _ side: Side) {

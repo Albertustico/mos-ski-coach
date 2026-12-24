@@ -93,7 +93,15 @@ public struct SensorInfo: Equatable, Sendable {
     public var flashError = false
     /// How often the sensor skipped readings in this connection, as far as `PacketClock` notices it. For tests on the bench.
     public var timeGaps = 0
+    /// Packets with readings in this connection. They only come during a recording.
+    public var packets = 0
     public init() {}
+
+    /// The sensor left out readings itself, so this is not about the radio. Two packets are needed to compare their times.
+    public var timeGapText: String {
+        guard packets >= 2 else { return "Skipped readings: not checked yet" }
+        return "Skipped readings: " + (timeGaps == 0 ? "none noticed" : timeGaps == 1 ? "1 time" : "\(timeGaps) times")
+    }
 
     /// `now` on `MosClock`.
     public func batteryReading(at now: Double) -> BatteryReading {
@@ -191,6 +199,9 @@ public struct BatteryWatch: Sendable {
             return Warning(side: side, level: level, percent: last.percent)
         }
     }
+
+    /// Another sensor takes over this side.
+    public mutating func forget(_ side: Side) { rows[side] = nil }
 
     /// No warning is open or was given, for example after charging.
     public func isClear(_ side: Side) -> Bool { rows[side]?.confirmed == nil }

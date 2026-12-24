@@ -14,6 +14,7 @@ import UIKit
 final class AppModel {
     private(set) var live = LiveState()
     private(set) var sensors: [Side: SensorInfo] = [:]
+    private(set) var pairings = Dictionary(uniqueKeysWithValues: Side.allCases.map { ($0, SensorPairing().state($0)) })
     private(set) var active = false
     private(set) var started: Date?
     /// The rider has paused the recording by hand. Nothing is recorded and the coach is silent until `togglePause()`.
@@ -1114,6 +1115,23 @@ final class AppModel {
         guard !active, closing == nil else { lastCue = Self.staysAwake; return }
         ski.sensors.send(.sleep, to: side)
     }
+    /// Pairing, mounting and battery state of this side, for a replacement. Stored runs stay. Not during a recording or its pause.
+    /// Right after STOP it waits on the engine queue until the last run is closed.
+    func forgetSensor(_ side: Side) {
+        guard !active else { return }
+        ski.forget(side) { [weak self] done in
+            guard let self, done else { return }
+            batteryWatch.forget(side)
+            lowBattery.remove(side)
+            store.forgetSensor(side)
+            sideResult = ""
+            pairings[side] = SensorPairing().state(side)
+        }
+    }
+    func useForgottenSensor(_ side: Side) {
+        ski.sensors.readmit(side)
+        pairings[side] = .unpaired
+    }
     private static let staysAwake = "The sensors stay awake while a recording runs."
     /// While recording, the test also plays at an unknown speed, for example indoors, but not in a run, on a lift or in motion.
     /// A tap on the screen while nothing is recorded. After a STOP without a measured standstill the voice is still silent.
@@ -1279,6 +1297,7 @@ final class AppModel {
 
     private func update(_ side: Side, _ info: SensorInfo) {
         sensors[side] = info
+        pairings[side] = SensorPairing().state(side)
         if let power = info.power { checkBattery(side, power) }
         if info.connected, let f = info.firmware, let b = info.battery { store.update(side: side, firmware: f, battery: b) }
     }
