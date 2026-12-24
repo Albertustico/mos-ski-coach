@@ -50,7 +50,7 @@ public final class Run {
     }
 
     public var summary: RunSummary {
-        if let s = try? JSONDecoder().decode(RunSummary.self, from: summaryData) { return s }
+        if let s = StoredRun.summary(summaryData) { return s }
         // the columns are what is left of a damaged summary
         var s = RunSummary()
         s.msi = msi; s.turnCount = turnCount; s.medianEdge = medianEdge; s.maxEdge = maxEdge
@@ -106,12 +106,28 @@ public final class DeviceInfo {
 public final class MosStore {
     public let container: ModelContainer
     public var context: ModelContext { container.mainContext }
+    private static let rebuiltKey = "storeRebuilt"
+    /// The database was damaged, and an empty one has taken its place. True until every run of the journal is back, see `restore`.
+    public var isRebuilt: Bool { UserDefaults.standard.bool(forKey: Self.rebuiltKey) }
+    public func restored() { UserDefaults.standard.removeObject(forKey: Self.rebuiltKey) }
+
     /// True if the database could not be opened and nothing is kept after closing the app.
     public let isTemporary: Bool
 
     public init() {
         let schema = Schema([Session.self, Run.self, TurnRecord.self, CoachProfile.self, DeviceInfo.self])
-        if let c = try? ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema)]) {
+        let file = ModelConfiguration(schema: schema)
+        var opened = try? ModelContainer(for: schema, configurations: [file])
+        let readable = opened.map { (try? $0.mainContext.fetchCount(FetchDescriptor<Run>())) != nil } ?? false
+        // A damaged file would never open again, and from then on nothing would be kept. Any other reason, for example a phone that was
+        // not unlocked since it was switched on, passes by itself and must not touch the file.
+        if !readable, StoreFile.isDamaged(file.url) {
+            opened = nil                          // lets go of the file
+            let aside = (try? StoreFile.setAside(file.url)) != nil
+            opened = try? ModelContainer(for: schema, configurations: [file])
+            if aside, opened != nil { UserDefaults.standard.set(true, forKey: Self.rebuiltKey) }
+        }
+        if let c = opened {
             container = c
             isTemporary = false
         } else {
@@ -177,6 +193,22 @@ public final class MosStore {
         }
     }
 
+    /// Puts a finished run of the journal back into a new database. `session`: that of the run before, if both belong to one recording.
+    /// Returns the session, nil if nothing was saved.
+    public func restore(_ f: FinishedRun, id: UUID, start: Date, end: Date, into session: Session?) -> Session? {
+        guard !isTemporary else { return nil }
+        try? context.save()
+        let s = session ?? Session(start: start)
+        if session == nil { context.insert(s) }
+        let number = s.runs.count + 1
+        s.end = max(s.end ?? end, end)
+        _ = insert(f, number: number, start: start, end: end, to: s, id: id)
+        do { try context.save(); return s } catch {
+            context.rollback()
+            return nil
+        }
+    }
+
     private func insert(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session, id: UUID) -> Run {
         let r = Run(number: number, start: start, end: end, finished: f, id: id)
         context.insert(r)
@@ -207,21 +239,28 @@ public final class MosStore {
         try? context.save()
     }
 
+    private var news = StatusNews()
+
+    /// Called with every status of a sensor, every 5 s. Each save wakes the disk and every list of runs on the screen, so only news are
+    /// written. `lastSeen` may be a minute old.
     public func update(side: Side, firmware: String, battery: Int) {
+        let now = Date()
+        guard news.take(side, firmware: firmware, battery: battery, at: now) else { return }
         let name = side.rawValue
         let all = (try? context.fetch(FetchDescriptor<DeviceInfo>())) ?? []
         if let d = all.first(where: { $0.side == name }) {
             d.firmware = firmware
             d.battery = battery
-            d.lastSeen = Date()
+            d.lastSeen = now
         } else {
-            context.insert(DeviceInfo(side: side, firmware: firmware, battery: battery, lastSeen: Date()))
+            context.insert(DeviceInfo(side: side, firmware: firmware, battery: battery, lastSeen: now))
         }
         try? context.save()
     }
 
     /// Only what is known about the sensor. Runs do not refer to it.
     public func forgetSensor(_ side: Side) {
+        news.forget(side)
         for d in (try? context.fetch(FetchDescriptor<DeviceInfo>())) ?? [] where d.side == side.rawValue { context.delete(d) }
         try? context.save()
     }

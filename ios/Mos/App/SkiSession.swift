@@ -13,10 +13,10 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var journal: RunJournal?
     private var writeFailed = false
     private var journalPhone = false
-    /// Everything is on disk again: called once a second and at the end.
-    private func flushJournal() {
+    /// Everything is written again. `steady`: called once a second while recording, where the flash may follow a few seconds later.
+    private func flushJournal(steady: Bool = false) {
         persist {
-            try $0.flush()
+            if steady { try $0.keepUp() } else { try $0.flush() }
             if writeFailed { writeFailed = false; main { $0.onProblem?(nil) } }
         }
     }
@@ -163,7 +163,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             persist { _ in }
             let timer = DispatchSource.makeTimerSource(queue:queue)
             timer.schedule(deadline:.now()+1,repeating:1)
-            timer.setEventHandler { [weak self] in self?.flushJournal() }
+            timer.setEventHandler { [weak self] in self?.flushJournal(steady:true) }
             timer.resume()
             flusher = timer
             coach = Coach(memory: memory, phone: phone)

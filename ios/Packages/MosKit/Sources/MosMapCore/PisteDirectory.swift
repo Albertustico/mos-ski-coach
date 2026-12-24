@@ -32,6 +32,8 @@ public struct PisteDirectory: Sendable {
 
     public let areas: [Area]
     public let entries: [Entry]
+    /// What `search` compares with, in the order of `entries`: folding 14000 names takes too long for every letter that is typed.
+    private let folded: [(ref: String, text: String)]
 
     private struct Segment: Sendable {
         var entry: Int32
@@ -89,6 +91,9 @@ public struct PisteDirectory: Sendable {
             }
         }
         entries = list
+        folded = list.map { e in
+            (Self.fold(e.ref), Self.fold("\(e.ref) \(e.name) \(e.area.map { file.areas[$0].name } ?? "")"))
+        }
     }
 
     private static func column(_ lon: Double) -> Int { Int((lon / cellLon).rounded(.down)) }
@@ -126,24 +131,23 @@ public struct PisteDirectory: Sendable {
 
     // MARK: Lists and search
 
-    private static func folded(_ s: String) -> String {
+    private static func fold(_ s: String) -> String {
         s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "de_AT"))
     }
 
     /// Named pistes and lifts. Every word of `text` has to be in the number, the name or the area; an exact number comes
     /// first. With an empty text everything of `area`, sorted by number.
     public func search(_ text: String, area: Int? = nil, lifts: Bool? = nil, limit: Int = .max) -> [Entry] {
-        let words = Self.folded(text).split(separator: " ").map(String.init)
+        let words = Self.fold(text).split(separator: " ").map(String.init)
         if words.isEmpty && area == nil { return [] }
         let hits = entries.filter { e in
             guard e.isNamed, area == nil || e.area == area, lifts == nil || e.isLift == lifts else { return false }
             if words.isEmpty { return true }
-            let text = Self.folded("\(e.ref) \(e.name) \(e.area.map { areas[$0].name } ?? "")")
-            return words.allSatisfy { text.contains($0) }
+            return words.allSatisfy { folded[e.id].text.contains($0) }
         }
         let exact = words.joined(separator: " ")
         return Array(hits.sorted { a, b in
-            let x = Self.folded(a.ref) == exact, y = Self.folded(b.ref) == exact
+            let x = folded[a.id].ref == exact, y = folded[b.id].ref == exact
             if x != y { return x }
             let order = a.ref.compare(b.ref, options: .numeric)
             if a.ref.isEmpty != b.ref.isEmpty { return b.ref.isEmpty }

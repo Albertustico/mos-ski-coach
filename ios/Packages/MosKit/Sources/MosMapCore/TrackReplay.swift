@@ -31,6 +31,46 @@ public struct ReplayPosition: Equatable, Sendable {
     public var radius: Double { spread + (accuracy ?? 0) }
 }
 
+/// Takes the rows of a track one after the other and finds the new positions in them.
+struct TrackReader: Sendable {
+    let rated: Bool
+    /// See `hasNoSpeed`.
+    let noSpeed: Bool
+    private var last: Double?
+    private var fix: TrackPoint?
+
+    init(rated: Bool, noSpeed: Bool) { self.rated = rated; self.noSpeed = noSpeed }
+
+    /// Older versions stored 0 for an unknown speed. Nobody skis a whole run at exactly 0.
+    static func hasNoSpeed(_ rows: ArraySlice<TrackPoint>) -> Bool { rows.allSatisfy { $0.fixTime == nil && $0.speed == 0 } }
+
+    /// nil for a row that is not later than the one before. `fix`: the row with the time of its position, if that is a new one.
+    mutating func read(_ raw: TrackPoint) -> (row: TrackPoint, fix: TrackPoint?)? {
+        let before = last ?? -.infinity
+        guard raw.t.isFinite, raw.t > before else { return nil }
+        var p = raw
+        p.speed = noSpeed ? -1 : raw.currentSpeed ?? -1
+        p.alt = raw.height ?? 0
+        if !rated { p.edgeLeft = 0; p.edgeRight = 0 }
+        last = p.t
+        guard p.hasPosition else { return (p, nil) }
+        let measuredAt = p.fixTime.flatMap { $0.isFinite ? $0 : nil }
+        if let a = fix {
+            if let measuredAt, let old = a.fixTime, old.isFinite {
+                if measuredAt <= old { return (p, nil) }
+            } else if a.lat == p.lat && a.lon == p.lon && p.t - before < TrackReplay.maxGap {
+                // after an interruption the repeated position is still the old one
+                return (p, nil)
+            }
+        }
+        var new = p
+        new.t = min(measuredAt ?? p.t, p.t)
+        if let a = fix, new.t <= a.t { return (p, nil) }
+        fix = new
+        return (p, new)
+    }
+}
+
 /// A finished track, looked up by time instead of by row. The rows come at 10 Hz but a GPS fix only about once per second,
 /// so most rows repeat an old position. Between two fixes the position is estimated, in a gap there is none.
 public struct TrackReplay: Sendable {
@@ -47,30 +87,12 @@ public struct TrackReplay: Sendable {
     public let fixes: [TrackPoint]
 
     public init(_ track: [TrackPoint], rated: Bool = true) {
-        // Older versions stored 0 for an unknown speed. Nobody skis a whole run at exactly 0.
-        let noSpeed = track.allSatisfy { $0.fixTime == nil && $0.speed == 0 }
+        var reader = TrackReader(rated: rated, noSpeed: TrackReader.hasNoSpeed(track[...]))
         var rows: [TrackPoint] = [], fixes: [TrackPoint] = []
-        for raw in track where raw.t.isFinite && raw.t > (rows.last?.t ?? -.infinity) {
-            var p = raw
-            p.speed = noSpeed ? -1 : raw.currentSpeed ?? -1
-            p.alt = raw.height ?? 0
-            if !rated { p.edgeLeft = 0; p.edgeRight = 0 }
-            let before = rows.last?.t ?? -.infinity
-            rows.append(p)
-            guard p.hasPosition else { continue }
-            let measuredAt = p.fixTime.flatMap { $0.isFinite ? $0 : nil }
-            if let a = fixes.last {
-                if let measuredAt, let old = a.fixTime, old.isFinite {
-                    if measuredAt <= old { continue }
-                } else if a.lat == p.lat && a.lon == p.lon && p.t - before < Self.maxGap {
-                    // after an interruption the repeated position is still the old one
-                    continue
-                }
-            }
-            var fix = p
-            fix.t = min(measuredAt ?? p.t, p.t)
-            if let a = fixes.last, fix.t <= a.t { continue }
-            fixes.append(fix)
+        for raw in track {
+            guard let (row, fix) = reader.read(raw) else { continue }
+            rows.append(row)
+            if let fix { fixes.append(fix) }
         }
         points = rows
         self.fixes = fixes
