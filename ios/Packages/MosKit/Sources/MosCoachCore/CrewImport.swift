@@ -104,6 +104,14 @@ public struct CrewImport: Equatable, Sendable {
     private static func plausible(_ e: CrewEntry) -> Bool {
         (0...160).contains(e.msi) && (0...160).contains(e.moguls) && (0...90).contains(e.edge)
             && [e.msiGroup, e.mogulsGroup].allSatisfy { ($0?.count ?? 0) <= 60 }
+            && plausible(e.msiResults, best: e.msi, card: e.updated) && plausible(e.mogulsResults, best: e.moguls, card: e.updated)
+    }
+
+    /// No result above the best value of the card and none skied after the card was made.
+    private static func plausible(_ results: [CrewResult]?, best: Int, card: Date) -> Bool {
+        guard let results else { return true }
+        return results.count <= CrewResult.most
+            && results.allSatisfy { $0.score > 0 && $0.score <= best && $0.date <= card.addingTimeInterval(clockTolerance) }
     }
 
     /// One short line, whatever the file says.
