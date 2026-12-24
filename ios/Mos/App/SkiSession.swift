@@ -251,7 +251,11 @@ final class SkiSession: NSObject, @unchecked Sendable {
         location.allowsBackgroundLocationUpdates = false
         activity.stopActivityUpdates()
         altimeter.stopRelativeAltitudeUpdates()
-        if !phone { sensors.setStreaming(false) }
+        if !phone {
+            // whoever goes on without a recording must not teach the sensors a long bend as their offset
+            for side in Side.allCases { sensors.send(.liftMode(false), to: side) }
+            sensors.setStreaming(false)
+        }
         queue.async { [self] in
             guard let e = engine else { return }
             handle(e.finish())
@@ -388,8 +392,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 if engine?.live.state == .run, let cue = coach.turn(m, t: t, motion: engine?.live.motion) { say([cue]) }
             case .jump:
                 break       // an estimate that was never checked with real jumps: it is stored, but nobody is praised for it
+            case .generousOffset(let on):
+                for side in Side.allCases { sensors.send(.liftMode(on), to: side) }
             case .state(let new, _):
-                if engine?.usesPhone == false { for side in Side.allCases { sensors.send(.liftMode(new == .lift), to: side) } }
                 // after a short stop the same run goes on, see `RunCounter`
                 if new == .run, !runOpen || engine?.live.turns == 0 {
                     runOpen = true

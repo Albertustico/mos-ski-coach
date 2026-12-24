@@ -25,7 +25,7 @@ final class ScoreExplanationTests: XCTestCase {
         XCTAssertEqual(Metric.similarity.meanValue(e.turns), 80)
         XCTAssertEqual(Metric.similarity.meanValue(all), 50)
         XCTAssertEqual(e.discipline, .short)
-        XCTAssertEqual(e.scopeText, "Turns 9 to 16 of the run, the 8 behind the score. Short turns, score version best8.5.")
+        XCTAssertEqual(e.scopeText, "Turns 9 to 16 of the run, the 8 behind the score. Short turns, score version best8.6.")
     }
 
     func testTurnsThatDoNotFitTheScoreAreNotCalledItsTurns() {

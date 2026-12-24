@@ -14,6 +14,9 @@ public struct SensorSample: Sendable {
     public var lowRate = false
     /// The offset between the sensor and the phone clock is not settled yet.
     public var clockUncertain = false
+    /// The sensor has not learned the offset of its gyroscope yet. Its angles may be off by 20 deg and more on snow, because it follows
+    /// gravity only slowly there: 1 deg/s of offset is as much as 0.35 rad of lean at its gain of 0.05.
+    public var offsetUnknown = false
     /// The sensor skipped readings shortly before this sample. Only the first sample of a packet carries a time, the others are
     /// numbered on from it, so the times in the packet before may be wrong by as much as was skipped.
     public var afterTimeGap = false
@@ -40,8 +43,34 @@ public struct BodySample: Sendable {
     /// The time of this or of the samples just before it is not certain.
     public var timeDoubt = false
     public var clipped = false
+    /// `g` with its direction, in the sensor's own world. nil if only the length is known.
+    var load: Vec3?
+    /// `linY` with the vibration, which tells something about the snow. Set by `BootSmoother`.
+    var shakeY = 0.0
     public init(roll: Double = 0, pitch: Double = 0, yawRate: Double = 0, linX: Double = 0, g: Double = 1) {
         self.roll = roll; self.pitch = pitch; self.yawRate = yawRate; self.linX = linX; self.g = g
+    }
+}
+
+/// Takes the vibration out of everything that stands for a movement of the skier. A ski on snow shakes the boot with 0.5 to 1 g and
+/// 30 to 60 deg/s, more than the turn itself does, and the sensor sends every fourth of its measurements without averaging them.
+/// The angles are not filtered: they come from the fusion in the sensor.
+struct BootSmoother: Sendable {
+    /// Two passes: turn rate, forward, to the side, and the load as a vector. The length of a shaken vector is always too long.
+    private var passes: [[Double]] = []
+
+    mutating func apply(_ b: inout BodySample, dt: Double, hertz: Double) {
+        b.shakeY = b.linY
+        let load = b.load ?? Vec3(0, 0, b.g)
+        var x = [b.yawRate, b.linX, b.linY, load.x, load.y, load.z]
+        if passes.isEmpty { passes = [x, x] }
+        let k = 1 - exp(-2 * .pi * hertz * dt)
+        for p in passes.indices {
+            for i in x.indices { passes[p][i] += k * (x[i] - passes[p][i]) }
+            x = passes[p]
+        }
+        b.yawRate = x[0]; b.linX = x[1]; b.linY = x[2]
+        b.g = Vec3(x[3], x[4], x[5]).norm
     }
 }
 
@@ -75,6 +104,85 @@ struct AxisEstimator: Sendable {
     }
 }
 
+/// The long axis of the boot from the way a skier moves: who leans to the right turns to the right. The horizontal direction in which
+/// the sensor leans together with the turn rate is the lateral axis, and the way forward follows from it without a second measurement.
+/// The gyroscope alone cannot tell it on snow: flexing and vibration turn the boot about the lateral axis as fast as the turns
+/// roll it, on real legs with a ratio of 2 to 3 instead of the 4 that a clear axis needs. The lean has gravity behind it.
+struct LeanAxis: Sendable {
+    /// Means of 0.25 s: the vertical in the sensor and the rate to the right in deg/s.
+    private struct Row: Sendable { var up: Vec3; var right: Double }
+    struct Result { var x: Vec3; var error: Double; var lean: Double }
+
+    private static let step = 0.25, block = 4, longest = 160
+    private var rows: [Row] = []
+    private var up = Vec3(), right = 0.0, n = 0.0, seconds = 0.0
+
+    var count: Int { rows.count }
+
+    mutating func add(up u: Vec3, right r: Double, dt: Double) {
+        up = up + u; right += r; n += 1; seconds += dt
+        guard seconds >= Self.step else { return }
+        rows.append(Row(up: up * (1 / n), right: right / n))
+        if rows.count > Self.longest { rows.removeFirst(Self.block) }
+        clearStep()
+    }
+    /// What was measured before a hole does not belong to the same quarter second as what comes after it.
+    mutating func clearStep() { up = Vec3(); right = 0; n = 0; seconds = 0 }
+
+    mutating func append(_ other: LeanAxis) {
+        rows += other.rows
+        if rows.count > Self.longest { rows.removeFirst(rows.count - Self.longest) }
+    }
+
+    /// Changes of the turning direction, with 5 deg/s on both sides.
+    private var changes: Int {
+        var side = 0, count = 0
+        for r in rows {
+            let s = r.right > 5 ? 1 : r.right < -5 ? -1 : 0
+            guard s != 0, s != side else { continue }
+            if side != 0 { count += 1 }
+            side = s
+        }
+        return count
+    }
+
+    /// 0...1, how much of the needed riding has been seen.
+    func progress(_ cfg: FusionConfig) -> Double {
+        min(clamp(Double(rows.count) * Self.step / cfg.leanSeconds), clamp(Double(changes) / Double(cfg.leanChanges)))
+    }
+
+    /// nil until several turns to both sides agree on one axis.
+    func result(z: Vec3, _ cfg: FusionConfig) -> Result? {
+        guard progress(cfg) >= 1 else { return nil }
+        let count = Double(rows.count)
+        let tilt = rows.map { $0.up - z * $0.up.dot(z) }
+        let middle = tilt.reduce(Vec3(), +) * (1 / count), straight = mean(rows.map(\.right))
+        let parts = zip(tilt, rows).map { ($0 - middle) * ($1.right - straight) }
+        let sum = parts.reduce(Vec3(), +)
+        guard sum.norm > 0 else { return nil }
+        let y = sum.unit, across = z.cross(y)
+        // blocks of a second, because neighbouring quarters of a second say the same
+        var scatter = 0.0
+        for i in stride(from: 0, to: parts.count, by: Self.block) {
+            let s = parts[i..<min(i + Self.block, parts.count)].reduce(Vec3(), +).dot(across)
+            scatter += s * s
+        }
+        let error = atan(scatter.squareRoot() / sum.norm) * deg
+        let lean = (tilt.reduce(0) { $0 + pow(($1 - middle).dot(y), 2) } / count).squareRoot() * deg
+        let rate = (rows.reduce(0) { $0 + pow($1.right - straight, 2) } / count).squareRoot()
+        guard error < cfg.leanError, lean > cfg.leanLeast, rate > cfg.leanRate,
+              sum.norm / count * deg > cfg.leanCorrelation * lean * rate else { return nil }
+        return Result(x: y.cross(z), error: error, lean: lean)
+    }
+
+    /// The same from a few turns of a boot whose vertical is known: only a direction, to decide between two axes. nil without a clear lean.
+    func direction(z: Vec3, _ cfg: FusionConfig) -> Vec3? {
+        let sum = rows.reduce(Vec3()) { $0 + ($1.up - z * $1.up.dot(z)) * $1.right }
+        guard !rows.isEmpty, sum.norm / Double(rows.count) * deg > cfg.leanLeast * cfg.leanRate else { return nil }
+        return sum.unit.cross(z)
+    }
+}
+
 public struct MountCalibration: Codable, Equatable, Sendable {
     public var rBS: Mat3
     public var theta0: Double
@@ -101,7 +209,8 @@ public struct Calibrator: Sendable {
         case ride = "Start skiing …"
         case done = "Calibrated"
     }
-    public enum Event: Equatable, Sendable { case calibrated, slipped }
+    /// `corrected`: the axis found in the first turns was wrong, what was measured with it does not count.
+    public enum Event: Equatable, Sendable { case calibrated, corrected, slipped }
 
     public private(set) var phase = Phase.stand
     public private(set) var mount: MountCalibration?
@@ -110,14 +219,17 @@ public struct Calibrator: Sendable {
     public var progress: Double {
         switch phase {
         case .stand: return 0.3 * clamp(stillTime / cfg.stillSeconds)
-        case .ride: return 0.3 + 0.7 * clamp(Double(axis?.count ?? 0) / Double(cfg.axisSamples))
-        case .done: return isConfirmed ? 1 : 0.95
+        case .ride: return 0.3 + 0.7 * min(lean.progress(cfg), 0.95)
+        case .done: return isConfirmed && !offsetUnknown ? 1 : 0.95
         }
     }
     /// Shown in the app.
-    public var text: String { phase == .done && !isConfirmed ? "Stand still on level ground …" : phase.rawValue }
-
-    private struct LeanRow: Sendable { var q: Quat; var right: Double }
+    public var text: String {
+        if phase != .stand, offsetUnknown { return Phase.stand.rawValue }
+        return phase == .done && !isConfirmed ? "Stand still on level ground …" : phase.rawValue
+    }
+    /// What the sensor said last about its own offset.
+    private var offsetUnknown = false
 
     private let cfg: FusionConfig
     private var z = Vec3(0, 0, 1)
@@ -127,11 +239,15 @@ public struct Calibrator: Sendable {
     private var stillTime = 0.0
     private var sumA = Vec3(), sumW = Vec3(), n = 0.0
     private var lastT: Double?
-    private var axis: AxisEstimator?
     private var turnAxis: AxisEstimator?
-    private var leanRows: [LeanRow] = []
-    private var startImpulse = Vec3()
+    /// Of the ride before the mounting is known, then of the accepted turns since the last decision, and of the open turn.
+    private var lean = LeanAxis(), turnLean = LeanAxis(), oddLean = LeanAxis()
     private var oddAxes: [Vec3] = []
+    /// A clear lean that contradicts the mounting. A second one has to agree with it.
+    private var otherAxis: Vec3?
+    /// How often a clear lean has shown the axis, 0 if it was found in turns with little lean. In a snowplough the boots point
+    /// inwards, so the axis found there is not yet the one of the boot.
+    private var support = 0
     private var windowStart: Quat?
     /// Something was missing or uncertain since the last turn, so the axis of this one proves nothing.
     private var turnBroken = false
@@ -139,7 +255,7 @@ public struct Calibrator: Sendable {
     /// are shown as doubtful and no turn is rated.
     public private(set) var isConfirmed = false
     /// The last turns disagree with the mounting, not yet often enough to drop it. Their angles are not trustworthy.
-    public var slipSuspected: Bool { !oddAxes.isEmpty }
+    public var slipSuspected: Bool { !oddAxes.isEmpty || otherAxis != nil }
 
     public init(config: FusionConfig = FusionConfig()) { cfg = config }
 
@@ -151,7 +267,8 @@ public struct Calibrator: Sendable {
         z = m.rBS.r2
         referenceZ = z
         turnAxis = AxisEstimator(z: z)
-        oddAxes = []
+        forgetTurns()
+        support = 2
         turnBroken = false
         clearWindow()
         phase = .done
@@ -169,12 +286,15 @@ public struct Calibrator: Sendable {
     /// GPS course is about 1 s late and sampled at 1 Hz: with short turns it is in antiphase and flips the axis.
     /// accelerating: true while the speed rises from below 1 to above 3 m/s.
     /// speed: nil if unknown. That is no proof of standing, so the gyro offset is not learned from it.
-    public mutating func process(_ s: SensorSample, speed: Double?, accelerating: Bool = false) -> Event? {
+    /// descending: false if the way is known not to go down. Skating steps, walking and legs on the chair also lean and turn.
+    public mutating func process(_ s: SensorSample, speed: Double?, accelerating: Bool = false, descending: Bool = true) -> Event? {
         // an uncertain time is not remembered, so that the next certain one shows the whole gap
         guard s.q.isUnit, !s.clockUncertain else { dropEvidence(); return nil }
         let gap = s.t - (lastT ?? s.t)
         let discontinuity = gap <= 0 || gap > (s.lowRate ? 0.16 : 0.065)
-        if discontinuity { clearWindow(); turnBroken = turnBroken || lastT != nil }
+        // One lost packet does not end a standstill: nobody lifts a foot and puts it back in that time, and the window is checked for turning.
+        if discontinuity, gap <= 0 || gap > cfg.stillHole { clearWindow() }
+        if discontinuity { lean.clearStep(); turnLean.clearStep(); turnBroken = turnBroken || lastT != nil }
         if abs(gap) > cfg.bootGap { dropEvidence() }
         if abs(gap) > cfg.remountGap {
             if phase == .ride { restart() }
@@ -183,65 +303,92 @@ public struct Calibrator: Sendable {
         if s.afterTimeGap || s.clipped { clearWindow(); turnBroken = true }
         let dt = discontinuity ? 0 : clamp(gap, 0, s.lowRate ? 0.11 : 0.02)
         lastT = s.t
-        if s.reconstructed { clearWindow(); return nil }
+        offsetUnknown = s.offsetUnknown
+        if s.reconstructed { return nil }        // no measurement, so it neither teaches anything nor ends a standstill
         let agreed = updateStill(s, dt, allowAlignment: speed.map { $0 < 1.5 || ($0 < 12 && !accelerating) } ?? !accelerating,
                     standing: speed.map { $0 < 1.5 } ?? false,
                                  mayRest: speed.map { $0 < 1.5 } ?? !accelerating)
         if agreed { return .calibrated }
+        guard phase != .stand else { return nil }
         let w = s.gyro - gyroBias
-        switch phase {
-        case .stand:
-            return nil
-        case .ride:
-            if accelerating {
-                let gravity = s.q.matrix.transposed * Vec3(0, 0, cfg.g)
-                startImpulse = startImpulse + (s.acc - gravity) * dt
-            }
-            guard let speed, speed > cfg.axisMinSpeed else { return nil }
-            axis?.add(w)
-            let yaw = (s.q.matrix * w).z * deg
-            leanRows.append(LeanRow(q: s.q, right: -yaw))
-            if leanRows.count > 4000 { leanRows.removeFirst(1000) }
-            guard let a = axis, a.count >= cfg.axisSamples, a.count % 52 == 0 else { return nil }
-            let (x, ratio) = a.result
-            guard ratio > cfg.axisRatio else { return nil }
-            guard let direction = sign(for: x) else {
-                // Legs swinging on the chair also have one clear axis, but it is not the long axis of the boot.
-                axis = AxisEstimator(z: z)
-                leanRows = []
-                return nil
-            }
-            finish(axis: x * direction)
-            return .calibrated
-        case .done:
-            turnAxis?.add(w)
+        if phase == .done { turnAxis?.add(w) }
+        guard let speed, speed > cfg.axisMinSpeed, descending, !s.lowRate else { return nil }
+        let up = s.q.matrix.r2, right = -w.dot(up) * deg
+        guard phase == .ride else {
+            turnLean.add(up: up, right: right, dt: dt)
             return nil
         }
+        let before = lean.count
+        lean.add(up: up, right: right, dt: dt)
+        guard lean.count != before, lean.count % 4 == 0, let found = lean.result(z: z, cfg) else { return nil }
+        // z comes from standing, so the shaft lean is part of the matrix and theta0 is 0 by construction
+        mount = MountCalibration(rBS: MountCalibration.matrix(x: found.x, z: z), theta0: 0)
+        turnAxis = AxisEstimator(z: z)
+        referenceZ = z
+        forgetTurns()
+        support = found.lean < cfg.leanClear ? 0 : 1
+        isConfirmed = true
+        turnBroken = false
+        phase = .done
+        return .calibrated
     }
 
     /// Call after every turn: slow refinement and slip detection. `trusted` false: the turn was rejected for its data and
     /// must change nothing here.
     public mutating func turnFinished(trusted: Bool = true) -> Event? {
-        defer { turnBroken = false }
-        guard phase == .done, let m = mount, let est = turnAxis else { return nil }
+        let seen = turnLean, rates = turnAxis
+        defer { turnBroken = false; turnLean = LeanAxis() }
+        guard phase == .done, let m = mount, let rates else { return nil }
         turnAxis = AxisEstimator(z: z)
         guard trusted, !turnBroken else { return nil }
-        let (axis, ratio) = est.result
-        guard ratio > cfg.axisRatio, est.count > 30 else { return nil }
-        let x = axis.dot(m.rBS.r0) < 0 ? axis * -1 : axis
-        if x.angle(to: m.rBS.r0) > cfg.slipAngle {
-            // Flexing in time with the roll tilts the axis of a single turn. A boot that slipped stays where it is.
-            if let last = oddAxes.last, x.angle(to: last) > cfg.slipAngle { oddAxes = [] }
-            oddAxes.append(x)
-            guard oddAxes.count >= cfg.slipTurns else { return nil }
-            restart()
-            return .slipped
-        }
-        oddAxes = []
-        guard isConfirmed else { return nil }
-        mount?.rBS = MountCalibration.matrix(x: m.rBS.r0 * (1 - cfg.refineAlpha) + x * cfg.refineAlpha, z: z)
-        return nil
+        if let event = learn(seen, m) { return event }
+        guard phase == .done, let x0 = mount?.rBS.r0 else { return nil }
+        let (axis, ratio) = rates.result
+        guard ratio > cfg.axisRatio, rates.count > 30 else { return nil }
+        let x = axis.dot(x0) < 0 ? axis * -1 : axis
+        guard x.angle(to: x0) > cfg.slipAngle else { forgetOddTurns(); return nil }
+        // Flexing in time with the roll tilts the axis of a single turn. A boot that slipped stays where it is.
+        if let last = oddAxes.last, x.angle(to: last) > cfg.slipAngle { forgetOddTurns() }
+        oddAxes.append(x)
+        oddLean.append(seen)
+        // Whoever flexes in every turn does not wear a slipped sensor: the lean still belongs to the known axis.
+        if let shown = oddLean.direction(z: z, cfg), shown.angle(to: x0) < shown.angle(to: x) { forgetOddTurns(); return nil }
+        // An axis from turns with little lean may just be wrong. Then the lean of the clear turns puts it right first, without standing still.
+        guard oddAxes.count >= (support > 0 ? 1 : 3) * cfg.slipTurns else { return nil }
+        restart()
+        return .slipped
     }
+
+    /// The lean of the accepted turns, judged as soon as it is clear enough, then from the beginning. So two decisions never share a turn.
+    private mutating func learn(_ turn: LeanAxis, _ m: MountCalibration) -> Event? {
+        lean.append(turn)
+        guard let found = lean.result(z: z, cfg), found.lean >= cfg.leanClear else { return nil }
+        lean = LeanAxis()
+        let away = found.x.angle(to: m.rBS.r0)
+        if away <= (support > 0 ? cfg.leanSlip : cfg.slipAngle) {
+            otherAxis = nil
+            support += 1
+            guard isConfirmed else { return nil }
+            let share = max(1 / Double(support), cfg.refineLeast)
+            mount?.rBS = MountCalibration.matrix(x: m.rBS.r0 * (1 - share) + found.x * share, z: z)
+            return nil
+        }
+        if support > 0 {
+            guard let other = otherAxis, other.angle(to: found.x) <= cfg.leanSlip else { otherAxis = found.x; return nil }
+            // seen more than once before: then it was right and the sensor has moved, also its vertical
+            guard support == 1 else { restart(); return .slipped }
+        }
+        mount?.rBS = MountCalibration.matrix(x: found.x, z: z)
+        forgetTurns()
+        support = 1
+        return .corrected
+    }
+
+    private mutating func forgetTurns() {
+        lean = LeanAxis(); turnLean = LeanAxis(); otherAxis = nil
+        forgetOddTurns()
+    }
+    private mutating func forgetOddTurns() { oddAxes = []; oddLean = LeanAxis() }
 
     /// Transform into the ski frame. nil until calibrated.
     public func body(_ s: SensorSample) -> BodySample? {
@@ -257,11 +404,12 @@ public struct Calibrator: Sendable {
             linX: lin.x,
             g: a.norm / cfg.g)
         body.linY = lin.y
+        body.load = rWS * s.acc * (1 / cfg.g)
         let ahead = (x: r.r0.x, y: r.r1.x)
         if abs(r.r2.x) < 0.97 { body.heading = -atan2(ahead.y, ahead.x) * deg }
         body.timeDoubt = s.clockUncertain || s.afterTimeGap
         body.clipped = s.clipped
-        if s.clockUncertain || slipSuspected || !isConfirmed { body.quality = .doubtful } else if s.reconstructed { body.quality = .filled }
+        if s.clockUncertain || s.offsetUnknown || slipSuspected || !isConfirmed { body.quality = .doubtful } else if s.reconstructed { body.quality = .filled }
         return body
     }
 
@@ -271,8 +419,8 @@ public struct Calibrator: Sendable {
             // A stored mounting comes without an offset, and the offset itself may exceed the limit for "still".
             // Only while standing: gliding through a long slow bend looks the same. 20 deg/s as in the firmware.
             let ref = biasKnown || !standing ? gyroBias : (n > 0 ? sumW * (1 / n) : s.gyro)
-            guard abs(s.acc.norm / cfg.g - 1) < 0.08, (s.gyro - ref).norm * deg < 2,
-                  s.gyro.norm * deg < (standing ? 20 : 3) else {
+            guard abs(s.acc.norm / cfg.g - 1) < (standing ? cfg.accelError : 0.08), (s.gyro - ref).norm * deg < (standing ? cfg.standGyro : 2),
+                  s.gyro.norm * deg < (standing ? cfg.maxGyroBias : 3) else {
                 clearWindow()
                 return false
             }
@@ -285,8 +433,7 @@ public struct Calibrator: Sendable {
             guard stillTime > 2 else { return false }
             defer { clearWindow() }
             let avg = sumA * (1/n)
-            let variance = max(0, energy/n - avg.dot(avg))
-            guard sqrt(variance) < 0.04 * cfg.g, !turned(to: s.q) else { return false }
+            guard steady, !turned(to: s.q) else { return false }
             gyroBias = biasKnown ? gyroBias * 0.8 + sumW * (0.2/n) : sumW * (1/n)
             biasKnown = true
             // Only rotate about the boot's longitudinal axis. Bound total
@@ -312,24 +459,31 @@ public struct Calibrator: Sendable {
         // Before the first window the offset itself may exceed the limit: compare with the running mean.
         // The flag of the firmware can outlast a gap in its readings: it may only replace an old offset, not the check.
         let ref = biasKnown && !s.still ? gyroBias : (n > 0 ? sumW * (1 / n) : s.gyro)
-        guard (s.gyro - ref).norm * deg < cfg.stillGyro, s.gyro.norm * deg < cfg.maxGyroBias,
-              abs(s.acc.norm / cfg.g - 1) < cfg.stillAccel else {
+        // On the chair the boots hang still as well, but not upright.
+        let standingUp = phase == .stand && mayRest
+        guard standingUp || phase == .ride, (s.gyro - ref).norm * deg < (standingUp ? cfg.standGyro : cfg.stillGyro),
+              s.gyro.norm * deg < cfg.maxGyroBias, abs(s.acc.norm / cfg.g - 1) < (standingUp ? cfg.accelError : cfg.stillAccel) else {
             clearWindow()
             return false
         }
         if n == 0 { windowStart = s.q }
-        sumA = sumA + s.acc; sumW = sumW + s.gyro; n += 1; stillTime += dt
+        sumA = sumA + s.acc; sumW = sumW + s.gyro; energy += s.acc.dot(s.acc); n += 1; stillTime += dt
         guard stillTime >= cfg.stillSeconds else { return false }
         defer { clearWindow() }
-        guard !turned(to: s.q) else { return false }
+        guard steady, !turned(to: s.q) else { return false }
         gyroBias = sumW * (1 / n)
         biasKnown = true
         if phase == .stand {
             z = sumA.unit
-            axis = AxisEstimator(z: z)
             phase = .ride
         }
         return false
+    }
+
+    /// The acceleration of the window scatters by less than 0.04 g, whatever its length.
+    private var steady: Bool {
+        let avg = sumA * (1 / n)
+        return max(0, energy / n - avg.dot(avg)).squareRoot() < 0.04 * cfg.g
     }
 
     /// Slow steady turning and an offset look the same to the gyroscope alone.
@@ -348,42 +502,6 @@ public struct Calibrator: Sendable {
     private mutating func dropEvidence() {
         clearWindow()
         turnBroken = true
-        if axis != nil { axis = AxisEstimator(z: z) }
-        leanRows = []
-        startImpulse = Vec3()
-    }
-
-    /// Leaning right must go together with turning right. The start-up acceleration is the tie breaker.
-    /// nil if neither says that this is the long axis of the boot.
-    private func sign(for x: Vec3) -> Double? {
-        let m = MountCalibration.matrix(x: x, z: z).transposed
-        let lean = leanRows.map { row -> Double in
-            let r = row.q.matrix * m
-            return atan2(r.r2.y, r.r2.z)
-        }
-        let right = leanRows.map(\.right)
-        let ml = mean(lean), mr = mean(right)
-        var cov = 0.0, vl = 0.0, vr = 0.0
-        for (a, b) in zip(lean, right) {
-            cov += (a - ml) * (b - mr); vl += (a - ml) * (a - ml); vr += (b - mr) * (b - mr)
-        }
-        let corr = vl > 0 && vr > 0 ? cov / (vl * vr).squareRoot() : 0
-        if abs(corr) > 0.2, (vr / Double(max(right.count, 1))).squareRoot() > 3 { return corr > 0 ? 1 : -1 }
-        let forward = startImpulse.dot(x)
-        guard startImpulse.norm > 1, abs(forward) >= 0.7 * startImpulse.norm else { return nil }
-        return forward > 0 ? 1 : -1
-    }
-
-    private mutating func finish(axis x: Vec3) {
-        // z comes from standing, so the shaft lean is part of the matrix and theta0 is 0 by construction
-        mount = MountCalibration(rBS: MountCalibration.matrix(x: x, z: z), theta0: 0)
-        turnAxis = AxisEstimator(z: z)
-        referenceZ = z
-        oddAxes = []
-        isConfirmed = true
-        turnBroken = false
-        axis = nil
-        leanRows = []
-        phase = .done
+        lean = LeanAxis()
     }
 }

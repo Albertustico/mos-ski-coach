@@ -100,5 +100,6 @@ final class ScoreFairnessTests: XCTestCase {
         let turns = descent(3, turns: 8)
         XCTAssertEqual(AltoScore.quality(of: turns[...], version: "alto-iq.best8.4"), TurnQuality.average(turns.compactMap(\.quality)))
         XCTAssertNotEqual(AltoScore.quality(of: turns[...], version: AltoScore.currentVersion), TurnQuality.average(turns.compactMap(\.quality)))
+        XCTAssertEqual(AltoScore.quality(of: turns[...], version: "alto-iq.best8.5"), TurnQuality.window(turns[...]))
     }
 }

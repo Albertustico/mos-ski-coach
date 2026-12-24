@@ -61,6 +61,7 @@ public struct TurnQuality: Codable, Equatable, Sendable {
         let half = total > 3 ? arc.firstIndex { $0 >= total/2 } : nil
         let fall = crossing ?? half.map { rows[$0].t } ?? (m.start + m.duration/2)
         var engagement: Double?
+        let sway = Self.unrest(rows, m)
         for (i,p) in rows.enumerated() {
             let phase = (p.t - m.start) / m.duration
             let pitch = (p.left.pitch + p.right.pitch)/2 - (config.compensatePitchForSlope ? p.slopePitch : 0)
@@ -78,7 +79,7 @@ public struct TurnQuality: Codable, Equatable, Sendable {
                 earlyLoad = max(earlyLoad, p.g - 1)
                 earlyAngle = max(earlyAngle, m.isRight ? p.edgeLeft : p.edgeRight)
             }
-            let y = (p.left.linY + p.right.linY)/2
+            let y = sway[i]
             if i == 0 { lateral = y; continue }
             let dt = p.t - rows[i-1].t
             guard dt > 0 else { continue }
@@ -118,6 +119,18 @@ public struct TurnQuality: Codable, Equatable, Sendable {
                             rotary: clamp(steering-penalty,0,100), rhythm: 50)
         q.time(m, previous: [])
         return q
+    }
+
+    /// Acceleration to the side without the part that belongs to the turn itself, m/s^2. The load to the inside grows and fades in every
+    /// turn, the faster the shorter it is, so without this a short turn would always look less steady than a long one.
+    private static func unrest(_ rows: [PairedSample], _ m: TurnMetrics) -> [Double] {
+        var y = rows.map { ($0.left.linY + $0.right.linY)/2 }
+        for k in 0...4 {
+            let wave = rows.map { cos(Double(k) * .pi * ($0.t - m.start)/m.duration) }
+            let share = zip(y, wave).reduce(0.0) { $0 + $1.0*$1.1 } / wave.reduce(0.0) { $0 + $1*$1 }
+            for i in y.indices { y[i] -= share*wave[i] }
+        }
+        return y
     }
 
     public static func average(_ values: [TurnQuality]) -> TurnQuality? {

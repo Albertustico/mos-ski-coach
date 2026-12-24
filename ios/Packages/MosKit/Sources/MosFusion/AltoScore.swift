@@ -5,7 +5,7 @@ import Foundation
 public struct AltoScore: Codable, Equatable, Sendable {
     /// Change it whenever the selection, the weights or the parts of `TurnQuality` change. Values of different versions
     /// must not be compared.
-    public static let currentVersion = "alto-iq.best8.5"
+    public static let currentVersion = "alto-iq.best8.6"
     public static let turnsNeeded = 8
     /// Neighbouring turns share their edge change. Anything longer is a movement that was not recognised or rejected.
     public static let maxPause = 0.25              // s
@@ -63,7 +63,8 @@ public struct AltoScore: Codable, Equatable, Sendable {
 
     /// The parts that a score of this version gives these 8 turns. Up to best8.4 the evenness depended on the turns before the window.
     public static func quality(of turns: ArraySlice<TurnMetrics>, version: String) -> TurnQuality? {
-        version == currentVersion ? .window(turns) : .average(turns.compactMap(\.quality))
+        ["alto-iq.best8.1", "alto-iq.best8.2", "alto-iq.best8.3", "alto-iq.best8.4"].contains(version)
+            ? .average(turns.compactMap(\.quality)) : .window(turns)
     }
 
     /// Medium turns go together with short or with long ones. Short and long turns, or skidded and others, never do.

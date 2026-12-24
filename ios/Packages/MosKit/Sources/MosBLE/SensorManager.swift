@@ -49,6 +49,8 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         var syncedAt = -Double.infinity
         /// A status of this connection has shown that it is the right sensor with a working IMU.
         var checked = false
+        /// The last `liftMode` command. A sensor that was away starts without it.
+        var generous = false
         /// The counter, the clock and the rate of the sensor may all be different after this.
         func restart() { recovery = PacketRecovery(); clock = PacketClock() }
         /// The connection is gone.
@@ -111,6 +113,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
     public func send(_ command: MosProtocol.Command, to side: Side) {
         queue.async { [self] in
             guard MosProtocol.allows(command, recording: streaming) else { onRefused?(side, command); return }
+            if case .liftMode(let on) = command { links[side]?.generous = on }
             write(command, side)
         }
     }
@@ -330,7 +333,7 @@ extension SensorManager: CBPeripheralDelegate {
         link.info.connected = true
         onInfo?(side, link.info)
         syncTime(side)
-        if streaming { write(.start, side) }
+        if streaming { write(.start, side); write(.liftMode(link.generous), side) }
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {

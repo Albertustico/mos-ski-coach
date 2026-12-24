@@ -180,16 +180,16 @@ struct SnowNormalizer: Sendable {
 
 /// Confirm a peak on the first small decline. Rearm only across neutral.
 struct ApexDetector: Sendable {
-    private var peak = 0.0, last = -1.0, previousY = 0.0
+    private var peak = 0.0, last = -1.0, lateral = 0.0
     private var sent = false
     private var cleanTime = 0.0
     mutating func push(_ s: PairedSample) -> Double? {
         let angle = abs(s.meanRoll - s.beta)
         let dt = s.t-last
-        let y = (s.left.linY+s.right.linY)/2
-        let jerk = abs(y-previousY)/max(dt,0.001)
+        // smoothed as in `TurnQuality.evaluate`, so that the same limit means the same
+        let jerk = ((s.left.linY+s.right.linY)/2 - lateral)/(0.055+max(dt,0))
         last = s.t
-        previousY = y
+        lateral = dt > 0.06 || dt <= 0 ? (s.left.linY+s.right.linY)/2 : lateral + jerk*dt
         if angle < 6 || dt > 0.06 || dt <= 0 {
             peak = 0
             sent = false
@@ -197,7 +197,7 @@ struct ApexDetector: Sendable {
             return nil
         }
         let aligned = abs(s.left.roll-s.right.roll) < 6 && abs(s.left.yawRate-s.right.yawRate) < 12
-        cleanTime = aligned && jerk < 24 && s.g > 1.08 ? cleanTime + dt : 0
+        cleanTime = aligned && abs(jerk) < 24 && s.g > 1.08 ? cleanTime + dt : 0
         peak = max(peak,angle)
         guard !sent, peak >= 25, peak-angle >= 0.35 else { return nil }
         sent = true
