@@ -1,4 +1,4 @@
-# Everything that needs a Mac in one job, because a free Mac is hard to get: core tests, IPA and simulator views.
+# Everything that needs a Mac in one job, because a free Mac is hard to get: IPA, core tests and simulator views.
 # A failed step does not stop the independent ones, and logs, results and finished pictures are always kept.
 name: iOS
 on:
@@ -40,17 +40,37 @@ jobs:
           xcode-version: latest-stable
       - name: Prepare
         id: prepare
-        run: |
-          mkdir -p build
-          { sw_vers; uname -m; xcodebuild -version; swift --version; } 2>&1 | tee build/tools.txt
-          brew install xcodegen
-
-      - name: Core tests
-        id: tests
-        timeout-minutes: 30
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN: 2.49.1
         run: |
           set -o pipefail
-          swift test --package-path Packages/MosKit --filter "MosFusionTests|MosCoachCoreTests" 2>&1 | tee build/core-tests.log
+          mkdir -p build
+          {
+            git rev-parse HEAD; sw_vers; uname -m; sysctl hw.ncpu hw.memsize vm.swapusage; df -h /
+            xcodebuild -version; swift --version
+          } 2>&1 | tee build/tools.txt
+          # the finished program of the XcodeGen project for both kinds of Mac: on Intel, Homebrew would compile it for a long time
+          release=repos/yonaskolb/XcodeGen/releases/tags/$XCODEGEN
+          digest=$(gh api "$release" --jq '.assets[] | select(.name == "xcodegen.zip") | .digest')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN/xcodegen.zip"
+          echo "${digest#sha256:}  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c - | tee -a build/tools.txt
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          tool=$RUNNER_TEMP/xcodegen/bin/xcodegen
+          lipo -archs "$tool" | tee -a build/tools.txt
+          "$tool" --version | tee -a build/tools.txt | grep -F "$XCODEGEN"
+          echo "$digest" >> build/tools.txt
+          dirname "$tool" >> "$GITHUB_PATH"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-prepare
+          path: ios/build/*.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
       # the app: compiled file by file in the background, so that a hanging compiler is named and stopped (ci/watch_build.py)
       # and the logs are uploaded while the build runs. They survive when GitHub loses the Mac.
@@ -160,6 +180,21 @@ jobs:
           name: Mos.ipa
           path: ios/Mos.ipa
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Core tests
+        id: tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          swift test --package-path Packages/MosKit --filter "MosFusionTests|MosCoachCoreTests" 2>&1 | tee build/core-tests.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-core-tests
+          path: ios/build/core-tests.log
+          if-no-files-found: ignore
           retention-days: 14
 
       # The debug build also runs after a failed archive: it compiles the review views and names errors file by file.

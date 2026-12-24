@@ -137,7 +137,7 @@ def watch(log, command):
             if time.monotonic() - last >= 30:
                 last = time.monotonic()
                 slow = sorted(running, key=lambda r: -r[1]["age"])[:4]
-                note(f"free memory {'?' if free is None else f'{free:.0f} %'}, {len(running)} compilers"
+                note(f"free memory {'?' if free is None else f'{free:.0f} %'}, load {os.getloadavg()[0]:.0f}, {len(running)} compilers"
                      + "".join(f" | {o['name']} {o['age']:.0f} s {s} MB" for _, o, s in slow))
                 write_times(seen)
     write_times(seen)
