@@ -61,14 +61,11 @@ struct RevisionView: View {
         if let range = r.range { replay = r; section = range; cursor = range.lowerBound }
         apply(UserDefaults.standard.integer(forKey:key))
     }
+    /// Every call is a new snapshot. What was shared before is never written again.
     private func files(_ p: RunExport,_ name: String) throws -> [URL] {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(key)
-        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-        return try ["gpx","csv","json"].filter { $0 != "gpx" || !p.track.isEmpty }.map { ext in
-            let url = folder.appendingPathComponent("\(name).\(ext)")
-            try p.data(ext).write(to:url,options:.atomic)
-            return url
-        }
+        try ExportFiles.shared.write(["gpx","csv","json"].filter { $0 != "gpx" || !p.track.isEmpty }.map { ext in
+            (name, ext, try p.data(ext))
+        })
     }
     private func apply(_ revision: Int) {
         guard let original else { return }

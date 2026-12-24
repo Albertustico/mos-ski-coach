@@ -261,6 +261,11 @@ struct RunDetailView: View {
                     Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
                 }.padding(22).contentShape(Rectangle())
             }
+            if let median = a.median {
+                Text("Median of 8-turn windows: \(median.value). Your usual level in this run, not the \(ScoreName.title).")
+                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.bottom, 14)
+            }
             if let q = quality {
                 HStack {
                     ForEach(Array([q.balance, q.edging, q.rotary, q.rhythm].enumerated()), id: \.offset) { i, v in
