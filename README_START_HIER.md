@@ -7,6 +7,8 @@ Aktueller Einstieg für die eigenständige App auf dem Branch codex/ski-coach-at
 3. ios/out/Mos.ipa mit Sideloadly selbst signieren. Beide Sensoren unter Ski prüfen, Skischuhe wählen und START drücken. Ruhig stehen, dann im Stand die Seiten in den Einstellungen prüfen. Die Achsenkalibrierung braucht zusätzlich Bewegungsdaten beim Fahren.
 4. Free Ski beginnt passiv. Weitere Programme unter Coach. Auswertung, Videostudio, Kurvenmarker und lokale Exporte unter Analyse.
 
+Erster Tag mit den Sensoren: [tools/bench/BENCH.md](tools/bench/BENCH.md)
+
 [Build, Messgrenzen und Feldtest](HANDOVER_TO_CLAUDE.md)
 
 ---

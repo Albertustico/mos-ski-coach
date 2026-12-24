@@ -1,0 +1,93 @@
+{
+  "schema": "ALTO_BENCH_V1",
+  "environment": "indoor",
+  "board_model": "M5StickC PLUS2",
+  "app_revision": "",
+  "firmware_revision": "",
+  "toolchain": "",
+  "room_c": null,
+  "left": {
+    "id": "",
+    "artifact_sha256": ""
+  },
+  "right": {
+    "id": "",
+    "artifact_sha256": ""
+  },
+  "checks": [
+    {
+      "id": "A01",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A02",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A03",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A04",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A05",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A06",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A07",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A08",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A09",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A10",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A11",
+      "status": "PENDING",
+      "evidence": ""
+    },
+    {
+      "id": "A12",
+      "status": "PENDING",
+      "evidence": ""
+    }
+  ],
+  "battery": {
+    "left": {
+      "hours": null,
+      "end_percent": null,
+      "mode": "",
+      "evidence": ""
+    },
+    "right": {
+      "hours": null,
+      "end_percent": null,
+      "mode": "",
+      "evidence": ""
+    }
+  }
+}

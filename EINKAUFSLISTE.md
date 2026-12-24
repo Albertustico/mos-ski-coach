@@ -1,5 +1,7 @@
 # Einkaufsliste – Mo's Ski Coach
 
+> **Historisch.** Diese Liste gilt für die frühere Hardware (Adafruit Feather, UF2) und nicht für den M5StickC PLUS2. Aktuell: [tools/bench/BENCH.md](tools/bench/BENCH.md).
+
 Preise sind ca.-Werte (Stand Dez. 2026). Prüfe sie vor dem Kauf live. Links geprüft am 19.12.2026.
 
 > ⚠ **Das Board ist knapp.** Am 19.12.2026 war der Feather nRF52840 Sense bei BerryBase, Kiwi Electronics, The Pi Hut und

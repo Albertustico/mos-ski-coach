@@ -1,5 +1,7 @@
 # Verifikation
 
+> **Historisch.** Was hier zu Firmware, UF2 und Akku steht, gilt für die frühere Hardware (Adafruit Feather, UF2) und nicht für den M5StickC PLUS2. Aktuell: [tools/bench/BENCH.md](../tools/bench/BENCH.md).
+
 Stand: 19.12.2026, geprüft auf diesem Windows-PC.
 
 - ✅ gebaut und lokal getestet

@@ -45,6 +45,8 @@ Parametrische Datei **`cad/mos_capsule.scad`** (OpenSCAD). Alle Maße sind Param
 
 ## 5. PHASE 5 – FIRMWARE (`firmware/`) – Adafruit Feather nRF52840 Sense
 
+> **Historisch.** Dieser Abschnitt gilt für die frühere Hardware (Adafruit Feather, UF2) und nicht für den M5StickC PLUS2. Aktuell: [tools/bench/BENCH.md](../tools/bench/BENCH.md).
+
 ### 5.1 Toolchain
 ```
 arduino-cli config init

@@ -70,7 +70,6 @@ struct ActivityView: View {
             HStack {
                 record(ScoreName.title, best.map(String.init), holder { $0.scoreGroup == latest?.scoreGroup ? $0.altoIQ.map(Double.init) : nil }) { .figure($0, nil, .iq) }
                 record("Even", even.map { Show.int($0) + " %" }, holder { $0.rated && $0.turnCount >= 8 ? $0.edgeSimilarity : nil }) { .metric($0, nil, .similarity) }
-                record("Speed", all.speed > 0 ? Show.speed(all.speed) : nil, holder { $0.topSpeed }) { .trace($0, nil, .speed) }
                 record("Vert", all.descent > 0 ? Show.grouped(all.descent) + " m" : nil, holder { $0.descent }) { .trace($0, nil, .altitude) }
             }
         }.padding(22).instrumentCard()

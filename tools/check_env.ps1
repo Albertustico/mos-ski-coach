@@ -1,4 +1,5 @@
 # Prueft alle Werkzeuge und gibt eine Tabelle OK/FEHLT aus. Exitcode 1, wenn ein Pflichtwerkzeug fehlt.
+# Historisch: der Arduino-Teil gilt fuer das fruehere Feather-Board. M5StickC PLUS2: siehe tools/bench/BENCH.md
 $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
 $ErrorActionPreference = 'Continue'
 

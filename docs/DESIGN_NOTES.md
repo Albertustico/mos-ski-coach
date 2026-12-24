@@ -1,5 +1,7 @@
 # Design-Notizen: Entscheidungen und Abweichungen
 
+> **Historisch.** Was hier zu Feather, UF2 und nRF52840 steht, gilt nicht für den M5StickC PLUS2. Aktuell: [tools/bench/BENCH.md](../tools/bench/BENCH.md).
+
 Die Vorgabe ist `docs/SPEC.md`. Hier steht, wo davon abgewichen wurde und warum.
 
 ## Gehäuse
