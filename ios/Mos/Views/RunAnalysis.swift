@@ -86,11 +86,7 @@ struct RunAnalysis {
     }
     static func top(_ part: [TrackPoint]) -> Double? { part.compactMap(\.shownSpeed).max() }
     /// Turns per minute.
-    static func tempo(_ part: [TurnMetrics]) -> Double? {
-        let seconds = part.map(\.duration).filter { $0.isFinite && $0 > 0 }
-        guard !seconds.isEmpty else { return nil }
-        return 60 * Double(seconds.count) / seconds.reduce(0, +)
-    }
+    static func tempo(_ part: [TurnMetrics]) -> Double? { TurnAverages.tempo(part.map(\.duration)) }
 }
 
 extension RunSummary {
@@ -1039,20 +1035,7 @@ struct AverageTurnPath: View {
     @State private var bin: Int?
     private static let bins = 20
 
-    private func means(_ right: Bool) -> [Double?] {
-        var sums = [Double](repeating: 0, count: Self.bins), counts = [Int](repeating: 0, count: Self.bins)
-        var i = 0
-        for t in rows where t.isRight == right && t.duration > 0 {
-            while i < points.count && points[i].t < t.start { i += 1 }
-            while i < points.count && points[i].t < t.end {
-                let p = points[i]
-                let bin = min(Self.bins - 1, Int(Double(Self.bins) * (p.t - t.start) / t.duration))
-                if let edge = right ? p.edges().left : p.edges().right { sums[bin] += edge; counts[bin] += 1 }
-                i += 1
-            }
-        }
-        return sums.indices.map { counts[$0] == 0 ? nil : sums[$0] / Double(counts[$0]) }
-    }
+    private func means(_ right: Bool) -> [Double?] { TurnAverages.edgePath(rows, rows: points, right: right, bins: Self.bins) }
 
     private func reading(_ all: [Double?]) -> String {
         guard let bin, all.indices.contains(bin) else { return "Tap the path to read the edge angle." }

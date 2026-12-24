@@ -74,3 +74,32 @@ public enum ActivityPick {
         newestFirst.filter { calendar.isDate(date($0), inSameDayAs: day) }.max { score($0) < score($1) }
     }
 }
+
+/// Numbers that the turn screens work out from the stored turns.
+public enum TurnAverages {
+    /// Turns per minute over the whole set: their number divided by their time, not the mean of the single tempos.
+    /// Turns without a usable duration are left out. nil without any.
+    public static func tempo(_ durations: [Double]) -> Double? {
+        let seconds = durations.filter { $0.isFinite && $0 > 0 }
+        guard !seconds.isEmpty else { return nil }
+        return 60 * Double(seconds.count) / seconds.reduce(0, +)
+    }
+
+    /// Mean edge angle of the outside boot through the turns of one direction, each turn cut into `bins` equal parts of its time.
+    /// The turns and the rows are in order of time. nil for a part without a measurement.
+    public static func edgePath(_ turns: [TurnMetrics], rows: [TrackPoint], right: Bool, bins: Int = 20) -> [Double?] {
+        var sums = [Double](repeating: 0, count: bins), counts = [Int](repeating: 0, count: bins)
+        var i = 0
+        for t in turns where t.isRight == right && t.duration > 0 {
+            while i < rows.count && rows[i].t < t.start { i += 1 }
+            while i < rows.count && rows[i].t < t.end {
+                let p = rows[i]
+                let bin = min(bins - 1, Int(Double(bins) * (p.t - t.start) / t.duration))
+                // in a right turn the left ski is the outside one
+                if let edge = right ? p.edges().left : p.edges().right { sums[bin] += edge; counts[bin] += 1 }
+                i += 1
+            }
+        }
+        return sums.indices.map { counts[$0] == 0 ? nil : sums[$0] / Double(counts[$0]) }
+    }
+}
