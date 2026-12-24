@@ -9,6 +9,13 @@ public extension TrackPoint {
 }
 
 public enum RunParts {
+    /// The highest of the given points. Unknown heights are left out, with equal heights the earlier one stays.
+    public static func highest<Key>(_ items: [(key: Key, metres: Double?)]) -> (key: Key, metres: Double)? {
+        var best: (key: Key, metres: Double)?
+        for item in items { if let metres = item.metres, metres > (best?.metres ?? -.infinity) { best = (item.key, metres) } }
+        return best
+    }
+
     /// Height lost from the first to the last known altitude, 0 if the part ends higher. nil with fewer than two heights.
     public static func drop(_ part: [TrackPoint]) -> Double? {
         let heights = part.compactMap(\.shownAltitude)
