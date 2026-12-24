@@ -11,7 +11,7 @@ final class FreezeTests: XCTestCase {
             return Double(state >> 33) / Double(1 << 31) * 2 - 1
         }
     }
-    private enum Fault { case none, all, orientationGoesOn, oneChannel }
+    private enum Fault { case none, all, orientationGoesOn, oneChannel, lost }
     private struct Ride { var turns: [TurnMetrics] = []; var run: FinishedRun?; var engine = SessionEngine() }
 
     /// 3 s of standing, then turns of 1 s until 60 s. The values of `side` stand still in `hole`.
@@ -32,6 +32,7 @@ final class FreezeTests: XCTestCase {
         for k in 0..<1560 {
             let start = Double(k * 4) / 104
             for s in Side.allCases {
+                if fault == .lost, both || s == side, hole.contains(start) { continue }
                 let packet = (0..<4).map { i -> SensorSample in
                     let t = start + Double(i) / 104, moving = t >= 3
                     let phi = moving ? 40 * sin(.pi * (t - 3)) * .pi / 180 : 0
@@ -84,6 +85,17 @@ final class FreezeTests: XCTestCase {
         for r in [ride(.orientationGoesOn, 30.2..<30.25), ride(.oneChannel, 20..<40)] {
             XCTAssertEqual(r.turns.filter { $0.reliable == true }.count, good.turns.filter { $0.reliable == true }.count)
             XCTAssertNotNil(r.run?.summary.score)
+        }
+    }
+
+    /// Both faults have the same limit: up to 75 ms the run keeps its score, a longer hole takes it away.
+    func testAFrozenStretchCostsAsMuchAsLostPackets() {
+        for (hole, scored) in [(30.2..<30.24, true), (30.2..<30.5, false)] {
+            for fault in [Fault.lost, .all] {
+                let r = ride(fault, hole)
+                XCTAssertEqual(r.run?.summary.score != nil, scored, "\(fault) \(hole)")
+                XCTAssertEqual(r.run?.summary.hasGap == true, !scored, "\(fault) \(hole)")
+            }
         }
     }
 

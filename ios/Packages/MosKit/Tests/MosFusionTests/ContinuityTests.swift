@@ -113,6 +113,30 @@ final class ContinuityTests: XCTestCase {
         }
     }
 
+    /// A calm change or a traverse belongs to the turn before it. Only a stretch that is no turn leaves a gap, which ends a streak.
+    func testCalmChangesAndTraversesLeaveNoGap() {
+        func gaps(_ calm: @escaping (Int) -> Double, _ roll: @escaping (_ side: Double, _ time: Double) -> Double) -> [Double] {
+            var starts = [0.0]
+            while let last = starts.last, last < 40 { starts.append(last + 1.2 + calm(starts.count - 1)) }
+            let turns = ride { t, l, b in
+                let k = starts.lastIndex { $0 <= t }!, u = t - starts[k], side = k % 2 == 0 ? 1.0 : -1
+                l.roll = u < 1.2 ? side * 34 * sin(.pi * u / 1.2) : roll(side, u - 1.2)
+                b.roll = l.roll
+                return true
+            }.turns
+            XCTAssertGreaterThan(turns.filter { $0.reliable == true }.count, 5)
+            return zip(turns, turns.dropFirst()).map { $1.start - $0.end }.filter { $0 > AltoScore.maxPause }
+        }
+        for seconds in [0.3, 0.5, 1, 1.5, 2.5] {
+            XCTAssertEqual(gaps({ _ in seconds }) { _, _ in 0 }, [], "flat \(seconds)")
+            XCTAssertEqual(gaps({ _ in seconds }) { _, t in 1.5 * sin(9 * t) }, [], "restless \(seconds)")
+        }
+        for seconds in [2.0, 4] { XCTAssertEqual(gaps({ $0 == 9 ? seconds : 0 }) { side, _ in side * 12 }, [], "traverse \(seconds)") }
+        // longer than a turn can be, or tipping from edge to edge without a turn
+        XCTAssertEqual(gaps({ $0 == 9 ? 8 : 0 }) { side, _ in side * 12 }.count, 1)
+        XCTAssertFalse(gaps({ _ in 1 }) { _, t in 8 * sin(12 * t) }.isEmpty)
+    }
+
     func testARowAtTheEndOfTheRangeRejectsTheTurnButOneHitDoesNot() {
         for (n, reliable) in [(1, true), (2, false), (20, false)] {
             let r = ride { t, _, b in if t >= 23.5 && t < 23.5 + (Double(n) - 0.5) / 104 { b.clipped = true }; return true }

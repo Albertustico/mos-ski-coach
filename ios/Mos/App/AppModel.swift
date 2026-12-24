@@ -1510,7 +1510,7 @@ extension AppModel {
             var end:Double?
             for rec in r.turns.sorted(by:{$0.start < $1.start}) {
                 guard let m = try? JSONDecoder().decode(TurnMetrics.self,from:rec.metricsData), m.reliable == true else { streak = 0; evenStreak = 0; continue }
-                if let end, m.start-end > 2 { streak = 0; evenStreak = 0 }
+                if let end, m.start-end > AltoScore.maxPause { streak = 0; evenStreak = 0 }
                 end = m.end
                 let clean = m.parallelism >= 90 && (m.edgeReversal ?? 100) < 5 && m.prediction != nil && m.prediction?.kind != .drift
                 streak = clean ? streak+1 : 0
