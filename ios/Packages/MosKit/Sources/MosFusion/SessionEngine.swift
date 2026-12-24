@@ -542,12 +542,7 @@ public final class SessionEngine {
                 m.separationChange = abs(boots-chest)
             }
             quality.time(m, previous: turns)
-            if let p = m.prediction, let surface = p.snow, let grade = p.grade {
-                let terrain = p.chopped == true || surface == .ice || surface == .soft ? 0.08 : 0
-                let relief = terrain + min(0.04,max(0,grade-15)/400)
-                quality.edging += (100-quality.edging)*relief
-                quality.rotary += (100-quality.rotary)*relief
-            }
+            quality.allow(for: m.prediction)
             m.reliable = mounted && sound && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
                 && !rows.contains { $0.left.quality == .doubtful || $0.right.quality == .doubtful }
             m.quality = m.reliable == true ? quality : nil

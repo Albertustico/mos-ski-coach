@@ -1,6 +1,6 @@
 # Gewichtung des Alto:IQ je Fahrstil
 
-Version `alto-iq.best8.3`, Verträge in `ScoreContract.swift`. Eigene Formel, keine Carv-Formel. Nicht auf Schnee geprüft.
+Version `alto-iq.best8.4`, Verträge in `ScoreContract.swift`. Eigene Formel, keine Carv-Formel. Nicht auf Schnee geprüft.
 
 | Stil (vom Schwung geschätzt) | Vertrag | Balance | Edging | Rotary | Rhythm |
 |---|---|---|---|---|---|
@@ -26,8 +26,10 @@ Die beiden PDF-Dokumente wurden über einen Textauszug gelesen, dessen Spalten b
 - Gespeicherte Läufe behalten Wert und Version. Verglichen wird nur bei gleicher Version und gleichem Stil (`scoreGroup`, `ScoreContext`).
 - Segmentwerte sind kein Alto:IQ, sie brauchen nur drei Schwünge.
 
+- Hangneigung zählt nie. Bis `best8.3` hoben Hänge über 15° Edging und Rotary leicht an (höchstens 4 % des Abstands zu 100), `best8.4` lässt das weg. Auf Eis, weichem und unebenem Schnee bleiben 8 %. Die Neigung wird weiter als Kontext angezeigt.
+
 ## Segmente, Bestwert und Trophäen
-- Segmente neuer Läufe nutzen dieselben Verträge. Segmentwerte sind nicht gespeichert, sie werden aus den Schwüngen berechnet. Läufe vor `best8.3` werden darum weiter mit den damaligen Gewichten (`Discipline.weights`) gerechnet und tragen `scale = segment.1`.
+- Segmente neuer Läufe nutzen dieselben Verträge. Segmentwerte sind nicht gespeichert, sie werden aus den Schwüngen berechnet. Läufe vor `best8.3` werden darum weiter mit den damaligen Gewichten (`Discipline.weights`) gerechnet und tragen `scale = segment.1`. Sonst besteht `scale` aus Scoreversion und Vertrag, damit auch `best8.3` und `best8.4` getrennt bleiben.
 - `comparable` lässt je Stil nur die Skala des neuesten Segments zu. `bestLikeNewest` nimmt den besten Wert im zuletzt gefahrenen Stil. Stile stehen nebeneinander, nie in einer Rangfolge.
 - Bester Alto:IQ (Ansage, Coach, Bestenliste): nur Stil und Version des letzten gewerteten Laufs.
 - Trophäen: ein einzelner Lauf mit gültigem Alto:IQ der aktuellen Version genügt, gleich in welchem Stil. Verdiente bleiben.
@@ -39,4 +41,3 @@ Die beiden PDF-Dokumente wurden über einen Textauszug gelesen, dessen Spalten b
 - Punkte je Teil gibt es nur für die aktuelle Version, direkt aus dem Vertrag. Einzelne Messwerte und die Gruppen Control, Intensity und Line bekommen keine Punkte.
 - Jede Zeile nennt ihre Rolle (`ScoreRole`) und wie viele der Schwünge den Wert haben. Edging: Kantwinkel, Early Edging, Turn Shape. Rotary: Parallel, Edging Similarity. Rhythm: Transition Speed. Alles andere zählt nicht selbst.
 - "Usual" ist der Median aus mindestens 5 anderen eigenen Läufen mit gleichem Stil, Untergrund, Schnee und gleicher Version, unter den letzten 20 mit gleichem Stil und gleicher Version. Kein Ziel, kein Vergleich mit anderen, keine Angabe für Kantwinkel und Schwungdauer.
-- Bekannt: Auf schwierigem Schnee und über 15° Hangneigung hebt `SessionEngine` Edging und Rotary um höchstens 12 % des Abstands zu 100 an, davon höchstens 4 % wegen der Neigung. Die Ansicht nennt das. Eine Änderung bräuchte eine neue Scoreversion.

@@ -130,7 +130,7 @@ public struct SkillSegment: Sendable {
     public let discipline: Discipline
     /// Value for comparing segments of one style and one `scale`, from 3 turns on. It is no Alto:IQ, see `AltoScore`.
     public let iq: Int
-    /// What made the value: the id of the `ScoreContract`, or `earlier`. Values of different scales are never compared.
+    /// What made the value: the score version and the id of the `ScoreContract`, or `earlier`. Values of different scales are never compared.
     public let scale: String
     public static let earlier = "segment.1"
     public let metrics: [SkiSkill:Double]
@@ -141,10 +141,15 @@ public struct SkillSegment: Sendable {
     static let longestGap = 2.0
     public init(discipline: Discipline, iq: Int, metrics: [SkiSkill:Double], readings: [Metric:Double] = [:], scale: String? = nil) {
         self.discipline = discipline
-        self.scale = scale ?? discipline.contract.id
+        self.scale = scale ?? Self.scale(discipline, AltoScore.currentVersion)
         self.iq = iq
         self.metrics = metrics
         self.readings = readings
+    }
+    /// The version belongs to it, because the four parts can change while their weights stay.
+    static func scale(_ discipline: Discipline, _ version: String?) -> String {
+        guard let version, ScoreContract.applies(to: version) else { return earlier }
+        return version + "|" + discipline.contract.id
     }
     public func average(_ skill: PathSkill) -> Double? {
         switch skill.source {
@@ -173,7 +178,7 @@ public struct SkillSegment: Sendable {
             var readings = [Metric:Double]()
             for metric in [Metric.shape,.similarity,.sync] { readings[metric] = metric.meanValue(group) }
             var result = Self(discipline:style,iq:contracts ? style.contract.value(quality) : style.earlierScore(quality),
-                              metrics:metrics,readings:readings,scale:contracts ? style.contract.id : earlier)
+                              metrics:metrics,readings:readings,scale:Self.scale(style, scoreVersion))
             result.turnRange = startIndex..<(startIndex + group.count)
             segments.append(result)
         }

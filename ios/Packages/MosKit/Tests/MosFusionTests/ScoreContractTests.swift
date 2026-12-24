@@ -144,6 +144,56 @@ final class ScoreContractTests: XCTestCase {
         }
     }
 
+    // MARK: slope
+
+    /// The same turns, analysed and classified the way the engine does it, on flat and on steep slopes.
+    func testTheSameTurnsScoreTheSameOnFlatAndSteepSlopes() throws {
+        func score(_ grade: Double, snow: Double) throws -> AltoScore {
+            let classifier = AISwingClassifier()
+            let turns = try (0..<8).map { i -> TurnMetrics in
+                let sign = i % 2 == 0 ? 1.0 : -1.0, start = 0.8 * Double(i)
+                let rows = (-32...84).map { k -> PairedSample in
+                    let x = Double(k) / 84
+                    let foot = BodySample(roll: sign * 30 * sin(.pi * x), yawRate: sign * 40, g: 1.2)
+                    return PairedSample(t: start + 0.8 * x, left: foot, right: foot, slopePitch: grade)
+                }
+                var m = try XCTUnwrap(TurnAnalyzer.analyze(rows, span: TurnSpan(start: start, end: start + 0.8, sign: Int(sign))))
+                m.speed = 5; m.reliable = true
+                m.prediction = classifier.classify(AISwingClassifier.features(m, rows: rows, rms: snow, zcr: snow))
+                m.quality?.allow(for: m.prediction)
+                return m
+            }
+            XCTAssertEqual(turns[0].prediction?.grade, grade > 0 ? grade : nil)
+            return try XCTUnwrap(AltoScore.best(turns))
+        }
+        for snow in [190.0, 30] {
+            let flat = try score(0, snow: snow)
+            for grade in [5.0, 15, 16, 25, 35, 45] {
+                let steep = try score(grade, snow: snow)
+                XCTAssertEqual(steep.value, flat.value, "\(grade)")
+                XCTAssertEqual(steep.quality, flat.quality, "\(grade)")
+            }
+        }
+    }
+
+    func testOnlyTheSnowGivesAnAllowance() {
+        func edging(_ snow: Surface?, uneven: Bool? = false, grade: Double?) -> TurnQuality {
+            var q = turning
+            q.allow(for: SwingPrediction(kind: .short, confidence: 90, surface: snow, surfaceConfidence: snow == nil ? nil : 90,
+                                         grade: grade, highBand: 0, chopped: uneven))
+            return q
+        }
+        for grade in [nil, 0, 14, 20, 45] as [Double?] {
+            XCTAssertEqual(edging(.hard, grade: grade), turning)
+            XCTAssertEqual(edging(nil, uneven: true, grade: grade), turning, "unknown snow")
+            for q in [edging(.ice, grade: grade), edging(.soft, grade: grade), edging(.hard, uneven: true, grade: grade)] {
+                XCTAssertEqual(q.edging, 44.8, accuracy: 1e-9)
+                XCTAssertEqual(q.rotary, 90.8, accuracy: 1e-9)
+                XCTAssertEqual([q.balance, q.rhythm], [turning.balance, turning.rhythm])
+            }
+        }
+    }
+
     // MARK: versions
 
     /// Stored by version 2, which knew no contract.

@@ -60,7 +60,7 @@ public struct ScoreExplanation: Sendable {
             .allSatisfy { abs($0 - $1) < 0.01 }
     }
 
-    /// "Turns 5 to 12 of the run, the 8 behind the score. Short turns, score version best8.3."
+    /// "Turns 5 to 12 of the run, the 8 behind the score. Short turns, score version best8.4."
     public var scopeText: String {
         let shown = version.map { ", score version " + ($0.split(separator: ".", maxSplits: 1).last.map(String.init) ?? $0) } ?? ", earlier score version"
         switch scope {

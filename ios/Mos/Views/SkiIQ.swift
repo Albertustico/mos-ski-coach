@@ -136,7 +136,8 @@ struct IQDetail: View {
         var winner: RunSummary?
         // a record only counts against runs scored in the same way and with the same kind of turn
         let group = self.run?.summary.scoreGroup
-        for run in runs where run.summary.rated && (single || group == nil || run.summary.scoreGroup == group) {
+        let version = self.run == nil ? AltoScore.currentVersion : self.run?.summary.scoreVersion
+        for run in runs where run.summary.rated && (single ? run.summary.scoreVersion == version : group == nil || run.summary.scoreGroup == group) {
             if single {
                 for r in run.turns {
                     guard let t = try? decoder.decode(TurnMetrics.self,from:r.metricsData),

@@ -13,6 +13,6 @@ public extension RunSummary {
         let reason = c == .standard
             ? "These are the standard weights. There is not enough evidence for special ones in this style."
             : "In short turns, turning both legs together counts a little more and edging a little less than usual. That follows ski teaching. How much is our own assumption and not tested on snow."
-        return "\(score.style.title): \(parts). \(reason) Speed is not part of the score. On difficult snow and slopes above 15° Edging and Rotary get a small allowance, at most 12% of what is missing to 100."
+        return "\(score.style.title): \(parts). \(reason) Speed is not part of the score. On ice, soft and uneven snow Edging and Rotary get a small allowance, 8% of what is missing to 100. How steep the slope is does not count."
     }
 }

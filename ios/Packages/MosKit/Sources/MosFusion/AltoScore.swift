@@ -5,7 +5,7 @@ import Foundation
 public struct AltoScore: Codable, Equatable, Sendable {
     /// Change it whenever the selection, the weights or the parts of `TurnQuality` change. Values of different versions
     /// must not be compared.
-    public static let currentVersion = "alto-iq.best8.3"
+    public static let currentVersion = "alto-iq.best8.4"
     public static let turnsNeeded = 8
     /// Neighbouring turns share their edge change. Anything longer is a movement that was not recognised or rejected.
     static let maxPause = 0.25              // s

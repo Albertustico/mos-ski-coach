@@ -19,6 +19,14 @@ public struct TurnQuality: Codable, Equatable, Sendable {
         }
     }
 
+    /// Edging and rotary are harder to keep clean on ice, soft and uneven snow. The steepness of the slope never counts,
+    /// because nobody should look for a steeper slope to get a better score.
+    mutating func allow(for prediction: SwingPrediction?) {
+        guard let p = prediction, let snow = p.snow, p.chopped == true || snow == .ice || snow == .soft else { return }
+        edging += (100 - edging) * 0.08
+        rotary += (100 - rotary) * 0.08
+    }
+
     static func evaluate(_ m: inout TurnMetrics, _ rows: [PairedSample], apex: Int,
                          config: FusionConfig) -> TurnQuality {
         let apexTime = rows[apex].t

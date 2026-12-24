@@ -191,7 +191,7 @@ final class SkillPathTests: XCTestCase {
         for (kind, contract) in [(SwingKind.medium, ScoreContract.standard), (.gs, .standard), (.drift, .standard), (.short, .short)] {
             let turns = edgy(kind), s = try XCTUnwrap(SkillSegment.split(turns).first)
             XCTAssertEqual(s.iq, contract.value(try XCTUnwrap(turns[0].quality)), kind.rawValue)
-            XCTAssertEqual(s.scale, contract.id)
+            XCTAssertEqual(s.scale, AltoScore.currentVersion + "|" + contract.id)
         }
         for d in Discipline.allCases { XCTAssertLessThanOrEqual(d.contract.edging, 0.30, d.rawValue) }
     }
@@ -204,6 +204,15 @@ final class SkillPathTests: XCTestCase {
             XCTAssertEqual(SkillSegment.split(edgy(.short), scoreVersion: version).first?.iq, 96)
         }
         XCTAssertEqual(SkillSegment.split(edgy(.medium)).first?.iq, 104)
+    }
+
+    /// Same weights in best8.3 and best8.4, but edging and rotary were made differently.
+    func testSegmentsOfTheVersionWithTheSlopeBonusStayApart() throws {
+        let old = try XCTUnwrap(SkillSegment.split(edgy(.medium), scoreVersion: "alto-iq.best8.3").first)
+        let new = try XCTUnwrap(SkillSegment.split(edgy(.medium)).first)
+        XCTAssertEqual(old.iq, new.iq, "a stored run keeps its value")
+        XCTAssertNotEqual(old.scale, new.scale)
+        XCTAssertEqual([new, old].comparable { $0 }.count, 1)
     }
 
     func testSegmentsOfTwoScalesAreNeverCompared() {
