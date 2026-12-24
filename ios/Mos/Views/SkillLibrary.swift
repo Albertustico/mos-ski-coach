@@ -136,7 +136,8 @@ struct CoachingTab: View {
     }
 
     private func card(_ i: Int, _ item: PathSkill, _ report: SkillReport) -> some View {
-        let level = model.levels.earned(item) ?? model.levels.estimate(item, report)
+        let earned = model.levels.earned(item)
+        let level = earned ?? model.levels.estimate(item, report)
         let recommended = report.recommendedCard == item
         return VStack(alignment: .leading, spacing: 17) {
             HStack(alignment: .top) {
@@ -145,11 +146,12 @@ struct CoachingTab: View {
                     Text(item.title).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
                 }
                 Spacer()
-                if item.leveled { LevelBadge(level: level) }
+                // a grey shield is only an estimate
+                if item.leveled { LevelBadge(level: level, reached: earned != nil) }
             }
             // a card without a level says why and still shows its reading
             if item.leveled {
-                LevelTiles(level: level)
+                LevelTiles(level: level).opacity(earned == nil ? 0.45 : 1)
                 Text(model.levelNote(item, report)).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading)
             } else {
                 if let average = report.average(item) { Text("Your average: \(item.text(average))").font(MosFont.of(13, .medium)) }
@@ -212,12 +214,14 @@ extension AppModel {
     /// Says which level was earned in training and which one is only estimated from segments.
     func levelNote(_ card: PathSkill, _ report: SkillReport) -> String {
         let estimate = levels.estimate(card, report)
-        if let earned = levels.earned(card) {
-            return "Earned in training: level \(earned)" + (estimate.map { " \u{00B7} Estimate: level \($0)" } ?? "")
+        if let history = levels.history(card) {
+            return history + (estimate.map { "\nEstimate from your recent segments: level \($0)." } ?? "")
         }
         if let estimate { return "Estimated from your segments: level \(estimate). Not earned yet." }
-        let turns = report.support(card)
-        return turns > 0 ? "An estimate needs \(SkillReport.neededSupport) turns with this value, \(turns) so far." : "No level yet"
+        if report.included == 0 { return "No level yet. It needs a segment of three turns in a row in this style, measured with both boot sensors." }
+        let support = report.support(card)
+        if support >= SkillReport.neededSupport { return "No level yet. Your value is below level 1." }
+        return "No estimate yet: \(support) of your best \(report.included) segments have this value, \(SkillReport.neededSupport) are needed."
     }
 }
 
@@ -258,7 +262,7 @@ struct SkillLesson: View {
                     Caps(card.leveled ? "How to level up" : "How to practise", size: 12, color: MosColor.text).frame(maxWidth: .infinity, alignment: .leading)
                     if card.leveled {
                         HStack(spacing: 14) {
-                            LevelBadge(level: current, width: 62)
+                            LevelBadge(level: current, reached: model.levels.earned(card) != nil, width: 62)
                             if !model.levels.completed(card) {
                                 Image(systemName: "arrow.right").font(.system(size: 18))
                                 LevelBadge(level: next, reached: false, width: 62)
@@ -269,10 +273,17 @@ struct SkillLesson: View {
                         Text(model.levels.completed(card) ? "All 30 levels earned. Free practice from here." : model.levelNote(card, report))
                             .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
                     }
+                    if card.leveled && model.usesPhone {
+                        Text("Levels need both boot sensors. The iPhone alone only records the run.")
+                            .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                    }
                     if !card.leveled, let average { Text("Your average: \(card.text(average))").font(MosFont.of(14, .medium)) }
-                    if model.card == card && !model.training.hits.isEmpty {
-                        Caps("Your last \(model.training.hits.count) turns", size: 10)
-                        HitDots(hits: model.training.hits)
+                    if model.card == card && model.mode == .pro {
+                        if !model.training.hits.isEmpty {
+                            Caps("Your last \(model.training.hits.count) turns", size: 10)
+                            HitDots(hits: model.training.hits)
+                        }
+                        Text(model.training.explanation(card)).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
                     }
                     LessonStory(card: card)
                     VStack(spacing: 10) {
@@ -484,6 +495,7 @@ struct TipList: View {
             }.frame(maxWidth: .infinity, minHeight: 73).padding(.horizontal, 14).background(MosColor.card, in: Capsule())
         }
         ForEach(tips) { tip in
+            VStack(spacing: 6) {
             Button { model.repeatTip(tip.text) } label: {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 9) {
@@ -503,6 +515,50 @@ struct TipList: View {
                 }.frame(maxWidth: .infinity, minHeight: 111, alignment: .leading).padding(.horizontal, 24)
                     .background(MosColor.card, in: RoundedRectangle(cornerRadius: 38, style: .continuous))
             }.accessibilityHint("Plays the tip again while you are not skiing")
+            if tip.runID != nil { OtherTip(text: tip.text) }
+            }
+        }
+    }
+}
+
+/// Another way to say a written recommendation that did not help. Only text: the tip itself stays as it was.
+private struct OtherTip: View {
+    let text: String
+    @State private var shown = -1
+    var body: some View {
+        let others = SkillAxis.otherAdvices(in: text)
+        if !others.isEmpty {
+            VStack(spacing: 6) {
+                if shown >= 0 {
+                    Text(others[shown % others.count]).font(MosFont.of(13)).lineSpacing(3).multilineTextAlignment(.center).padding(.horizontal, 24)
+                }
+                Button("Try another tip") { shown += 1 }.font(MosFont.of(12, .medium)).foregroundStyle(MosColor.deepTeal).frame(minHeight: 44)
+            }
+        }
+    }
+}
+
+/// Skills trained on one day and the level really earned on it. Empty for days without training.
+struct TrainedSkillsCard: View {
+    @Environment(AppModel.self) private var model
+    let date: Date
+    var body: some View {
+        let entries = model.trainingDays.entries(on: date)
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Caps("Skills trained", size: 12, color: MosColor.text)
+                ForEach(entries) { entry in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.card.title).font(MosFont.of(14, .medium))
+                            Text("\(entry.card.discipline.rawValue) \u{00B7} \(entry.turns) counted turn\(entry.turns == 1 ? "" : "s")" + (entry.earned == nil ? " \u{00B7} no new level" : ""))
+                                .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        if let level = entry.earned { LevelBadge(level: level, width: 44) }
+                    }.accessibilityElement(children: .combine)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(22).instrumentCard()
         }
     }
 }
