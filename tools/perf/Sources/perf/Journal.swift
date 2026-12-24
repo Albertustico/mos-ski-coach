@@ -17,7 +17,7 @@ private func packet(_ i: Int, _ n: inout Noise) -> Data {
     return d
 }
 
-/// As the app does it: every packet when it comes, and once a second a call from the timer of the recording. Takes as long as it says,
+/// As the app does it: every packet when it comes, and regular calls from the timer of the recording. Takes as long as it says,
 /// because the journal goes by the clock. Count what it hands to the disk from outside, see README.md.
 private func live(_ j: RunJournal, seconds: Int, phone: Bool) throws {
     var n = Noise(5)
@@ -36,12 +36,12 @@ private func live(_ j: RunJournal, seconds: Int, phone: Bool) throws {
         }
         if i * 10 / rate != (i + 1) * 10 / rate, i * 10 / rate < track.count { try j.append(.init(point: track[i * 10 / rate])) }
         if let turn = turns.first(where: { $0.end - track[0].t > t && $0.end - track[0].t <= t + 1 / Double(rate) }) { try j.append(.init(turn: turn)) }
-        guard (i + 1) % rate == 0 else { continue }
         #if BEFORE
-        try j.flush()
+        let every = 1.0
         #else
-        try j.keepUp()
+        let every = RunJournal.flushSeconds
         #endif
+        if Int(t / every) != Int((t + 1 / Double(rate)) / every) { try j.flush() }
     }
 }
 

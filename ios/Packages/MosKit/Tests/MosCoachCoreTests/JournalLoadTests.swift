@@ -76,7 +76,7 @@ final class JournalLoadTests: XCTestCase {
                     try j.append(.init(phone: v))
                     motion.append(v)
                 }
-                if i % 100 == 99 { try j.keepUp() }
+                if i % 100 == 99 { try j.flush() }
             }
             try j.flush()
         }
@@ -97,48 +97,42 @@ final class JournalLoadTests: XCTestCase {
 
     // MARK: how much is written
 
-    /// Ten minutes with both sensors the way the app records them. Before, every one of about 1200 commits was forced to the flash.
-    func testRecordingIsHandedToTheFlashEveryFewSeconds() throws {
-        var now = 0.0, g = SplitMix(1), commits = 0, size = 0
+    /// Ten minutes with both sensors the way the app records them. Before, the timer and the rows both wrote, about 1200 commits.
+    func testRecordingIsWrittenOncePerInterval() throws {
+        var now = 0.0, g = SplitMix(1), commits = 0, size = 0, next = RunJournal.flushSeconds, longest = 0.0, last = 0.0
         let j = try RunJournal(url)
         j.clock = { now }
-        j.wrote = { durable in if durable { commits += 1 } }
         try j.begin(epoch: day, phone: false)
-        commits = 0
-        for s in 0..<600 {
-            for i in 0..<52 {
-                now = Double(s) + Double(i) / 52
-                try j.append(.init(side: i % 2 == 0 ? .left : .right, packet: packet(&g), arrival: now))
-                size += 88
-            }
-            now = Double(s + 1)
-            try j.append(.init(point: point(s)))
-            try j.keepUp()
+        j.wrote = { commits += 1; longest = max(longest, now - last); last = now }
+        for i in 0..<600 * 52 {
+            now = Double(i) / 52
+            if now >= next { try j.flush(); next += RunJournal.flushSeconds }
+            try j.append(.init(side: i % 2 == 0 ? .left : .right, packet: packet(&g), arrival: now))
+            size += 88
+            if i % 52 == 0 { try j.append(.init(point: point(i / 52))) }
         }
-        XCTAssertLessThanOrEqual(commits, 600 / 5 + 1)
-        XCTAssertGreaterThanOrEqual(commits, 600 / 6)
+        XCTAssertLessThanOrEqual(commits, 800)
+        XCTAssertLessThanOrEqual(longest, RunJournal.flushSeconds + 0.02, "no more is lost than before")
+        try j.flush()
         let stored = try records(url).reduce(0) { $0 + $1.payload.count }
         XCTAssertLessThan(Double(stored), Double(size) * 1.35, "arrival times, points and the format need less than a third on top")
         XCTAssertEqual(try RunJournal(url).recover().first?.run.track.count, 600)
     }
 
-    func testSilentSensorsLeaveNothingOnTheWay() throws {
-        var now = 0.0, synced = 0
+    /// Nobody calls `flush`, for example because the timer is late.
+    func testRowsAreWrittenWithoutTheTimer() throws {
+        var now = 0.0, commits = 0
         let j = try RunJournal(url)
         j.clock = { now }
         try j.begin(epoch: day, phone: false)
-        j.wrote = { if $0 { synced += 1 } }
-        now = 1
-        try j.append(.init(turn: turn(1)))
-        try j.keepUp()
-        XCTAssertEqual(synced, 0)
-        for s in 2...20 { now = Double(s); try j.keepUp() }
-        XCTAssertEqual(synced, 1, "once, although nothing new came, and then never again")
+        j.wrote = { commits += 1 }
+        for i in 0...300 { now = Double(i) / 100; try j.append(.init(turn: turn(i))) }
+        XCTAssertEqual(commits, 2)
     }
 
     // MARK: crash and loss of power
 
-    /// The app can be ended at any moment. Everything that was written is there, also what is not on the flash yet.
+    /// The app can be ended at any moment. Everything that was written is there.
     func testCrashAtAnyMomentKeepsWhatWasWritten() throws {
         var now = 0.0, g = SplitMix(4)
         let j = try RunJournal(url)
@@ -150,7 +144,7 @@ final class JournalLoadTests: XCTestCase {
             now = Double(s)
             for _ in 0..<20 { try j.append(.init(side: .left, packet: packet(&g), arrival: now)) }
             if s % 40 < 30 { try j.append(.init(point: point(s))); if s % 2 == 0 { try j.append(.init(turn: turn(s / 2))) } }
-            try j.keepUp()
+            try j.flush()
             if s % 40 == 32 { try j.flush(run: finished((0..<8).map { turn(s / 2 - 16 + $0) }), epoch: day, id: UUID()); runs += 1 }
             guard s % 7 == 0 else { continue }
             // the files as the next start finds them
@@ -165,28 +159,27 @@ final class JournalLoadTests: XCTestCase {
         XCTAssertGreaterThan(runs, 4)
     }
 
-    /// The phone can switch off in the cold. The end of the log that was not on the flash may be missing or be anything.
-    func testLossOfPowerCostsAFewSecondsAndNoFinishedRun() throws {
+    /// The phone can switch off in the cold. What was committed is on the flash, the commit after it may be there in part or be anything.
+    func testLossOfPowerCostsNothingThatWasWritten() throws {
         var now = 0.0, g = SplitMix(8)
         let j = try RunJournal(url)
         j.clock = { now }
         try j.begin(epoch: day, phone: false)
         let wal = URL(fileURLWithPath: url.path + "-wal")
-        var safe = 0, safePoints = 0, points = 0, runs = 0
-        j.wrote = { if $0 { safe = (try? Data(contentsOf: wal).count) ?? 0; safePoints = points } }
+        var safePoints = 0, points = 0, runs = 0
+        j.wrote = { safePoints = points }
         for s in 0..<150 {
             now = Double(s)
             points += 1
             try j.append(.init(point: point(s)))
-            try j.keepUp()
+            try j.flush()
             if s % 60 == 59 { points = 0; try j.flush(run: finished((0..<8).map { turn(s / 2 - 16 + $0) }), epoch: day, id: UUID()); runs += 1 }
-            XCTAssertLessThanOrEqual(points - safePoints, 5)
+            XCTAssertEqual(points, safePoints)
             for cut in 0..<3 {
                 let main = try Data(contentsOf: url), log = try Data(contentsOf: wal)
-                let copy = folder.appendingPathComponent("power-\(s)-\(cut)"), end = Int.random(in: safe...max(safe, log.count), using: &g)
+                let copy = folder.appendingPathComponent("power-\(s)-\(cut)"), torn = Int.random(in: 0...9000, using: &g)
                 try main.write(to: copy)
-                let lost = log.count - end
-                try (log.prefix(end) + Data((0..<lost).map { _ in UInt8.random(in: 0...255, using: &g) })).write(to: URL(fileURLWithPath: copy.path + "-wal"))
+                try (log + Data((0..<torn).map { _ in UInt8.random(in: 0...255, using: &g) })).write(to: URL(fileURLWithPath: copy.path + "-wal"))
                 let entries = try RunJournal(copy).recover()
                 XCTAssertEqual(entries.filter { !$0.cutOff }.count, runs, "second \(s)")
                 XCTAssertGreaterThanOrEqual(entries.last { $0.cutOff }?.run.track.count ?? 0, safePoints > 1 ? safePoints : 0, "second \(s)")

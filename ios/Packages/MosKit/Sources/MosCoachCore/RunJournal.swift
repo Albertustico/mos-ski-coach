@@ -36,10 +36,9 @@ public final class RunJournal {
     /// Raw data waiting for free space, about an hour of phone motion.
     private static let rawLimit = 16 << 20
     private static let retrySeconds = 5.0
-    /// Seconds of an open descent that a sudden loss of power may cost. Everything that was written outlives the end of the app at any
-    /// moment, because the system has it. Handing it on to the flash each time was the largest part of the work, several thousand times
-    /// an hour. Finished runs, starts, pauses and deletions always go to the flash at once.
-    static let syncSeconds = 5.0
+    /// Seconds of an open descent that the end of the app or a sudden loss of power may cost: a phone in the cold switches off without
+    /// warning. While recording, `flush` is called this often, and every commit is handed to the flash.
+    public static let flushSeconds = 0.75
 
     private let file: URL
     private var db: OpaquePointer?
@@ -48,15 +47,10 @@ public final class RunJournal {
     private var waiting = [(kind: String, payload: Data)]()
     /// Seconds. Another one only in tests.
     var clock: () -> Double = { ProcessInfo.processInfo.systemUptime }
-    /// Told after each commit and checkpoint whether everything is on the flash now. Only for tests.
-    var wrote: ((Bool) -> Void)?
+    /// Told after each commit. Only for tests.
+    var wrote: (() -> Void)?
     private lazy var last = clock()
     private var failedAt: Double?
-    /// When everything was on the flash the last time, and whether something was written since.
-    private lazy var synced = clock()
-    private var unsynced = false
-    /// The setting of the connection, `PRAGMA synchronous`.
-    private var syncs = true
     /// Runs that the last `recover()` has put together from single rows.
     private var rebuilt = [Entry]()
     private let encoder = PropertyListEncoder()
@@ -99,7 +93,6 @@ public final class RunJournal {
         try check(sqlite3_open(file.path, &db))
         sqlite3_busy_timeout(db, 500)
         try sql("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY, kind TEXT, payload BLOB);")
-        syncs = true
         // the start of the app asks for them, and without this it would go through all records of the season. Only a help: if it cannot
         // be made, for example on a full disk, the question takes longer
         try? sql("CREATE INDEX IF NOT EXISTS gone ON log(id) WHERE kind='gone';")
@@ -178,18 +171,11 @@ public final class RunJournal {
     public func append(_ row: Row) throws {
         if row.point != nil || row.turn != nil { runRows.append(row) } else { rawRows.append(row) }
         let now = clock()
-        // only if nobody calls `keepUp`, or if it comes late
-        guard now - last >= 1.5 || runRows.count + rawRows.count >= 256 else { return }
+        // only if nobody calls `flush`, or if it comes late: two clocks at the same pace would write twice as often
+        guard now - last >= 2 * Self.flushSeconds || runRows.count + rawRows.count >= 256 else { return }
         try seal()
         if let failedAt, now - failedAt < Self.retrySeconds { return }     // reported by the call that failed
-        try write(durable: now - synced >= Self.syncSeconds)
-    }
-
-    /// Once a second while recording: what has come in is written, and at least every `syncSeconds` it is on the flash.
-    /// If this throws, everything is kept and written by a later call.
-    public func keepUp() throws {
-        try seal()
-        try write(durable: clock() - synced >= Self.syncSeconds)
+        try write()
     }
 
     /// Afterwards everything is on the flash. If this throws, everything except the end mark is kept and written by a later call.
@@ -224,18 +210,9 @@ public final class RunJournal {
         }
     }
 
-    /// `durable`: afterwards everything is on the flash, also what earlier calls have written.
-    private func write(end: Bool = false, durable: Bool = true) throws {
-        let now = clock()
-        guard !waiting.isEmpty || end else {
-            // the sensors have become silent
-            if durable, unsynced { try sql("PRAGMA wal_checkpoint(PASSIVE)"); synced = now; unsynced = false; wrote?(true) }
-            return
-        }
-        let durable = durable || end || waiting.contains { $0.kind != "raw" && $0.kind != "data" }
+    private func write(end: Bool = false) throws {
+        guard !waiting.isEmpty || end else { return }
         do {
-            // with the write-ahead log, NORMAL leaves a commit to the system, and the next FULL one takes all before it along
-            if durable != syncs { try sql("PRAGMA synchronous=\(durable ? "FULL" : "NORMAL")"); syncs = durable }
             try sql("BEGIN IMMEDIATE")
             do {
                 for r in waiting { try insert(r.kind, r.payload) }
@@ -243,14 +220,12 @@ public final class RunJournal {
                 try sql("COMMIT")
             } catch { try? sql("ROLLBACK"); throw error }
         } catch {
-            failedAt = now
+            failedAt = clock()
             throw error
         }
         waiting.removeAll(keepingCapacity: true)
         failedAt = nil
-        unsynced = !durable
-        if durable { synced = now }
-        wrote?(durable)
+        wrote?()
     }
 
     // MARK: deleted runs
@@ -258,7 +233,6 @@ public final class RunJournal {
     /// Notes that the rider has deleted a run, so that `recover()` never brings it back. Call it before the run leaves the database.
     /// The recorded data stays. If this throws, nothing was noted and the run must not be deleted.
     @discardableResult public func forget(_ run: RunMark) throws -> Int64 {
-        if !syncs { try sql("PRAGMA synchronous=FULL"); syncs = true }
         try insert("gone", encoder.encode(run))
         return sqlite3_last_insert_rowid(db)
     }
