@@ -1,5 +1,6 @@
 import MosCoachCore
 import MosFusion
+import MosMapCore
 import MosStore
 import SwiftData
 import SwiftUI
@@ -28,17 +29,17 @@ enum Period: Hashable {
 enum SkiTime {
     /// Time inside the detected runs. A recording started by hand may contain lifts and is left out.
     static func skiing(_ runs: [Run]) -> Double {
-        runs.filter { $0.summary.phone?.manual != true }.reduce(0) { $0 + max(0, $1.end.timeIntervalSince($1.start)) }
+        TimeSpans.covered(runs.filter { $0.summary.phone?.manual != true }.map { ($0.start, $0.end) })
     }
     /// From START to END. A recording that was cut off counts up to its last saved run.
     static func recording(_ runs: [Run]) -> Double {
-        var seen = Set<PersistentIdentifier>(), sum = 0.0
+        var seen = Set<PersistentIdentifier>(), spans: [(start: Date, end: Date)] = []
         for run in runs {
             guard let session = run.session, seen.insert(session.persistentModelID).inserted,
                   let end = session.end ?? session.runs.map(\.end).max() else { continue }
-            sum += max(0, end.timeIntervalSince(session.start))
+            spans.append((session.start, end))
         }
-        return sum
+        return TimeSpans.covered(spans)
     }
 }
 
@@ -319,6 +320,7 @@ struct DaySummary: View {
                 StatLink(title: "Recording", value: Show.hours(SkiTime.recording(counted)), route: .season(year, .recording))
                 StatLink(title: "Skiing", value: Show.hours(SkiTime.skiing(counted)), route: .season(year, .skiing))
                 StatLink(title: "Vertical", value: Show.height(counted.reduce(0.0) { $0 + $1.descent }), route: .season(year, .vertical))
+                Stat(title: "Distance", value: Show.distance(counted.reduce(0.0) { $0 + $1.distance }))
             }.padding(22).instrumentCard()
             HighlightCard(title: "Day highlights", items: Highlight.day(runs))
             TurnTypesCard(types: TurnTypes(counted.flatMap { RunAnalysis.of($0).rows }), period: .day(date))
