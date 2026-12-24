@@ -235,6 +235,8 @@ struct RunDetailView: View {
         dismiss()
         // if the file cannot be written, the answers stay without a run and go with "Delete all Alto data"
         model.removeSegmentNotes(of: mark)
+        // the note of a finished recording goes with its last run
+        if let session, session.end != nil, session.runs.isEmpty { model.saveRecordingNote(SkiDayNote(), started: session.start) }
         model.updateCrew()
         model.relearn()
         if counted, let session { HealthExport.decided(session, counts: false) }

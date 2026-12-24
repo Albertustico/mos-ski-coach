@@ -271,6 +271,10 @@ final class AppModel {
     @discardableResult func saveDayNote(_ note: SkiDayNote, on date: Date) -> Bool {
         do { try dayBook.set(note, on: date); return true } catch { return false }
     }
+    /// Equipment and note of one recording. false: not saved, nothing has changed.
+    @discardableResult func saveRecordingNote(_ note: SkiDayNote, started start: Date) -> Bool {
+        do { try dayBook.set(note, recording: start); return true } catch { return false }
+    }
     /// What the rider said about one segment. false: not saved, nothing has changed.
     @discardableResult func saveSegmentNote(_ note: SegmentNote, of run: RunMark) -> Bool {
         do { try dayBook.set(note, of: run); return true } catch { return false }
@@ -1328,14 +1332,19 @@ final class AppModel {
         let edge = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.map(\.medianEdge).max() ?? 0
         let moguls = onRough.comparableScores.max() ?? 0
         let me = CrewEntry(id: userID, name: userName, msi: best, edge: Int(edge.rounded()), moguls: moguls, updated: Date(),
-                           msiGroup: all.comparableGroup, mogulsGroup: onRough.comparableGroup)
+                           msiGroup: all.comparableGroup, mogulsGroup: onRough.comparableGroup,
+                           msiResults: CrewResult.comparable(runs.map { ($0.summary, $0.start) }),
+                           mogulsResults: CrewResult.comparable(runs.filter(\.rough).map { ($0.summary, $0.start) }))
         crew = CrewEntry.merge(crew.filter { !isMe($0) }, [me])       // also after the clock was set back
         saveCrew()
     }
 
     func isMe(_ e: CrewEntry) -> Bool { e.id == userID }
-    var crewRanking: CrewRanking { CrewRanking(crew, me: userID, score: \.msi, group: \.msiGroup) }
-    var roughRanking: CrewRanking { CrewRanking(crew, me: userID, score: \.moguls, group: \.mogulsGroup) }
+    var crewRanking: CrewRanking { crewRanking(rough: false, in: .all) }
+    func crewRanking(rough: Bool, in period: CrewPeriod) -> CrewRanking {
+        let now = Date()
+        return CrewRanking(crew, me: userID, score: { $0.score(rough: rough, in: period, now: now) }, group: rough ? \.mogulsGroup : \.msiGroup)
+    }
 
     /// Every call is a new snapshot, a file that was shared is never written again. nil while there is no own entry.
     func crewFile() throws -> URL? {

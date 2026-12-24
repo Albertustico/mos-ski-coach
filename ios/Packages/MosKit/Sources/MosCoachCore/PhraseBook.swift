@@ -97,9 +97,13 @@ public struct CrewEntry: Codable, Equatable, Identifiable, Sendable {
     public var updated: Date
     /// `RunSummary.scoreGroup` behind `msi` and `moguls`. nil in files of earlier versions of the app, which also skip it when reading.
     public var msiGroup, mogulsGroup: String?
-    public init(id: UUID, name: String, msi: Int, edge: Int, moguls: Int, updated: Date, msiGroup: String? = nil, mogulsGroup: String? = nil) {
+    /// When the scores of `msi` and `moguls` were skied, see `CrewResult.newestBests`. nil in files of earlier versions.
+    public var msiResults, mogulsResults: [CrewResult]?
+    public init(id: UUID, name: String, msi: Int, edge: Int, moguls: Int, updated: Date, msiGroup: String? = nil, mogulsGroup: String? = nil,
+                msiResults: [CrewResult]? = nil, mogulsResults: [CrewResult]? = nil) {
         self.id = id; self.name = name; self.msi = msi; self.edge = edge; self.moguls = moguls; self.updated = updated
         self.msiGroup = msiGroup; self.mogulsGroup = mogulsGroup
+        self.msiResults = msiResults; self.mogulsResults = mogulsResults
     }
 
     public static func encode(_ e: [CrewEntry]) throws -> Data {
@@ -120,6 +124,8 @@ public struct CrewEntry: Codable, Equatable, Identifiable, Sendable {
             e.edge = min(max(e.edge, 0), 90)
             e.msiGroup = e.msiGroup.map { String($0.prefix(60)) }
             e.mogulsGroup = e.mogulsGroup.map { String($0.prefix(60)) }
+            e.msiResults = e.msiResults.map { Array($0.filter { (1...160).contains($0.score) }.prefix(CrewResult.most)) }
+            e.mogulsResults = e.mogulsResults.map { Array($0.filter { (1...160).contains($0.score) }.prefix(CrewResult.most)) }
             return e
         }
     }
