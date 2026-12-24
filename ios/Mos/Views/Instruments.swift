@@ -1,6 +1,7 @@
 import MosBLE
 import SwiftUI
 import MosFusion
+import MosMapCore
 import Charts
 
 struct EdgeGauge: View {
@@ -89,13 +90,6 @@ struct ModeTile: View {
                 .strokeBorder(MosColor.iceBlue.opacity(selected ? 1 : 0), lineWidth: 1.5))
             .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.92), value: selected)
     }
-}
-
-struct TracePoint: Identifiable {
-    let id: Int
-    let value: Double
-    /// Points of different parts are not connected.
-    var part = 0
 }
 
 struct TraceChart: View {

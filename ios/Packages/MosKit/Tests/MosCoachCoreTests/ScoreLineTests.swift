@@ -1,0 +1,38 @@
+import XCTest
+@testable import MosFusion
+@testable import MosMapCore
+
+/// The score line of the video coach and the score burned into a video (matrix 9.2, 9.3).
+final class ScoreLineTests: XCTestCase {
+    private func turns(_ level: Double, _ n: Int = 8, from: Double = 100, kind: SwingKind = .short) -> [TurnMetrics] {
+        (0..<n).map { i in
+            var m = TurnMetrics()
+            m.start = from + Double(i); m.duration = 1; m.isRight = i % 2 == 0
+            m.maxEdge = 40; m.speed = 10; m.gPeak = 2; m.reliable = true
+            m.quality = TurnQuality(balance: level, edging: level, rotary: level, rhythm: level)
+            m.prediction = SwingPrediction(kind: kind, confidence: 90, highBand: 0.1, chopped: false)
+            return m
+        }
+    }
+    func testTheScoreLineBreaksAtGapsAndUnreliableTurns() {
+        var rows = turns(70, 3, from: 10) + turns(90, 2, from: 20)
+        rows[1].reliable = false
+        let sync = VideoSync(offset: 10, uncertainty: 0.2)
+        let line = ScoreLine(turns: rows, rated: true, sync: sync)
+        XCTAssertEqual(line.parts.map { $0.map(\.id) }, [[0], [2], [3, 4]])
+        XCTAssertEqual(line.marks.count, 5)
+        XCTAssertEqual(line.value(at: 0.5), 112)
+        XCTAssertNil(line.value(at: 5))
+        XCTAssertNil(line.point(near: 6))
+        XCTAssertEqual([line.low, line.high], [80, 160])
+        XCTAssertTrue(ScoreLine(turns: rows, rated: false, sync: sync).isEmpty)
+        XCTAssertTrue(ScoreLine(turns: [], rated: true, sync: sync).isEmpty)
+    }
+
+    func testTheScoreBurnedIntoTheVideoBelongsToItsTurn() {
+        var rows = turns(70, 2, from: 10) + turns(90, 1, from: 20)
+        rows[1].reliable = false
+        XCTAssertEqual(ScoreLine.turnScores(at: [9, 10.5, 11.5, 15, 20.5, 30], turns: rows), [nil, 112, nil, nil, 144, nil])
+        XCTAssertEqual(ScoreLine.turnScores(at: [1, 2], turns: []), [nil, nil])
+    }
+}

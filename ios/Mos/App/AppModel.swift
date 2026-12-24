@@ -320,7 +320,7 @@ final class AppModel {
     var reportIQ = true
     var reportFocus = false
     var reportTerrain = false
-    var reportAchievements = false
+    var reportAchievements = true
     var reportAngles = false
     var reportSpeed = false
     var liftOnly = false
@@ -713,21 +713,15 @@ final class AppModel {
             if let id = pendingReviewID, let review {
                 offered = scoreOnly ? nil : review.focus?.drill
                 let tip = tipLog.current(run:runIndex,since:started ?? .distantFuture)
-                var cues = scoreOnly ? [Cue.speech("\(ScoreName.title) \(review.iq)")] : liftBuilder.build(review,runID:id,stopped:true,enabled:!muted)
+                let choice = StopSummary(scoreOnly: scoreOnly, score: reportIQ, focus: reportFocus, terrain: reportTerrain,
+                                         achievements: reportAchievements, angles: reportAngles, speed: reportSpeed)
+                let debrief = scoreOnly ? [] : liftBuilder.build(review,runID:id,stopped:true,enabled:!muted)
                 // the third part is the written tip, perhaps in the words of a recording
-                if !scoreOnly, cues.count > 2, let tip { tipLog.expect(voice.text(for:cues[2]),as:tip.id) }
-                if !reportIQ && !scoreOnly && !cues.isEmpty { cues.removeFirst() }
-                if reportFocus,let value = review.focusReading { cues.append(.speech(value)) }
-                if reportTerrain,let kind = review.terrain { cues.append(.speech("Mostly " + kind)) }
-                if scoreOnly,reportAchievements,review.personalBest == true, let line = review.recordLines().first { cues.append(.speech(line)) }
-                if reportAngles, let left = review.left, let right = review.right {
-                    cues.append(.speech("Left \(Int(left.rounded())), right \(Int(right.rounded())) degrees."))
-                }
-                if reportSpeed, let text = TopSpeed.sentence(review.peakKPH.map { Double($0) / 3.6 }, phase: phase) {
-                    cues.append(.speech(text))
-                }
+                if debrief.count > 2, let tip { tipLog.expect(voice.text(for:debrief[2]),as:tip.id) }
+                var cues = choice.cues(review, debrief: debrief, phase: phase)
                 // only against runs of the same style and score version
-                if !scoreOnly, let phrase = voice.newLine(review.recordLines()) { cues.append(.speech(phrase)) }
+                let records = choice.recordLines(review)
+                if !records.isEmpty, let phrase = voice.newLine(records) { cues.append(.speech(phrase)) }
                 voice.say(cues)
                 if mode == .beat { voice.play(.nextWithoutBeat) }
                 else if mode == .pro { voice.play(.nextDrill) }
