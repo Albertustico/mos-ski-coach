@@ -31,11 +31,16 @@ public final class SensorManager: NSObject, @unchecked Sendable {
     public var onCalibration: ((Side, MountCalibration) -> Void)?
     /// Bluetooth switched off or not allowed: text for the UI, nil when everything is fine.
     public var onProblem: ((String?) -> Void)?
+    /// Sensors to choose from for a side whose sensor was forgotten.
+    public var onFound: ((Side, [SensorPairing.Candidate]) -> Void)?
     /// A command that was not sent because a recording is running, see `MosProtocol.allows`.
     public var onRefused: ((Side, MosProtocol.Command) -> Void)?
 
     private final class Link {
         var peripheral: CBPeripheral?
+        var gate = LinkGate()
+        /// Offered to the rider.
+        var found: [CBPeripheral] = []
         var characteristics: [CBUUID: CBCharacteristic] = [:]
         var info = SensorInfo()
         var attempt = 0
@@ -46,6 +51,13 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         var checked = false
         /// The counter, the clock and the rate of the sensor may all be different after this.
         func restart() { recovery = PacketRecovery(); clock = PacketClock() }
+        /// The connection is gone.
+        func close() {
+            restart()
+            checked = false
+            info.connected = false
+            characteristics = [:]
+        }
     }
 
     private static let service = CBUUID(string: MosProtocol.service)
@@ -58,6 +70,8 @@ public final class SensorManager: NSObject, @unchecked Sendable {
     private var central: CBCentralManager?
     private let links: [Side: Link] = [.left: Link(), .right: Link()]
     private let pairing = SensorPairing()
+    /// Brought back by iOS although they are not paired any more.
+    private var strays: [CBPeripheral] = []
     private var streaming = false
     private var syncTimer: DispatchSourceTimer?
 
@@ -108,40 +122,49 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         }
     }
 
-    /// Drops the sensor of this side and looks for another one. Call it on `queue`. Refused while the sensors are recording.
+    /// Drops the sensor of this side. Another one is only offered, see `onFound`. Call it on `queue`. Refused while the sensors are recording.
     public func forget(_ side: Side) -> Bool {
         dispatchPrecondition(condition: .onQueue(queue))
         guard !streaming, let link = links[side] else { return false }
-        if let old = link.peripheral {
-            old.delegate = nil
-            // without Bluetooth there is no connection to end
-            if let central, central.state == .poweredOn { central.cancelPeripheralConnection(old) }
-        }
+        let old = link.peripheral
+        let on = central?.state == .poweredOn
+        // decided and stored first, because the disconnect takes its time
         pairing.forget(side)
+        link.gate.release(connected: on && old?.state == .connected)
         link.peripheral = nil
-        link.characteristics = [:]
-        link.restart()
-        link.checked = false
+        link.close()
         link.attempt = 0
         // the count goes on, so that nothing of the old sensor passes for a value of the next connection
         var info = SensorInfo()
         info.epoch = link.info.epoch
         link.info = info
+        old?.delegate = nil
+        if on, let old { central?.cancelPeripheralConnection(old) }      // without Bluetooth there is no connection to end
         onInfo?(side, info)
-        if central?.state == .poweredOn { onProblem?(nil) }      // it may have been about this sensor, otherwise it comes back with the next status
+        if on { onProblem?(nil) }       // it may have been about this sensor, otherwise it comes back with the next status
+        offer(side, [])
         searchAgain()
         return true
     }
 
-    /// The forgotten sensor of this side may be paired again.
-    public func readmit(_ side: Side) {
+    /// The rider has chosen one of the sensors of `onFound`.
+    public func choose(_ sensor: UUID, for side: Side) {
         queue.async { [self] in
-            pairing.readmit(side)
-            searchAgain()
+            guard let p = links[side]?.found.first(where: { $0.identifier == sensor }), adopt(p, side: side) else { return }
+            offer(side, [])
+            if let info = links[side]?.info { onInfo?(side, info) }
+            connect(side)
+            scanIfNeeded()
         }
     }
 
     // MARK: internals
+
+    private func offer(_ side: Side, _ sensors: [CBPeripheral]) {
+        links[side]?.found = sensors
+        let old = pairing.forgotten(side)
+        onFound?(side, sensors.map { .init(id: $0.identifier, isOld: $0.identifier == old) })
+    }
 
     /// A running search reports every sensor only once, also one that was ignored.
     private func searchAgain() {
@@ -165,21 +188,23 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         write(.timeSync(MosClock.milliseconds), side)
     }
 
-    /// The side a connected sensor is used for. nil for one that was forgotten and still reports something.
+    /// The side whose present connection this is. nil for a sensor that was forgotten and still reports something.
     private func side(of p: CBPeripheral) -> Side? {
-        Side.allCases.first { links[$0]?.peripheral?.identifier == p.identifier }
+        Side.allCases.first { links[$0]?.gate.accepts(p.identifier) == true }
     }
 
-    private func adopt(_ p: CBPeripheral, side: Side) {
+    @discardableResult private func adopt(_ p: CBPeripheral, side: Side) -> Bool {
+        guard links[side]?.gate.claim(p.identifier) == true else { return false }
         links[side]?.peripheral = p
         links[side]?.info.identifier = p.identifier
         p.delegate = self
         pairing.pair(p.identifier, as: side)
+        return true
     }
 
     private func connect(_ side: Side) {
         guard let central, central.state == .poweredOn, let p = links[side]?.peripheral else { return }
-        if p.state == .connected {
+        if p.state == .connected, links[side]?.gate.link(p.identifier) == true {
             p.discoverServices([Self.service])
         } else {
             central.connect(p)      // does not time out, iOS waits until the sensor appears
@@ -197,21 +222,33 @@ public final class SensorManager: NSObject, @unchecked Sendable {
 
     private func lost(_ side: Side) {
         guard let link = links[side] else { return }
-        link.restart()
-        link.checked = false
-        link.info.connected = false
-        link.characteristics = [:]
+        link.close()
         onInfo?(side, link.info)
+        guard let ticket = link.gate.ticket else { return }
         let delay = Self.backoff[min(link.attempt, Self.backoff.count - 1)]
         link.attempt += 1
-        queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.connect(side) }
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.links[side]?.gate.isValid(ticket) == true else { return }
+            self.connect(side)
+        }
+    }
+
+    /// A connection has ended or an attempt has failed, perhaps that of a sensor which was replaced in the meantime.
+    private func ended(_ p: CBPeripheral) {
+        for side in Side.allCases {
+            switch links[side]?.gate.end(p.identifier) {
+            case .ours: lost(side)
+            case .left: searchAgain()       // now it can be found and chosen again
+            case .foreign, nil: break
+            }
+        }
     }
 }
 
 extension SensorManager: CBCentralManagerDelegate {
     public func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         for p in dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? [] {
-            if let s = pairing.side(of: p.identifier, name: p.name) { adopt(p, side: s) }
+            if let s = pairing.side(of: p.identifier) { adopt(p, side: s) } else { strays.append(p) }
         }
     }
 
@@ -223,15 +260,18 @@ extension SensorManager: CBCentralManagerDelegate {
         default: return
         }
         guard central.state == .poweredOn else {
-            for side in Side.allCases where links[side]?.info.connected == true {
-                links[side]?.info.connected = false
-                links[side]?.restart()
-                links[side]?.checked = false
-                links[side]?.characteristics = [:]
-                if let info = links[side]?.info { onInfo?(side, info) }
+            for side in Side.allCases {
+                guard let link = links[side] else { continue }
+                link.gate.bluetoothLost()
+                if !link.found.isEmpty { offer(side, []) }
+                guard link.info.connected else { continue }
+                link.close()
+                onInfo?(side, link.info)
             }
             return
         }
+        for p in strays { central.cancelPeripheralConnection(p) }
+        strays = []
         for side in Side.allCases {
             if links[side]?.peripheral == nil, let id = pairing.paired(side),
                let p = central.retrievePeripherals(withIdentifiers: [id]).first {
@@ -245,23 +285,30 @@ extension SensorManager: CBCentralManagerDelegate {
     public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                                advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-        guard side(of: peripheral) == nil, let s = pairing.side(of: peripheral.identifier, name: name ?? peripheral.name), links[s]?.peripheral == nil else { return }
-        adopt(peripheral, side: s)
-        connect(s)
-        scanIfNeeded()
+        switch pairing.decision(for: peripheral.identifier, name: name ?? peripheral.name) {
+        case .ignore: break
+        case .pair(let s):
+            guard adopt(peripheral, side: s) else { return }
+            connect(s)
+            scanIfNeeded()
+        case .offer(let s):
+            guard let link = links[s], link.gate.owner == nil, !link.gate.leaving.contains(peripheral.identifier),
+                  !link.found.contains(where: { $0.identifier == peripheral.identifier }) else { return }
+            offer(s, link.found + [peripheral])
+        }
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        guard side(of: peripheral) != nil else { central.cancelPeripheralConnection(peripheral); return }
+        guard Side.allCases.contains(where: { links[$0]?.gate.link(peripheral.identifier) == true }) else { central.cancelPeripheralConnection(peripheral); return }
         peripheral.discoverServices([Self.service])
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        if let s = side(of: peripheral) { lost(s) }
+        ended(peripheral)
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        if let s = side(of: peripheral) { lost(s) }
+        ended(peripheral)
     }
 }
 
@@ -277,9 +324,9 @@ extension SensorManager: CBPeripheralDelegate {
             if [Self.imu, Self.status].contains(c.uuid) { peripheral.setNotifyValue(true, for: c) }
             if [Self.status, Self.calibration].contains(c.uuid) { peripheral.readValue(for: c) }
         }
-        guard service.uuid == Self.service else { return }
+        guard service.uuid == Self.service, let new = link.gate.open(peripheral.identifier) else { return }
         link.attempt = 0
-        if !link.info.connected { link.info.epoch += 1; link.info.timeGaps = 0; link.info.packets = 0 }
+        if new { link.info.epoch += 1; link.info.timeGaps = 0; link.info.packets = 0 }
         link.info.connected = true
         onInfo?(side, link.info)
         syncTime(side)
@@ -303,14 +350,8 @@ extension SensorManager: CBPeripheralDelegate {
             if !samples.isEmpty { onSamples?(samples, side) }
         case Self.status:
             guard let s = MosProtocol.decodeStatus(data) else { return }
-            link.info.firmware = s.firmware
-            link.info.temperature = s.temperature == -128 ? nil : s.temperature
-            let power = BatterySnapshot(s, epoch: link.info.epoch, receivedAt: MosClock.now)
-            link.info.power = side == s.side ? power : nil
-            link.info.battery = link.info.power?.percent
-            link.info.flashError = s.flashError
+            link.info.take(s, as: side, at: MosClock.now)
             link.checked = true
-            link.info.imuError = s.imuError || side != s.side || !s.firmware.hasPrefix("2.")
             if side != s.side { onProblem?("The sensor reports a different side than the one it is paired as.") }
             onInfo?(side, link.info)
         case Self.calibration:

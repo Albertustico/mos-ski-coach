@@ -48,6 +48,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     var onRun: (@MainActor (RunResult) -> Void)?
     var onFocus: (@MainActor (Focus) -> Void)?
     var onInfo: (@MainActor (Side, SensorInfo) -> Void)?
+    var onFound: (@MainActor (Side, [SensorPairing.Candidate]) -> Void)?
     var onProblem: (@MainActor (String?) -> Void)?
     /// After STOP with the phone: what arrived, and the whole session in case no descent was recognised.
     var onEnd: (@MainActor (PhoneCheck, FinishedRun?) -> Void)?
@@ -123,6 +124,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         }
         sensors.onSamples = { [weak self] samples, side in self?.samples(samples, side) }
         sensors.onInfo = { [weak self] side, info in self?.update(side, info) }
+        sensors.onFound = { [weak self] side, found in self?.main { $0.onFound?(side, found) } }
         sensors.onProblem = { [weak self] text in self?.main { $0.onSensorProblem?(text) } }
         queue.async { [self] in
             // about 14000 pistes, takes a moment

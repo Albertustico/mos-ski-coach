@@ -14,6 +14,8 @@ import UIKit
 final class AppModel {
     private(set) var live = LiveState()
     private(set) var sensors: [Side: SensorInfo] = [:]
+    /// Found for a side whose sensor was forgotten. The rider chooses.
+    private(set) var foundSensors: [Side: [SensorPairing.Candidate]] = [:]
     private(set) var pairings = Dictionary(uniqueKeysWithValues: Side.allCases.map { ($0, SensorPairing().state($0)) })
     private(set) var active = false
     private(set) var started: Date?
@@ -881,6 +883,7 @@ final class AppModel {
             self?.sensorProblem = p
         }
         ski.onInfo = { [weak self] side, info in self?.update(side, info) }
+        ski.onFound = { [weak self] side, found in self?.foundSensors[side] = found }
         // Snapshot all three values before any observable setter can write defaults.
         let savedSensitivity = d.object(forKey: "iceSensitivity") as? Double ?? 1
         let savedOffset = d.double(forKey: "edgeOffset")
@@ -1122,10 +1125,7 @@ final class AppModel {
             pairings[side] = SensorPairing().state(side)
         }
     }
-    func useForgottenSensor(_ side: Side) {
-        ski.sensors.readmit(side)
-        pairings[side] = .unpaired
-    }
+    func pairSensor(_ found: SensorPairing.Candidate, as side: Side) { ski.sensors.choose(found.id, for: side) }
     private static let staysAwake = "The sensors stay awake while a recording runs."
     /// While recording, the test also plays at an unknown speed, for example indoors, but not in a run, on a lift or in motion.
     /// A tap on the screen while nothing is recorded. After a STOP without a measured standstill the voice is still silent.

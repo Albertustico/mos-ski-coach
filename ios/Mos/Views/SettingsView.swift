@@ -130,9 +130,13 @@ struct SettingsView: View {
                     Button("Forget sensor", role: .destructive) { model.forgetSensor(side) }
                 }
         case .awaitingReplacement:
-            Text("The old sensor is ignored. Switch on the new \(name) sensor, it is paired by itself.")
+            let found = model.foundSensors[side] ?? []
+            Text(found.isEmpty ? "Switch on the new \(name) sensor. It appears here." : "Pair your \(name) sensor. Blink LED then shows whether it is the right one.")
                 .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
-            Button("Use the old sensor again") { model.useForgottenSensor(side) }.font(MosFont.of(15)).frame(minHeight: 44)
+            ForEach(found) { sensor in
+                Button(sensor.isOld ? "Use the old sensor again" : "Pair sensor \(sensor.code)") { model.pairSensor(sensor, as: side) }
+                    .font(MosFont.of(15)).frame(minHeight: 44)
+            }
         case .unpaired:
             EmptyView()
         }
