@@ -90,7 +90,10 @@ enum HealthExport {
             guard let step = ledger?.step(day, enabled: enabled) else { return }
             do {
                 switch step {
-                case .hold: report("Apple Health still holds an earlier state of a ski day. Switch the export on to correct it.")
+                case .hold:
+                    // a day that Health never held is simply not created after the switch was off
+                    guard ledger?.entry(day.key)?.saved == true else { return }
+                    report("Apple Health still holds an earlier state of a ski day. Switch the export on to correct it.")
                 case .remove(let ticket): try await remove(ticket)
                 case .save(let ticket): try await store(day, ticket)
                 }

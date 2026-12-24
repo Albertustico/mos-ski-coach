@@ -68,15 +68,23 @@ public struct ExportFiles: Sendable {
         return url
     }
 
-    public func owns(_ url: URL) -> Bool {
-        url.standardizedFileURL.path.hasPrefix(root.path + "/")
+    /// The parts of the path. iOS names the temporary folder with and without "/private" in front, depending on who asks.
+    private static func parts(_ url: URL) -> [String] {
+        let all = url.standardizedFileURL.pathComponents
+        return all.starts(with: ["/", "private", "var"]) ? ["/"] + all.dropFirst(2) : all
     }
+    /// What comes after `root`, nil for a file from elsewhere.
+    private func inside(_ url: URL) -> [String]? {
+        let own = Self.parts(root), all = Self.parts(url)
+        return all.count > own.count && all.starts(with: own) ? Array(all.dropFirst(own.count)) : nil
+    }
+
+    public func owns(_ url: URL) -> Bool { inside(url) != nil }
 
     /// Removes one temporary file and its folder. Throws for a file from elsewhere. A file that is gone already is no error.
     public func remove(_ url: URL) throws {
-        let parts = url.standardizedFileURL.pathComponents.dropFirst(root.pathComponents.count)
         // exactly root/kind/id/name
-        guard owns(url), parts.count == 3, Kind(rawValue: parts[parts.startIndex]) != nil else { throw NotOwn(name: url.lastPathComponent) }
+        guard let parts = inside(url), parts.count == 3, Kind(rawValue: parts[0]) != nil else { throw NotOwn(name: url.lastPathComponent) }
         try delete(url.standardizedFileURL.deletingLastPathComponent())
     }
 

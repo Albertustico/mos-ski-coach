@@ -118,6 +118,8 @@ public final class SessionEngine {
     public var wrongSide = false
     private var pausedAt: Double?
     private var missingData = false
+    /// Starts of the turns of this run that were rejected only for a short fault in their own samples.
+    private var faulty = Set<Double>()
     private var lastPair: Double?
     private var gaps: [(from: Double, to: Double)] = []     // of the boots, in the current run
     private var bootDifference: [Bool: [Double]] = [:]     // left minus right roll, by turn direction
@@ -550,6 +552,7 @@ public final class SessionEngine {
                 && !rows.contains { $0.left.quality == .doubtful || $0.right.quality == .doubtful }
             m.quality = m.reliable == true ? quality : nil
             if m.reliable != true { m.edgingSmoothness = nil; m.prediction = nil }
+            if !sound, linkTrusted(live.t), live.state == .run { faulty.insert(m.start) }
             // only now, so that a rejected turn neither changes the model nor is shown
             if m.reliable == true, let features, rows.allSatisfy({ [$0.left, $0.right].allSatisfy { $0.quality == .measured && !$0.clipped } }) {
                 classifier.learn(features)
@@ -713,7 +716,7 @@ public final class SessionEngine {
     private func finishRun(at t: Double) -> [Event] {
         defer {
             missingData = false; gaps = []; stops = []; pausedAt = nil; pauseGate = PauseGate(); excludedUntil = -.infinity
-            turns = []; jumps = []; track = []
+            turns = []; jumps = []; track = []; faulty = []
             run = RunSummary()
             live.turns = 0
             live.score = nil; live.scoreTurns = 0
@@ -755,7 +758,7 @@ public final class SessionEngine {
             live.descent -= run.descent
             live.topSpeed = topBefore
         }
-        if enforceQuality && !usesPhone && (wrongSide || missingData || turns.count < 6 || turns.filter({ $0.reliable == true }).count*100 < turns.count*95) {
+        if enforceQuality && !usesPhone && (wrongSide || missingData || !enoughRated) {
             s.quality = nil; s.msi = nil; s.score = nil; s.hasGap = true
         }
         s.start = run.start
@@ -764,6 +767,14 @@ public final class SessionEngine {
         s.distance = run.distance
         s.descent = run.descent
         return [.runFinished(FinishedRun(summary: s, turns: turns, jumps: jumps, track: track))]
+    }
+
+    /// Whether the rated turns can stand for the run. A turn with a short fault in its own samples is left out by itself and says
+    /// nothing about the others, so it does not count against them. Every other rejection speaks against the sensors as a whole.
+    private var enoughRated: Bool {
+        let rated = turns.filter { $0.reliable == true }.count
+        let judged = turns.filter { $0.reliable == true || !faulty.contains($0.start) }.count
+        return rated >= 6 && rated * 100 >= judged * 95 && rated * 2 >= turns.count
     }
 
     private func updateCalibrationText() {
