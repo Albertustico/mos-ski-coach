@@ -31,6 +31,13 @@ final class VoiceCatalogTests: XCTestCase {
         }
     }
 
+    /// "Today's Tips" keeps corrections and ideas for the next run, and nothing else the voice says.
+    func testOnlyAdviceIsATip() {
+        let advice = VoiceEvent.allCases.filter(\.isAdvice)
+        XCTAssertEqual(Set(advice), [.rideEdge, .rideTransition, .ridePair, .rideStance, .rideRhythm, .rideLeftStart, .debriefRhythm, .nextSwitch, .nextBalance,
+                                     .nextEdging, .nextRotary, .nextRhythm, .nextKeep, .nextDrill, .nextWithoutBeat])
+    }
+
     func testStudioClipsAreTheRecordingsOfTheApp() throws {
         let c = try VoiceCatalog(folder: folder)
         let texts = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: folder.appendingPathComponent("english.json")))
@@ -207,6 +214,23 @@ final class SpeechGateTests: XCTestCase {
         XCTAssertNotNil(g.submit(cue, priority: .correction, phases: [.ride], patience: 3, now: 3).start)
         XCTAssertTrue(g.enter(.uncertain, now: 4).stop)
         XCTAssertEqual(g.submit(cue, priority: .answer, phases: [.lift, .stopped, .ride], patience: 3, now: 4), .nothing)
+    }
+
+    /// The mode without audio also silences what the rider or the app asks for, and headphones or a call do not end it.
+    func testTheModeWithoutAudioLetsNothingThrough() {
+        var g = SpeechGate()
+        _ = g.enter(.stopped, now: 0)
+        _ = g.submit(cue, priority: .system, patience: 99, now: 0)
+        XCTAssertEqual(g.hold(.silentMode, now: 1), .init(stop: true))
+        g.release(.headphones); g.release(.interruption); g.release(.muted)
+        for priority in [VoicePriority.tip, .praise, .correction, .system, .answer] {
+            XCTAssertEqual(g.submit(cue, priority: priority, patience: 9, now: 5000), .nothing)
+        }
+        XCTAssertEqual(g.test(now: 5000), .nothing)
+        XCTAssertFalse(g.allowsTone(5000))
+        g.release(.silentMode)
+        XCTAssertTrue(g.waiting.isEmpty, "nothing is said later")
+        XCTAssertNotNil(g.submit(cue, priority: .system, patience: 9, now: 5001).start)
     }
 
     func testCallsAndHeadphonesDropEverythingWithoutReplay() {

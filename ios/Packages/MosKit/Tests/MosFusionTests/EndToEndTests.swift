@@ -22,7 +22,7 @@ final class EndToEndTests: XCTestCase {
         let ms = UInt32(samples[0].t * 1000)
         var d: [UInt8] = [UInt8(seq & 0xFF), UInt8(seq >> 8 & 0xFF)]
         d += (0..<4).map { UInt8(ms >> (8 * UInt32($0)) & 0xFF) }
-        d += [0, 4]
+        d += [2, 4]     // the sensor knows the offset of its gyroscope
         for s in samples {
             for v in [s.q.w, s.q.x, s.q.y, s.q.z] { put(v * 16384, &d) }
             for v in [s.a.x, s.a.y, s.a.z] { put(v / (0.488e-3 * 9.80665), &d) }

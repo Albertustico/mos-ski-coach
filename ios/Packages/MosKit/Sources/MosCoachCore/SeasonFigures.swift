@@ -6,10 +6,10 @@ import MosMapCore
 
 /// A season runs from July to June and is named after its first year.
 public enum SeasonCalendar {
-    public static func start(of year: Int, calendar: Calendar = .current) -> Date {
+    public static func start(of year: Int, calendar: Calendar = .ski) -> Date {
         calendar.date(from: DateComponents(year: year, month: 7, day: 1)) ?? .distantPast
     }
-    public static func year(of date: Date, calendar: Calendar = .current) -> Int {
+    public static func year(of date: Date, calendar: Calendar = .ski) -> Int {
         let c = calendar.dateComponents([.year, .month], from: date)
         return (c.year ?? 0) - ((c.month ?? 1) < 7 ? 1 : 0)
     }
@@ -23,13 +23,13 @@ public enum SeasonCalendar {
 
 public enum SeasonDays {
     /// One total for each ski day, newest day first.
-    public static func split<T>(_ items: [T], calendar: Calendar = .current, date: (T) -> Date,
+    public static func split<T>(_ items: [T], calendar: Calendar = .ski, date: (T) -> Date,
                                 total: ([T]) -> Double) -> [(day: Date, value: Double)] {
         Dictionary(grouping: items) { calendar.startOfDay(for: date($0)) }
             .map { (day: $0.key, value: total($0.value)) }.sorted { $0.day > $1.day }
     }
     /// The day with the highest total above 0, the latest one of equal days. nil if no day has any.
-    public static func most<T>(_ items: [T], calendar: Calendar = .current, date: (T) -> Date,
+    public static func most<T>(_ items: [T], calendar: Calendar = .ski, date: (T) -> Date,
                                total: ([T]) -> Double) -> (day: Date, value: Double)? {
         split(items, calendar: calendar, date: date, total: total).reduce(nil) { best, day in
             day.value > (best?.value ?? 0) ? day : best
@@ -67,7 +67,7 @@ public extension RunSummary {
         if rated { return nil }
         if phone != nil { return "Recorded with the iPhone only. Technique needs both boot sensors." }
         if turnCount == 0 { return "No turns were detected, so no technique was measured." }
-        if hasGap == true { return "The sensor data has a gap, so this run gets no technique values and no score." }
+        if hasGap == true { return "Part of this run was not measured reliably, so it gets no technique values and no score." }
         return "No reliable boot measurement. Edge angles and technique are unknown for this run."
     }
 }

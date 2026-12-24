@@ -19,7 +19,7 @@ struct RiderWall: View {
         return runs.compactMap { run in
             let s = run.summary
             guard let score = s.altoIQ, s.scoreGroup == group else { return nil }
-            return Ranked(id: run.persistentModelID, score: score, day: run.start)
+            return Ranked(id: run.persistentModelID, score: score, day: run.shownStart)
         }.sorted { $0.score > $1.score }
     }
     var body: some View {
@@ -41,7 +41,7 @@ struct RiderWall: View {
                 }
                 Section("Personal bests") {
                     let evenest = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.max { $0.summary.edgeSimilarity < $1.summary.edgeSimilarity }
-                    let today = runs.counted.filter { Calendar.current.isDateInToday($0.start) }.reduce(0.0) { $0 + $1.descent }
+                    let today = runs.counted.filter { Calendar.current.isDateInToday($0.shownStart) }.reduce(0.0) { $0 + $1.descent }
                     link("\(ScoreName.title), best run",ranking.first.map { String($0.score) },ranking.first.map { .run($0.id) })
                     link("Edge similarity, best run",evenest.map { Show.int($0.summary.edgeSimilarity) + " %" },evenest.map { .metric($0.persistentModelID,nil,.similarity) })
                     LabeledContent("Active Coach streak",value:model.longest > 0 || runs.contains { $0.summary.rated } ? "\(model.longest)" : "--")
@@ -66,10 +66,7 @@ struct RiderWall: View {
                 footer: { Text("Personal marks, not a rank. A mark needs eight turns in a row in one style and stays once unlocked.") }
                 Section("Season badges") {
                     let now = Date()
-                    let year = Calendar.current.component(.year,from:now)
-                    let startYear = Calendar.current.component(.month,from:now) >= 7 ? year : year-1
-                    let start = Calendar.current.date(from:DateComponents(year:startYear,month:7,day:1)) ?? now
-                    let season = runs.counted.filter { $0.start >= start }
+                    let season = runs.counted.filter { SeasonIndex.year(of: $0.shownStart) >= SeasonIndex.year(of: now) }
                     badge("10,000 vertical metres",season.reduce(0.0) { $0 + $1.descent } >= 10000)
                     badge("\(ScoreName.title) Club, 120",season.contains { ($0.summary.altoIQ ?? 0) >= 120 })
                     badge("98 % symmetry",model.symBest >= 98)
@@ -88,6 +85,7 @@ struct RiderWall: View {
             .toolbar { Button("Save") { complete = true; dismiss() } }
             .navigationDestination(for:Route.self) { RouteScreen(route:$0) }
         }
+        .scoreCurtain(.sheet)
     }
 
     /// Row that opens where the value comes from. Without a value there is nothing to open.

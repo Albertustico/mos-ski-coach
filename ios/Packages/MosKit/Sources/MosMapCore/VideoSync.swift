@@ -74,6 +74,8 @@ public struct VideoSync: Equatable, Sendable {
 
     /// Assumption, not measured: an edge change can be placed in the video to about a fifth of a second.
     public static let anchorError = 0.2
+    /// Assumption, not measured: while the app films, its values arrive every 0.1 s and cannot be placed better than that.
+    public static let sharedClockError = 0.1
     /// The file stores the recording time in whole seconds.
     public static let recordingError = 1.0
 
@@ -98,6 +100,13 @@ public struct VideoSync: Equatable, Sendable {
         self.offset = offset; self.uncertainty = uncertainty; basis = .sharedClock
         span = -Double.infinity...Double.infinity
         trackSpan = span
+    }
+
+    /// The app's own film. `firstPicture` is when the camera reported its start, `byEnd` the start worked out from the end
+    /// of the file, both on the clock of the track. Without the report only the end is known, and nothing confirms it.
+    public init(firstPicture: Double?, byEnd: Double) {
+        self.init(offset: firstPicture ?? byEnd,
+                  uncertainty: firstPicture.map { max(abs($0 - byEnd), Self.sharedClockError) } ?? Self.recordingError)
     }
 
     /// Both clocks run at the same speed, so all anchors must give the same offset and keep their order. If they do not,
@@ -138,52 +147,93 @@ public struct VideoSync: Equatable, Sendable {
         return from >= trackSpan.lowerBound - 1e-6 && to <= trackSpan.upperBound + 1e-6
     }
 
+    /// Every moment of the track that the picture at this time of the video may show. nil outside of the confirmed part
+    /// or if nobody knows how sure the match is.
+    public func possible(_ video: Double) -> ClosedRange<Double>? {
+        guard covers(video), uncertainty.isFinite, uncertainty >= 0 else { return nil }
+        let t = trackTime(video)
+        return t - uncertainty...t + uncertainty
+    }
+
     public func trackTime(_ video: Double) -> Double { video + offset }
     public func videoTime(_ track: Double) -> Double { track - offset }
 }
 
-/// Measured values for every picture of a video.
+/// Measured values for every picture of a video. A picture belongs to a stretch of the track, not to a point (see
+/// `VideoSync.possible`): where that stretch reaches into a gap there is no value, where it reaches into another turn
+/// there is none that belongs to one turn.
 public struct VideoTelemetry: Sendable {
     public struct Row: Equatable, Sendable {
         public var point: TrackPoint?       // nil: nothing measured at this moment
         public var index: Int?              // row in the track
         public var distance: Double?        // m since the first picture, nil as long as no speed was known
-        public var turns: Int?              // finished turns since the first measured picture, nil outside the confirmed part
+        public var turns: Int?              // finished turns since the first measured picture, nil if it is not certain
+        /// No turn begins or ends anywhere in the time this picture may show.
+        public var oneTurn = false
+        /// All rows of the track that this picture may show.
+        public var possible: ClosedRange<Int>?
+
+        /// Boot angles belong to one turn, so there are none where the picture may show two.
+        public var edges: (left: Double?, right: Double?) { oneTurn ? point?.edges() ?? (nil, nil) : (nil, nil) }
+
+        /// Value of a list with one entry per row of the track, nil unless every row this picture may show has the same.
+        public func score(in scores: [Int?]) -> Int? {
+            guard let possible, scores.indices.contains(possible.lowerBound), scores.indices.contains(possible.upperBound),
+                  oneTurn || possible.count > 1, let value = scores[possible.lowerBound],
+                  scores[possible].allSatisfy({ $0 == value }) else { return nil }
+            return value
+        }
     }
     public let rows: [Row]
     public var isEmpty: Bool { !rows.contains { $0.point != nil } }
 
-    public init(frames: [Double], sync: VideoSync, track: [TrackPoint], turnEnds: [Double]) {
-        let ends = turnEnds.sorted()
+    /// `frames` and `track` are in order of time.
+    public init(frames: [Double], sync: VideoSync, track: [TrackPoint], turnStarts: [Double] = [], turnEnds: [Double]) {
+        let ends = turnEnds.sorted(), bounds = (turnStarts + turnEnds).sorted()
+        let hold = Self.hold(track)
+        // the times without a measurement between two rows
+        let holes = zip(track, track.dropFirst()).filter { $1.t - $0.t > 2 * hold }.map { (from: $0.t + hold, to: $1.t - hold) }
+        func nearest(_ i: inout Int, _ t: Double) {
+            while i + 1 < track.count, abs(track[i + 1].t - t) <= abs(track[i].t - t) { i += 1 }
+        }
         var out: [Row] = []
         out.reserveCapacity(frames.count)
-        var i = 0, sum: Double?, done = 0
-        var last: (index: Int, point: TrackPoint)?
-        let first = frames.first(where: sync.covers).map(sync.trackTime) ?? 0
+        var i = 0, low = 0, high = 0, hole = 0, bound = 0, done = 0, sum: Double?, last: Int?
+        // a turn that may have ended before the first picture is not counted as one of the video
+        let first = frames.lazy.compactMap(sync.possible).first?.upperBound ?? 0
         let before = ends.filter { $0 <= first }.count
         for f in frames {
             // outside of the confirmed part the picture stays without any value
-            guard sync.covers(f) else { out.append(Row()); continue }
+            guard let range = sync.possible(f), let start = track.first, let end = track.last else { out.append(Row()); continue }
             let t = sync.trackTime(f)
-            while i + 1 < track.count, abs(track[i + 1].t - t) <= abs(track[i].t - t) { i += 1 }
+            nearest(&i, t); nearest(&low, range.lowerBound); nearest(&high, range.upperBound)
             while done < ends.count, ends[done] <= t { done += 1 }
-            var row = Row(turns: max(done - before, 0))
-            if track.indices.contains(i), abs(track[i].t - t) <= TrackReplay.valueAge {
-                if let l = last, i > l.index {
-                    for k in l.index + 1...i {
+            while bound < bounds.count, bounds[bound] <= range.lowerBound { bound += 1 }
+            while hole < holes.count, holes[hole].to <= range.lowerBound { hole += 1 }
+            if abs(track[i].t - t) <= hold {
+                if let last, i > last {
+                    for k in last + 1...i {
                         let dt = track[k].t - track[k - 1].t
                         // no metres for a time without measurements
-                        if dt > 0, dt < 1, let v = track[k].knownSpeed { sum = (sum ?? 0) + min(v, 45) * dt }
+                        if dt > 0, dt <= 2 * hold, let v = track[k].knownSpeed { sum = (sum ?? 0) + min(v, 45) * dt }
                     }
                 }
                 if sum == nil, track[i].knownSpeed != nil { sum = 0 }
-                last = (i, track[i])
-                row.point = track[i]
-                row.index = i
+                last = i
             }
-            row.distance = sum
-            out.append(row)
+            guard range.lowerBound >= start.t - hold, range.upperBound <= end.t + hold,
+                  hole == holes.count || holes[hole].from >= range.upperBound else { out.append(Row()); continue }
+            let oneTurn = bound == bounds.count || bounds[bound] >= range.upperBound
+            out.append(Row(point: track[i], index: i, distance: sum, turns: oneTurn ? max(done - before, 0) : nil,
+                           oneTurn: oneTurn, possible: low...high))
         }
         rows = out
+    }
+
+    /// How far a row speaks for the time around it. Rows come every 0.1 s, with the iPhone alone about every second.
+    private static func hold(_ track: [TrackPoint]) -> Double {
+        let steps = zip(track, track.dropFirst()).map { $1.t - $0.t }.sorted()
+        guard !steps.isEmpty else { return TrackReplay.valueAge }
+        return min(max(TrackReplay.valueAge, 0.75 * steps[steps.count / 2]), ReplayCursor.rowAge / 2)
     }
 }

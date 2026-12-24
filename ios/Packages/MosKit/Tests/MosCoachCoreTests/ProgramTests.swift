@@ -19,6 +19,14 @@ final class ProgramTests: XCTestCase {
         let q = TurnQuality(balance:90,edging:80,rotary:70,rhythm:60)
         XCTAssertEqual(q.iq,124)
         XCTAssertEqual(q.focusIndex,3)
+        // the neutral 50 of a turn without a neighbour is no weakness
+        var first = q; first.rhythm = 50; first.rhythmKnown = false
+        XCTAssertEqual(first.focusIndex,2)
+        XCTAssertFalse(first.focusAdvice.contains("same length"))
+        var m = turn(0); m.quality = first
+        let shown = ScoreExplanation(turn: m, version: AltoScore.currentVersion)
+        XCTAssertEqual(shown.pointsText(3), "Not measured in this turn, counts as a neutral 50")
+        XCTAssertNotNil(shown.points(2))
         XCTAssertEqual(Metric.groups.map(\.count),[3,3,3,3])
         XCTAssertEqual(Set(Metric.groups.flatMap { $0 }).count,12)
         XCTAssertEqual(Metric.pressure.meanValue([turn(0)]),58)

@@ -7,6 +7,30 @@ from pathlib import Path
 from dataclasses import dataclass,field
 from contextlib import closing
 MAX_BLOB=8*1024*1024
+PACKET,MOTION=88,44
+def single(rows):
+    """Rows as they came. Many packets of one side, or samples of the phone, can share one row (RawPack.swift).
+    A pack that does not add up counts as one invalid row."""
+    for row in rows:
+        pack=row.get("pack") if isinstance(row,dict) else None
+        if pack is None:
+            yield row;continue
+        data=pack.get("rows") if isinstance(pack,dict) else None
+        side=pack.get("side") if isinstance(pack,dict) else None
+        size=MOTION if side is None else PACKET
+        if not isinstance(data,bytes) or len(data)%size:
+            yield None;continue
+        n=len(data)//size
+        if side is None:
+            for i in range(n):yield {"phone":struct.unpack_from("<d9f",data,i*size)}
+            continue
+        times=pack.get("arrivals")
+        if not isinstance(times,bytes) or len(times)!=8*n:
+            yield None;continue
+        for i,t in enumerate(struct.unpack(f"<{n}d",times)):
+            r={"side":side,"packet":data[i*size:(i+1)*size]}
+            if not math.isnan(t):r["arrival"]=t
+            yield r
 def finite(x):return type(x) in (int,float) and math.isfinite(x)
 @dataclass
 class Stat:
@@ -97,6 +121,7 @@ def report(path):
             if kind=="cut":counts["manual_pauses"]+=1;reset();continue
             # only the note that a run was deleted later, no break in the stream
             if kind=="gone":counts["deleted_run_notes"]+=1;continue
+            if kind=="zone":continue
             if kind not in ("raw","data"):
                 counts["unknown_record_kind"]+=1;reset();continue
             counts["raw_records" if kind=="raw" else "legacy_data_records"]+=1
@@ -107,7 +132,7 @@ def report(path):
                 if not isinstance(rows,list):raise ValueError
             except Exception:
                 counts["unreadable_records"]+=1;reset();continue
-            for row in rows:
+            for row in single(rows):
                 if not isinstance(row,dict):
                     counts["invalid_rows"]+=1;reset();continue
                 if "packet" not in row:

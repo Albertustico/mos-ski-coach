@@ -11,6 +11,8 @@ struct CrewView: View {
     }
     @Environment(AppModel.self) private var model
     @State private var board = Board.msi
+    @State private var period = CrewPeriod.all
+    private var rough: Bool { board == .moguls }
     @State private var importing = false
     @State private var file: URL?
     @State private var message: String?
@@ -19,27 +21,32 @@ struct CrewView: View {
     @State private var open: UUID?
     @State private var leaving: CrewEntry?
 
-    private func score(_ e: CrewEntry) -> Int {
-        switch board {
-        case .msi: return e.msi
-        case .moguls: return e.moguls
-        }
-    }
-
     private func scoreText(_ e: CrewEntry) -> String {
-        let s = score(e)
+        let s = e.score(rough: rough, in: period)
         return s == 0 ? "--" : "\(s)"
     }
 
     var body: some View {
         @Bindable var model = model
         Screen(title: "Friends") {
-            Text("Places only count for the same kind of turns and the same score version. A friend with an older file has to share again.").font(.footnote)
+            Text("Places only count for the same kind of turns and the same score version. A friend with an older file has to share again.").font(MosFont.of(13))
             HStack(spacing: 8) {
                 ForEach(Board.allCases, id: \.self) { b in
                     Button(b.title) { board = b }.buttonStyle(BigButtonStyle(filled: board == b))
                 }
             }
+            HStack(spacing: 8) {
+                ForEach(CrewPeriod.allCases, id: \.self) { p in
+                    Button { period = p } label: {
+                        Text(p.title).font(MosFont.of(13, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(period == p ? Color.white : MosColor.text)
+                            .background(period == p ? MosColor.iceBlue : MosColor.tile, in: Capsule())
+                    }.buttonStyle(.plain).accessibilityAddTraits(period == p ? .isSelected : [])
+                }
+            }
+            Text(period == .all ? "Only the cards on this iPhone." : "Only the cards on this iPhone. The time is when the score was skied. A card does not know what was skied after it was shared.")
+                .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             ranking
             Card {
                 Text("Your name").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
@@ -70,6 +77,7 @@ struct CrewView: View {
                 message = error.localizedDescription
             }
         }
+        .scoreCurtain(.sheet)
     }
 
     /// Everybody in the file by name. Nothing is in the list before the button is pressed.
@@ -103,13 +111,14 @@ struct CrewView: View {
     }
 
     private var ranking: some View {
-        let list = board == .msi ? model.crewRanking : model.roughRanking
+        let list = model.crewRanking(rough: rough, in: period)
         return Card {
             if let style = list.style { Text(style.title).font(MosFont.of(14)).foregroundStyle(MosColor.secondary) }
             ForEach(Array(list.ranked.enumerated()), id: \.element.id) { i, e in
                 row(e, place: i + 1)
                 if open == e.id { details(e) }
             }
+            if period != .all && list.ranked.isEmpty { Text("No score in this time on any card.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary) }
             // no place without a value that compares
             ForEach(list.others) { e in
                 row(e, place: nil)
@@ -137,13 +146,19 @@ struct CrewView: View {
 
     private func details(_ e: CrewEntry) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let date = e.scoreDate(rough: rough, in: period) {
+                Text("\(board.title) \(scoreText(e)) skied on \(Show.shortDay(date)).").font(MosFont.of(14))
+            } else if e.score(rough: rough, in: period) == 0 {
+                Text(e.missingScore(rough: rough, in: period)).font(MosFont.of(14))
+            }
             HStack {
                 Stat(title: "\(ScoreName.title), best run", value: e.msi > 0 ? String(e.msi) : "--")
                 Stat(title: "Edge median", value: e.edge > 0 ? "\(e.edge)°" : "--")
                 Stat(title: "Rough snow", value: e.moguls > 0 ? String(e.moguls) : "--")
             }
             if e.msi > 0 { Text(CrewRanking.style(e.msiGroup).map { "Score in \($0.title.lowercased())." } ?? "The kind of turns is unknown.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
-            Text("From \(Show.shortDay(e.updated)). Unknown values show --.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+            if period != .all { Text("All time on this card:").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
+            Text("Card from \(Show.shortDay(e.updated)). Unknown values show --.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
         }.padding(.bottom, 10)
     }
 

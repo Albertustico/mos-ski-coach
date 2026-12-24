@@ -7,6 +7,8 @@ import MosCoachCore
 struct IQDial: View {
     let score: Int?
     var size: CGFloat = 94
+    /// A single turn has a turn quality, not an Alto:IQ.
+    var label = ScoreName.title
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         ZStack {
@@ -17,7 +19,7 @@ struct IQDial: View {
                 .animation(reduced ? nil : .spring(response: 0.42, dampingFraction: 0.87), value: score)
             VStack(spacing: 0) {
                 Text(score.map(String.init) ?? "--").font(MosFont.of(size*0.29,.medium)).monospacedDigit().foregroundStyle(MosColor.text)
-                Text(ScoreName.title).font(MosFont.of(size*0.115)).foregroundStyle(MosColor.secondary)
+                Text(label).font(MosFont.of(size*0.115)).foregroundStyle(MosColor.secondary)
             }
         }.frame(width:size,height:size).padding(4).accessibilityElement(children:.combine)
     }
@@ -61,6 +63,7 @@ struct IQDetail: View {
         }
         .foregroundStyle(MosColor.text).buttonStyle(.plain)
         .task { await compare() }
+        .scoreCurtain(.sheet)
     }
 
     private var content: some View {
@@ -78,7 +81,8 @@ struct IQDetail: View {
             if let quality {
                 Card {
                     HStack(spacing:20) {
-                        IQDial(score:single ? quality.iq : run?.summary.altoIQ ?? quality.iq,size:115)
+                        IQDial(score:single ? quality.iq : run?.summary.altoIQ ?? quality.iq,size:115,
+                               label:single ? "Turn quality" : ScoreName.title)
                         VStack(alignment:.leading,spacing:6) {
                             Text("PRIMARY FOCUS").font(.caption.bold()).tracking(1)
                             Text(Metric.pillars[quality.focusIndex]).font(.title2.bold())
@@ -122,7 +126,8 @@ struct IQDetail: View {
                 .font(.footnote).foregroundStyle(MosColor.secondary)
         }.padding(.top,22).background(MosColor.background)
         .safeAreaInset(edge:.bottom) {
-            Button("Done"){ dismiss() }.buttonStyle(BigButtonStyle(filled:true)).padding()
+            // with a ground of its own, so that the lines do not run behind the button
+            Button("Done"){ dismiss() }.buttonStyle(BigButtonStyle(filled:true)).padding().background(MosColor.background)
         }
     }
 
@@ -137,15 +142,21 @@ struct IQDetail: View {
         // a record only counts against runs scored in the same way and with the same kind of turn
         let group = self.run?.summary.scoreGroup
         let version = self.run == nil ? AltoScore.currentVersion : self.run?.summary.scoreVersion
-        for run in runs where run.summary.rated && (single ? run.summary.scoreVersion == version : group == nil || run.summary.scoreGroup == group) {
-            if single {
-                for r in run.turns {
-                    guard let t = try? decoder.decode(TurnMetrics.self,from:r.metricsData),
-                          t.reliable == true, let q = t.quality else { continue }
+        let rivals = runs.filter { run in run.summary.rated && (single ? run.summary.scoreVersion == version : group == nil || run.summary.scoreGroup == group) }
+        if single {
+            // in parts, so that the turns of a season never lie in memory as a whole
+            for part in stride(from:0,to:rivals.count,by:20) {
+                let some = Array(rivals[part..<min(part+20,rivals.count)])
+                guard let read = await RunDigests.turns(some) else { return }
+                for t in some.flatMap({ read[$0.persistentModelID] ?? [] }) where t.reliable == true {
+                    guard let q = t.quality else { continue }
                     maxima = zip(maxima,scores(q)).map { max($0.0,$0.1) }
                     if q.iq > (top ?? -1) { top=q.iq; winning=[t] }
                 }
-            } else if let q = run.summary.scoredQuality, let iq = run.summary.altoIQ {
+            }
+        }
+        for run in single ? [] : rivals {
+            if let q = run.summary.scoredQuality, let iq = run.summary.altoIQ {
                 maxima = zip(maxima,scores(q)).map { max($0.0,$0.1) }
                 if iq > (top ?? -1) {
                     top=iq; winner=run.summary
@@ -167,12 +178,12 @@ struct IQDetail: View {
         }
     }
     private func input(_ run: Run) -> PisteRunInput {
-        PisteRunInput(id: "\(run.persistentModelID)", start: run.start, summary: run.summary, turns: run.turns.map(\.metricsData),
-                      track: Data(), notedSnow: model.dayNote(on: run.start).snow)
+        PisteRunInput(id: "\(run.persistentModelID)", start: run.shownStart, summary: run.summary, turns: run.turns.map(\.metricsData),
+                      track: Data(), notedSnow: model.dayNote(on: run.shownStart).snow)
     }
 
     private func pillar(_ i: Int, _ explained: ScoreExplanation) -> some View {
-        let v = quality.map { scores($0)[i] }
+        let v = quality.flatMap { i == 3 && $0.rhythmKnown == false ? nil : scores($0)[i] }
         return Card {
             if let id = run?.persistentModelID {
                 NavigationLink(value: Route.figure(id, nil, .pillar(i), turn: turn)) { head(i, v, explained.pointsText(i), arrow: true) }.accessibilityHint("Opens the chart")

@@ -10,6 +10,8 @@ import SwiftUI
 struct RunAnalysis {
     var rows: [TurnMetrics] = []
     var track: [TrackPoint] = []
+    /// Tells a run without GPS from one whose track is damaged. Turns and score do not depend on it.
+    var trackStatus = StoredTrack.Status.empty
     var segments: [SkillSegment] = []
     /// The usual level of the run next to its best 8 turns. No score: never used for records or trophies.
     var median: AltoMedian?
@@ -23,13 +25,14 @@ struct RunAnalysis {
 
     @MainActor static func of(_ run: Run) -> RunAnalysis {
         let id = run.persistentModelID
-        let revision = Revision(summary: run.summaryData, turns: run.turns.count)
+        let revision = Revision(summary: run.summaryData, turns: run.turnCount)
         if let known = cache[id], known.revision == revision { return known.analysis }
         let summary = run.summary
         let decoder = JSONDecoder()
         var a = RunAnalysis()
         a.rows = run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
-        a.track = run.track
+        let stored = run.storedTrack
+        (a.track, a.trackStatus) = (stored.points, stored.status)
         a.technique = summary.rated
         if a.technique { a.segments = SkillSegment.split(a.rows, scoreVersion: summary.scoreVersion) } else {
             // a gap or a missing boot measurement makes every technique value of the run unusable, not only the turns next to it
@@ -101,10 +104,12 @@ struct RouteScreen: View {
     @Query(sort: \Run.start) private var runs: [Run]
     private func run(_ id: PersistentIdentifier) -> Run? { runs.first { $0.persistentModelID == id } }
 
-    var body: some View {
+    var body: some View { screen.scoreCurtain(.page) }
+
+    @ViewBuilder private var screen: some View {
         switch route {
         case .profile: ProfileView(runs: runs)
-        case .day(let date): DayView(date: date, runs: runs.filter { Calendar.current.isDate($0.start, inSameDayAs: date) })
+        case .day(let date): DayView(date: date, runs: runs.filter { Calendar.current.isDate($0.shownStart, inSameDayAs: date) })
         case .run(let id): found(id) { RunDetailView(run: $0) }
         case .segment(let id, let i): found(id) { SegmentView(run: $0, index: i) }
         case .metrics(let id, let i): found(id) { MetricsView(run: $0, segment: i) }
@@ -174,8 +179,10 @@ struct DayView: View {
                     }
                     bestByStyle
                     DaySummary(date: date, runs: runs)
+                    TrainedSkillsCard(date: date)
                     if !runs.isEmpty {
                         DayNoteCard(date: date)
+                        RecordingNotesCard(runs: runs)
                         DayPhotosCard(date: date)
                     }
                 }
@@ -284,7 +291,7 @@ struct DayView: View {
                         if a.track.count > 1 { MapLegend(speed: !edge) }
                     }
                 }
-                .overlay { if a.track.isEmpty { NoMapNote() } }
+                .overlay { if a.track.isEmpty { NoMapNote(status: a.trackStatus) } }
         } else {
             MosMapView(styleVersion: model.maps.version).dayStyle(light)
         }
@@ -327,7 +334,7 @@ struct DayView: View {
             NavigationLink(value: Route.run(id)) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Caps(run.summary.phone?.manual == true ? "Recording (\(Show.clock(run.start)))" : "Run \(run.number) (\(Show.clock(run.start)))",
+                        Caps(run.summary.phone?.manual == true ? "Recording (\(Show.clock(run.shownStart)))" : "Run \(run.number) (\(Show.clock(run.shownStart)))",
                              size: 12, color: MosColor.text)
                         Spacer()
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
@@ -422,8 +429,9 @@ struct MapLegend: View {
 }
 
 struct NoMapNote: View {
+    let status: StoredTrack.Status
     var body: some View {
-        Text("No track. There was no GPS signal during this run.").font(MosFont.of(13, .medium)).multilineTextAlignment(.center)
+        Text(status.note ?? "No track.").font(MosFont.of(13, .medium)).multilineTextAlignment(.center)
             .padding(.horizontal, 18).padding(.vertical, 11).background(MosColor.card, in: Capsule()).allowsHitTesting(false)
     }
 }
@@ -457,7 +465,7 @@ struct SegmentView: View {
                             if a.track.count > 1 { MapLegend(speed: speed) }
                         }
                     }
-                    .overlay { if a.track.isEmpty { NoMapNote() } }
+                    .overlay { if a.track.isEmpty { NoMapNote(status: a.trackStatus) } }
                 if a.segments.indices.contains(index) { content(a, a.segments[index]) }
                 else { Text("This segment is no longer available.").padding() }
             }
@@ -477,7 +485,8 @@ struct SegmentView: View {
     private func pins(_ a: RunAnalysis) -> [MapPin] {
         a.range(index).compactMap { i in
             a.rows[i].position(on: a.track).map {
-                MapPin(id: String(i), title: "Turn \(i + 1)", lat: $0.0, lon: $0.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
+                MapPin(id: String(i), title: "Turn \(i + 1)", lat: $0.0, lon: $0.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left",
+                       small: a.range(index).count > 6)
             }
         }
     }
@@ -538,7 +547,7 @@ struct SegmentView: View {
                 Text(mean.map { Show.int($0) + "°" } ?? "--").font(MosFont.of(15, .medium))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(18).instrumentCard()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(18).frame(minHeight: 102).instrumentCard()
         .accessibilityElement(children: .combine)
     }
 
@@ -554,7 +563,7 @@ struct SegmentView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(18).instrumentCard()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(18).frame(minHeight: 102).instrumentCard()
         .accessibilityElement(children: .combine)
     }
 
@@ -817,7 +826,7 @@ struct MetricView: View {
                     AverageTurnPath(rows: scored.filter { $0.reliable == true }, points: a.track)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
                 MotionCard(run: run, turn: pick)
-                TrendLink(date: run.start, value: .metric(metric))
+                TrendLink(date: run.shownStart, value: .metric(metric))
             }
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
@@ -860,6 +869,7 @@ struct TurnBars: View {
     private let plotHeight: CGFloat = 182
     private let top: CGFloat = 84
     private static let bubbleSize = CGSize(width: 95, height: 60)
+    private static let bubbleMark = "bubble"
     private let axis: CGFloat = 34
 
     var body: some View {
@@ -876,10 +886,15 @@ struct TurnBars: View {
                     ZStack(alignment: .topLeading) {
                         if let goal = series.goal, goal.value < limit { zone(goal, limit, width: geo.size.width) }
                         grid(limit, width: geo.size.width)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            bars(shown, limit: limit, step: step, room: room)
+                        ScrollViewReader { proxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                bars(shown, limit: limit, step: step, room: room)
+                            }
+                            .scrollDisabled(step * CGFloat(shown.count) <= room + 1)
+                            // a long run scrolls, the bubble of the picked turn must not be cut at the edge
+                            .onAppear { proxy.scrollTo(Self.bubbleMark) }
+                            .onChange(of: pick) { _, _ in withAnimation { proxy.scrollTo(Self.bubbleMark) } }
                         }
-                        .scrollDisabled(step * CGFloat(shown.count) <= room + 1)
                         .frame(width: room).offset(x: axis)
                     }
                 }.frame(height: top + plotHeight + 22)
@@ -950,6 +965,11 @@ struct TurnBars: View {
             if let pick, shown.indices.contains(pick) {
                 bubble(pick, shown[pick], x: step * (CGFloat(pick) + 0.5), total: total,
                        barTop: top + plotHeight * (1 - CGFloat(min(1, max(0, (shown[pick] ?? 0) / limit)))))
+                // Takes the place of the bubble in the layout, an offset alone would not be found by scrollTo.
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: bubbleLeft(step * (CGFloat(pick) + 0.5), total), height: 1)
+                    Color.clear.frame(width: Self.bubbleSize.width, height: 1).id(Self.bubbleMark)
+                }.allowsHitTesting(false)
             }
         }
         .frame(width: total, height: top + plotHeight + 22, alignment: .topLeading)

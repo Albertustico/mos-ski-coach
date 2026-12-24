@@ -29,7 +29,7 @@ import SwiftData
         var random = SplitMix(state: 7)
         for (n, day) in days.enumerated() {
             let morning = today.addingTimeInterval(Double(-day.ago) * 86_400 + 9.4 * 3600)
-            let session = store.beginSession(at: morning)
+            guard let session = store.beginSession(at: morning) else { return }
             var clock = 0.0
             for (i, styles) in day.runs.enumerated() {
                 let run = make(styles, start: clock, line: i, form: Double(n) * 2.5, poses: n == 3, random: &random)
@@ -50,7 +50,7 @@ import SwiftData
         incomplete(store, today, &random)
         // one day of the season before
         let old = today.addingTimeInterval(-300 * 86_400 + 10 * 3600)
-        let session = store.beginSession(at: old)
+        guard let session = store.beginSession(at: old) else { return }
         let run = make([medium, short], start: 0, line: 1, form: -4, random: &random)
         add(run, 1, old, session, store)
         store.finish(session, at: old.addingTimeInterval(run.summary.end))
@@ -64,7 +64,7 @@ import SwiftData
     /// One day with a run for every kind of missing data.
     private static func incomplete(_ store: MosStore, _ today: Date, _ random: inout SplitMix) {
         let morning = today.addingTimeInterval(Double(-incompleteDay) * 86_400 + 9.4 * 3600)
-        let session = store.beginSession(at: morning)
+        guard let session = store.beginSession(at: morning) else { return }
         var clock = 0.0
         func save(_ run: FinishedRun, _ kind: Case) {
             add(run, kind.rawValue, morning, session, store)

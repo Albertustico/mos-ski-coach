@@ -95,6 +95,8 @@ public struct SensorInfo: Equatable, Sendable {
     public var timeGaps = 0
     /// Packets with readings in this connection. They only come during a recording.
     public var packets = 0
+    /// Steps between "connected" and "measures", all of this connection. See `stage`.
+    public internal(set) var link = SensorLink()
     public init() {}
 
     /// A status of this connection. A sensor of the other side or with an unknown firmware counts as faulty, so its readings are not used.
@@ -105,6 +107,7 @@ public struct SensorInfo: Equatable, Sendable {
         battery = power?.percent
         flashError = s.flashError
         imuError = s.imuError || side != s.side || !s.firmware.hasPrefix("2.")
+        link.status(at: now)
     }
 
     /// The sensor left out readings itself, so this is not about the radio. Two packets are needed to compare their times.

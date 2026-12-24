@@ -47,8 +47,11 @@ public enum MapStyleLoader {
 /// A place on the map. `color` is 0xRRGGBB, `symbol` an SF Symbol.
 public struct MapPin: Equatable, Sendable, Identifiable {
     public var id: String, title: String, lat: Double, lon: Double, color: UInt32, symbol: String
-    public init(id: String, title: String, lat: Double, lon: Double, color: UInt32 = 0x38BDF8, symbol: String = "mappin") {
+    /// A small dot without its symbol, for places that lie close to each other.
+    public var small: Bool
+    public init(id: String, title: String, lat: Double, lon: Double, color: UInt32 = 0x38BDF8, symbol: String = "mappin", small: Bool = false) {
         self.id = id; self.title = title; self.lat = lat; self.lon = lon; self.color = color; self.symbol = symbol
+        self.small = small
     }
 }
 
@@ -173,15 +176,17 @@ public struct MosMapView: UIViewRepresentable {
             selection(pin.pin.id)
         }
         var tap: ((Double, Double, Double) -> Void)?
-        private struct Drawn: Equatable { var count: Int; var first, last: Double? }
-        private var drawn: Drawn?
+        /// What of `track` was drawn. A recording grows for hours, so only its open end is drawn again.
+        private var line = GrowingTrack()
+        /// False: the map has nothing of it, or in the wrong colours.
+        private var drawn = false
         private var cursor: ReplayPosition?
         private var section: ClosedRange<Double>?
         private var overlaid = false
         private var fitted = false
         private var shown: [MapPin] = []
 
-        func redraw() { drawn = nil }
+        func redraw() { drawn = false }
 
         private var highlight: [[PisteDirectory.Place]] = []
         private var highlighted = false
@@ -240,7 +245,7 @@ public struct MosMapView: UIViewRepresentable {
             self.section = section
             guard let style = v.style, let dot = style.source(withIdentifier: "cursor") as? MLNShapeSource,
                   let area = style.source(withIdentifier: "area") as? MLNShapeSource,
-                  let line = style.source(withIdentifier: "section") as? MLNShapeSource else { overlaid = false; return }
+                  let marked = style.source(withIdentifier: "section") as? MLNShapeSource else { overlaid = false; return }
             overlaid = true
             if let p = cursor {
                 let f = MLNPointFeature()
@@ -254,11 +259,13 @@ public struct MosMapView: UIViewRepresentable {
                 area.shape = nil
             }
             guard newSection else { return }
-            let steps = section.map { TrackReplay(track).steps(in: $0) } ?? []
-            line.shape = steps.isEmpty ? nil : MLNShapeCollectionFeature(shapes: steps.map { a, b in
-                var c = [CLLocationCoordinate2D(latitude: a.lat, longitude: a.lon), CLLocationCoordinate2D(latitude: b.lat, longitude: b.lon)]
-                return MLNPolylineFeature(coordinates: &c, count: 2)
-            })
+            let steps = section.map { line.steps(in: $0) } ?? []
+            marked.shape = steps.isEmpty ? nil : MLNShapeCollectionFeature(shapes: steps.map { feature($0) })
+        }
+
+        private func feature(_ s: GrowingTrack.Step) -> MLNPolylineFeature {
+            var c = [CLLocationCoordinate2D(latitude: s.from.lat, longitude: s.from.lon), CLLocationCoordinate2D(latitude: s.to.lat, longitude: s.to.lon)]
+            return MLNPolylineFeature(coordinates: &c, count: 2)
         }
 
         @objc func press(_ g: UILongPressGestureRecognizer) {
@@ -283,9 +290,21 @@ public struct MosMapView: UIViewRepresentable {
         public func mapView(_ mapView: MLNMapView, viewFor annotation: MLNAnnotation) -> MLNAnnotationView? {
             guard let p = (annotation as? PinAnnotation)?.pin else { return nil }
             let v = MLNAnnotationView(annotation: annotation, reuseIdentifier: nil)
+            let fill = UIColor(red: CGFloat(p.color >> 16 & 0xFF) / 255, green: CGFloat(p.color >> 8 & 0xFF) / 255, blue: CGFloat(p.color & 0xFF) / 255, alpha: 1)
+            if p.small {
+                // 28 points to touch, 10 points to see
+                v.frame = CGRect(x: 0, y: 0, width: 28, height: 28)
+                let dot = UIView(frame: v.bounds.insetBy(dx: 9, dy: 9))
+                dot.backgroundColor = fill
+                dot.layer.cornerRadius = 5
+                dot.layer.borderWidth = 1
+                dot.layer.borderColor = UIColor.black.cgColor
+                v.addSubview(dot)
+                return v
+            }
             v.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
             v.layer.cornerRadius = 17
-            v.backgroundColor = UIColor(red: CGFloat(p.color >> 16 & 0xFF) / 255, green: CGFloat(p.color >> 8 & 0xFF) / 255, blue: CGFloat(p.color & 0xFF) / 255, alpha: 1)
+            v.backgroundColor = fill
             let i = UIImageView(image: UIImage(systemName: p.symbol))
             i.tintColor = .black
             i.contentMode = .scaleAspectFit
@@ -296,7 +315,7 @@ public struct MosMapView: UIViewRepresentable {
         public func mapView(_ mapView: MLNMapView, annotationCanShowCallout annotation: MLNAnnotation) -> Bool { annotation is PinAnnotation }
 
         public func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
-            drawn = nil
+            drawn = false
             overlaid = false
             draw(on: mapView)
             highlighted = false
@@ -307,22 +326,26 @@ public struct MosMapView: UIViewRepresentable {
         /// One line feature per GPS step with its value as property `ea`. Without a measured value the property is missing
         /// and the line is grey. The colours are in TrackScale.
         func draw(on v: MLNMapView) {
-            let now = Drawn(count: track.count, first: track.first?.t, last: track.last?.t)
-            guard now != drawn, let source = v.style?.source(withIdentifier: "track") as? MLNShapeSource else { return }
-            drawn = now
+            guard let source = v.style?.source(withIdentifier: "track") as? MLNShapeSource,
+                  let end = v.style?.source(withIdentifier: "track_open") as? MLNShapeSource else { return }
+            var change = line.update(track)
+            if !drawn { change = .all }
+            guard change != .none else { return }
+            drawn = true
             overlaid = false        // the section belongs to the old track
-            let features = TrackReplay(track).steps().map { a, p in
-                var line = [CLLocationCoordinate2D(latitude: a.lat, longitude: a.lon),
-                            CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)]
-                let f = MLNPolylineFeature(coordinates: &line, count: UInt(line.count))
-                // one colour ramp from 0 to 70, so speed uses km/h on the same scale
-                let value = colour == .speed ? p.knownSpeed.map { $0 * 3.6 } : p.strongestEdge()
-                if let value { f.attributes = ["ea": value] }
-                return f
+            func shape(_ steps: [GrowingTrack.Step]) -> MLNShape {
+                MLNShapeCollectionFeature(shapes: steps.map { s in
+                    let f = feature(s)
+                    // one colour ramp from 0 to 70, so speed uses km/h on the same scale
+                    if let value = colour == .speed ? s.speed.map({ $0 * 3.6 }) : s.edge { f.attributes = ["ea": value] }
+                    return f
+                })
             }
-            source.shape = MLNShapeCollectionFeature(shapes: features)
+            if change == .all { source.shape = shape(line.closed) }
+            end.shape = shape(line.open)
+            guard fitTrack, !fitted else { return }
             let placed = track.filter(\.hasPosition)
-            guard fitTrack, !fitted, let first = placed.first else { return }
+            guard let first = placed.first else { return }
             fitted = true       // only once, the replay shows growing parts of the same track
             var sw = CLLocationCoordinate2D(latitude: first.lat, longitude: first.lon), ne = sw
             for p in placed {

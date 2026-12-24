@@ -88,8 +88,8 @@ public struct Coach: Sendable {
             recent = []; streak = 0; pendingAFrame = nil
             return nil
         }
-        // with the phone a missing turn is dropped without a word, the turns around it do not follow each other
-        if usesPhone, let last = recent.last, m.start - last.end > AltoScore.maxPause { recent = []; streak = 0 }
+        // a missing turn is dropped without a word, the turns around it do not follow each other
+        if let last = recent.last, m.start - last.end > AltoScore.maxPause { recent = []; streak = 0 }
         recent.append(m)
         if recent.count > 6 { recent.removeFirst() }
         if usesPhone { return phoneTurn(m, t: t) }
@@ -159,7 +159,7 @@ public struct Coach: Sendable {
             guard let ms = m.transitionMS else { return nil }
             return say(Cue("transition_result", [ms]), t)
         case .rhythm:
-            guard recent.count >= 3, let q = m.quality else { return nil }
+            guard recent.count >= 3, let q = m.quality, q.rhythmKnown != false else { return nil }
             return say(Cue(q.rhythm >= 75 ? "rhythm_ok" : "rhythm_fix"), t)
         }
     }
@@ -283,10 +283,11 @@ public struct Coach: Sendable {
     }
 
     private func phoneRunFinished(_ s: RunSummary) -> [Cue] {
-        // both sentences name the top speed, so without one they are left out
+        // the sentences name the top speed and one of them the lean, so without these they are left out
         let speed = s.measuredTopSpeed.map { Int(($0 * 3.6).rounded()) }
         guard let p = s.phone, s.turnCount > 0 else { return speed.map { [Cue("phone_glide", [runNumber, $0])] } ?? [] }
-        var cues = speed.map { [Cue("phone_summary", [runNumber, s.turnCount, $0, Int(p.maxInclination.rounded())])] } ?? []
+        var cues: [Cue] = []
+        if let speed, let lean = p.maxInclination { cues.append(Cue("phone_summary", [runNumber, s.turnCount, speed, Int(lean.rounded())])) }
         if s.turnCount >= 10, let l = p.leftSeconds, let r = p.rightSeconds, abs(l - r) > 0.25 * max(l, r) {
             cues.append(Cue("phone_asym", side: l < r ? .left : .right))
         }
@@ -331,7 +332,8 @@ public enum CoachChat {
                                      "Am I in the backseat?", "How fast was I?"]
 
     /// `all`: the runs of today, oldest first. A descent that may have been a gondola or a bus counts only after a yes.
-    public static func answer(_ question: String, runs all: [RunSummary], memory: CoachMemory) -> String {
+    /// `hidingScore`: focus mode, see `ScoreCurtain`.
+    public static func answer(_ question: String, runs all: [RunSummary], memory: CoachMemory, hidingScore: Bool = false) -> String {
         let runs = all.filter(\.countsInTotals)
         if runs.isEmpty, all.contains(where: \.needsConfirmation) {
             return "I only have a descent without recognized turns today. It counts once you confirm that it was a ski run."
@@ -366,7 +368,9 @@ public enum CoachChat {
         let scores = runs.comparableScores
         let heights = runs.compactMap(\.measuredDescent)
         var text = "Today: \(count(runs.count, "run")), \(turns(runs)), \(vertical(heights, of: runs.count))."
-        if let best = scores.max(), let now = scores.last {
+        if hidingScore {
+            text += " " + ScoreCurtain.answer
+        } else if let best = scores.max(), let now = scores.last {
             text += " Best \(ScoreName.title) \(best), most recent \(now)."
         } else {
             text += " I need more reliable turns for your \(ScoreName.title)."
@@ -384,7 +388,7 @@ public enum CoachChat {
         }
         var text = "Last run: \(turns([s])), \(vertical(s.measuredDescent.map { [$0] } ?? [], of: 1)), "
             + (s.measuredTopSpeed.map { "top speed \(i($0 * 3.6)) km/h." } ?? "top speed unknown.")
-        if s.turnCount > 0 { text += " Estimated lean up to \(i(p.maxInclination)) degrees." }
+        if s.turnCount > 0, let lean = p.maxInclination { text += " Estimated lean up to \(i(lean)) degrees." }
         if let r = p.rhythm { text += " Rhythm \(i(r)) out of 100. \(advice(.rhythm))" } else { text += " I need at least 8 turns in a row to judge your rhythm." }
         return text
     }

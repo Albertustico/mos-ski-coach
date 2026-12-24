@@ -91,8 +91,9 @@ final class TimeWindowTests: XCTestCase {
             _ = e.process(t: 199.0 / 104 + gap, b, b)
             return e.live.g
         }
-        XCTAssertEqual(load(after: 1.0 / 104), 1 + 2 * exp(-2 * .pi * 5 / 104), accuracy: 1e-9)
-        XCTAssertEqual(load(after: 0.1), 1 + 2 * exp(-2 * .pi * 5 * 0.1), accuracy: 1e-9)
+        func expected(_ gap: Double) -> Double { 3 - 2 * pow(1 - exp(-2 * .pi * 3 * gap), 2) }     // two passes of 3 Hz
+        XCTAssertEqual(load(after: 1.0 / 104), expected(1.0 / 104), accuracy: 1e-9)
+        XCTAssertEqual(load(after: 0.1), expected(0.1), accuracy: 1e-9)
         XCTAssertEqual(load(after: 20), 1, accuracy: 1e-9)
     }
 

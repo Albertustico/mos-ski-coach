@@ -85,9 +85,9 @@ struct SkiPanel: View {
                 }
             }.background { Capsule().fill(MosColor.background).padding(.vertical, 4) }.sensoryFeedback(.selection, trigger: section)
             switch section {
-            case .activity: activity
+            case .activity: if model.hidesScores { FocusNote() } else { activity }
             case .coaching: coaching
-            case .friends: friends
+            case .friends: if model.hidesScores { FocusNote() } else { friends }
             }
         }
         .sheet(isPresented: $crew) { CrewView() }
@@ -275,12 +275,16 @@ private struct PickPage<Content: View>: View {
     var spacing: CGFloat = 15
     @ViewBuilder var content: Content
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         GeometryReader { geo in
             ScrollView {
                 VStack(spacing: spacing) {
                     Text(title).font(MosFont.of(13.5, .medium)).frame(height: 20).padding(.bottom, gap - spacing).accessibilityAddTraits(.isHeader)
                     content
+                    if typeSize.isAccessibilitySize {
+                        Button { dismiss() } label: { PickCard(title: "Close", pale: true) { Image(systemName: "xmark") } }
+                    }
                 }
                 .padding(.horizontal, 17).padding(.bottom, 14).frame(maxWidth: 620)
                 .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
@@ -305,8 +309,8 @@ struct ModePicker: View {
     }
 
     @ViewBuilder private var modes: some View {
-        row(.track, "Record all of your skiing without audio. With both boot sensors you see your \(ScoreName.title) after each run.")
-        row(.flow, "Also get tips to improve your \(ScoreName.title) when you stop or ride the lift.")
+        row(.track, "No audio. Your \(ScoreName.title) after each run, with both sensors.")
+        row(.flow, "Also get tips on your \(ScoreName.title) at stops and on the lift.")
         row(.pro, "Also get skill coaching to beat your best level.")
         Spacer().frame(height: 53)
         row(.active, "", pale: true)
@@ -350,7 +354,7 @@ struct ModePicker: View {
     private func best(_ goal: String) -> String {
         switch goal {
         case "Even Edges": return "Tip both boots by the same amount, at your own pace."
-        default: return "Keep every turn the same length." + (model.bestConsistency > 0 ? " Best: \(model.bestConsistency) % even" : "")
+        default: return "Keep every turn the same length." + (model.bestConsistency > 0 && !model.hidesScores ? " Best: \(model.bestConsistency) % even" : "")
         }
     }
     private func start(_ title: String, _ text: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
@@ -404,6 +408,11 @@ struct SkillPicker: View {
 struct MetricPicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    let report: SkillReport
+    /// Monitor follows one value. A recommendation exists only if the lowest level of the style is measured with exactly such a value.
+    private var recommended: Metric? {
+        report.recommendedCard?.skill.flatMap { skill in Metric.allCases.first { $0.skill == skill } }
+    }
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
@@ -432,6 +441,14 @@ struct MetricPicker: View {
                             })
                         }
                     } else {
+                        if let metric = recommended {
+                            Text("I'll choose").font(MosFont.of(17, .bold)).padding(.leading, 6)
+                            group("", [Option(id: "Recommended", text: "\(metric.label): your lowest level in \(model.discipline.rawValue).", on: false) {
+                                model.monitorIQ = false
+                                model.targetStyle = .monitor
+                                model.metric = metric
+                            }])
+                        }
                         group("", [option(ScoreName.title, "Hear the score of each turn.", model.monitorIQ) { model.monitorIQ = true }])
                         ForEach([2, 1, 0, 3], id: \.self) { i in group(Metric.pillars[i], Metric.groups[i].map(single)) }
                         group("Boots", [single(.sync), single(.rotation)])
@@ -513,7 +530,7 @@ struct FeedbackOptions: View {
                     Text(model.assistant.armed ? "Microphone active · say Hey Coach" : "Listening pauses at speed or in sustained noise. Needs offline speech recognition on this iPhone.").font(.caption)
                 }
                 Toggle("During turns",isOn:$settings.liveAudio)
-                Text("When you stop").font(.headline)
+                Text("When you stop").font(MosFont.of(17, .semibold))
                 Toggle("Chairlift only",isOn:$settings.liftOnly)
                 if !model.scoreOnly { Toggle(ScoreName.title,isOn:$settings.reportIQ) }
                 Toggle("Focus metric score",isOn:$settings.reportFocus)

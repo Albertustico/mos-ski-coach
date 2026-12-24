@@ -3,20 +3,38 @@ import Foundation
 /// Local training model. IMUs estimate motion, not contact pressure or slip angle.
 public struct TurnQuality: Codable, Equatable, Sendable {
     public var balance, edging, rotary, rhythm: Double
+    /// false: neither turns to compare with nor the time of the edge change was known, so `rhythm` is only a neutral 50 and no measurement.
+    /// nil in everything else and in older runs.
+    public var rhythmKnown: Bool?
     /// With the standard weights, whatever the style. The Alto:IQ of a run is `AltoScore.value`.
     public var iq: Int { ScoreContract.standard.value(self) }
 
-    mutating func time(_ m: TurnMetrics, previous: [TurnMetrics]) {
-        let durations = previous.suffix(5).map(\.duration)
-        let reference = median(durations)
+    /// `previous`: the turns it may be compared with, see `AltoScore.row`. Only for the turn itself, a run is timed by `window`.
+    mutating func time(_ m: TurnMetrics, previous: some Collection<TurnMetrics>) {
+        rhythm = Self.rhythm(m, reference: median(previous.map(\.duration)))
+        rhythmKnown = previous.isEmpty && m.transitionMS == nil ? false : nil
+    }
+    /// 60 parts for a turn as long as the others, 40 for the time of the edge change. What is unknown leaves its place to the other one.
+    private static func rhythm(_ m: TurnMetrics, reference: Double) -> Double {
         let cadence: Double? = reference > 0 ? clamp(1 - abs(m.duration/reference - 1)/0.5) : nil
         let change = m.transitionMS.map { clamp((550 - Double($0))/400) }
         switch (cadence, change) {
-        case let (a?, b?): rhythm = 60*a + 40*b
-        case let (a?, nil): rhythm = 100*a
-        case let (nil, b?): rhythm = 100*b
-        default: rhythm = 50 // no previous turn or observed crossing yet
+        case let (a?, b?): return 60*a + 40*b
+        case let (a?, nil): return 100*a
+        case let (nil, b?): return 100*b
+        default: return 50 // no previous turn or observed crossing yet
         }
+    }
+
+    /// The four parts of turns that belong together. Their evenness is measured among themselves. The turns before them do not count,
+    /// so that a stop, a second recording or a lost turn cannot make the same turns look better.
+    static func window(_ turns: ArraySlice<TurnMetrics>) -> TurnQuality? {
+        let known = turns.compactMap(\.quality)
+        guard known.count == turns.count, var all = average(known) else { return nil }
+        let reference = median(turns.map(\.duration))
+        all.rhythm = mean(turns.map { rhythm($0, reference: reference) })
+        all.rhythmKnown = nil
+        return all
     }
 
     /// Edging and rotary are harder to keep clean on ice, soft and uneven snow. The steepness of the slope never counts,
@@ -48,6 +66,7 @@ public struct TurnQuality: Codable, Equatable, Sendable {
         let half = total > 3 ? arc.firstIndex { $0 >= total/2 } : nil
         let fall = crossing ?? half.map { rows[$0].t } ?? (m.start + m.duration/2)
         var engagement: Double?
+        let sway = Self.unrest(rows, m)
         for (i,p) in rows.enumerated() {
             let phase = (p.t - m.start) / m.duration
             let pitch = (p.left.pitch + p.right.pitch)/2 - (config.compensatePitchForSlope ? p.slopePitch : 0)
@@ -65,7 +84,7 @@ public struct TurnQuality: Codable, Equatable, Sendable {
                 earlyLoad = max(earlyLoad, p.g - 1)
                 earlyAngle = max(earlyAngle, m.isRight ? p.edgeLeft : p.edgeRight)
             }
-            let y = (p.left.linY + p.right.linY)/2
+            let y = sway[i]
             if i == 0 { lateral = y; continue }
             let dt = p.t - rows[i-1].t
             guard dt > 0 else { continue }
@@ -107,9 +126,23 @@ public struct TurnQuality: Codable, Equatable, Sendable {
         return q
     }
 
+    /// Acceleration to the side without the part that belongs to the turn itself, m/s^2. The load to the inside grows and fades in every
+    /// turn, the faster the shorter it is, so without this a short turn would always look less steady than a long one.
+    private static func unrest(_ rows: [PairedSample], _ m: TurnMetrics) -> [Double] {
+        var y = rows.map { ($0.left.linY + $0.right.linY)/2 }
+        for k in 0...4 {
+            let wave = rows.map { cos(Double(k) * .pi * ($0.t - m.start)/m.duration) }
+            let share = zip(y, wave).reduce(0.0) { $0 + $1.0*$1.1 } / wave.reduce(0.0) { $0 + $1*$1 }
+            for i in y.indices { y[i] -= share*wave[i] }
+        }
+        return y
+    }
+
     public static func average(_ values: [TurnQuality]) -> TurnQuality? {
         guard !values.isEmpty else { return nil }
+        let timed = values.filter { $0.rhythmKnown != false }
         return TurnQuality(balance: mean(values.map(\.balance)), edging: mean(values.map(\.edging)),
-                           rotary: mean(values.map(\.rotary)), rhythm: mean(values.map(\.rhythm)))
+                           rotary: mean(values.map(\.rotary)), rhythm: timed.isEmpty ? 50 : mean(timed.map(\.rhythm)),
+                           rhythmKnown: timed.isEmpty ? false : nil)
     }
 }

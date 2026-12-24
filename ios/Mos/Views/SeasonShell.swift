@@ -26,14 +26,14 @@ struct SeasonIndex {
 
     /// Segments of the given runs in their order, the last segment of a run first.
     @MainActor static func load(_ runs: [Run]) async -> [Entry] {
+        await RunDigests.prepare(runs)
         var result = [Entry]()
         // a recording the rider called no ski run is in no best list either
         for run in runs where run.summary.rated && run.summary.countsInTotals {
             if Task.isCancelled { return result }
-            let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
-            let parts = SkillSegment.split(turns.sorted { $0.start < $1.start }, scoreVersion: run.summary.scoreVersion)
+            let parts = RunDigests.of(run).segments
             for i in parts.indices.reversed() {
-                result.append(Entry(day: run.start, run: run.persistentModelID, number: run.number, part: i, segment: parts[i]))
+                result.append(Entry(day: run.shownStart, run: run.persistentModelID, number: run.number, part: i, segment: parts[i]))
             }
             await Task.yield()
         }
@@ -82,7 +82,7 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             switch tab {
-            case .home: HomeTab(runs: runs, index: index, path: $path)
+            case .home: HomeTab(runs: runs, index: index, path: $path).scoreCurtain(.tab)
             case .coaching:
                 CoachingTab(entries: index.entries(SeasonIndex.year(of: Date())), lesson: $lesson) { tab = .ski }
             case .ski:
@@ -90,7 +90,7 @@ struct RootView: View {
                     skiStart = .none
                     if let page { more = [page]; tab = .more } else { tab = .home }
                 }
-            case .community: CommunityTab { tab = .ski }
+            case .community: CommunityTab { tab = .ski }.scoreCurtain(.tab)
             case .more: MoreTab(runs: runs, path: $more) { tab = .ski }
             }
             if tab != .ski { dock }
@@ -99,13 +99,15 @@ struct RootView: View {
         .font(MosFont.of(15)).foregroundStyle(MosColor.text).tint(MosColor.iceBlue)
         .buttonStyle(.plain)
         .environment(\.openSki) { path = []; more = []; tab = .ski }
-        .task(id: runs.map { RunKey(id: $0.persistentModelID, summary: $0.summaryData, turns: $0.turns.count) }) { await rebuild() }
+        .task(id: runs.map { RunKey(id: $0.persistentModelID, summary: $0.summaryData, turns: $0.turnCount) }) { await rebuild() }
         .task {
             // from the sessions, not the runs: a day whose last run was deleted may still have to leave Health
             HealthExport.resume((try? model.store.context.fetch(FetchDescriptor<Session>())) ?? [])
         }
         .onChange(of: phase) { _, state in if state == .background { model.assistant.finish(cancel: true) } }
         .onChange(of: model.active) { _, active in if active { tab = .ski } }
+        .onChange(of: model.asksForSource) { _, asks in if asks { tab = .ski } }     // START came from Siri
+        .onChange(of: model.asksToSecure) { _, asks in if asks != nil { tab = .ski } }
         .onAppear {
             #if DEBUG
             if !seeded { seeded = true; review() }
@@ -126,7 +128,7 @@ struct RootView: View {
         .sheet(item: $reviewVideo) { run in VideoView(run: run, track: RunAnalysis.of(run).track) }
         .sheet(item: $reviewStudio) { run in
             let a = RunAnalysis.of(run)
-            NavigationStack { AnalysisStudio(markers: a.rows.map { $0.start - run.summary.start }, telemetry: a.track, origin: run.summary.start) }
+            NavigationStack { AnalysisStudio(markers: a.rows.map { $0.start - run.summary.start }, telemetry: a.technique ? a.track : [], origin: run.summary.start) }
         }
         .overlay {
             if UserDefaults.standard.bool(forKey: "checkMotion") {
@@ -139,6 +141,7 @@ struct RootView: View {
     }
 
     /// An answer to "Was this a ski run?" or a new version of a run changes the season without changing the number of runs.
+    /// `turns` is the stored number: counting them would load every turn of the season.
     private struct RunKey: Equatable { let id: PersistentIdentifier; let summary: Data; let turns: Int }
 
     private func rebuild() async {
@@ -171,10 +174,9 @@ struct RootView: View {
         }
         .padding(.horizontal, 6).padding(.bottom, -14)
         .frame(maxWidth: 620).frame(maxWidth: .infinity)
-        .background(alignment: .top) {
-            MosColor.card.ignoresSafeArea(edges: .bottom)
-            Rectangle().fill(MosColor.line).frame(height: 1)
-        }
+        .background { MosColor.card.ignoresSafeArea(edges: .bottom) }
+        // Its own overlay: two views in one background are centred, and the line then crossed the symbols.
+        .overlay(alignment: .top) { Rectangle().fill(MosColor.line).frame(height: 1).allowsHitTesting(false) }
         .sensoryFeedback(.selection, trigger: tab)
     }
 
@@ -254,7 +256,7 @@ struct RootView: View {
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
         func stage(_ state: AppModel.StagedRecording, _ start: SkiScreen.Start = .none) {
             tab = .ski
-            model.prefersPhone = false
+            model.prefer(phone: false)
             skiStart = start
             model.stage(state, from: reviewRun(nil))
         }
@@ -268,7 +270,7 @@ struct RootView: View {
         case 6: tab = .ski
         case 7: tab = .community
         case 8: tab = .more; more = [.audio]
-        case 9: open { [.day($0.start)] }
+        case 9: open { [.day($0.shownStart)] }
         case 11: tab = .coaching
         case 12: tab = .coaching; lesson = SkillRoute(card: PathSkill(.grip, .carving))
         case 13: open { [.segment($0.persistentModelID, 0)] }
@@ -279,7 +281,7 @@ struct RootView: View {
         case 18: tab = .ski; model.mode = .monitor; skiStart = .metrics
         case 19: open { [.run($0.persistentModelID)] }
         case 20: tab = .ski; skiStart = .sensors
-        case 21: tab = .ski; model.prefersPhone = true; if !model.active { model.toggleSession() }
+        case 21: tab = .ski; model.prefer(phone: true); if !model.active { model.toggleSession() }
         case 22: reviewSheet = .history
         case 23: reviewTimeline = reviewRun(nil)
         case 24: reviewStudio = reviewRun(nil)
@@ -294,7 +296,7 @@ struct RootView: View {
         case 33: detail(.noAltitude)
         case 34: detail(.oneSide)
         case 35: open(.long) { [.metric($0.persistentModelID, nil, .angle)] }
-        case 36: open(.gap) { [.day($0.start)] }
+        case 36: open(.gap) { [.day($0.shownStart)] }
         case 37: path = [.style(.carving)]
         case 38: open { [.trace($0.persistentModelID, nil, .altitude)] }
         case 39: reviewSheet = .score
@@ -306,7 +308,7 @@ struct RootView: View {
         case 45: reviewSheet = .gapScore
         case 46: open(.phoneOnly) { [.figure($0.persistentModelID, nil, .lean)] }
         case 47: open { [.run($0.persistentModelID)] } // RunDetailView shows the 3D track
-        case 48: tab = .ski; model.prefersPhone = true; if !model.active { model.toggleSession() }; skiStart = .cockpit
+        case 48: tab = .ski; model.prefer(phone: true); if !model.active { model.toggleSession() }; skiStart = .cockpit
         case 49: path = [.profile]
         case 50: reviewSheet = .history
         case 51: tab = .more; more = [.video]

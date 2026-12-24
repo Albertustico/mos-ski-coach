@@ -16,16 +16,16 @@ struct HomeTab: View {
     private struct Day: Identifiable { let id: Date; let runs: [Run] }
     private struct Month: Identifiable { let id: Date; let days: [Day] }
 
-    private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == year } }
+    private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.shownStart) == year } }
     private var neighbours: (earlier: Int?, later: Int?) {
-        SeasonCalendar.neighbours(of: year, seasonsWithRuns: runs.map { SeasonIndex.year(of: $0.start) }, current: SeasonIndex.year(of: Date()))
+        SeasonCalendar.neighbours(of: year, seasonsWithRuns: runs.map { SeasonIndex.year(of: $0.shownStart) }, current: SeasonIndex.year(of: Date()))
     }
     private var earlier: Int? { neighbours.earlier }
     private var later: Int? { neighbours.later }
 
     private var months: [Month] {
-        let calendar = Calendar.current
-        let days = Dictionary(grouping: season) { calendar.startOfDay(for: $0.start) }
+        let calendar = Calendar.ski
+        let days = Dictionary(grouping: season) { calendar.startOfDay(for: $0.shownStart) }
             .map { Day(id: $0.key, runs: $0.value.sorted { $0.start < $1.start }) }
         return Dictionary(grouping: days) { calendar.dateInterval(of: .month, for: $0.id)?.start ?? $0.id }
             .map { Month(id: $0.key, days: $0.value.sorted { $0.id > $1.id }) }.sorted { $0.id > $1.id }
@@ -102,7 +102,7 @@ struct HomeTab: View {
     private var hero: some View {
         let best = index.entries(year).bestLikeNewest(\.segment)
         let counted = season.counted
-        let days = Set(counted.map { Calendar.current.startOfDay(for: $0.start) }).count
+        let days = Set(counted.map { Calendar.current.startOfDay(for: $0.shownStart) }).count
         let banner = HStack(spacing: 12) {
             ScoreTile(score: best?.segment.iq, label: "Segment")
             VStack(alignment: .leading, spacing: 4) {
@@ -142,7 +142,7 @@ struct HomeTab: View {
             VStack(alignment: .leading, spacing: 4) {
                 Caps(Show.shortDay(day.id), size: 11)
                 Text(day.runs.counted.isEmpty ? day.runs.countText : "\(day.runs.countText) · \(Show.height(day.runs.counted.reduce(0.0) { $0 + $1.descent }))")
-                    .font(MosFont.of(15, .medium)).lineLimit(1)
+                    .font(MosFont.of(15, .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
             Spacer(minLength: 4)
             ScoreText(score: index.best(on: day.id), size: 19, label: "Segment")

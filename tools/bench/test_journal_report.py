@@ -6,6 +6,14 @@ def row(seq,t,a,side="left",flags=128,n=4):
     r={"side":side,"packet":p}
     if a is not None:r["arrival"]=a
     return r
+def pack(rs):
+    """As RawPack.swift writes them: one row for each side."""
+    out=[]
+    for side in ("left","right"):
+        own=[r for r in rs if r["side"]==side]
+        if own:out.append({"pack":{"side":side,"rows":b"".join(r["packet"] for r in own),
+                                   "arrivals":b"".join(struct.pack("<d",r.get("arrival",float("nan"))) for r in own)}})
+    return out
 def blob(rows):return plistlib.dumps(rows,fmt=plistlib.FMT_BINARY)
 class Tests(unittest.TestCase):
     def setUp(self):
@@ -23,6 +31,18 @@ class Tests(unittest.TestCase):
     def test_receipt_intervals(self):
         r=self.left([row(1,100,1),row(2,138,1.039),row(3,177,1.078)])
         self.assertEqual(r["packet_rows_with_valid_shape"],3);self.assertEqual(r["high_rate_contiguous_receipt_intervals"]["mean_ms"],39)
+    def test_packed_rows_give_the_same_report(self):
+        rs=[row(1,100,1),row(5,100,1.01,"right"),row(2,138,1.039),row(5,215,None),row(6,253,1.155),row(6,138,1.05,"right"),row(9,300,1.2,flags=8)]
+        single=self.runrows(rs);self.p.unlink();packed=self.runrows(pack(rs))
+        self.assertEqual(single["side_aggregates"],packed["side_aggregates"])
+        self.assertEqual(single["record_counts"],packed["record_counts"]);self.assertEqual(packed["record_counts"]["valid_packet_rows"],7)
+    def test_packed_phone_rows_are_counted(self):
+        p=self.build([("phone",b"x"),("raw",blob([{"pack":{"rows":struct.pack("<d9f",1,*range(9))*3}}])),("end",b"1")])
+        self.assertEqual(report(p)["record_counts"]["phone_rows"],3)
+    def test_damaged_pack_breaks_the_chain(self):
+        bad=pack([row(2,138,1.039)]);bad[0]["pack"]["rows"]+=b"x"
+        r=self.runrows([row(1,100,1)]+bad+[row(4,215,1.115)])
+        self.assertEqual(r["record_counts"]["invalid_rows"],1);self.assertEqual(r["side_aggregates"]["left"]["forward_gap_candidates"],0)
     def test_wraps(self):
         r=self.left([row(65535,0xfffffff0,1),row(0,22,1.038)])
         self.assertEqual(r["seq_wraps"],1);self.assertEqual(r["stamp_wraps"],1)
@@ -67,7 +87,7 @@ class Tests(unittest.TestCase):
         p=self.build([("boots",b"x"),("data",blob([r])),("run",b"private-marker")])
         s=json.dumps(report(p));self.assertNotIn("private-marker",s);self.assertNotIn("47.123456",s);self.assertIn('"valid_packet_rows": 1',s)
     def test_manual_pause_breaks_the_chain(self):
-        p=self.build([("boots",b"x"),("raw",blob([row(1,100,1)])),("cut",b"1"),("raw",blob([row(4,215,1.115)])),("end",b"1")])
+        p=self.build([("boots",b"x"),("zone",b"z"),("raw",blob([row(1,100,1)])),("cut",b"1"),("raw",blob([row(4,215,1.115)])),("end",b"1")])
         r=report(p);self.assertEqual(r["record_counts"]["manual_pauses"],1);self.assertEqual(r["record_counts"]["unknown_record_kind"],0)
         self.assertEqual(r["side_aggregates"]["left"]["forward_gap_candidates"],0);self.assertEqual(r["record_counts"]["valid_packet_rows"],2)
     def test_deleted_run_note_is_no_break(self):

@@ -12,6 +12,7 @@ struct SkiScreen: View {
         var id: String { rawValue }
     }
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("lightMap") private var light = true
     @AppStorage("speedPath") private var speed = false
     let index: SeasonIndex
@@ -25,7 +26,6 @@ struct SkiScreen: View {
     @State private var tilted = false
     @State private var recenter = 0
     @State private var stop = false
-    @State private var missing = false
     @State private var camera = false
     @GestureState private var pull: CGFloat = 0
 
@@ -40,7 +40,7 @@ struct SkiScreen: View {
                 case .modes: sheet = .modes
                 case .coaching: section = .coaching
                 case .metrics: sheet = .metric
-                case .sensors: missing = true
+                case .sensors: model.asksForSource = true
                 case .cockpit: sheet = .cockpit
                 case .none: if model.mode == .pro { section = .coaching }
                 }
@@ -50,7 +50,7 @@ struct SkiScreen: View {
             .sheet(item: Binding(get: { sheet == .modes || sheet == .focus ? nil : sheet }, set: { sheet = $0 })) { item in
                 switch item {
                 case .modes, .focus: EmptyView()
-                case .metric: MetricPicker()
+                case .metric: MetricPicker(report: SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline))
                 case .cockpit: SkiView()
                 case .programs: ProgramView().padding(.top, 16).background(MosColor.background).presentationDragIndicator(.visible)
                 case .layers: NavigationStack { MapPage().environment(\.pageRoot, true).toolbar { Button("Done") { sheet = nil } } }.presentationDetents([.medium, .large])
@@ -87,7 +87,8 @@ struct SkiScreen: View {
                     .allowsHitTesting(tall).onTapGesture { withAnimation(.spring(duration: 0.4)) { tall = false } }.accessibilityHidden(true)
                 panel(panelHeight).frame(maxWidth: 620)
             }
-            if missing { sensorsMissing }
+            if model.asksForSource && sheet != .cockpit { SensorsMissing { leave(.diagnostics) }.transition(.opacity) }
+            if model.asksToSecure != nil && sheet != .cockpit { DatabaseMissing().transition(.opacity) }
         }
     }
 
@@ -110,6 +111,7 @@ struct SkiScreen: View {
                     Button("Training and challenges", systemImage: "medal") { sheet = .programs }
                     Button("Audio coaching", systemImage: "waveform") { leave(.audio) }
                     Button(model.muted ? "Unmute coach" : "Mute coach", systemImage: model.muted ? "speaker.wave.2" : "speaker.slash") { model.muted.toggle() }
+                    FocusModeButton()
                     Button("Map style", systemImage: "map") { sheet = .layers }
                     Button("Calibration and diagnostics", systemImage: "gyroscope") { leave(.diagnostics) }
                 } label: { Image(systemName: "gearshape").font(.system(size: 18)).frame(width: 40, height: 44) }.accessibilityLabel("Settings")
@@ -133,7 +135,7 @@ struct SkiScreen: View {
         let readings = model.sensors.values.map { $0.batteryReading(at: MosClock.now) }
         let battery = readings.compactMap(\.currentPercent).min()
         return HStack(spacing: 8) {
-            if model.prefersPhone {
+            if model.usesPhone {
                 Image(systemName: "iphone").font(.system(size: 20))
             } else {
                 SensorPair().overlay(alignment: .topTrailing) {
@@ -157,6 +159,46 @@ struct SkiScreen: View {
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 13))
             }.padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 40).background(MosColor.background, in: Capsule()).padding(.vertical, 2).contentShape(Rectangle())
         }.disabled(model.active && model.mode == .challenge && model.challenge.start != nil)
+    }
+
+    /// The focus of the current mode, as in its header pill. Modes without a focus have none.
+    private var focus: (text: String, sheet: Sheet)? {
+        switch model.mode {
+        case .pro: return (model.discipline.rawValue, .focus)
+        case .active: return (model.focusMetric?.label ?? model.axis?.rawValue.capitalized ?? "Recommended", .metric)
+        case .monitor: return (model.monitorIQ ? ScoreName.title : model.metric.label, .metric)
+        default: return nil
+        }
+    }
+
+    /// Sound of the coach and focus value while recording, one tap each. With large type they stand below each other.
+    private var quickControls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { soundSwitch; focusRow }
+            VStack(spacing: 8) { soundSwitch; focusRow }
+        }
+    }
+    private var soundSwitch: some View {
+        Button { model.muted.toggle() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: model.muted ? "speaker.slash" : "speaker.wave.2").font(.system(size: 15))
+                Text(model.muted ? "Audio off" : "Audio on").font(MosFont.of(13, .medium)).lineLimit(1)
+            }.padding(.horizontal, 17).frame(maxWidth: .infinity, minHeight: 48).background(MosColor.tile, in: Capsule()).contentShape(Capsule())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Coach audio").accessibilityValue(model.muted ? "Off" : "On")
+    }
+    @ViewBuilder private var focusRow: some View {
+        if let focus {
+            Button { sheet = focus.sheet } label: {
+                HStack(spacing: 8) {
+                    Caps("Focus", size: 9)
+                    Text(focus.text).font(MosFont.of(13, .medium)).lineLimit(typeSize >= .xLarge ? nil : 1).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 12))
+                }.padding(.horizontal, 17).frame(maxWidth: .infinity, minHeight: 48).background(MosColor.tile, in: Capsule()).contentShape(Capsule())
+            }
+            .buttonStyle(.plain).accessibilityLabel("Focus, " + focus.text)
+        }
     }
 
     // MARK: Map controls
@@ -196,19 +238,20 @@ struct SkiScreen: View {
             ScrollView {
                 VStack(spacing: 13) {
                     if model.paused { PauseNotice() }
-                    if !model.active && !model.prefersPhone && SensorPair.connected(model) > 0,
+                    if !model.active && !model.usesPhone && SensorPair.connected(model) > 0,
                        let hint = BatteryPreflight(model.sensors, at: MosClock.now).hint {
                         Text(hint).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if model.active { live }
-                    if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
+                    if model.offersSensors { sensorsReady }
+                    if model.active { LiveNumbers() }
+                    // Track records without coaching, so there is nothing to switch.
+                    if model.active && model.mode != .track { quickControls }
+                    if let recap = model.recap { LastRunCard(recap: recap) }
+                    if model.active && !model.usesPhone { DoubtNotice() }
                     if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem ?? (model.active ? model.batteryNotice : nil)) {
                         Text(problem).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     SkiPanel(index: index, section: $section)
-                    if let drill = model.offered {
-                        Button("START \(drill.rawValue.uppercased())") { model.acceptDrill() }.buttonStyle(MainPillStyle(outlined: true))
-                    }
                 }.padding(.horizontal, 15).padding(.bottom, 14)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -238,7 +281,26 @@ struct SkiScreen: View {
         .overlay(alignment: .topLeading) { MapCredit().offset(y: -26).opacity(tall ? 0 : 1) }
     }
 
-    private var live: some View {
+    private func begin() {
+        guard !RawDataCleaner.shared.working else { return }
+        withAnimation(.spring(duration: 0.35)) { model.toggleSession() }
+    }
+
+    /// The iPhone stays chosen until the rider taps. That also corrects a choice from an earlier day.
+    private var sensorsReady: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Label("Both boot sensors are connected", systemImage: "sensor").font(MosFont.of(16, .medium))
+            Text("Alto is set to record with the iPhone, without edge angles and \(ScoreName.title).").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            Button("USE BOOT SENSORS") { withAnimation { _ = model.prefer(phone: false) } }.buttonStyle(MainPillStyle(outlined: true))
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+}
+
+// `model.live` changes ten times a second. Only these small views read it, so that the map and the panel are not built anew each time.
+
+private struct LiveNumbers: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
         HStack {
             TimelineView(.periodic(from: .now, by: 1)) { clock in
                 Stat(title: "Time", value: Show.time(model.recordingTime(at: clock.date)))
@@ -248,32 +310,89 @@ struct SkiScreen: View {
             Stat(title: "Speed", value: (model.paused ? nil : model.live.knownSpeed).map { Show.speed($0) } ?? "--")
         }.padding(.horizontal, 20).frame(minHeight: 62).background(MosColor.tile, in: Capsule())
     }
-
-    private func begin() {
-        guard !RawDataCleaner.shared.working else { return }
-        if !model.prefersPhone && SensorPair.connected(model) < 2 { withAnimation(.spring(duration: 0.35)) { missing = true } }
-        else { model.toggleSession() }
+}
+private struct FocusModeButton: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Button(model.focusOnly ? "End focus mode" : "Focus mode, hide scores", systemImage: model.focusOnly ? "eye" : "eye.slash") { model.setFocusOnly(!model.focusOnly) }
+            .disabled(!model.canSwitchFocusOnly)
     }
+}
+private struct DoubtNotice: View {
+    @Environment(AppModel.self) private var model
+    var body: some View { if model.live.mountDoubt { MountDoubt() } }
+}
 
-    private var sensorsMissing: some View {
+/// The last run at a stop, on the lift and after STOP: score, why it changed, and what to do next. It goes when the next run begins.
+struct LastRunCard: View {
+    @Environment(AppModel.self) private var model
+    let recap: RunRecap
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Caps("Last run · \(recap.run)", size: 11, color: MosColor.text)
+                    if let best = recap.best { Label(best, systemImage: "medal").font(MosFont.of(13, .medium)).foregroundStyle(MosColor.deepTeal) }
+                }
+                Spacer(minLength: 0)
+                if let iq = recap.iq { ScoreText(score: iq, size: 26, label: ScoreName.title) }
+            }
+            if let change = recap.change { Text(change).font(MosFont.of(13, .medium)).lineSpacing(3) }
+            if let text = recap.text { Text(text).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).lineSpacing(3) }
+            if let drill = recap.drill, model.mode != .restart, model.mode != .pro || model.card != nil || model.exercise != drill {
+                Button("TRY \(drill.rawValue.uppercased())") { model.acceptDrill(drill) }.buttonStyle(MainPillStyle(outlined: true))
+                    .accessibilityHint(drill.instruction)
+            }
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+}
+
+/// START with boot sensors that are not both connected. Nothing is recorded until the rider has chosen.
+struct SensorsMissing: View {
+    @Environment(AppModel.self) private var model
+    let connect: () -> Void
+    private func close() { withAnimation { model.asksForSource = false } }
+
+    var body: some View {
         ZStack {
-            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea().onTapGesture { withAnimation { missing = false } }
+            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea().onTapGesture(perform: close)
             VStack(spacing: 17) {
                 SensorPair(size: 2)
                 Text("Sensors not connected").font(MosFont.of(20, .medium))
                 Text("\(SensorPair.connected(model)) of 2 found. Without both sensors there is no \(ScoreName.title) and no technique value.")
                     .font(MosFont.of(14)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
-                Button("CONNECT SENSORS") { leave(.diagnostics) }.buttonStyle(MainPillStyle())
-                Button("RECORD WITH THE IPHONE") {
-                    missing = false
-                    model.prefersPhone = true
-                    if !model.active { model.toggleSession() }
-                }.buttonStyle(MainPillStyle(outlined: true)).disabled(RawDataCleaner.shared.working)
-                Button { withAnimation { missing = false } } label: {
+                Button("CONNECT SENSORS") { close(); connect() }.buttonStyle(MainPillStyle())
+                Button("RECORD WITH THE IPHONE") { model.recordOnceWithPhone() }.buttonStyle(MainPillStyle(outlined: true)).disabled(RawDataCleaner.shared.working)
+                Text("The iPhone then measures this recording only. Next time Alto uses the boot sensors again.")
+                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                Button(action: close) {
                     Text("Cancel").font(MosFont.of(15, .medium)).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }.padding(26).frame(maxWidth: 405).instrumentCard(38).padding(.horizontal, 15).frame(maxHeight: .infinity)
-        }.transition(.opacity)
+        }
+    }
+}
+
+/// START without the database. Nothing is recorded until the rider has chosen.
+struct DatabaseMissing: View {
+    @Environment(AppModel.self) private var model
+    private func close() { withAnimation { model.asksToSecure = nil } }
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea().onTapGesture(perform: close)
+            VStack(spacing: 17) {
+                Text("Your runs cannot be opened").font(MosFont.of(20, .medium))
+                Text("Alto can still record into its backup. These runs are only secured for now: no best values, levels or trophies until Alto has added them to your runs.")
+                    .font(MosFont.of(14)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                Button("RECORD TO THE BACKUP") { withAnimation { model.recordSecured() } }.buttonStyle(MainPillStyle()).disabled(RawDataCleaner.shared.working)
+                Text("Alto adds them by itself as soon as the database opens again. Your earlier runs are not deleted.")
+                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                Button(action: close) {
+                    Text("Cancel").font(MosFont.of(15, .medium)).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }.padding(26).frame(maxWidth: 405).instrumentCard(38).padding(.horizontal, 15).frame(maxHeight: .infinity)
+        }
     }
 }
 

@@ -28,8 +28,9 @@ public struct SpokenTip: Codable, Identifiable, Equatable, Sendable {
 
 public extension SpokenTip {
     /// The one written recommendation for a saved run, whether or not the voice may speak. nil: the run does not support one.
-    static func recommendation(_ review: LiftReview, for run: RunSummary, id: UUID, number: Int, focus: String?, time: Date) -> SpokenTip? {
-        guard run.countsInTotals, run.interrupted != true, let iq = run.altoIQ, iq == review.iq, let text = review.advice else { return nil }
+    static func recommendation(_ review: LiftReview, for run: RunSummary, id: UUID, number: Int, focus: String?, time: Date, hidingScore: Bool = false) -> SpokenTip? {
+        guard run.countsInTotals, run.interrupted != true, let iq = run.altoIQ, iq == review.iq, let advice = review.advice else { return nil }
+        let text = hidingScore ? review.partsWithoutScore[1] : advice
         return SpokenTip(text: text, time: time, discipline: review.context?.discipline, run: number, focus: focus, runID: id)
     }
 }
@@ -41,7 +42,6 @@ public struct TipLog: Equatable, Sendable {
     private struct Open: Equatable { let id: UUID, spoken: String, counts: Bool }
     private var open: Open?
     private var expected: [String: UUID] = [:]
-    private var plain: Set<String> = []
 
     /// What was still playing when the app ended was not heard to the end.
     public init(_ saved: [SpokenTip] = []) {
@@ -59,16 +59,14 @@ public struct TipLog: Equatable, Sendable {
     }
     /// The next time the voice says `spoken`, it plays this tip, perhaps in the words of a recording.
     public mutating func expect(_ spoken: String, as id: UUID) { expected[spoken] = id }
-    /// A status or an answer. It is no tip.
-    public mutating func exclude(_ spoken: String) { plain.insert(spoken) }
     /// The recommendation for the last run. nil as soon as the next run has begun or another session is recorded.
     public func current(run: Int, since start: Date) -> SpokenTip? {
         tips.first { $0.runID != nil && $0.run == run && $0.time >= start }
     }
 
-    /// A sentence begins. Short words and numbers are no tips. The same sentence twice in a row stays one entry.
-    /// `adds` false: the sentence is only noted if it belongs to a tip that is already there.
-    public mutating func begin(_ tip: SpokenTip, adds: Bool = true, calendar: Calendar = .current) {
+    /// A sentence begins. The same one twice in a row stays one entry.
+    /// `advice` false: a status, a number, praise or an answer. It is only noted if it belongs to a tip that is already there.
+    public mutating func begin(_ tip: SpokenTip, advice: Bool, calendar: Calendar = .current) {
         if let open {
             if open.spoken == tip.text { return }       // the system voice takes over from a broken recording
             end(completed: false)
@@ -77,7 +75,7 @@ public struct TipLog: Equatable, Sendable {
             start(i, tip.text)
             return
         }
-        guard adds, tip.text.count > 12, !plain.contains(tip.text) else { return }
+        guard advice else { return }
         tips.removeAll { !calendar.isDate($0.time, inSameDayAs: tip.time) }
         if tips.first?.text == tip.text { start(0, tip.text); return }
         tips.insert(tip, at: 0)

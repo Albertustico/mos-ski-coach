@@ -15,9 +15,9 @@ enum PisteRuns {
         runs.map { run in
             let summary = run.summary
             // turns are only read for runs that can count
-            return PisteRunInput(id: id(run), start: run.start, summary: summary,
+            return PisteRunInput(id: id(run), start: run.shownStart, summary: summary,
                                  turns: summary.altoIQ == nil ? [] : run.turns.map(\.metricsData),
-                                 track: run.trackData, notedSnow: model.dayNote(on: run.start).snow)
+                                 track: run.trackData, notedSnow: model.dayNote(on: run.shownStart).snow)
         }
     }
 
@@ -77,6 +77,7 @@ struct PisteProgressView: View {
             }.value
             loaded = true
         }
+        .scoreCurtain(.page)
     }
 
     private func note(_ text: String) -> some View {

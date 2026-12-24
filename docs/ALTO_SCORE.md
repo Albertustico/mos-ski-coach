@@ -1,6 +1,6 @@
 # Gewichtung des Alto:IQ je Fahrstil
 
-Version `alto-iq.best8.4`, Verträge in `ScoreContract.swift`. Eigene Formel, keine Carv-Formel. Nicht auf Schnee geprüft.
+Version `alto-iq.best8.7`, Verträge in `ScoreContract.swift`. Eigene Formel, keine Carv-Formel. Nicht auf Schnee geprüft.
 
 | Stil (vom Schwung geschätzt) | Vertrag | Balance | Edging | Rotary | Rhythm |
 |---|---|---|---|---|---|
@@ -28,8 +28,35 @@ Die beiden PDF-Dokumente wurden über einen Textauszug gelesen, dessen Spalten b
 
 - Hangneigung zählt nie. Bis `best8.3` hoben Hänge über 15° Edging und Rotary leicht an (höchstens 4 % des Abstands zu 100), `best8.4` lässt das weg. Auf Eis, weichem und unebenem Schnee bleiben 8 %. Die Neigung wird weiter als Kontext angezeigt.
 
+## Das Fenster misst nur sich selbst (`best8.5`)
+- Bis `best8.4` war der Rhythmus eines Laufs der Mittelwert der Schwungwerte, und jeder Schwung wurde mit den bis zu 5 Schwüngen **davor** verglichen. Dieselben 8 Schwünge bekamen dadurch einen anderen Wert, je nachdem was vorher war. Wer eine Abfahrt teilte, neu startete oder Schwünge verlor, konnte bis zu 4,7 Punkte gewinnen (Nachrechnung mit zufälligen Läufen: in 9 bis 22 % der Läufe ein Vorteil).
+- Seit `best8.5` vergleicht `TurnQuality.window` die 8 Schwünge nur untereinander, mit ihrer eigenen mittleren Dauer. Formel, Gewichte und Auswahl sind gleich geblieben. Gespeicherte Läufe behalten Wert und Version, die Erklärung rechnet sie mit der alten Regel nach (`AltoScore.quality(of:version:)`).
+- `ScoreFairnessTests` prüft: Aufteilen, Stoppen und fehlende Schwünge ergeben nie einen höheren Wert als die ganze Abfahrt.
+- Ein Teil einer Abfahrt kann einen Wert haben, wenn die ganze keinen hat (95-%-Regel der Datenqualität). Der Wert dieser Schwünge ist derselbe.
+
+## Ohne die Erschütterung des Skis (`best8.6`)
+- Ein Ski auf Schnee schüttelt den Schuh mit 0,5 bis 1 g und 30 bis 60 °/s, stärker als der Schwung selbst. Bis `best8.5` ging das ungefiltert in Parallelität, seitliche Ruhe und Wechsel der Richtung ein, also in Rotary, dazu schwächer in Balance und Edging. Auf echten Aufnahmen mit zwei Sensoren am selben Ski, die immer parallel sind, kamen 63 bis 77 von 100 heraus. In Fahrten ohne Erschütterung (die alten Tests) fiel das nicht auf.
+- Seit `best8.6` läuft alles, was für eine Bewegung des Fahrers steht, durch zwei Tiefpässe von 3 Hz (`BootSmoother`). Ohne Erschütterung ändert das die Werte im Median um 0,1 Punkte Parallelität und 0 Punkte Alto:IQ.
+- Seitliche Unruhe (`lateralJerk`) zählt nur noch, was nicht zum Schwung selbst gehört. Vorher galt jeder kurze Schwung als unruhig, weil die Kraft in ihm schneller wächst und vergeht.
+- Der Fahrstil hängt nicht mehr an der Stärke der Erschütterung. Vorher war auf Schnee fast jeder Schwung "skidded".
+- Neu gewertet werden Schwünge von 6 bis 10 s, A-Stellung und Schneepflug. Vorher galten sie als verloren oder als schiefer Sensor. Bewegungen ohne Richtungsänderung (Schlittschuhschritt, Beine im Lift) zählen nicht mehr als Schwung.
+- Formeln, Gewichte und die Auswahl der acht Schwünge sind gleich geblieben. Gemessen mit `tools/bench/turns`, nicht auf Schnee mit den eigenen Sensoren geprüft.
+
+## Karte und Lücken ändern keinen Messwert (`best8.7`)
+- Bis `best8.6` wurde auf bekannten Pisten eine aus Karte, Kurs und Barometer geschätzte Querneigung vom Winkel der Schuhe abgezogen. In den simulierten Fahrten mit bekannter Wahrheit machte das den Kantenwinkel selbst mit einer fehlerfreien Karte ungenauer (`tools/bench/turns`, `ALTO_BENCH_PISTE`). Dieselben Schwünge bekamen außerdem je nach Karte und GPS andere Werte. Seit `best8.7` zählt nur die Neigung des Schuhs gegen die Schwerkraft. Die Steilheit bleibt eine Angabe zum Untergrund.
+- Der Rhythmus eines einzelnen Schwungs und `consistency` vergleichen nur noch mit den höchstens fünf Schwüngen, die lückenlos, gewertet und in passendem Stil direkt davor liegen (`AltoScore.row`). Nach einem verworfenen Schwung oder einer Lücke beginnt der Vergleich neu. Ohne Vergleich und ohne Zeit des Kantenwechsels ist der Rhythmus unbekannt (`rhythmKnown == false`): Die 50 wird weder angezeigt noch gemittelt noch als Fehlversuch gezählt.
+- Auswahl, Formel, Gewichte und das Fenster der acht Schwünge sind gleich geblieben. Ohne Karte ändert sich kein Alto:IQ.
+
+## Warum sich ein Wert ändert
+- Verglichen wird nur bei gleicher Version, gleichem Stil, gleicher Gewichtung und gleichem Untergrund (`ScoreContext`). Mittlere Schwünge sind ein eigener Stil mit eigenem Bestwert, außer im Training: dort zählen sie zum gewählten Stil.
+- Ein Punkt eines Bereichs ist 1,6 × Gewicht wert. Daraus nennt `LiftReview.reason` den Bereich, der am meisten gab, und den, der am meisten kostete: "9 points down. Rhythm cost 8 points. Rotary added 1 point." Kleinere Beiträge bleiben ungenannt, die Summe muss darum nicht aufgehen.
+- Dazu kommt genau ein Thema: der schwächste Bereich unter 85, mit Messwert, Rat und Übung. Sind alle gut, gibt es keine Korrektur.
+- Rhythmus ist nur dann das Thema, wenn die Schwünge verschieden lang waren (im Mittel 8 % oder mehr vom mittleren Schwung entfernt). Sind sie gleichmäßig, kommt ein niedriger Rhythmuswert allein von der Zeit des Kantenwechsels. In langen Schwüngen dauert er länger, und niemand soll sich beeilen. Active wählt seinen Bereich nach derselben Regel.
+- Für den nächsten Lauf gibt es eine Aufgabe (`LiftReview.tasks`): die Übung, beim zweiten Mal desselben Themas ein Satz des Coachs. Wer im Training eine Übung fährt, wird nicht zu einer anderen geschickt, im Modus Restart gibt es keine neue Übung.
+- Dasselbe steht als Karte "Last run" im Aufnahmefenster (`RunRecap`), in jedem Modus, auch ohne Ton und nach STOP bis zum nächsten START.
+
 ## Segmente, Bestwert und Trophäen
-- Segmente neuer Läufe nutzen dieselben Verträge. Segmentwerte sind nicht gespeichert, sie werden aus den Schwüngen berechnet. Läufe vor `best8.3` werden darum weiter mit den damaligen Gewichten (`Discipline.weights`) gerechnet und tragen `scale = segment.1`. Sonst besteht `scale` aus Scoreversion und Vertrag, damit auch `best8.3` und `best8.4` getrennt bleiben.
+- Segmente neuer Läufe nutzen dieselben Verträge. Segmentwerte sind nicht gespeichert, sie werden aus den Schwüngen berechnet. Läufe vor `best8.3` werden darum weiter mit den damaligen Gewichten (`Discipline.weights`) gerechnet und tragen `scale = segment.1`. Sonst besteht `scale` aus Scoreversion und Vertrag, damit auch `best8.3` bis `best8.7` getrennt bleiben. Der Rhythmus eines Segments bleibt der Mittelwert seiner Schwünge.
 - `comparable` lässt je Stil nur die Skala des neuesten Segments zu. `bestLikeNewest` nimmt den besten Wert im zuletzt gefahrenen Stil. Stile stehen nebeneinander, nie in einer Rangfolge.
 - Bester Alto:IQ (Ansage, Coach, Bestenliste): nur Stil und Version des letzten gewerteten Laufs.
 - Trophäen: ein einzelner Lauf mit gültigem Alto:IQ der aktuellen Version genügt, gleich in welchem Stil. Verdiente bleiben.

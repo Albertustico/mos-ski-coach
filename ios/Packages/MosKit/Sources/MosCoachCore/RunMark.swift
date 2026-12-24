@@ -19,10 +19,12 @@ public struct RunMark: Codable, Equatable, Sendable {
 
 extension StoredRun {
     /// The summary as `data` writes it, together with the ID of the run. The database has no column for it.
-    public static func data(_ summary: RunSummary, id: UUID?) -> Data {
+    /// `zone`: identifier of the time zone it was recorded in.
+    public static func data(_ summary: RunSummary, id: UUID?, zone: String? = nil) -> Data {
         let plain = data(summary)
-        guard let id, var o = try? JSONDecoder().decode(JSONValue.self, from: plain) else { return plain }
-        o["runID"] = .string(id.uuidString)
+        guard id != nil || zone != nil, var o = try? JSONDecoder().decode(JSONValue.self, from: plain) else { return plain }
+        if let id { o["runID"] = .string(id.uuidString) }
+        if let zone { o["timeZone"] = .string(zone) }
         return (try? JSONEncoder().encode(o)) ?? plain
     }
 
@@ -30,5 +32,11 @@ extension StoredRun {
     public static func runID(_ summary: Data) -> UUID? {
         struct Box: Decodable { var runID: UUID? }
         return (try? JSONDecoder().decode(Box.self, from: summary))?.runID
+    }
+
+    /// Identifier of the time zone the run was recorded in, nil for runs stored by earlier versions.
+    public static func timeZone(_ summary: Data) -> String? {
+        struct Box: Decodable { var timeZone: String? }
+        return (try? JSONDecoder().decode(Box.self, from: summary))?.timeZone
     }
 }

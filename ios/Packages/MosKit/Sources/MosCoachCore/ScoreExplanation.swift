@@ -55,7 +55,7 @@ public struct ScoreExplanation: Sendable {
     private static func made(_ score: AltoScore, of turns: ArraySlice<TurnMetrics>) -> Bool {
         guard let first = turns.first, let last = turns.last, turns.allSatisfy({ $0.reliable == true && $0.quality != nil }),
               abs(first.start - score.start) < 0.01, abs(last.end - score.end) < 0.01,
-              let q = TurnQuality.average(turns.compactMap(\.quality)) else { return false }
+              let q = AltoScore.quality(of: turns, version: score.version) else { return false }
         return zip([q.balance, q.edging, q.rotary, q.rhythm], [score.quality.balance, score.quality.edging, score.quality.rotary, score.quality.rhythm])
             .allSatisfy { abs($0 - $1) < 0.01 }
     }
@@ -93,7 +93,8 @@ public struct ScoreExplanation: Sendable {
     }
     /// "Counts 25%: 24.0 of 40 points"
     public func pointsText(_ part: Int) -> String? {
-        points(part).map { "Counts \(Int(($0.most / 1.6).rounded()))%: \(String(format: "%.1f", $0.points)) of \(Int($0.most.rounded())) points" }
+        if part == 3, quality?.rhythmKnown == false { return points(part) == nil ? nil : "Not measured in this turn, counts as a neutral 50" }
+        return points(part).map { "Counts \(Int(($0.most / 1.6).rounded()))%: \(String(format: "%.1f", $0.points)) of \(Int($0.most.rounded())) points" }
     }
 
     /// "Counts in Rotary · 8 of 8 turns". What the value has to do with the score, only where its version is known, and

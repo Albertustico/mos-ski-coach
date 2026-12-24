@@ -138,6 +138,65 @@ final class JournalStorageTests: XCTestCase {
     }
 
     /// A complete run before the pause stays.
+    func testRunsKeepTheZoneOfTheirRecording() throws {
+        var j = try RunJournal(url)
+        try j.begin(epoch: Date(timeIntervalSince1970: 1_800_000_000), phone: false, zone: "America/Vancouver")
+        try j.flush(run: finished((0..<8).map(turn)), epoch: Date(timeIntervalSince1970: 1_800_000_000), id: UUID())
+        try j.begin(epoch: Date(timeIntervalSince1970: 1_800_100_000), phone: false, zone: "Europe/Vienna")
+        for s in 0..<20 { try j.append(.init(point: point(s))) }
+        try j.flush()
+        try j.begin(epoch: Date(timeIntervalSince1970: 1_800_200_000), phone: false)        // as an earlier version writes it
+        for s in 0..<20 { try j.append(.init(point: point(s))) }
+        try j.flush()
+        j = try RunJournal(url)
+        XCTAssertEqual(try j.recover().map(\.zone), ["America/Vancouver", "Europe/Vienna", nil])
+        XCTAssertEqual(j.unreadable, 0)
+    }
+
+    /// Two recordings that only the journal has, then a crash in a third one. The database takes the runs one by one and fails in between.
+    func testRunsWithoutADatabaseArriveOnceAcrossRestarts() throws {
+        let ids = (0..<3).map { _ in UUID() }
+        func record(_ epoch: Date, _ runs: [UUID]) throws {
+            let j = try RunJournal(url)
+            try j.begin(epoch: epoch, phone: false, zone: "Europe/Vienna")
+            for (n, id) in runs.enumerated() {
+                let turns = (0..<8).map { turn($0 + 100 * n) }
+                for m in turns { try j.append(.init(turn: m)) }
+                try j.flush(run: finished(turns), epoch: epoch, id: id)
+            }
+            try j.flush()                               // STOP without an end mark: the database has nothing
+        }
+        try record(day, [ids[0], ids[1]])
+        try record(day.addingTimeInterval(7200), [ids[2]])
+        let open = try RunJournal(url)
+        try open.begin(epoch: day.addingTimeInterval(14_400), phone: false, zone: "Europe/Vienna")
+        for s in 0..<20 { try open.append(.init(point: point(s))) }
+        try open.flush()
+
+        var saved = [RunJournal.Entry]()
+        /// As the app does it at the start and at START.
+        func takeOver(_ limit: Int) throws {
+            let j = try RunJournal(url)
+            for e in try j.recover() where !saved.contains(where: { $0.mark.covers(e.mark, cutOff: e.cutOff) }) {
+                guard saved.count < limit else { return }
+                saved.append(e)
+            }
+            try j.flush(end: true)
+        }
+        try takeOver(0)
+        try takeOver(2)
+        XCTAssertEqual(saved.count, 2)
+        try takeOver(.max)
+        try takeOver(.max)
+        XCTAssertEqual(saved.map(\.id), ids + [nil])
+        XCTAssertEqual(saved.map(\.run.turns.count), [8, 8, 8, 0])
+        XCTAssertEqual(saved.last?.run.track.count, 20)
+        XCTAssertTrue(saved.allSatisfy { $0.zone == "Europe/Vienna" })
+        XCTAssertEqual(saved.map(\.epoch), [0, 0, 7200, 14_400].map(day.addingTimeInterval))
+        XCTAssertEqual(try RunJournal(url).recover().count, 0)
+        XCTAssertEqual(try RunJournal(url).finishedRuns().count, 4)         // also there for a database that has to be made again
+    }
+
     func testPauseKeepsTheFinishedRun() throws {
         let j = try RunJournal(url)
         try j.begin(epoch: day, phone: false)
@@ -466,7 +525,7 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertEqual(after.raw, 0)
         XCTAssertEqual(after.points, before.points)
         XCTAssertEqual(after.turns, before.turns)
-        XCTAssertEqual(after.runs, before.runs)
+        XCTAssertEqual(after.runs, before.runs + 1)     // the one that was cut off has a record of its own since the end mark
     }
 
     /// The app can be ended at any byte of the deletion.

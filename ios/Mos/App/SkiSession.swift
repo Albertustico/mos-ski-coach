@@ -12,31 +12,26 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     private var journal: RunJournal?
     private var writeFailed = false
-    private var journalPhone = false
-    /// Everything is on disk again: called once a second and at the end.
+    /// Everything is on disk again: called every `RunJournal.flushSeconds` while recording and at the end.
     private func flushJournal() {
         persist {
             try $0.flush()
-            if writeFailed { writeFailed = false; main { $0.onProblem?(nil) } }
+            if writeFailed { writeFailed = false; main { $0.onJournal?(true) } }
         }
     }
     private var flusher: DispatchSourceTimer?
     var onCommit: (@MainActor (Bool) -> Void)?
+    /// Whether the journal takes what is recorded. Told only when that changes.
+    var onJournal: (@MainActor (Bool) -> Void)?
     var onReady: (@MainActor () -> Void)?
     var onGPS: (@MainActor (Bool) -> Void)?
     var onSkew: (@MainActor (Double?) -> Void)?
     private func persist(_ block: (RunJournal) throws -> Void) {
         do {
-            if journal == nil {
-                let j = try RunJournal()
-                journal = j
-                // also if the journal opens only later in the day; what fails here is kept and reported by the next flush
-                try? j.begin(epoch:MosClock.date(0),phone:journalPhone)
-            }
             if let journal { try block(journal) }
         } catch {
             // The journal keeps what it could not write and tries again.
-            if !writeFailed { main { $0.onProblem?("Journal not available. Check the free storage.") } }
+            if !writeFailed { main { $0.onJournal?(false) } }
             writeFailed = true
         }
     }
@@ -144,7 +139,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
     // MARK: control, called from the main thread
 
     /// `phone`: the iPhone is in the thigh pocket and replaces the boot sensors.
-    func start(memory: CoachMemory, phone: Bool) {
+    /// `journal`: has already written the start of this recording, see `StorageGate`.
+    func start(memory: CoachMemory, phone: Bool, journal: RunJournal) {
         self.phone = phone
         wantsLocation = true
         if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
@@ -158,11 +154,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
             let e = SessionEngine(index:index,config:config,phone:phone)
             writeFailed = false
             e.enforceQuality = !phone
-            journal = nil
-            journalPhone = phone
-            persist { _ in }
+            self.journal = journal
             let timer = DispatchSource.makeTimerSource(queue:queue)
-            timer.schedule(deadline:.now()+1,repeating:1)
+            timer.schedule(deadline:.now()+RunJournal.flushSeconds,repeating:RunJournal.flushSeconds)
             timer.setEventHandler { [weak self] in self?.flushJournal() }
             timer.resume()
             flusher = timer
@@ -255,6 +249,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
         queue.async { [self] in
             guard let e = engine else { return }
             handle(e.finish())
+            // Whoever goes on without a recording must not teach the sensors a long bend as their offset. Here, because packets that
+            // were still waiting may have asked for the opposite.
+            if !e.usesPhone { for side in Side.allCases { sensors.send(.liftMode(false), to: side) } }
             if e.usesPhone {
                 var c = e.phoneCheck
                 c.accuracy = accuracy
@@ -388,9 +385,11 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 if engine?.live.state == .run, let cue = coach.turn(m, t: t, motion: engine?.live.motion) { say([cue]) }
             case .jump:
                 break       // an estimate that was never checked with real jumps: it is stored, but nobody is praised for it
+            case .generousOffset(let on):
+                for side in Side.allCases { sensors.send(.liftMode(on), to: side) }
             case .state(let new, _):
-                if engine?.usesPhone == false { for side in Side.allCases { sensors.send(.liftMode(new == .lift), to: side) } }
-                if new == .run && !runOpen {
+                // after a short stop the same run goes on, see `RunCounter`
+                if new == .run, !runOpen || engine?.live.turns == 0 {
                     runOpen = true
                     if let cue = coach.runStarted(t: t) { say([cue]) }
                 }

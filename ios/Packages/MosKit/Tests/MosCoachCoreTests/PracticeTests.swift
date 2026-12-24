@@ -41,7 +41,7 @@ final class PracticeTests: XCTestCase {
         var new = LiftReview(iq: 120, previous: old.iq, left: nil, right: nil, scores: [80, 60, 80, 80])
         new.analyze((0..<6).map { _ in TurnMetrics() }, prior: old)
         XCTAssertFalse(new.parts[0].contains("down"), new.parts[0])
-        XCTAssertNil(new.decline)
+        XCTAssertNil(new.reason)
     }
 
     // MARK: the chosen skill stays (A19)
@@ -140,9 +140,9 @@ final class PracticeTests: XCTestCase {
             return s
         }
         var s = four()
-        XCTAssertEqual(s.record(turn(0, start: 7.2 + 1.9), hit: true, scope: scope()), 5, "still connected")
+        XCTAssertEqual(s.record(turn(0, start: 7.2 + 0.2), hit: true, scope: scope()), 5, "still connected")
         s = four()
-        XCTAssertEqual(s.record(turn(0, start: 7.2 + 2.1), hit: true, scope: scope()), 1)
+        XCTAssertEqual(s.record(turn(0, start: 7.2 + 1.6), hit: true, scope: scope()), 1, "two short turns were not measured")
         s = four(); s.interrupt()
         XCTAssertEqual(s.record(turn(4), hit: true, scope: scope()), 1)
         s = four(); s.newClock()
@@ -317,15 +317,133 @@ final class PracticeTests: XCTestCase {
             var r = review(120, [80, 60, 80, 80], here)
             r.analyze(valid, prior: review(150, [90, 90, 90, 90], other))
             XCTAssertNil(r.previous)
-            XCTAssertNil(r.decline)
+            XCTAssertNil(r.reason)
             XCTAssertTrue(LiftReview.answer("Why was it lower?", review: r, temperatures: [])!.contains("no comparable"))
         }
         var r = review(120, [80, 60, 80, 80], here)
         r.analyze(valid, prior: review(150, [90, 90, 90, 90], here))
         XCTAssertTrue(r.parts[0].contains("30 points down"))
-        XCTAssertEqual(r.decline, "The biggest measured change was edging, from 90 to 60.")
+        XCTAssertEqual(r.reason, "The biggest measured change was edging, from 90 to 60.")
         let vague = ScoreContext(version: "2", discipline: .carving, conditions: nil)
         XCTAssertFalse(vague.comparable(to: vague))
+    }
+
+    /// The points of the areas come from the weights of the score, up and down.
+    func testTheReasonNamesWhatGaveAndTookPoints() {
+        func reason(_ iq: Int, _ now: [Double], from before: Int, _ old: [Double], _ contract: String? = "standard.1") -> LiftReview {
+            let here = ScoreContext(version: "2", discipline: .carving, conditions: "x", contract: contract)
+            var r = review(iq, now, here)
+            r.analyze(valid, prior: review(before, old, here))
+            return r
+        }
+        func score(_ q: [Double]) -> Int { ScoreContract.standard.value(TurnQuality(balance: q[0], edging: q[1], rotary: q[2], rhythm: q[3])) }
+        let a = [70.0, 70, 70, 70], b = [70.0, 65, 70, 95]
+        XCTAssertEqual(reason(score(b), b, from: score(a), a).reason, "Rhythm added 6 points. Edging cost 2 points.")
+        XCTAssertEqual(reason(score(a), a, from: score(b), b).reason, "Rhythm cost 6 points. Edging added 2 points.")
+        XCTAssertEqual(reason(score(b), b, from: score(a), a).parts[0], "Alto:IQ 116. 4 points up. Rhythm added 6 points. Edging cost 2 points.")
+        let c = [71.0, 71, 71, 71]
+        XCTAssertEqual(reason(score(c), c, from: score(a), a).reason, "No area changed by more than a point.")
+        XCTAssertNil(reason(score(a), a, from: score(a), a).reason)
+        XCTAssertEqual(reason(score(a), a, from: score(a), a).parts[0], "Alto:IQ 112. Unchanged.")
+        // unknown weights: the largest change, but no points
+        XCTAssertEqual(reason(score(b), b, from: score(a), a, nil).reason, "The biggest measured change was rhythm, from 70 to 95.")
+        XCTAssertNil(review(100, a, nil).reason)
+        // what the reasons say adds up: each part is worth 1.6 times its weight
+        let answer = LiftReview.answer("Why was it lower?", review: reason(score(a), a, from: score(b), b), temperatures: [])!
+        XCTAssertTrue(answer.contains("Rhythm cost 6 points.") && answer.contains("Javelin Turns"), answer)
+    }
+
+    /// Words, recording, exercise and the idea for the next run are about one thing.
+    func testOneRunGetsOneTheme() {
+        func run(_ scores: [Double], lag: Int? = nil, gap: Double = 0) -> LiftReview {
+            let turns = (0..<8).map { _ -> TurnMetrics in
+                var m = TurnMetrics()
+                m.duration = 1.8; m.syncMS = lag; m.edgeDifference = gap
+                return m
+            }
+            var r = review(100, scores, nil)
+            r.analyze(turns, prior: nil)
+            return r
+        }
+        func clips(_ r: LiftReview) -> [String] {
+            var builder = LiftBuilder()
+            return builder.build(r, runID: "a", stopped: true, enabled: true).filter { $0.spoken == nil }.map(\.id)
+        }
+        // the skis change their edges apart and stand apart, but balance is the weakest area
+        let balance = run([50, 80, 70, 80], lag: 200, gap: 12)
+        XCTAssertEqual(balance.drill, .javelin)
+        XCTAssertEqual(LiftBuilder.next(balance), .nextBalance)
+        XCTAssertEqual(clips(balance), [])
+        let apart = run([80, 80, 60, 80], gap: 12)
+        XCTAssertEqual(apart.drill, .outside)
+        XCTAssertEqual(LiftBuilder.next(apart), .nextRotary)
+        XCTAssertEqual(clips(apart), ["sum_037"])
+        XCTAssertTrue(apart.advice!.hasPrefix("Median boot angle difference was 12 degrees."))
+        let late = run([80, 80, 60, 80], lag: 200, gap: 12)
+        XCTAssertEqual(late.drill, .leapers)
+        XCTAssertEqual(LiftBuilder.next(late), .nextSwitch)
+        XCTAssertEqual(clips(late), ["sum_034"])
+        XCTAssertTrue(late.advice!.hasPrefix("One ski changed its edge 200 milliseconds after the other."))
+    }
+
+    private func timed(_ scores: [Double], _ durations: [Double], prior: LiftReview? = nil) -> LiftReview {
+        var r = review(140, scores, nil)
+        r.analyze(durations.map { var m = TurnMetrics(); m.duration = $0; return m }, prior: prior)
+        return r
+    }
+
+    /// 40 of the 100 parts of rhythm are the time of the edge change. Long turns take longer there, and nobody is asked to hurry.
+    func testEvenTurnsAreNotAskedForRhythm() {
+        let long = timed([95, 96, 94, 70], Array(repeating: 2.4, count: 20))
+        XCTAssertNil(long.focus)
+        XCTAssertNil(long.drill)
+        XCTAssertEqual(long.advice, "Your turns were even and the other areas were good. Ski the next run the same way.")
+        XCTAssertEqual(LiftBuilder.next(long), .nextKeep)
+        XCTAssertEqual(timed([95, 80, 94, 70], Array(repeating: 2.4, count: 20)).focus, .edging, "the next area that needs work")
+        // every second pair of turns is half as long again. The middle distance from the middle turn is 0
+        let uneven = timed([95, 96, 94, 70], (0..<33).map { $0 / 2 % 2 == 0 ? 1.3 : 1.95 })
+        XCTAssertEqual(uneven.focus, .rhythm)
+        XCTAssertEqual(uneven.shortRhythm, false)
+        XCTAssertEqual(uneven.advice, "Your turns differed in length by 24 percent. Aim for evenly spaced edge changes.")
+        // Active picks its area by the same rule
+        func axis(_ durations: [Double], selected: SkillAxis? = nil) -> SkillAxis? {
+            var coach = ActiveCoach()
+            for d in durations { _ = coach.turn([95, 90, 94, 70], duration: d, selected: selected) }
+            return coach.axis
+        }
+        let even = Array(repeating: 2.4, count: 10)
+        XCTAssertEqual(axis(even), .edging)
+        XCTAssertEqual(axis(even, selected: .rhythm), .rhythm, "the choice of the rider counts")
+        XCTAssertEqual(axis((0..<10).map { $0 % 2 == 0 ? 1.3 : 1.95 }), .rhythm)
+    }
+
+    func testTheNextRunGetsOneTask() {
+        let durations = (0..<20).map { $0 % 2 == 0 ? 1.3 : 1.95 }
+        let first = timed([95, 96, 94, 70], durations), again = timed([95, 96, 94, 70], durations, prior: first)
+        for mode in [SkiMode.flow, .active, .monitor, .challenge, .beat] {
+            XCTAssertEqual(first.tasks(in: mode), [.offer(.steps)])
+            XCTAssertEqual(again.tasks(in: mode), [.idea(.nextRhythm), .offer(.steps)], "the exercise only if the recording cannot be played")
+        }
+        XCTAssertEqual(first.tasks(in: .pro), [.idea(.nextDrill)], "no other exercise in the middle of one")
+        XCTAssertEqual(first.tasks(in: .restart), [.idea(.nextRhythm)])
+        let good = timed([95, 96, 94, 90], durations)
+        XCTAssertEqual(good.tasks(in: .flow), [.idea(.nextKeep)])
+        XCTAssertEqual(good.tasks(in: .beat), [.idea(.nextWithoutBeat)])
+        XCTAssertEqual(review(100, [], nil).tasks(in: .flow), [])
+    }
+
+    func testAGoodRunGetsNoCorrection() {
+        let good = review(142, [90, 85, 92, 88], nil)
+        XCTAssertNil(good.focus)
+        XCTAssertNil(good.drill)
+        XCTAssertEqual(good.parts, ["Alto:IQ 142.", "Your strongest area was rotary.", "All four areas were good. Ski the next run the same way."])
+        XCTAssertEqual(good.partsWithoutScore, Array(good.parts.dropFirst()))
+        XCTAssertEqual(good.advice, good.parts[2])
+        XCTAssertEqual(LiftBuilder.next(good), .nextKeep)
+        var builder = LiftBuilder()
+        XCTAssertEqual(builder.build(good, runID: "a", stopped: true, enabled: true).count, 3)
+        XCTAssertFalse(LiftReview.answer("Next drill", review: good, temperatures: [])!.contains("Try"))
+        XCTAssertNotNil(review(142, [90, 84.9, 92, 88], nil).drill)
     }
 
     func testRecordsPerStyleAndVersionAndOnlyOnce() {
@@ -397,7 +515,7 @@ final class PracticeTests: XCTestCase {
     private func summary(_ n: Int, _ change: (inout TurnMetrics) -> Void = { _ in }) throws -> RunSummary {
         let turns = try (0..<n).map { i -> TurnMetrics in
             var m = turn(i)
-            m.isRight = i % 2 == 0; m.maxEdge = 40
+            m.isRight = i % 2 == 0; m.maxEdge = 40; m.transitionMS = 350        // a rhythm of 80
             m.quality = try JSONDecoder().decode(TurnQuality.self, from: Data(#"{"balance":80,"edging":80,"rotary":80,"rhythm":80}"#.utf8))
             m.prediction = try JSONDecoder().decode(SwingPrediction.self, from: Data(#"{"kind":"\#(SwingKind.medium.rawValue)","confidence":90,"highBand":0}"#.utf8))
             change(&m)
@@ -472,7 +590,7 @@ final class PracticeTests: XCTestCase {
         XCTAssertNil(DayComparison(today: [new], before: [old]))
         let short = try summary(9) { $0.prediction?.kind = .short }
         XCTAssertNil(DayComparison(today: [new], before: [short]))
-        XCTAssertEqual(DayComparison(today: [short, new], before: [new])?.discipline, .carving)
+        XCTAssertEqual(DayComparison(today: [short, new], before: [new])?.style, "Carving")
     }
 
     /// Runs of the version before the weights by style: same terrain, same turns, another scale.
@@ -504,6 +622,53 @@ final class PracticeTests: XCTestCase {
         let chosen = try XCTUnwrap(ScoreEvidence(bumps, id: UUID(), chosen: .moguls))
         XCTAssertEqual(chosen.discipline, .moguls)
         XCTAssertEqual(chosen.iq, bumps.altoIQ)
+    }
+
+    /// Free Ski: a run in turns that are neither clearly short nor clearly long is compared with other runs of that kind.
+    func testMediumTurnsAreAStyleOfTheirOwn() throws {
+        func medium(_ rotary: Double) throws -> RunSummary {
+            try summary(9) { $0.prediction?.styleConfidence = 50; $0.prediction?.cleanConfidence = 90; $0.quality?.rotary = rotary }
+        }
+        let first = try medium(60), second = try medium(80)
+        let a = try XCTUnwrap(ScoreContext(first, conditions: "x")), b = try XCTUnwrap(ScoreContext(second, conditions: "x"))
+        XCTAssertNil(a.discipline)
+        XCTAssertEqual(a.title, "Medium turns")
+        XCTAssertTrue(b.comparable(to: a))
+        XCTAssertFalse(b.comparable(to: ScoreContext(first, chosen: .carving, conditions: "x")))
+        XCTAssertFalse(b.comparable(to: ScoreContext(try summary(9) { $0.quality?.rotary = 60 }, conditions: "x")), "long turns")
+        var bests = RunBests()
+        var review = LiftReview(iq: try XCTUnwrap(second.altoIQ), previous: nil, left: nil, right: nil, scores: [])
+        review.context = b
+        bests.record(try XCTUnwrap(first.altoIQ), a)
+        review.compare(with: &bests)
+        XCTAssertEqual(review.personalBest, true)
+        XCTAssertTrue(review.recordLines().allSatisfy { $0.contains("medium turns") })
+        // "20 points up" was said a moment ago
+        review = LiftReview(iq: review.iq, previous: first.altoIQ, left: nil, right: nil, scores: [])
+        review.context = b; review.recordBefore = first.altoIQ
+        XCTAssertEqual(review.recordLines(), ["New best for medium turns."])
+        XCTAssertEqual(DayComparison(today: [second], before: [first])?.style, "Medium turns")
+        // what an earlier build has saved is still read
+        let old = Data(#"{"version":"v","discipline":"Carving","conditions":"x"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(ScoreContext.self, from: old), ScoreContext(version: "v", discipline: .carving, conditions: "x"))
+        XCTAssertEqual(try JSONDecoder().decode(ScoreContext.self, from: JSONEncoder().encode(a)), a)
+    }
+
+    /// Medium turns count as short for a rider who trains short ones, but they are weighed like long ones.
+    func testScoresWithOtherWeightsShareNoBestValue() throws {
+        let short = try summary(9) { $0.prediction?.kind = .short; $0.quality?.rotary = 60 }
+        let medium = try summary(9) { $0.prediction?.styleConfidence = 50; $0.prediction?.cleanConfidence = 90; $0.quality?.rotary = 60 }
+        XCTAssertEqual(medium.score?.style, .medium)
+        let a = try XCTUnwrap(ScoreContext(short, chosen: .short, conditions: "x")), b = try XCTUnwrap(ScoreContext(medium, chosen: .short, conditions: "x"))
+        XCTAssertEqual([a.discipline, b.discipline], [.short, .short])
+        XCTAssertNotEqual(short.altoIQ, medium.altoIQ, "the same turns, other weights")
+        XCTAssertFalse(a.comparable(to: b))
+        var bests = RunBests()
+        XCTAssertNil(bests.record(120, b))
+        XCTAssertNil(bests.record(118, a), "no 2 points below a value of another scale")
+        XCTAssertEqual(bests.record(119, a), 118)
+        // a best score that an earlier build saved under style and version is still found
+        XCTAssertEqual(bests[ScoreContext(version: a.version, discipline: .short, conditions: nil)], 119)
     }
 
     func testTheWeightingIsExplained() throws {
@@ -562,30 +727,30 @@ final class PracticeTests: XCTestCase {
     func testATipIsOnlyHeardWhenItWasPlayedToTheEnd() {
         let now = Date(timeIntervalSince1970: 1_700_000_000), long = "Roll both boots onto the edge."
         var log = TipLog()
-        log.begin(SpokenTip(text: long, time: now, run: 3, focus: "Early Edging"))
+        log.begin(SpokenTip(text: long, time: now, run: 3, focus: "Early Edging"), advice: true)
         XCTAssertEqual(log.tips[0].playback, .started)
         XCTAssertFalse(log.tips[0].heard)
         XCTAssertEqual(TipLog(log.tips).tips[0].playback, .interrupted, "the app ended in the middle")
         log.end(completed: true); log.end(completed: false)
         XCTAssertTrue(log.tips[0].heard)
-        log.begin(SpokenTip(text: long, time: now))
+        log.begin(SpokenTip(text: long, time: now), advice: true)
         XCTAssertEqual(log.tips.count, 1)
         log.end(completed: false)
         XCTAssertTrue(log.tips[0].heard, "it was heard the first time")
-        log.begin(SpokenTip(text: "Another sentence for today.", time: now))
-        log.begin(SpokenTip(text: "Twenty in a row, very good.", time: now))
+        log.begin(SpokenTip(text: "Another sentence for today.", time: now), advice: true)
+        log.begin(SpokenTip(text: "Twenty in a row, very good.", time: now), advice: true)
         XCTAssertEqual(log.tips.map(\.playback), [.started, .interrupted, .completed])
-        log.begin(SpokenTip(text: "Start", time: now))
+        log.begin(SpokenTip(text: "Start", time: now), advice: false)
         XCTAssertEqual(log.tips[0].playback, .interrupted)
         log.end(completed: true)
         XCTAssertEqual(log.tips[0].playback, .interrupted, "the short word was no tip")
-        log.begin(SpokenTip(text: "A sentence on the next day.", time: now.addingTimeInterval(172_800)))
+        log.begin(SpokenTip(text: "A sentence on the next day.", time: now.addingTimeInterval(172_800)), advice: true)
         XCTAssertEqual(log.tips.count, 1)
     }
 
     func testAFailedRecordingStaysOneTip() {
         var log = TipLog()
-        for _ in 1...2 { log.begin(SpokenTip(text: "Keep both skis together.", time: Date())) }
+        for _ in 1...2 { log.begin(SpokenTip(text: "Keep both skis together.", time: Date()), advice: true) }
         log.end(completed: true)
         XCTAssertEqual(log.tips.map(\.playback), [.completed])
     }
@@ -628,26 +793,24 @@ final class PracticeTests: XCTestCase {
         let tip = try XCTUnwrap(recommendation(good, time: now))
         log.write(tip)
         log.expect("The words of a recording for it.", as: tip.id)
-        log.begin(SpokenTip(text: "Another sentence before it.", time: now))
-        log.begin(SpokenTip(text: "The words of a recording for it.", time: now))
+        log.begin(SpokenTip(text: "Another sentence before it.", time: now), advice: true)
+        log.begin(SpokenTip(text: "The words of a recording for it.", time: now), advice: true)
         XCTAssertEqual(log.tips.map(\.playback), [.interrupted, .started])
-        log.begin(SpokenTip(text: "The words of a recording for it.", time: now))       // the system voice takes over
+        log.begin(SpokenTip(text: "The words of a recording for it.", time: now), advice: true)       // the system voice takes over
         log.end(completed: false)
         XCTAssertEqual(log.tips[1].playback, .interrupted)
 
         // repeated by hand
         log.expect(tip.text, as: tip.id)
-        log.begin(SpokenTip(text: tip.text, time: now)); log.end(completed: true)
+        log.begin(SpokenTip(text: tip.text, time: now), advice: true); log.end(completed: true)
         XCTAssertTrue(log.tips[1].heard)
         log.expect(tip.text, as: tip.id)
-        log.begin(SpokenTip(text: tip.text, time: now)); log.end(completed: false)
+        log.begin(SpokenTip(text: tip.text, time: now), advice: true); log.end(completed: false)
         XCTAssertTrue(log.tips[1].heard, "it was heard the first time")
         XCTAssertEqual(log.tips.count, 2)
 
-        log.exclude("GPS accuracy is low.")
-        log.begin(SpokenTip(text: "GPS accuracy is low.", time: now))
-        log.begin(SpokenTip(text: "Ninety four degrees.", time: now), adds: false)
-        XCTAssertEqual(log.tips.count, 2, "a status and the numbers of the monitor are no tips")
+        log.begin(SpokenTip(text: "GPS accuracy is low, and other sentences that are no advice.", time: now), advice: false)
+        XCTAssertEqual(log.tips.count, 2)
     }
 
     func testTheTipOfAnEarlierRunIsNotTheCurrentOne() throws {
@@ -657,7 +820,7 @@ final class PracticeTests: XCTestCase {
         XCTAssertNotNil(log.current(run: 1, since: start))
         XCTAssertNil(log.current(run: 2, since: start), "the next run has begun")
         XCTAssertNil(log.current(run: 1, since: start.addingTimeInterval(600)), "another recording")
-        log.begin(SpokenTip(text: "Run two, but only a sentence.", time: start.addingTimeInterval(90), run: 2))
+        log.begin(SpokenTip(text: "Run two, but only a sentence.", time: start.addingTimeInterval(90), run: 2), advice: true)
         XCTAssertNil(log.current(run: 2, since: start))
     }
 

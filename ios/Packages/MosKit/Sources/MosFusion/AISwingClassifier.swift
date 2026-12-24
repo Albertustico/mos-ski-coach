@@ -5,12 +5,12 @@ import Accelerate
 
 public enum SwingKind: String, Codable, CaseIterable, Sendable {
     case short = "Kurzschwung", medium = "Mittelradius", gs = "GS-Carve", drift = "Gedriftet"
-    /// Shown in the app. The raw value stays as it is, because saved runs contain it.
+    /// Shown in the app. The raw value stays as it is, because saved runs contain it. No radius in it: two boot sensors and GPS do not measure one.
     public var title: String {
         switch self {
         case .short: return "Short turn"
-        case .medium: return "Medium radius"
-        case .gs: return "Long radius"
+        case .medium: return "Medium turn"
+        case .gs: return "Long turn"
         case .drift: return "Skidded"
         }
     }
@@ -168,11 +168,12 @@ public struct AISwingClassifier: Sendable {
     }
 
     static func features(_ m: TurnMetrics, rows: [PairedSample], rms: Double?, zcr: Double?) -> Features {
-        let band = Self.spectrum(rows.map { ($0.left.linY+$0.right.linY)/2 })
-        let slide = clamp((m.lateralJerk ?? 0)/18 + (100-m.parallelism)/50 + band*0.65,0,4)
+        let band = Self.spectrum(rows.map { ($0.left.shakeY+$0.right.shakeY)/2 })
+        // The vibration is no part of it: on snow it is always there, and it would make every turn a skidded one.
+        let slide = clamp((m.lateralJerk ?? 0)/18 + (100-m.parallelism)/50,0,4)
         let x = [clamp(m.duration/0.8,0,5),clamp(m.speed/5,0,5),m.maxEdge/23,slide]
         var result = Features(swing: x, band: band)
-        let grades = rows.map { hypot($0.slopePitch,$0.beta) }.filter { $0 > 0 }
+        let grades = rows.map { $0.grade ?? hypot($0.slopePitch,$0.beta) }.filter { $0 > 0 }
         if !grades.isEmpty { result.grade = median(grades) }
         if let rms, let zcr, rms >= 8 {
             result.snow = [min(5,rms/45),zcr/48,band*1.6]

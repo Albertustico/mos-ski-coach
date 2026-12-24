@@ -9,15 +9,16 @@ import UIKit
 public struct HUDData: Sendable {
     public var track: [TrackPoint]
     public var turnEnds: [Double]       // same clock as the track
+    public var turnStarts: [Double] = []
     /// Score of the turn at each row of the track.
     public var scores: [Int?] = []
-    /// Score of the whole run. Shown under its own name and only if there are no scores of single turns.
-    public var msi: Int?
+    /// What `scores` are: single turns, or the 8-turn window while the app filmed.
+    public var scoreTitle = VideoLabel.turnQuality.uppercased()
     public var focus: String
     public var focusProgress: Double?   // 0...1, nil if it was not measured
-    public init(track: [TrackPoint], turnEnds: [Double], msi: Int?, focus: String, focusProgress: Double?) {
+    public init(track: [TrackPoint], turnEnds: [Double], focus: String, focusProgress: Double?) {
         self.track = track; self.turnEnds = turnEnds
-        self.msi = msi; self.focus = focus; self.focusProgress = focusProgress
+        self.focus = focus; self.focusProgress = focusProgress
     }
 }
 
@@ -74,7 +75,7 @@ public enum VideoOverlay {
         guard let source = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noVideo }
         let clock = try await frames(of: url)
         guard !clock.estimated else { throw Failure.estimatedTimes }
-        let telemetry = VideoTelemetry(frames: clock.times, sync: sync, track: data.track, turnEnds: data.turnEnds)
+        let telemetry = VideoTelemetry(frames: clock.times, sync: sync, track: data.track, turnStarts: data.turnStarts, turnEnds: data.turnEnds)
         guard !telemetry.isEmpty else { throw Failure.noOverlap }
 
         let composition = AVMutableVideoComposition(propertiesOf: asset)
@@ -140,7 +141,7 @@ private enum HUDLayer {
         // speech bubble with the focus and the progress ring
         let bubble = CGRect(x: 48 * u, y: 48 * u, width: 470 * u, height: 150 * u)
         root.addSublayer(box(bubble, radius: 40 * u))
-        root.addSublayer(still("FOCUS", 26 * u, iceBlue, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 26 * u, width: 300 * u, height: 36 * u)))
+        root.addSublayer(still("RUN FOCUS", 26 * u, iceBlue, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 26 * u, width: 300 * u, height: 36 * u)))
         root.addSublayer(still(data.focus.uppercased(), 46 * u, .white, CGRect(x: bubble.minX + 150 * u, y: bubble.minY + 66 * u, width: 310 * u, height: 60 * u)))
         // the ring is a value of the run too, so it shows only while measured values do
         let shown = clock.runs(rows.map { $0.point != nil })
@@ -167,17 +168,13 @@ private enum HUDLayer {
         var values: [(title: String, color: UIColor, text: (VideoTelemetry.Row) -> String)] = []
         // phone only, no reliable turn or a gap in the data: there are no edge angles at all
         if data.track.contains(where: { $0.strongestEdge() != nil }) {
-            values += [("EDGE LEFT", iceBlue, { angle($0.point?.edges().left) }),
-                       ("EDGE RIGHT", iceBlue, { angle($0.point?.edges().right) })]
+            values += [("EDGE LEFT", iceBlue, { angle($0.edges.left) }),
+                       ("EDGE RIGHT", iceBlue, { angle($0.edges.right) })]
         }
         values += [("KM/H", .white, { measured($0.point?.knownSpeed) { "\(Int(($0 * 3.6).rounded()))" } }),
                    ("G", .white, { measured($0.point?.knownG) { String(format: "%.1f", $0) } })]
-        if data.scores.isEmpty {
-            if let run = data.msi { values.append(("Run \(ScoreName.title)", .white, { $0.point == nil ? none : "\(run)" })) }
-        } else {
-            values.append((ScoreName.title, .white, { row in
-                row.index.flatMap { data.scores.indices.contains($0) ? data.scores[$0] : nil }.map(String.init) ?? none
-            }))
+        if !data.scores.isEmpty {
+            values.append((data.scoreTitle, .white, { $0.score(in: data.scores).map(String.init) ?? none }))
         }
         values += [("TURNS", .white, { $0.turns.map(String.init) ?? none }), ("DISTANCE M", .white, { measured($0.distance) { "\(Int($0 / 10) * 10)" } })]
         let columns = 4, w = (size.width - 96 * u) / CGFloat(columns), h = 150 * u
@@ -214,7 +211,9 @@ private enum HUDLayer {
     private static func still(_ text: String, _ size: CGFloat, _ color: UIColor, _ r: CGRect) -> CALayer {
         let l = CALayer()
         l.frame = up(r)
-        l.contents = image(text, size, color, r.size)
+        // a long title gets smaller instead of being cut off
+        let width = (text as NSString).size(withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: size, weight: .bold)]).width
+        l.contents = image(text, size * min(1, r.width / max(width, 1)), color, r.size)
         return l
     }
 

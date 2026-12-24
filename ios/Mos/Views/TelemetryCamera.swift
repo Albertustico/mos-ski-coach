@@ -76,6 +76,8 @@ struct TelemetryCamera: View {
     @State private var started = Date()
     /// When the first picture was written. The button is pressed a moment earlier.
     @State private var firstPicture: Date?
+    /// The same moment on the clock of the run.
+    @State private var recordedFrom: Double?
 
     private func degrees(_ v: Double?) -> String { v.map { Show.int($0)+"°" } ?? "–" }
 
@@ -84,7 +86,7 @@ struct TelemetryCamera: View {
             CameraFeed(session:camera.session).ignoresSafeArea()
             VStack {
                 HStack {
-                    IQDial(score:model.live.stale ? nil : model.live.score?.value,size:72)
+                    if !model.hidesScores { IQDial(score:score,size:72) }
                     if !model.usesPhone {
                         Value(title:"L / R",value:degrees(now.edges().left)+" "+degrees(now.edges().right),size:18)
                     }
@@ -92,13 +94,16 @@ struct TelemetryCamera: View {
                     Value(title:"G",value:model.live.stale ? "–" : Show.decimal(model.live.g),size:18)
                 }.padding().instrumentCard()
                 Spacer()
+                if !recording && !processing && original == nil {
+                    FilmingGuideText().padding(12).instrumentCard()
+                }
                 Text(message.isEmpty ? "Live HUD · Video without sound" : message)
                     .padding(12).instrumentCard()
                 if let original { ShareLink("Save original",item:original).buttonStyle(BigButtonStyle()) }
                 Button(recording ? "Stop recording" : "Start video") {
                     if recording { finish() }
                     else {
-                        points=[]; scores=[]; ends=[]; message=""; original=nil; firstPicture=nil
+                        points=[]; scores=[]; ends=[]; message=""; original=nil; firstPicture=nil; recordedFrom=nil
                         started=Date(); recording=true; sample(); camera.start()
                     }
                 }.buttonStyle(BigButtonStyle(filled:true)).disabled(!ready || processing || !model.active)
@@ -117,7 +122,7 @@ struct TelemetryCamera: View {
                 original=url
                 Task { await burn(url) }
             }
-            camera.began = { firstPicture=$0 }
+            camera.began = { firstPicture=$0; recordedFrom=model.live.t }
             camera.prepare { ok in ready=ok; if !ok { message="Camera not available" } }
         }
         .onDisappear { camera.finished=nil; camera.began=nil; camera.stop(close:true) }
@@ -128,9 +133,12 @@ struct TelemetryCamera: View {
         return TrackPoint(t:Date().timeIntervalSince(started),lat:0,lon:0,speed:l.knownSpeed ?? -1,alt:0,
                           edgeLeft:l.stale ? .nan : l.edgeLeft,edgeRight:l.stale ? .nan : l.edgeRight,g:l.stale ? .nan : l.g)
     }
+    /// The focus mode keeps it out of the film too, because that can be watched before the recording ends.
+    private var score: Int? { model.live.stale || model.hidesScores ? nil : model.live.score?.value }
     private func sample() {
         points.append(now)
-        scores.append(model.live.stale ? nil : model.live.score?.value)
+        // nothing is burned in while the focus mode hides scores
+        scores.append(score == nil ? nil : VideoLabel.windowScore(model.live.score,recordedFrom:recordedFrom))
     }
     private func finish() {
         sample(); processing=true; recording=false; message="Saving video"; camera.stop()
@@ -138,13 +146,14 @@ struct TelemetryCamera: View {
     private func burn(_ url:URL) async {
         processing=true
         defer { processing=false }
-        var hud = HUDData(track:points,turnEnds:ends,msi:nil,focus:model.mode.rawValue,focusProgress:nil)
+        var hud = HUDData(track:points,turnEnds:ends,focus:model.mode.rawValue,focusProgress:nil)
         hud.scores=scores
+        hud.scoreTitle=VideoLabel.window
         do {
             let duration = try await AVURLAsset(url:url).load(.duration).seconds
             let byEnd = max(0,(points.last?.t ?? 0)-duration)
-            let offset = firstPicture.map { max(0,$0.timeIntervalSince(started)) } ?? byEnd
-            let result = try await VideoOverlay.render(video:url,sync:VideoSync(offset:offset,uncertainty:abs(offset-byEnd)),data:hud) { p in
+            let sync = VideoSync(firstPicture:firstPicture.map { max(0,$0.timeIntervalSince(started)) },byEnd:byEnd)
+            let result = try await VideoOverlay.render(video:url,sync:sync,data:hud) { p in
                 message="HUD · \(Int(p*100)) %"
             }
             defer { try? FileManager.default.removeItem(at:result) }

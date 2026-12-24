@@ -47,14 +47,17 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         var recovery = PacketRecovery()
         var clock = PacketClock()
         var syncedAt = -Double.infinity
-        /// A status of this connection has shown that it is the right sensor with a working IMU.
-        var checked = false
+        /// Mountings on their way to the sensor and the last one of them. It is read back when all of them have arrived.
+        var mounts = 0, mount: Data?
+        /// The last `liftMode` command. A sensor that was away starts without it.
+        var generous = false
         /// The counter, the clock and the rate of the sensor may all be different after this.
         func restart() { recovery = PacketRecovery(); clock = PacketClock() }
         /// The connection is gone.
         func close() {
             restart()
-            checked = false
+            info.link = SensorLink()
+            mounts = 0; mount = nil
             info.connected = false
             characteristics = [:]
         }
@@ -101,6 +104,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
             streaming = on
             for side in Side.allCases {
                 links[side]?.restart()
+                links[side]?.info.link.stream(on && links[side]?.info.connected == true)
                 if on { syncTime(side) }
                 write(on ? .start : .stop, side)
             }
@@ -111,14 +115,19 @@ public final class SensorManager: NSObject, @unchecked Sendable {
     public func send(_ command: MosProtocol.Command, to side: Side) {
         queue.async { [self] in
             guard MosProtocol.allows(command, recording: streaming) else { onRefused?(side, command); return }
+            if case .liftMode(let on) = command { links[side]?.generous = on }
             write(command, side)
         }
     }
 
     public func store(_ c: MountCalibration, side: Side) {
         queue.async { [self] in
-            guard let link = links[side], let ch = link.characteristics[Self.calibration] else { return }
-            link.peripheral?.writeValue(MosProtocol.encode(c), for: ch, type: .withResponse)
+            guard let link = links[side], link.info.connected, let p = link.peripheral, let ch = link.characteristics[Self.calibration] else { return }
+            let data = MosProtocol.encode(c)
+            guard p.maximumWriteValueLength(for: .withResponse) >= data.count else { link.info.link.mount = .failed; return }
+            link.mounts += 1; link.mount = data
+            link.info.link.mount = .sent
+            p.writeValue(data, for: ch, type: .withResponse)
         }
     }
 
@@ -321,6 +330,8 @@ extension SensorManager: CBPeripheralDelegate {
         guard let side = side(of: peripheral), let link = links[side] else { return }
         for c in service.characteristics ?? [] {
             link.characteristics[c.uuid] = c
+            // iOS does not report it again for a connection that it has kept
+            if c.uuid == Self.imu, c.isNotifying { link.info.link.subscribed = true }
             if [Self.imu, Self.status].contains(c.uuid) { peripheral.setNotifyValue(true, for: c) }
             if [Self.status, Self.calibration].contains(c.uuid) { peripheral.readValue(for: c) }
         }
@@ -328,16 +339,19 @@ extension SensorManager: CBPeripheralDelegate {
         link.attempt = 0
         if new { link.info.epoch += 1; link.info.timeGaps = 0; link.info.packets = 0 }
         link.info.connected = true
+        link.info.link.stream(streaming)
         onInfo?(side, link.info)
         syncTime(side)
-        if streaming { write(.start, side) }
+        if streaming { write(.start, side); write(.liftMode(link.generous), side) }
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard error == nil, let data = characteristic.value, let side = side(of: peripheral), let link = links[side] else { return }
         switch characteristic.uuid {
         case Self.imu:
-            guard link.checked, !link.info.imuError, let p = MosProtocol.decodeImu(data) else { return }
+            guard let p = MosProtocol.decodeImu(data) else { link.info.link.unreadable(data.count); return }     // reported with the next status
+            guard link.info.link.checked, !link.info.imuError else { return }
+            link.info.link.received(p)
             let now = MosClock.now
             let samples = link.recovery.accept(link.clock.align(p, arrival: now))
             // both are reported with the next status
@@ -351,14 +365,32 @@ extension SensorManager: CBPeripheralDelegate {
         case Self.status:
             guard let s = MosProtocol.decodeStatus(data) else { return }
             link.info.take(s, as: side, at: MosClock.now)
-            link.checked = true
             if side != s.side { onProblem?("The sensor reports a different side than the one it is paired as.") }
             onInfo?(side, link.info)
         case Self.calibration:
+            if link.mounts == 0, let mount = link.mount { link.info.link.mount = data == mount ? .confirmed : .failed; link.mount = nil }
             if let c = MosProtocol.decodeCalibration(data) { onCalibration?(side, c) }
         default:
             break
         }
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard let side = side(of: peripheral), let link = links[side] else { return }
+        if error != nil { link.info.link.failures += 1 }
+        if characteristic.uuid == Self.imu { link.info.link.subscribed = error == nil && characteristic.isNotifying }
+        onInfo?(side, link.info)
+    }
+
+    /// The answer to a command. Nothing is sent again by itself. An accepted mounting is not a stored one, so it is read back.
+    public func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard let side = side(of: peripheral), let link = links[side] else { return }
+        if error != nil { link.info.link.failures += 1 }
+        guard characteristic.uuid == Self.calibration, link.mounts > 0 else { return }
+        link.mounts -= 1
+        guard link.mounts == 0 else { return }
+        link.info.link.mount = error == nil ? .accepted : .failed
+        if error == nil { peripheral.readValue(for: characteristic) } else { link.mount = nil }
     }
 }
 #endif

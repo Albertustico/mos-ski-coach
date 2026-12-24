@@ -52,7 +52,9 @@ struct RevisionView: View {
 
     private func export(_ r: Run) -> RunExport {
         let turns = r.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }.sorted { $0.start < $1.start }
-        var out = RunExport(start:r.start,summary:r.summary,track:r.track,turns:turns)
+        let stored = r.storedTrack
+        var out = RunExport(start:r.start,summary:r.summary,track:stored.points,turns:turns)
+        out.trackStatus = stored.status
         let said = model.dayBook.segmentNotes(of:r.mark)
         out.riderNotes = said.isEmpty ? nil : said
         return out
@@ -100,7 +102,7 @@ struct RevisionView: View {
                 Button("Export this section") { exportSection() }.buttonStyle(BigButtonStyle(filled:true))
                 links(sectionURLs)
             } else {
-                Text("This run has no recorded track.")
+                Text(original?.trackStatus?.note ?? "This run has no recorded track.")
             }
             Text("Split or join").font(MosFont.of(20,.semibold))
             Text("Your own version for maps and export. The recorded data and the score of the run stay as they are.")

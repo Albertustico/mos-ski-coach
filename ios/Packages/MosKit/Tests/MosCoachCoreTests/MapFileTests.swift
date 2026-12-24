@@ -40,6 +40,95 @@ final class MapFileTests: XCTestCase {
         XCTAssertThrowsError(try PMTilesFile(contentsOf: maps.appendingPathComponent("nothing.pmtiles")))
     }
 
+    /// A small archive with a header and a root directory that can be read, but no real tiles.
+    private func archive(_ change: (inout Data) -> Void = { _ in }) -> Data {
+        var d = Data(count: 200)
+        func put(_ v: UInt64, _ at: Int) { for i in 0..<8 { d[at + i] = UInt8(truncatingIfNeeded: v >> (8 * i)) } }
+        d.replaceSubrange(0..<8, with: Array("PMTiles".utf8) + [3])
+        for (at, offset, length) in [(8, 127, 20), (24, 147, 10), (40, 157, 0), (56, 157, 43)] { put(UInt64(offset), at); put(UInt64(length), at + 8) }
+        d[97] = 2; d[98] = 2; d[99] = 1; d[100] = 6; d[101] = 14
+        for (at, v) in [(102, 9.5), (106, 46.3), (110, 17.2), (114, 49.1)] {
+            let n = UInt32(bitPattern: Int32((v * 1e7).rounded()))
+            for i in 0..<4 { d[at + i] = UInt8(truncatingIfNeeded: n >> (8 * UInt32(i))) }
+        }
+        d[127] = 0x1F; d[128] = 0x8B
+        change(&d)
+        return d
+    }
+
+    /// Everything the import used to accept although the map could not be loaded afterwards.
+    private var broken: [(String, Data)] {
+        [("no root", archive { $0[16] = 0 }), ("no tiles", archive { $0[64] = 0 }), ("raster", archive { $0[99] = 2 }),
+         ("zoom", archive { $0[100] = 15 }), ("zoom 255", archive { $0[101] = 255 }), ("west of east", archive { $0[105] = 0x7F }),
+         ("latitude", archive { $0[117] = 0x7F }), ("root in header", archive { $0[8] = 20 }), ("overlap", archive { $0[56] = 130 }),
+         ("compression", archive { $0[97] = 0 }), ("tile compression", archive { $0[98] = 3 }), ("root not gzip", archive { $0[127] = 0 }),
+         ("cut off", archive().prefix(199)), ("text", Data("<html>".utf8))]
+    }
+
+    private func folder() throws -> URL {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("maps-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: d) }
+        return d
+    }
+
+    private func install(_ source: URL, _ target: URL, limit: Int = 1000) throws {
+        _ = try MapImport.install(source, as: target, limit: limit) { try PMTilesFile(contentsOf: $0) }
+    }
+
+    func testAnImportTheMapCouldNotLoadLeavesTheOldMap() throws {
+        let d = try folder(), new = d.appendingPathComponent("new"), maps = d.appendingPathComponent("MosMaps")
+        let target = maps.appendingPathComponent("ski_alps.pmtiles")
+        for (name, data) in broken {
+            try data.write(to: new)
+            XCTAssertThrowsError(try install(new, target), name)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: target.path), name)
+        }
+        try archive().write(to: new)
+        try install(new, target)
+        XCTAssertEqual(try Data(contentsOf: target), archive())
+        for (name, data) in broken {
+            try data.write(to: new)
+            XCTAssertThrowsError(try install(new, target), name)
+            XCTAssertEqual(try Data(contentsOf: target), archive(), name)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: maps.path), ["ski_alps.pmtiles"], name)
+        }
+        XCTAssertThrowsError(try install(d.appendingPathComponent("nothing"), target))
+        try archive().write(to: new)
+        XCTAssertThrowsError(try install(new, target, limit: 100)) { XCTAssertEqual($0 as? MapImport.Problem, .tooLarge) }
+        XCTAssertEqual(try Data(contentsOf: target), archive())
+    }
+
+    func testAGoodImportReplacesTheOldMapAndKeepsTheOriginal() throws {
+        let d = try folder(), new = d.appendingPathComponent("new"), maps = d.appendingPathComponent("MosMaps")
+        let target = maps.appendingPathComponent("ski_alps.pmtiles")
+        // sections in another order: root, tiles, metadata
+        let other = archive { $0[24] = 190; $0[56] = 147 }
+        try archive().write(to: new)
+        try install(new, target)
+        try Data("rest".utf8).write(to: maps.appendingPathComponent(".import-old"))      // the app was closed during an import
+        try other.write(to: new)
+        try install(new, target)
+        XCTAssertEqual(try Data(contentsOf: target), other)
+        XCTAssertEqual(try Data(contentsOf: new), other)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: maps.path), ["ski_alps.pmtiles"])
+    }
+
+    func testACancelledImportLeavesTheOldMap() async throws {
+        let d = try folder(), new = d.appendingPathComponent("new"), target = d.appendingPathComponent("ski_alps.pmtiles")
+        try Data("old".utf8).write(to: target)
+        try archive().write(to: new)
+        let task = Task {
+            try MapImport.install(new, as: target, limit: 1000) { copy in
+                _ = try PMTilesFile(contentsOf: copy)
+                withUnsafeCurrentTask { $0?.cancel() }      // the file is fine, the cancellation comes just before the swap
+            }
+        }
+        do { try await task.value; XCTFail("not cancelled") } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(try Data(contentsOf: target), Data("old".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: d.path).sorted(), ["new", "ski_alps.pmtiles"])
+    }
+
     private func style(_ f: StyleBuilder.Files, daylight: Bool = true) throws -> [String: Any] {
         let d = try StyleBuilder.build(template: template, files: f, glyphs: "file:///g", daylight: daylight)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: d) as? [String: Any])
@@ -53,7 +142,7 @@ final class MapFileTests: XCTestCase {
             for (name, source) in sources where source["type"] as? String == "vector" {
                 XCTAssertEqual(source["url"] as? String, "pmtiles://file:///m/x.pmtiles", name)
             }
-            XCTAssertEqual(Set(["track", "section", "area", "cursor"]).subtracting(sources.keys), [])
+            XCTAssertEqual(Set(["track", "track_open", "section", "area", "cursor"]).subtracting(sources.keys), [])
         }
         let server = Data(String(decoding: try template, as: UTF8.self)
             .replacingOccurrences(of: "{{GLYPHS}}", with: "https://example.org").utf8)
@@ -94,5 +183,10 @@ final class MapFileTests: XCTestCase {
         let colour = (layers.first { $0["id"] as? String == "track" }?["paint"] as? [String: Any])?["line-color"] as? [Any]
         XCTAssertEqual(colour?.first as? String, "case")
         XCTAssertEqual(colour?.last as? String, "#9AA5B1")
+        // the open end of a recording looks like the rest of the line
+        var end = try XCTUnwrap(layers.first { $0["id"] as? String == "track_open" })
+        XCTAssertEqual(end["source"] as? String, "track_open")
+        end["id"] = "track"; end["source"] = "track"
+        XCTAssertEqual(end as NSDictionary, try XCTUnwrap(layers.first { $0["id"] as? String == "track" }) as NSDictionary)
     }
 }

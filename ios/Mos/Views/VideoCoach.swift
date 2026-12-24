@@ -13,8 +13,8 @@ struct VideoCoach: View {
     let clock: FrameClock
     let player: AVPlayer
     let line: ScoreLine
-    /// false: clip and run are not confirmed yet, so this only plays the video.
-    let measured: Bool
+    /// nil: clip and run are not confirmed yet, so this only plays the video.
+    let sync: VideoSync?
     /// Share of the finished pictures while the video is rendered.
     let progress: Double?
     let message: String?
@@ -26,6 +26,8 @@ struct VideoCoach: View {
     @State private var dragStart: Double?
     @State private var resume = false
     @State private var detail: Detail?
+    /// The Alto:IQ and its 8 turns, only if the video shows all of them. Worked out once: the line redraws 30 times a second.
+    @State private var window: (score: Int, turns: Range<Int>)?
 
     private struct Detail: Identifiable { let id: Int }
     private static let turnWidth: CGFloat = 26
@@ -44,6 +46,8 @@ struct VideoCoach: View {
                 } else if line.isEmpty {
                     note(run.summary.unratedReason ?? "No turn in this video has a reliable score.")
                 } else {
+                    Text(VideoLabel.turnQuality).font(MosFont.of(12, .semibold)).accessibilityHidden(true)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 15).padding(.bottom, 4)
                     chart(now).frame(height: 148).padding(.bottom, 12)
                 }
                 if measured { info }
@@ -62,6 +66,8 @@ struct VideoCoach: View {
         }
         .onAppear {
             time = player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0
+            if case .scored(let range) = ScoreExplanation(run.summary, turns: turns).scope,
+               let score = VideoLabel.windowScore(run.summary.altoIQ, range: range, turns: turns, sync: sync) { window = (score, range) }
             play()
         }
         .preferredColorScheme(.dark)
@@ -83,6 +89,8 @@ struct VideoCoach: View {
             } }.preferredColorScheme(.light)
         }
     }
+
+    private var measured: Bool { sync != nil }
 
     private var canShare: Bool { progress == nil && measured && !clock.estimated }
 
@@ -157,7 +165,12 @@ struct VideoCoach: View {
                     }
                 }
                 if let v = line.value(at: now) {
-                    context.fill(Path(ellipseIn: CGRect(x: middle - 8, y: y(v) - 8, width: 16, height: 16)), with: .color(.white))
+                    // hollow while the picture may show either of two turns
+                    if line.score(at: now) == nil {
+                        context.stroke(Path(ellipseIn: CGRect(x: middle - 7, y: y(v) - 7, width: 14, height: 14)), with: .color(.white), lineWidth: 2)
+                    } else {
+                        context.fill(Path(ellipseIn: CGRect(x: middle - 8, y: y(v) - 8, width: 16, height: 16)), with: .color(.white))
+                    }
                 }
                 for v in stride(from: line.low, through: line.high, by: 20) {
                     context.draw(Text(String(v)).font(MosFont.of(11, .semibold)).foregroundStyle(.white), at: CGPoint(x: 8, y: y(Double(v))), anchor: .leading)
@@ -172,8 +185,8 @@ struct VideoCoach: View {
             })
         }
         .accessibilityElement()
-        .accessibilityLabel("\(ScoreName.title) along the video")
-        .accessibilityValue(line.value(at: now).map { Show.int($0) } ?? "no score at this moment")
+        .accessibilityLabel("\(VideoLabel.turnQuality) along the video")
+        .accessibilityValue(line.score(at: now).map(String.init) ?? "no score at this moment")
         .accessibilityAdjustableAction { step($0, from: now) }
     }
 
@@ -199,18 +212,26 @@ struct VideoCoach: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Run \(run.number)").font(MosFont.of(18, .semibold))
-                Text(run.start.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB")))).font(MosFont.of(12, .medium))
+                Text(run.shownStart.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB")))).font(MosFont.of(12, .medium))
             }
             Spacer()
             Button {
                 pause()
                 detail = Detail(id: -1)
             } label: {
-                HStack(spacing: 5) {
-                    Text(ScoreName.title)
-                    Text(run.summary.altoIQ.map { String($0) } ?? "--").fontWeight(.semibold).monospacedDigit()
+                VStack(spacing: 1) {
+                    if let window {
+                        HStack(spacing: 5) {
+                            Text(VideoLabel.window)
+                            Text(String(window.score)).fontWeight(.semibold).monospacedDigit()
+                        }
+                        Text("Turns \(window.turns.lowerBound + 1) to \(window.turns.upperBound)").font(MosFont.of(11))
+                    } else {
+                        // the score of the run is not the score of what this video shows
+                        Text("Run details")
+                    }
                 }
-                .font(MosFont.of(15)).foregroundStyle(MosColor.navy).padding(.horizontal, 14).frame(height: 42)
+                .font(MosFont.of(14)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(MosColor.navy).padding(.horizontal, 14).frame(height: 42)
                 .background(.white.opacity(0.92), in: Capsule())
             }.buttonStyle(.plain).accessibilityHint("Opens the parts of the score")
         }.padding(.horizontal, 15)
@@ -255,7 +276,7 @@ struct VideoCoach: View {
         .frame(height: 47)
         .accessibilityElement()
         .accessibilityLabel("Turns in the video")
-        .accessibilityValue(line.marks.last { $0.time <= now }.map { "Turn \($0.id + 1)" } ?? "Before the first turn")
+        .accessibilityValue(line.turn(at: now).map { "Turn \($0 + 1)" } ?? "No single turn")
         .accessibilityAdjustableAction { step($0, from: now) }
     }
 

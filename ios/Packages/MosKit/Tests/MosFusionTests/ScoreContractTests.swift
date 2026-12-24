@@ -9,7 +9,7 @@ final class ScoreContractTests: XCTestCase {
         (0..<n).map { i in
             var m = TurnMetrics()
             m.start = start + Double(i); m.duration = 1; m.isRight = i % 2 == 0
-            m.maxEdge = 40; m.reliable = true; m.quality = q
+            m.maxEdge = 40; m.reliable = true; m.quality = q; m.transitionMS = 550       // a rhythm of 60
             var p = SwingPrediction(kind: style.flatMap { kinds[$0] } ?? .short, confidence: 90, highBand: 0.1, chopped: uneven)
             if style == .medium { p.confidence = 50; p.cleanConfidence = 90 }
             if style == nil { p.confidence = 50 }

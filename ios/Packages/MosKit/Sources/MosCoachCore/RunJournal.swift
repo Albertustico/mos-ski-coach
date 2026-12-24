@@ -14,10 +14,12 @@ public final class RunJournal {
         public var phone: [Double]?
         /// When the packet reached the phone, in seconds on the session clock. nil in journals written before it was recorded.
         public var arrival: Double?
+        /// Many raw rows in one. nil in journals up to 0aa8d76, which have only single rows.
+        public var pack: RawPack?
         public init(point: TrackPoint? = nil, turn: TurnMetrics? = nil, side: Side? = nil, packet: Data? = nil, phone: [Double]? = nil,
-                    arrival: Double? = nil) {
+                    arrival: Double? = nil, pack: RawPack? = nil) {
             self.point = point; self.turn = turn; self.side = side; self.packet = packet; self.phone = phone
-            self.arrival = arrival
+            self.arrival = arrival; self.pack = pack
         }
     }
     public struct Entry: Codable {
@@ -25,24 +27,38 @@ public final class RunJournal {
         public let run: FinishedRun
         /// nil in journals written before runs had one, and for runs rebuilt from single rows.
         public var id: UUID?
-        public init(epoch: Date, run: FinishedRun, id: UUID? = nil) { self.epoch = epoch; self.run = run; self.id = id }
+        /// Identifier of the time zone at START. nil in journals written before it was recorded.
+        public var zone: String?
+        public init(epoch: Date, run: FinishedRun, id: UUID? = nil, zone: String? = nil) {
+            self.epoch = epoch; self.run = run; self.id = id; self.zone = zone
+        }
         public var mark: RunMark {
             RunMark(id: id, start: epoch.addingTimeInterval(run.summary.start), end: epoch.addingTimeInterval(run.summary.end))
         }
         public var cutOff: Bool { run.summary.interrupted == true }
     }
-    /// Raw data waiting for free space, about half an hour of phone motion.
+    /// Raw data waiting for free space, about an hour of phone motion.
     private static let rawLimit = 16 << 20
     private static let retrySeconds = 5.0
+    /// Seconds of an open descent that the end of the app or a sudden loss of power may cost: a phone in the cold switches off without
+    /// warning. While recording, `flush` is called this often, and every commit is handed to the flash.
+    public static let flushSeconds = 0.75
 
     private let file: URL
     private var db: OpaquePointer?
     private var runRows = [Row](), rawRows = [Row]()
     /// Records in the order they happened. They stay here until the disk has taken them.
     private var waiting = [(kind: String, payload: Data)]()
-    private var last = ProcessInfo.processInfo.systemUptime
+    /// Seconds. Another one only in tests.
+    var clock: () -> Double = { ProcessInfo.processInfo.systemUptime }
+    /// Told after each commit. Only for tests.
+    var wrote: (() -> Void)?
+    private lazy var last = clock()
     private var failedAt: Double?
+    /// Runs that the last `recover()` has put together from single rows.
+    private var rebuilt = [Entry]()
     private let encoder = PropertyListEncoder()
+    private var zone: String?
 
     /// Raw records given up because the disk stayed full. Turns, points and runs are never given up.
     public private(set) var droppedRaw = 0
@@ -82,6 +98,9 @@ public final class RunJournal {
         try check(sqlite3_open(file.path, &db))
         sqlite3_busy_timeout(db, 500)
         try sql("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY, kind TEXT, payload BLOB);")
+        // the start of the app asks for them, and without this it would go through all records of the season. Only a help: if it cannot
+        // be made, for example on a full disk, the question takes longer
+        try? sql("CREATE INDEX IF NOT EXISTS gone ON log(id) WHERE kind='gone';")
     }
 
     /// Renames a file that SQLite cannot use, together with its log. Nothing is deleted.
@@ -148,25 +167,33 @@ public final class RunJournal {
     }
 
     /// If this throws, the start is kept and written together with the first rows.
-    public func begin(epoch: Date, phone: Bool) throws {
+    public func begin(epoch: Date, phone: Bool, zone: String? = nil) throws {
         try seal()
+        self.zone = zone
         waiting.append((phone ? "phone" : "boots", try encoder.encode([epoch])))
+        if let zone { waiting.append(("zone", try encoder.encode([zone]))) }
         try write()
     }
 
     public func append(_ row: Row) throws {
         if row.point != nil || row.turn != nil { runRows.append(row) } else { rawRows.append(row) }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - last >= 0.75 || runRows.count + rawRows.count >= 128 else { return }
+        let now = clock()
+        // only if nobody calls `flush`, or if it comes late: two clocks at the same pace would write twice as often
+        guard now - last >= 2 * Self.flushSeconds || runRows.count + rawRows.count >= 256 else { return }
         try seal()
         if let failedAt, now - failedAt < Self.retrySeconds { return }     // reported by the call that failed
         try write()
     }
 
-    /// If this throws, everything except the end mark is kept and written by a later call.
+    /// Afterwards everything is on the flash. If this throws, everything except the end mark is kept and written by a later call.
     public func flush(run: FinishedRun? = nil, epoch: Date = Date(), id: UUID? = nil, end: Bool = false) throws {
         try seal()
-        if let run { waiting.append(("run", try encoder.encode(Entry(epoch: epoch, run: run, id: id)))) }
+        if end {
+            // The database has them now. After the end mark their single rows are not read again, so `finishedRuns` needs them as a whole.
+            for e in rebuilt { waiting.append(("run", try encoder.encode(e))) }
+            rebuilt = []
+        }
+        if let run { waiting.append(("run", try encoder.encode(Entry(epoch: epoch, run: run, id: id, zone: zone)))) }
         try write(end: end)
     }
 
@@ -179,8 +206,8 @@ public final class RunJournal {
 
     /// Raw data is a record of its own, so that recovery can pass over it.
     private func seal() throws {
-        last = ProcessInfo.processInfo.systemUptime
-        if !rawRows.isEmpty { waiting.append(("raw", try encoder.encode(rawRows))); rawRows.removeAll(keepingCapacity: true) }
+        last = clock()
+        if !rawRows.isEmpty { waiting.append(("raw", try encoder.encode(RawPack.make(rawRows)))); rawRows.removeAll(keepingCapacity: true) }
         if !runRows.isEmpty { waiting.append(("data", try encoder.encode(runRows))); runRows.removeAll(keepingCapacity: true) }
         guard failedAt != nil else { return }
         var size = waiting.reduce(0) { $0 + ($1.kind == "raw" ? $1.payload.count : 0) }
@@ -200,11 +227,12 @@ public final class RunJournal {
                 try sql("COMMIT")
             } catch { try? sql("ROLLBACK"); throw error }
         } catch {
-            failedAt = ProcessInfo.processInfo.systemUptime
+            failedAt = clock()
             throw error
         }
         waiting.removeAll(keepingCapacity: true)
         failedAt = nil
+        wrote?()
     }
 
     // MARK: deleted runs
@@ -311,7 +339,9 @@ public final class RunJournal {
             unreadable += 1
             return nil
         }
-        var entries = [Entry](), tail = [Int64](), phone = false
+        var entries = [Entry](), tail = [Int64](), phone = false, zone: String?
+        /// Runs that have no record of their own yet.
+        var loose = [Entry]()
         // only used if the record of the start is damaged
         var epoch = (try? FileManager.default.attributesOfItem(atPath: file.path)[.creationDate] as? Date) ?? Date(timeIntervalSince1970: 0)
         func partial() throws {
@@ -329,7 +359,8 @@ public final class RunJournal {
             tail = []
             // a single point has no duration and is no run
             guard points.contains(where: { $0.t > points[0].t }) || !turns.isEmpty else { return }
-            entries.append(Entry(epoch: epoch, run: FinishedRun(interrupted: turns, track: points, phone: phone)))
+            loose.append(Entry(epoch: epoch, run: FinishedRun(interrupted: turns, track: points, phone: phone), zone: zone))
+            entries.append(loose[loose.count - 1])
         }
         for r in records {
             switch r.kind {
@@ -342,7 +373,9 @@ public final class RunJournal {
             case "phone", "boots":
                 try partial()
                 phone = r.kind == "phone"
+                zone = nil
                 if let e = try read([Date].self, r.id)?.first { epoch = e }
+            case "zone": zone = try read([String].self, r.id)?.first
             default: unreadable += 1
             }
         }
@@ -351,7 +384,9 @@ public final class RunJournal {
         var gone = [Int64]()
         try reading { try query("SELECT id FROM log WHERE kind='gone'") { gone.append(sqlite3_column_int64($0, 0)) } }
         let deleted = try gone.compactMap { try read(RunMark.self, $0) }
-        entries.removeAll { e in deleted.contains { $0.covers(e.mark, cutOff: e.cutOff) } }
+        func isDeleted(_ e: Entry) -> Bool { deleted.contains { $0.covers(e.mark, cutOff: e.cutOff) } }
+        entries.removeAll(where: isDeleted)
+        rebuilt = damaged ? [] : loose.filter { !isDeleted($0) }
 
         if damaged {
             // the file cannot be continued: start a new one with what was readable
@@ -366,6 +401,34 @@ public final class RunJournal {
         }
         return entries
     }
+
+    /// The records of all finished runs of all days, the oldest first, for a database that has to be made again. Read them one after
+    /// the other with `finishedRun`: a season does not fit into memory. `recording` is the same for the runs between START and STOP.
+    public func finishedRuns() throws -> [(recording: Int64, record: Int64)] {
+        var found = [(recording: Int64, record: Int64)](), recording: Int64 = 0
+        do {
+            try query("SELECT id,kind FROM log WHERE kind IN ('run','boots','phone') ORDER BY id") { s in
+                let id = sqlite3_column_int64(s, 0)
+                if sqlite3_column_text(s, 1).map({ String(cString: $0) }) == "run" { found.append((recording, id)) } else { recording = id }
+            }
+        } catch let e as SQLError where e.isDamage {}
+        return found
+    }
+
+    /// nil if the record is damaged or the rider has deleted the run.
+    public func finishedRun(_ record: Int64) throws -> Entry? {
+        let decoder = PropertyListDecoder()
+        func read<T: Decodable>(_ type: T.Type, _ id: Int64) throws -> T? {
+            do {
+                let data = try payload(id)
+                return try? decoder.decode(type, from: data)
+            } catch let e as SQLError where e.isDamage { return nil }
+        }
+        guard let e = try read(Entry.self, record) else { return nil }
+        var gone = [Int64]()
+        do { try query("SELECT id FROM log WHERE kind='gone'") { gone.append(sqlite3_column_int64($0, 0)) } } catch let e as SQLError where e.isDamage {}
+        return try gone.contains { try read(RunMark.self, $0)?.covers(e.mark, cutOff: e.cutOff) == true } ? nil : e
+    }
 }
 
 extension FinishedRun {
@@ -376,9 +439,7 @@ extension FinishedRun {
             s = RunSummary()
             s.turnCount = turns.count
             var p = PhoneSummary()
-            let lean = turns.compactMap(\.inclination)
-            p.inclination = median(lean)
-            p.maxInclination = lean.max() ?? 0
+            p.lean(turns)
             let l = turns.filter { !$0.isRight }.map(\.duration), r = turns.filter(\.isRight).map(\.duration)
             if !l.isEmpty { p.leftSeconds = median(l) }
             if !r.isEmpty { p.rightSeconds = median(r) }

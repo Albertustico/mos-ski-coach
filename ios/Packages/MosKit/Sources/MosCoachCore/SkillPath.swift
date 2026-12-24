@@ -160,10 +160,32 @@ public extension Discipline {
     }
 }
 
+/// When the highest earned level of a card was reached. Stored in "skillLevelRecords.v1".
+public struct LevelRecord: Codable, Equatable, Sendable {
+    public let date: Date
+    /// The score version of that day. The values behind a level can change with it, the level stays.
+    public let scoreVersion: String
+    public init(date: Date, scoreVersion: String) { self.date = date; self.scoreVersion = scoreVersion }
+}
+
 /// The levels of "skillLevels.v1". A level that was earned is never lowered.
 public struct SkillLevels: Equatable, Sendable {
     public private(set) var saved: [String: Int]
-    public init(_ saved: [String: Int] = [:]) { self.saved = saved }
+    /// Missing for a level that was earned before records were kept.
+    public private(set) var records: [String: LevelRecord]
+    public init(_ saved: [String: Int] = [:], records: [String: LevelRecord] = [:]) { self.saved = saved; self.records = records }
+
+    /// The earned level with its day, apart from any estimate. nil: nothing earned.
+    public func history(_ skill: PathSkill, current: String = AltoScore.currentVersion, timeZone: TimeZone = .current) -> String? {
+        guard let level = earned(skill) else { return nil }
+        guard let record = records[skill.key] else { return "Earned in training: level \(level), date not recorded." }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = timeZone
+        format.dateFormat = "d MMM yyyy"
+        let day = format.string(from: record.date)
+        return "Earned in training: level \(level) on \(day)" + (record.scoreVersion == current ? "." : ", under earlier scoring. It stays.")
+    }
 
     /// Reached in training, 16 of 20 turns. nil: not yet.
     public func earned(_ skill: PathSkill) -> Int? { skill.leveled ? saved[skill.key].map { min(SkillTraining.top, $0) } : nil }
@@ -184,9 +206,13 @@ public struct SkillLevels: Equatable, Sendable {
         guard skill.leveled else { return nil }
         return [saved[skill.key], skill.level(average)].compactMap { $0 }.max()
     }
-    public mutating func earn(_ level: Int, _ skill: PathSkill) {
+    public mutating func earn(_ level: Int, _ skill: PathSkill, at date: Date = Date(), scoreVersion: String = AltoScore.currentVersion) {
         guard skill.leveled else { return }
-        saved[skill.key] = max(saved[skill.key] ?? 0, min(SkillTraining.top, max(1, level)))
+        let level = min(SkillTraining.top, max(1, level))
+        // a level that is reached again keeps its first day
+        guard level > saved[skill.key] ?? 0 else { return }
+        saved[skill.key] = level
+        records[skill.key] = LevelRecord(date: date, scoreVersion: scoreVersion)
     }
 }
 
@@ -199,6 +225,9 @@ public struct SkillTraining: Codable, Equatable, Sendable {
     public private(set) var hits = [Bool]()
     /// Level 30 is done. The hits are still counted, but nothing more can be earned.
     public private(set) var finished: Bool
+    /// Why the last turn did not count. nil: it counted, or there was none yet.
+    public private(set) var lastSkip: TrainingBlocker?
+    public private(set) var skippedCount = 0
     public var hitCount: Int { hits.filter { $0 }.count }
     /// `finished`: `SkillLevels.completed`, it only matters at the last level.
     public init(level: Int = 1, finished: Bool = false) {
@@ -213,9 +242,15 @@ public struct SkillTraining: Codable, Equatable, Sendable {
     }
     /// nil: the turn does not count.
     public mutating func record(_ turn: TurnMetrics, skill: PathSkill) -> Result? {
-        guard Discipline(turn, chosen: skill.discipline) == skill.discipline, let value = skill.measurement(turn) else { return nil }
+        if let blocker = TrainingBlocker(turn, skill: skill) { skip(blocker); return nil }
+        guard let value = skill.measurement(turn) else { return nil }
+        lastSkip = nil
         let hit = skill.reaches(value, level: level)
         return Result(hit: hit, earned: record(hit))
+    }
+    public mutating func skip(_ blocker: TrainingBlocker) {
+        lastSkip = blocker
+        skippedCount += 1
     }
     /// Returns the completed level, the last one only once.
     public mutating func record(_ hit: Bool) -> Int? {

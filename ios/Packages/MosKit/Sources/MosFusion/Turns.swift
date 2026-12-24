@@ -8,6 +8,8 @@ public struct PairedSample: Sendable {
     public var zcr: Double?
     public var beta: Double         // cross slope, deg
     public var slopePitch: Double   // slope along the direction of travel, deg
+    /// Estimated steepness of the piste in deg, nil if unknown. It says nothing about the edges.
+    public var grade: Double?
     public init(t: Double, left: BodySample, right: BodySample, beta: Double = 0, slopePitch: Double = 0) {
         self.t = t; self.left = left; self.right = right; self.beta = beta; self.slopePitch = slopePitch
     }

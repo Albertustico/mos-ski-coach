@@ -11,6 +11,7 @@ public struct ScoreLine {
     public struct Mark: Identifiable, Equatable, Sendable {
         public let id: Int
         public let time: Double
+        let start: Double, end: Double
     }
     /// Lines without a gap inside.
     public private(set) var parts: [[Point]] = []
@@ -19,17 +20,19 @@ public struct ScoreLine {
     public let high: Int
     /// Usual length of a turn, s. It sets the scale of the drawing.
     public let step: Double
+    private let uncertainty: Double
 
     /// Longest time between two turns that still counts as one line, s.
     private static let pause = 2.0
 
     /// Only turns inside the confirmed part of the video are drawn. Without a match there is nothing.
     public init(turns: [TurnMetrics], rated: Bool, sync: VideoSync?) {
+        uncertainty = sync?.uncertainty ?? .infinity
         var last: TurnMetrics?
         for (i, turn) in turns.enumerated() {
             guard let sync, sync.covers(track: turn.start, to: turn.end) else { last = nil; continue }
             let middle = sync.videoTime((turn.start + turn.end) / 2)
-            marks.append(Mark(id: i, time: middle))
+            marks.append(Mark(id: i, time: middle, start: sync.videoTime(turn.start), end: sync.videoTime(turn.end)))
             guard rated, turn.reliable == true, let score = turn.quality?.iq else { last = nil; continue }
             let point = Point(id: i, time: middle, score: score)
             if let last, turn.start - last.end <= Self.pause { parts[parts.count - 1].append(point) } else { parts.append([point]) }
@@ -44,7 +47,19 @@ public struct ScoreLine {
 
     public var isEmpty: Bool { parts.isEmpty }
 
-    /// Height of the line at this moment, nil inside a gap.
+    /// The turn on screen at this moment, nil if the match is not sure enough to tell it from its neighbour.
+    public func turn(at t: Double) -> Int? {
+        guard uncertainty.isFinite, uncertainty >= 0 else { return nil }
+        return marks.first { $0.start <= t - uncertainty && $0.end >= t + uncertainty }?.id
+    }
+
+    /// Score of that turn.
+    public func score(at t: Double) -> Int? {
+        guard let id = turn(at: t) else { return nil }
+        return parts.joined().first { $0.id == id }?.score
+    }
+
+    /// Height of the line at this moment, nil inside a gap. It runs between the scores of two turns and is none of them.
     public func value(at t: Double) -> Double? {
         for part in parts {
             guard let first = part.first, let end = part.last, t >= first.time, t <= end.time else { continue }

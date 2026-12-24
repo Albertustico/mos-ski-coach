@@ -142,12 +142,22 @@ S = Sensorframe, B = Ski-/Schuhframe (x vorwärts, y links, z hoch), W = Welt (z
 5. **Links/Rechts** kommt aus dem Advertising-Namen, nicht aus den Daten.
 6. **Lift-Hilfe:** Im Zustand LIFT sendet die App Kommando 0x08 = 1 an beide Sensoren (relaxierte Bias-Nachführung), nach dem Lift 0x08 = 0.
 
+**Stand der App (24.12.2026), gemessen mit `tools/bench/turns`, nicht auf Schnee mit eigenen Sensoren:**
+- Zu 1: Im Stand gelten 8 °/s und 0,1 g. Beine im Skischuh schwanken stärker als 3 °/s, und der Nullpunkt des MPU6886 darf um bis zu 0,1 g falsch sein. Das Fenster muss dafür in sich ruhig sein (Streuung < 0,04 g).
+- Zu 2 und 3: Die Längsachse kommt aus der Neigung, nicht aus den Drehraten (`LeanAxis`): Wer nach rechts kurvt, lehnt sich nach rechts. Beugen der Knie und Erschütterung drehen den Schuh so schnell wie der Schwung, darum blieb λ₁/λ₂ auf echten Beinen meist unter 4. Nötig sind 5 s Fahrt, 5 Richtungswechsel und ein Standardfehler unter 5°. Bergauf und auf dem Lift wird nichts gelernt.
+- Zu 4: Neue Messungen zählen mit mindestens 20 %. War die Achse aus Schwüngen mit wenig Neigung (Schneepflug) falsch, wird sie ohne neuen Stand ersetzt (`Event.corrected`), die Schwünge davor bleiben ungewertet. Verrutscht ist ein Sensor erst, wenn die Neigung dem nicht widerspricht.
+- Zu 6: Die App erlaubt die großzügige Grenze (0x08 = 1) auch im Stand unter 1,5 m/s und vor der ersten Abfahrt, nie während der Fahrt: Ein langer Bogen sähe sonst wie ein Nullpunkt aus. Pakete ohne Flag-Bit 2 (Nullpunkt noch nicht gelernt) werden nicht gewertet.
+- Schiefer Sensor: Der Unterschied der Schuhe muss über den ganzen Schwung und beim Durchgang durch die flache Stellung über 8° liegen, mit gleichem Vorzeichen. A-Stellung verschwindet beim Durchgang, der Schneepflug kantet nach innen und selten über 20°.
+
 ### 6.3 Schwungsegmentierung
 `φ̄ = (φ_L + φ_R)/2`. Ein Schwung endet beim Vorzeichenwechsel von φ̄ mit Hysterese **±5°**. Mindestdauer 0,6 s, Höchstdauer 6 s. Die Schwungrichtung ist `s = sign(φ̄ am Scheitel)`.
 
+**Stand der App:** Höchstdauer 10 s (jeder 15. Schwung der beschrifteten Aufnahmen dauert über 6 s, keiner über 10). Ab 6 s muss die Richtung im Mittel um 10 °/s wechseln, sonst ist es eine Querfahrt. Darunter braucht ein Wechsel mit weniger als 20° mittlerer Kantung mindestens 15° Richtungsänderung: Schlittschuhschritt und schwingende Beine auf dem Lift wechseln die Kante, aber nicht die Richtung. Für die Schuhe gilt die Mindestdauer 0,4 s.
+
 ### 6.4 Metriken
 - **Hangneigung unter dem Ski (Entscheidung):** Die Falllinie wird durch die nächste Pistenmittellinie aus den Kartendaten genähert. `α = atan(Δh/Δs)` entlang der Piste über ein 100-m-Fenster (Barometer-Höhe gegen Wegstrecke). `ψ` ist der vorzeichenbehaftete Winkel von der Falllinie zum GPS-Kurs (positiv, wenn das Gelände nach rechts abfällt). Querneigung `β = atan(tan α · sin ψ)`. Findet sich keine Pisten-Zuordnung oder ist der GPS-Speed < 2 m/s, gilt β = 0.
-- **Kantenwinkel (je Ski):** `EA_i = |φ_i − β|`. Im Scheitel gilt ungefähr `EA ≈ φ`.
+  **Seit `best8.7` zählt β nicht mehr zum Kantenwinkel**, sondern nur noch als geschätzte Steilheit für Untergrund und Anzeige: Die Kartenlinie ist nicht die Falllinie unter dem Ski, und der GPS-Kurs kommt rund 1 s zu spät. Höhen gelten nur aus derselben Abfahrt (60 s), nach 3 s ohne GPS ist die Steilheit unbekannt.
+- **Kantenwinkel (je Ski):** `EA_i = |φ_i|`, die Neigung des Schuhs gegen die Schwerkraft (bis `best8.6` `|φ_i − β|`). Das ist kein gemessener Winkel zum Schnee.
 - **Max Edge Angle je Schwung:** Maximum des Außenski-EA. Der Run-Wert ist der **Median** über alle Schwünge. Außenski bei Rechtskurve (s = +1) ist der linke Ski.
 - **Early Edging (0–100):** `t₈₀` = Zeit ab Schwungbeginn bis 80 % des Max-EA, `T` = Schwungdauer.
   `EE = 100 · clamp(1 − (t₈₀/T − 0,15)/0,5, 0, 1)`.
@@ -158,7 +168,7 @@ S = Sensorframe, B = Ski-/Schuhframe (x vorwärts, y links, z hoch), W = Welt (z
   **`P = 0,6·P_yaw + 0,4·P_roll`**.
 - **A-Frame/Pflug-Flag:** `EA_out − EA_in > 8°` über ≥ 40 % der Schwungphase **und** `EA_out > 15°`. Ansage nur, wenn das in ≥ 3 von 5 Schwüngen auftritt.
 - **Aufkantgeschwindigkeit (Roll Rate):** `max |dφ/dt|` im Fenster ±0,3 s um den Kantenwechsel, in °/s (Startziel 120 °/s).
-- **G-Kraft:** `g(t) = ‖a_B(t)‖/9,81` mit Tiefpass 5 Hz. Je Schwung Peak und Integral.
+- **G-Kraft:** `g(t) = ‖ā(t)‖/9,81`. Seit `best8.6` ist ā die im Raum gemittelte Beschleunigung nach zwei Tiefpässen von je 3 Hz (`BootSmoother`), ebenso Gierrate und lineare Beschleunigung. Die Winkel werden nicht gefiltert. Je Schwung Peak und Integral.
 - **Vor-/Rücklage:** `Δθ = θ − θ₀`. **Rücklage**, wenn `Δθ < −3°` in der Steuerphase (20–80 % des Schwungs).
 - **Early Forward Movement:** Fenster 0,1–0,3 s nach dem Kantenwechsel. Ist `∫ a_lin,x dt < −0,05 m/s`, gilt „Forward Move erkannt". Der Anteil erkannter Forward Moves über alle Schwünge heißt `f_FM`.
 - **Sprung/Air-Time:** `‖a‖ < 0,3 g` an **beiden** Sensoren für > 150 ms, Landung bei `‖a‖ > 2 g` innerhalb von 300 ms danach. `t_air` ergibt die Höhe `h ≈ g·t²/8`.

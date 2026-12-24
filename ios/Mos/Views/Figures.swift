@@ -223,7 +223,7 @@ struct FigureView: View {
                     TurnBars(rows: a.rows, scored: a.technique ? a.range(segment) : nil, series: series(a, track, values), run: run, pick: $pick)
                     if !values.isEmpty { TurnPick(run: run, rows: a.rows, pick: pick) }
                 }.padding(21).instrumentCard()
-                if TrendValue.all.contains(.figure(figure)) { TrendLink(date: run.start, value: .figure(figure)) }
+                if TrendValue.all.contains(.figure(figure)) { TrendLink(date: run.shownStart, value: .figure(figure)) }
             }
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
@@ -379,7 +379,7 @@ enum SeasonValue: String, CaseIterable, Hashable {
         case .vertical: return runs.reduce(0) { $0 + $1.descent }
         case .distance: return runs.reduce(0) { $0 + $1.distance }
         case .speed: return runs.map(\.topSpeed).max() ?? 0
-        case .segments: return Double(runs.reduce(0) { $0 + RunAnalysis.of($1).segments.count })
+        case .segments: return Double(runs.reduce(0) { $0 + RunDigests.segmentCount($1) })
         case .skiing: return SkiTime.skiing(runs)
         case .recording: return SkiTime.recording(runs)
         case .altitude: return Peak.highest(runs)?.metres ?? 0
@@ -406,9 +406,9 @@ struct SeasonView: View {
     private struct Day: Identifiable { let id: Date; let value: Double }
 
     var body: some View {
-        let season = runs.filter { SeasonIndex.year(of: $0.start) == year }
+        let season = runs.filter { SeasonIndex.year(of: $0.shownStart) == year }
         let counted = season.counted
-        let days = SeasonDays.split(counted, date: \.start, total: value.total).map { Day(id: $0.day, value: $0.value) }
+        let days = SeasonDays.split(counted, date: \.shownStart, total: value.total).map { Day(id: $0.day, value: $0.value) }
         let top = days.map(\.value).max() ?? 0
         let open = season.filter { $0.summary.needsConfirmation }
         ScrollView {
@@ -437,7 +437,7 @@ struct SeasonView: View {
                 }
                 ForEach(open) { run in
                     NavigationLink(value: Route.run(run.persistentModelID)) {
-                        RowLabel(title: "Not counted yet: run \(run.number), \(Show.shortDay(run.start))", symbol: "questionmark.circle").instrumentCard()
+                        RowLabel(title: "Not counted yet: run \(run.number), \(Show.shortDay(run.shownStart))", symbol: "questionmark.circle").instrumentCard()
                     }
                 }
             }

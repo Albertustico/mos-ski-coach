@@ -47,21 +47,15 @@ public enum StoredRun {
         }
     }
 
-    /// TrackCodec data, compressed where the system can do it.
-    public static func data(_ track: [TrackPoint]) -> Data {
-        let raw = TrackCodec.encode(track)
-        #if canImport(Darwin)
-        if let d = try? (raw as NSData).compressed(using: .lzfse) { return d as Data }
-        #endif
-        return raw
-    }
+    /// TrackCodec data with the number of points and a checksum, see `StoredTrack`.
+    public static func data(_ track: [TrackPoint]) -> Data { StoredTrack.data(track) }
 
-    /// nil for damaged data.
+    /// nil if there is nothing that can be read. `StoredTrack` tells why.
     public static func track(_ data: Data) -> [TrackPoint]? {
-        #if canImport(Darwin)
-        // compressed data starts with "bvx", the codec with its version
-        if data.starts(with: Data("bvx".utf8)) { return (try? (data as NSData).decompressed(using: .lzfse)).flatMap { TrackCodec.decode($0 as Data) } }
-        #endif
-        return TrackCodec.decode(data)
+        let stored = StoredTrack(data)
+        switch stored {
+        case .verified, .unverified, .empty: return stored.points
+        case .missing, .damaged, .unsupported: return nil
+        }
     }
 }

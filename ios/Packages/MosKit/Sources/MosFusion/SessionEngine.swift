@@ -95,6 +95,10 @@ public final class SessionEngine {
         case jump(Jump)
         case calibrated(Side, MountCalibration)
         case slipped(Side)
+        /// For `MosProtocol.Command.liftMode`: whether the sensors may take a little movement for standing still while they learn the
+        /// offset of their gyroscope. Legs in boots sway too much for the strict limit of 3 deg/s, and a sensor whose zero offset
+        /// makes gravity more than 0.03 g too long or too short never learns it otherwise.
+        case generousOffset(Bool)
     }
 
     private struct RollRow { var t: Double; var phi: Double }
@@ -118,19 +122,22 @@ public final class SessionEngine {
     public var wrongSide = false
     private var pausedAt: Double?
     private var missingData = false
-    /// Starts of the turns of this run that were rejected only for a short fault in their own samples.
+    private var generous: Bool?         // as last reported
+    /// Starts of the turns of this run that were rejected for a reason of their own, which says nothing about the sensors: a short fault in
+    /// their samples, a mounting that was replaced, or a turn in the same direction just before.
     private var faulty = Set<Double>()
     private var lastPair: Double?
     private var gaps: [(from: Double, to: Double)] = []     // of the boots, in the current run
-    private var bootDifference: [Bool: [Double]] = [:]     // left minus right roll, by turn direction
+    private var bootDifference: [Bool: [(whole: Double, flat: Double, peak: Double)]] = [:]     // left minus right roll, by turn direction
     private var pairer = SamplePairer()
+    private var freeze: FreezeDetector
     private var segmenter: TurnSegmenter
     private var jumper: JumpDetector
     private var lift: LiftDetector
     private var slope: SlopeEstimator
     private var slopeNow = SlopeEstimator.Result()
     private var buffer: [PairedSample] = []
-    private var gl: Double?, gr: Double?
+    private var smoothLeft = BootSmoother(), smoothRight = BootSmoother()
     private var edgeTimes: [Double] = []
     private var rolls: [RollRow] = []
 
@@ -173,6 +180,7 @@ public final class SessionEngine {
         calLeft = Calibrator(config: config)
         calRight = Calibrator(config: config)
         segmenter = TurnSegmenter(config: config)
+        freeze = FreezeDetector(config: config)
         jumper = JumpDetector(config: config)
         lift = LiftDetector(config: config)
         slope = SlopeEstimator(index: index, config: config)
@@ -204,25 +212,36 @@ public final class SessionEngine {
     public var onFoot = false
     // MARK: inputs
 
-    public func sensor(_ samples: [SensorSample], side: Side) -> [Event] {
+    public func sensor(_ received: [SensorSample], side: Side) -> [Event] {
         guard !isPaused else { return [] }
+        let (samples, frozenFrom) = freeze.check(received, side: side)
+        if let frozenFrom { forget(from: frozenFrom, side: side) }
         var events: [Event] = []
-        if let t = samples.last?.t { advance(t) }
+        if let t = received.last?.t { advance(t) }
         let speed = live.knownSpeed, accelerating = startedFromStop && speed != nil
+        let descending = abs(now - altitudeTime) > 5 || lift.climbRate < cfg.runSink
         for s in samples {
             let e: Calibrator.Event?, m: MountCalibration?
             if side == .left {
-                e = calLeft.process(s, speed: speed, accelerating: accelerating)
+                e = calLeft.process(s, speed: speed, accelerating: accelerating, descending: descending)
                 m = calLeft.mount
             } else {
-                e = calRight.process(s, speed: speed, accelerating: accelerating)
+                e = calRight.process(s, speed: speed, accelerating: accelerating, descending: descending)
                 m = calRight.mount
             }
-            if e == .calibrated, let m { forgetMountDoubt(); events.append(.calibrated(side, m)) }
+            if e == .calibrated, let m {
+                forgetMountDoubt()
+                events.append(.calibrated(side, m))
+                // The first turns of the day teach the mounting. Nothing was lost in them, the measurement begins here.
+                if lastPair == nil, calLeft.mount != nil, calRight.mount != nil { lastPair = s.t }
+            }
         }
         updateCalibrationText()
+        // Never while the rider moves by himself: a long slow bend looks like an offset. Without a speed only before the first run.
+        let still = live.state == .lift || speed.map { $0 < 1.5 } ?? (live.state != .run && [calLeft, calRight].contains { $0.phase == .stand || !$0.isConfirmed })
+        if !usesPhone, still != generous { generous = still; events.append(.generousOffset(still)) }
         // the clock also runs here, because without GPS and barometer nothing else calls `tick`
-        if !usesPhone, let t = samples.last?.t, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
+        if !usesPhone, let t = received.last?.t, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
         for (l, r) in pairer.add(samples, side: side) {
             guard var bl = calLeft.body(l), var br = calRight.body(r) else { continue }
             bl.roll += edgeOffset
@@ -230,12 +249,19 @@ public final class SessionEngine {
             let t = (l.t + r.t) / 2
             if live.state == .run && !l.reconstructed && !r.reconstructed && !l.clockUncertain && !r.clockUncertain {
                 // at the end of its range the sensor does not tell how strong the vibration was
-                live.motion.sample(t, (bl.roll + br.roll) / 2 - slopeNow.beta, l.clipped ? nil : l.vibration,
+                live.motion.sample(t, (bl.roll + br.roll) / 2, l.clipped ? nil : l.vibration,
                                    r.clipped ? nil : r.vibration, sensitivity: iceSensitivity)
             }
             events += process(t: t, bl, br, measured: !l.reconstructed && !r.reconstructed)
         }
         return events
+    }
+
+    /// What a frozen sensor repeated is treated like packets that never came: a hole, with everything that follows from one.
+    private func forget(from t: Double, side: Side) {
+        health.discard(side, from: t)
+        buffer.removeAll { $0.t >= t }
+        if let last = lastPair, last >= t { lastPair = buffer.last?.t ?? t }
     }
 
     /// Motion of the iPhone, only with `phone: true`.
@@ -249,9 +275,12 @@ public final class SessionEngine {
         return process(t: s.t, b, b)
     }
 
-    /// The estimate of the inclination bridges a longer gap than `knownSpeed` does.
+    /// The last speeds with their times, the oldest first.
+    private var speedLog: [(t: Double, v: Double)] = []
+
+    /// The speed measured last at that time, never one from later. The estimate of the inclination bridges a longer gap than `knownSpeed` does.
     private func phoneSpeed(at t: Double) -> Double? {
-        fix.map { t - $0.t < cfg.phoneSpeedAge } == true ? live.speed : nil
+        speedLog.last { $0.t <= t }.flatMap { t - $0.t < cfg.phoneSpeedAge ? $0.v : nil }
     }
 
     /// What the phone has measured since the start. Location and barometer are known only to the app.
@@ -295,13 +324,16 @@ public final class SessionEngine {
         let v = median(speeds)
         live.speed = v
         live.knownSpeed = v
+        speedLog.removeAll { $0.t >= p.t }
+        speedLog.append((p.t, v))
+        if speedLog.count > 20 { speedLog.removeFirst() }
         advance(p.t)
         all.topSpeed = max(all.topSpeed, v)
         if live.state == .run {
             run.topSpeed = max(run.topSpeed, v)
             live.topSpeed = max(live.topSpeed, v)
         }
-        slopeNow = slope.update(p, altitude: altitude)
+        slopeNow = slope.update(p, altitude: abs(p.t - altitudeTime) <= cfg.speedAge ? altitude : nil)
         let events = tick(p.t)
         // the boots add the points as long as they send. Without them the way is still known.
         if live.stale, live.state == .run, p.t > track.last?.t ?? -.infinity {
@@ -366,26 +398,27 @@ public final class SessionEngine {
         health = LinkHealth()
         apex = ApexDetector()
         pairer = SamplePairer()
+        freeze = FreezeDetector(config: cfg)
         segmenter = TurnSegmenter(config: cfg)
         jumper = JumpDetector(config: cfg)
         lift = LiftDetector(config: cfg)
         slope = SlopeEstimator(index: index, config: cfg)
         slopeNow = SlopeEstimator.Result()
-        buffer = []; edgeTimes = []; rolls = []; torso = []; speeds = []; stops = []; gaps = []
-        gl = nil; gr = nil; fix = nil; stopped = nil; pausedAt = nil
+        buffer = []; edgeTimes = []; rolls = []; torso = []; speeds = []; speedLog = []; stops = []; gaps = []
+        smoothLeft = BootSmoother(); smoothRight = BootSmoother(); fix = nil; stopped = nil; pausedAt = nil
         altitude = nil; runAltitude = nil; highest = nil; levelSince = nil; quietSince = nil
         lastPair = nil; lastTick = nil; linkCheck = (-.infinity, false)
         now = -.infinity; altitudeTime = -.infinity; lastEdge = -.infinity; lastMove = -.infinity
         sink = (.infinity, -.infinity)
         lowest = (0, 0)
         glide = 0
-        startedFromStop = false; missingData = false
+        startedFromStop = false; missingData = false; generous = nil
     }
 
     // MARK: processing
 
     /// s between two samples, beyond which nothing is said about the time between them.
-    private static let maxHole = 0.075
+    static let maxHole = 0.075
 
     /// Entry point for calibrated samples, also used by the tests.
     public func process(t: Double, _ left: BodySample, _ right: BodySample, measured: Bool = true) -> [Event] {
@@ -412,14 +445,14 @@ public final class SessionEngine {
         } else { jumper.reset() }
         // One step per sample, but after a hole the time that has really passed: what was measured before it soon says nothing.
         let elapsed = buffer.last.map { t - $0.t } ?? 0
-        let k = 1 - exp(-2 * .pi * cfg.gLowPass * (elapsed > Self.maxHole ? elapsed : 1 / cfg.sampleRate))
+        let step = elapsed > Self.maxHole ? elapsed : 1 / cfg.sampleRate
         if usesPhone, elapsed > Self.maxHole { segmenter.reset() }      // the next turn begins with a change of direction that was seen
-        let fl = (gl ?? l.g) + k * (l.g - (gl ?? l.g))
-        let fr = (gr ?? r.g) + k * (r.g - (gr ?? r.g))
-        gl = fl; gr = fr
-        l.g = fl; r.g = fr
+        smoothLeft.apply(&l, dt: step, hertz: cfg.motionLowPass)
+        smoothRight.apply(&r, dt: step, hertz: cfg.motionLowPass)
+        if usesPhone { l.yawRate = left.yawRate; r.yawRate = right.yawRate }       // already smooth, see `PhoneMotion`
 
-        var s = PairedSample(t: t, left: l, right: r, beta: usesPhone ? 0 : slopeNow.beta, slopePitch: slopeNow.pitch)
+        var s = PairedSample(t: t, left: l, right: r, slopePitch: slopeNow.pitch)
+        s.grade = slopeNow.beta == 0 && slopeNow.pitch == 0 ? nil : hypot(slopeNow.pitch, slopeNow.beta)
         if measured { s.rms = live.motion.energyMG; s.zcr = live.motion.crossings }
         // The mean of two angles on both sides of +-180 is near 0, so each boot has to be upright by itself.
         let upright = [l, r].allSatisfy { abs($0.roll) <= cfg.maxRoll && abs($0.pitch) <= cfg.maxPitch }
@@ -504,7 +537,10 @@ public final class SessionEngine {
                 return []
             }
         }
-        guard var m = TurnAnalyzer.analyze(buffer, span: span, config: cfg) else { return [] }
+        guard var m = TurnAnalyzer.analyze(buffer, span: span, config: cfg), turnsAway(span) else {
+            _ = calLeft.turnFinished(trusted: false); _ = calRight.turnFinished(trusted: false)
+            return []
+        }
         let inTurn = buffer
         buffer.removeAll { $0.t < span.end - 1.5 }
         if usesPhone {
@@ -519,9 +555,12 @@ public final class SessionEngine {
         m.speed = live.knownSpeed ?? -1
         // First whether the data is good, then what is learned from it. A rejected turn must not move the mounting.
         let sound = usesPhone || (linkTrusted(live.t) && isSound(inTurn, span))
-        let slippedLeft = calLeft.turnFinished(trusted: sound) == .slipped, slippedRight = calRight.turnFinished(trusted: sound) == .slipped
+        let left = calLeft.turnFinished(trusted: sound), right = calRight.turnFinished(trusted: sound)
+        let slippedLeft = left == .slipped, slippedRight = right == .slipped
+        let corrected = (left == .corrected ? [Side.left] : []) + (right == .corrected ? [Side.right] : [])
+        if !corrected.isEmpty { distrustTurns() }
         if !usesPhone, sound { checkMounting(inTurn.filter { $0.t >= span.start && $0.t <= span.end }, right: m.isRight) }
-        let mounted = !slippedLeft && !slippedRight && !calLeft.slipSuspected && !calRight.slipSuspected && !live.mountDoubt
+        let mounted = corrected.isEmpty && !slippedLeft && !slippedRight && !calLeft.slipSuspected && !calRight.slipSuspected && !live.mountDoubt
         if !usesPhone, var quality = m.quality {
             let rows = inTurn.filter { $0.t >= span.start && $0.t <= span.end }
             let rms = rows.compactMap(\.rms), zcr = rows.compactMap(\.zcr)
@@ -529,11 +568,8 @@ public final class SessionEngine {
             let features = m.knownSpeed == nil || live.state != .run ? nil : AISwingClassifier.features(m, rows: rows,
                 rms: rms.isEmpty ? nil : median(rms), zcr: zcr.isEmpty ? nil : median(zcr))
             m.prediction = features.map(classifier.classify)
-            let previous = turns.suffix(5).filter { $0.reliable == true }.map(\.duration)
-            if !previous.isEmpty {
-                let ref = median(previous)
-                if ref > 0 { m.consistency = 100 * clamp(1 - abs(m.duration/ref - 1)/0.5) }
-            }
+            let row = AltoScore.row(before: m, in: turns)
+            if !row.isEmpty { m.consistency = 100 * clamp(1 - abs(m.duration/median(row.map(\.duration)) - 1)/0.5) }
             let upper = torso.filter { $0.0 >= m.start && $0.0 <= m.end }
             if let a = upper.first, let b = upper.last, b.0-a.0 >= m.duration*0.9,
                zip(upper,upper.dropFirst()).allSatisfy({ $0.1.0-$0.0.0 < 0.1 }) {
@@ -547,13 +583,15 @@ public final class SessionEngine {
                 }
                 m.separationChange = abs(boots-chest)
             }
-            quality.time(m, previous: turns)
+            quality.time(m, previous: row)
             quality.allow(for: m.prediction)
-            m.reliable = mounted && sound && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
+            // Two turns in the same direction: what was between them was no turn, or this is the second half of one. Nobody knows.
+            let follows = turns.last?.isRight != m.isRight
+            m.reliable = mounted && sound && (0.4...cfg.maxTurn).contains(m.duration) && follows
                 && !rows.contains { $0.left.quality == .doubtful || $0.right.quality == .doubtful }
             m.quality = m.reliable == true ? quality : nil
             if m.reliable != true { m.edgingSmoothness = nil; m.prediction = nil }
-            if !sound, linkTrusted(live.t), live.state == .run { faulty.insert(m.start) }
+            if !sound || !corrected.isEmpty || (mounted && !follows), linkTrusted(live.t), live.state == .run { faulty.insert(m.start) }
             // only now, so that a rejected turn neither changes the model nor is shown
             if m.reliable == true, let features, rows.allSatisfy({ [$0.left, $0.right].allSatisfy { $0.quality == .measured && !$0.clipped } }) {
                 classifier.learn(features)
@@ -564,6 +602,7 @@ public final class SessionEngine {
         var events: [Event] = [.turn(m)]
         if slippedLeft { events.append(.slipped(.left)) }
         if slippedRight { events.append(.slipped(.right)) }
+        for side in corrected { if let m = side == .left ? calLeft.mount : calRight.mount { events.append(.calibrated(side, m)) } }
         if live.state == .run {
             if !usesPhone { live.motion.turn(m) }
             turns.append(m)
@@ -596,14 +635,45 @@ public final class SessionEngine {
         return !enforceQuality || missing <= cfg.maxMissing * (span.end - span.start)
     }
 
-    /// Technique (A-frame, inside ski) changes its sign with the direction of the turn, a crooked sensor does not.
+    /// Whether the way changed its direction, or the edges alone moved. `leastArc` and `longTurnRate` say how much is needed.
+    private func turnsAway(_ span: TurnSpan) -> Bool {
+        let length = span.end - span.start
+        guard !usesPhone || length > cfg.plainTurn else { return true }
+        var arc = 0.0, edge = 0.0
+        for (a, b) in zip(buffer, buffer.dropFirst()) where a.t >= span.start && b.t <= span.end {
+            arc += (a.left.yawRate + a.right.yawRate) / 2 * (b.t - a.t)
+            edge = max(edge, abs(a.meanRoll))
+        }
+        return length > cfg.plainTurn ? abs(arc) >= cfg.longTurnRate * length : abs(arc) >= cfg.leastArc || edge >= cfg.clearEdge
+    }
+
+    /// A crooked sensor shows the same difference between the boots all the time. An A-frame does as well while the edges hold, because
+    /// the outside ski always tips more, but it is gone when the skis pass through flat. Only the snowplough keeps it there too: then
+    /// both boots stand on their inside edges, and nobody tips them much in it.
     /// Two sensors that are crooked in the same way cannot be told from a skier who prefers one side.
     private func checkMounting(_ rows: [PairedSample], right: Bool) {
-        bootDifference[right, default: []].append(mean(rows.map { $0.left.roll - $0.right.roll }))
+        let peak = rows.map { abs($0.meanRoll) }.max() ?? 0
+        let flat = rows.filter { abs($0.meanRoll) < 0.25 * peak }
+        guard !flat.isEmpty else { return }
+        func difference(_ rows: [PairedSample]) -> Double { mean(rows.map { $0.left.roll - $0.right.roll }) }
+        bootDifference[right, default: []].append((difference(rows), difference(flat), peak))
         if bootDifference[right]!.count > 5 { bootDifference[right]!.removeFirst() }
         guard let a = bootDifference[true], let b = bootDifference[false],
               min(a.count, b.count) >= cfg.mountDoubtTurns else { return }
-        live.mountDoubt = abs(median(a) + median(b)) / 2 > cfg.mountDoubtAngle
+        let whole = (median(a.map(\.whole)) + median(b.map(\.whole))) / 2, flatly = (median(a.map(\.flat)) + median(b.map(\.flat))) / 2
+        let wedge = flatly > 0 && median((a + b).map(\.peak)) < cfg.wedgeEdge
+        live.mountDoubt = min(abs(whole), abs(flatly)) > cfg.mountDoubtAngle && whole * flatly > 0 && !wedge
+    }
+
+    /// The mounting from the first turns was wrong and has just been replaced. What was measured with it stays in the record without
+    /// a rating, and it says nothing against the turns to come. The open turn began with the old angles.
+    private func distrustTurns() {
+        forgetMountDoubt()
+        for i in turns.indices where turns[i].reliable == true {
+            turns[i].reliable = false; turns[i].quality = nil; turns[i].prediction = nil; turns[i].edgingSmoothness = nil
+            faulty.insert(turns[i].start)
+        }
+        for i in buffer.indices { buffer[i].left.quality = .doubtful }
     }
 
     private func forgetMountDoubt() {
@@ -615,7 +685,7 @@ public final class SessionEngine {
     private func advance(_ t: Double) {
         // inputs arrive a little out of order, but one wrong time in the future must not stop this clock
         if t > now || now - t > 1 { now = t }
-        if let fix, abs(now - fix.t) > cfg.speedAge { live.knownSpeed = nil }
+        if let fix, abs(now - fix.t) > cfg.speedAge { live.knownSpeed = nil; slopeNow = SlopeEstimator.Result() }
     }
 
     private func tick(_ t: Double) -> [Event] {

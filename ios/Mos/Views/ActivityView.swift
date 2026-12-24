@@ -14,7 +14,7 @@ struct ActivityView: View {
 
     private struct Day: Identifiable { var id: Date; var runs: [Run] }
     private var days: [Day] {
-        Dictionary(grouping: runs) { Calendar.current.startOfDay(for: $0.start) }
+        Dictionary(grouping: runs) { Calendar.current.startOfDay(for: $0.shownStart) }
             .map { Day(id: $0.key, runs: $0.value) }.sorted { $0.id > $1.id }
     }
 
@@ -100,7 +100,7 @@ struct ActivityView: View {
         let summary = run.summary
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)") · \(Show.clock(run.start))").font(MosFont.of(15, .medium))
+                Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)") · \(Show.clock(run.shownStart))").font(MosFont.of(15, .medium))
                 Text("\(Show.turnText(run.turnCount)) · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                 if let open = summary.openLabel { Text(open).font(MosFont.of(12, .medium)).foregroundStyle(MosColor.deepTeal) }
             }
@@ -141,9 +141,9 @@ struct RunDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 15) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(Show.day(run.start)).font(MosFont.of(17, .medium))
+                    Text(Show.day(run.shownStart)).font(MosFont.of(17, .medium))
                     Spacer()
-                    Text("\(Show.clock(run.start)) to \(Show.clock(run.end))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                    Text("\(Show.clock(run.shownStart)) to \(Show.clock(run.shownEnd))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                 }.padding(.horizontal, 6)
                 if summary.hasQuestion { RunDecision(run: run) }
                 if summary.phone == nil {
@@ -176,7 +176,7 @@ struct RunDetailView: View {
             path = TrackReplay(a.track, rated: a.technique)
             turnPins = a.technique ? a.rows.indices.compactMap { i in
                 guard let point = a.rows[i].position(on: a.track) else { return nil }
-                return MapPin(id: String(i), title: "Turn \(i + 1)", lat: point.0, lon: point.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left")
+                return MapPin(id: String(i), title: "Turn \(i + 1)", lat: point.0, lon: point.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left", small: a.rows.count > 6)
             } : []
             if a.technique, let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo {
                 plots = (AnglePlot.make(a.track.map { .init(t: $0.t, degrees: $0.edges().left ?? .nan) }, from: lo, through: hi, widthPoints: 360, maxGap: 2),
@@ -235,6 +235,8 @@ struct RunDetailView: View {
         dismiss()
         // if the file cannot be written, the answers stay without a run and go with "Delete all Alto data"
         model.removeSegmentNotes(of: mark)
+        // the note of a finished recording goes with its last run
+        if let session, session.end != nil, session.runs.isEmpty { model.saveRecordingNote(SkiDayNote(), started: session.start) }
         model.updateCrew()
         model.relearn()
         if counted, let session { HealthExport.decided(session, counts: false) }
@@ -270,7 +272,7 @@ struct RunDetailView: View {
             if let q = quality {
                 HStack {
                     ForEach(Array([q.balance, q.edging, q.rotary, q.rhythm].enumerated()), id: \.offset) { i, v in
-                        StatLink(title: Metric.pillars[i], value: Show.int(v), route: .figure(run.persistentModelID, nil, .pillar(i)))
+                        StatLink(title: Metric.pillars[i], value: i == 3 && q.rhythmKnown == false ? "--" : Show.int(v), route: .figure(run.persistentModelID, nil, .pillar(i)))
                     }
                 }.padding(.horizontal, 22).padding(.bottom, 18)
             }
@@ -435,8 +437,8 @@ struct RunDetailView: View {
         return VStack(alignment: .leading, spacing: 19) {
             HStack {
                 StatLink(title: "Turns", value: Show.turns(s.turnCount), route: .figure(id, nil, .lean))
-                StatLink(title: "Lean (est.)", value: turned ? Show.int(p.inclination) + "°" : "--", route: .figure(id, nil, .lean))
-                StatLink(title: "Lean max", value: turned ? Show.int(p.maxInclination) + "°" : "--", route: .figure(id, nil, .lean))
+                StatLink(title: "Lean (est.)", value: p.inclination.map { turned ? Show.int($0) + "°" : "--" } ?? "--", route: .figure(id, nil, .lean))
+                StatLink(title: "Lean max", value: p.maxInclination.map { turned ? Show.int($0) + "°" : "--" } ?? "--", route: .figure(id, nil, .lean))
             }
             HStack {
                 Stat(title: "Left turn", value: seconds(p.leftSeconds))

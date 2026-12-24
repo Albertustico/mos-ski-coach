@@ -22,6 +22,13 @@
     "features": []
    }
   },
+  "track_open": {
+   "type": "geojson",
+   "data": {
+    "type": "FeatureCollection",
+    "features": []
+   }
+  },
   "section": {
    "type": "geojson",
    "data": {
@@ -487,6 +494,40 @@
    "id": "track",
    "type": "line",
    "source": "track",
+   "layout": {
+    "line-cap": "round",
+    "line-join": "round"
+   },
+   "paint": {
+    "line-width": 5,
+    "line-color": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "coalesce",
+      [
+       "get",
+       "ea"
+      ],
+      0
+     ],
+     0,
+     "#3A4A5E",
+     30,
+     "#0EA5E9",
+     50,
+     "#38BDF8",
+     70,
+     "#E0F5FF"
+    ]
+   }
+  },
+  {
+   "id": "track_open",
+   "type": "line",
+   "source": "track_open",
    "layout": {
     "line-cap": "round",
     "line-join": "round"

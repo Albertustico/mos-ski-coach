@@ -10,14 +10,22 @@ struct MosApp: App {
     var body: some Scene {
         WindowGroup {
             if notErased.isEmpty {
-                RootView()
-                    .environment(CoachDevice.model)
-                    .modelContainer(CoachDevice.model.store.container)
-                    .preferredColorScheme(.light)
-                    .tint(MosColor.iceBlue)
+                AltoRoot()
             } else {
                 ErasureFailedView(failed: $notErased).preferredColorScheme(.light)
             }
         }
+    }
+}
+
+private struct AltoRoot: View {
+    private let model = CoachDevice.model
+    var body: some View {
+        RootView()
+            .environment(model)
+            .modelContainer(model.store.container)
+            .id(model.storeOpened)          // another database: no screen may hold on to what it had from the first one
+            .preferredColorScheme(.light)
+            .tint(MosColor.iceBlue)
     }
 }

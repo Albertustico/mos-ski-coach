@@ -1,6 +1,6 @@
 # Erster Tag mit den beiden M5StickC PLUS2
 
-Stand 24.12.2026, Firmware 2.2, App `alto/integration`. Nur innen, 0 bis 40 °C (Herstellerangabe). Hier wurde noch nichts mit echter Hardware ausgeführt. Keine Kälte-, Nässe-, Sturz- oder Tiefentladeversuche, kein Laden ohne Aufsicht. Bei Wärme, Geruch oder Schwellung sofort aufhören.
+Stand 24.12.2026, Firmware 2.2, App `alto/sprint-n31`. Nur innen, 0 bis 40 °C (Herstellerangabe). Hier wurde noch nichts mit echter Hardware ausgeführt. Keine Kälte-, Nässe-, Sturz- oder Tiefentladeversuche, kein Laden ohne Aufsicht. Bei Wärme, Geruch oder Schwellung sofort aufhören.
 
 **Nicht verwenden:** alles zu Adafruit Feather, nRF52840, Micro-USB, `FTHRSNSBOOT` und `.uf2`. Das gehört zur früheren Hardware, auch `firmware/out/*.uf2`, `docs/SPEC.md` Abschnitt 5, `docs/VERIFICATION.md` und `EINKAUFSLISTE.md`.
 
@@ -44,7 +44,41 @@ Stimmt ein Wert nicht oder ist das Board kein StickC PLUS2: nicht aufspielen.
 
 Akkuziel sind 6 bis 8 Stunden mit 20 % Reserve. Das ist ein Ziel und keine Zusage, und die schwächere Seite zählt. Bei 200 mAh wären dafür im Mittel höchstens rund 20 mA erlaubt (8 h). Nur Zeiten nennen, die wirklich gemessen wurden. Raumtemperatur sagt nichts über Kälte.
 
+Das genaue Vorgehen für A11 und für das iPhone steht im nächsten Abschnitt.
+
 Alles bestanden heißt nur: funktioniert innen mit genau diesem Stand. Es ist keine Freigabe für die Piste.
+
+## Akku messen (A11 und iPhone)
+
+Alles innen, 15 bis 25 °C, unter Aufsicht. Es gibt bisher **keinen einzigen gemessenen Wert**, weder für die Sensoren noch für das iPhone. Laufzeit in Kälte bleibt unbekannt, auch nach diesen Messungen.
+
+Für jeden Durchgang gleich: Ladegerät ab, Flugmodus an, Bluetooth an, Ortung erlaubt, Musik aus, Helligkeit fest auf der Hälfte (automatische Helligkeit aus), Stromsparmodus aus, keine anderen Apps offen. Vorher aufschreiben: App-Stand, Firmware, Raumtemperatur, „Maximale Kapazität" des iPhones (Einstellungen, Batterie). Immer nur **eine** Sache ändern und jeden Durchgang zweimal machen. Ein Unterschied zählt erst, wenn er größer ist als der Abstand zwischen den beiden Wiederholungen.
+
+**Sensoren.** Beide voll geladen, ohne Kabel, am Körper getragen und bewegt (spätestens alle 2 Minuten, sonst schlafen sie ein). Beide gleichzeitig in einer Aufnahme.
+
+| Nr. | Durchgang | Eintragen | Ende |
+|---|---|---|---|
+| S1 | Aufnahme, bewegt | jede Stunde je Seite Prozent und mV, Alter des Werts, Verbindung | bei 20 % der ersten Seite, spätestens nach 8 h |
+| S2 | Eingeschaltet, ohne App, eine Stunde in der Tasche getragen | mV vorher und nachher | 1 h |
+| S3 | Eingeschlafen (nach 3 Minuten ohne Bewegung) über Nacht liegen lassen | mV vorher und nachher | 12 h |
+
+S1 ist die Laufzeit. S2 zeigt, was der Weg zum Lift kostet: der Sensor schläft nur ohne Bewegung ein, getragen bleibt er wach und sucht das iPhone. S3 zeigt, ob man ihn über Nacht am Schuh lassen darf. Die Laufzeit wird abgelesen, nicht hochgerechnet: die Spannung fällt nicht gleichmäßig, und Prozent ist nur daraus geschätzt.
+
+**iPhone.** Start bei 90 %, weil die Anzeige ganz oben ungenau ist. Je Durchgang 2 Stunden, Prozent zu Beginn, nach 1 h und nach 2 h. Am Fenster oder im Freien, sonst sucht das GPS die ganze Zeit.
+
+| Nr. | Durchgang | Bildschirm |
+|---|---|---|
+| P0 | Alto geschlossen | gesperrt |
+| P1 | Aufnahme mit beiden Sensoren | gesperrt |
+| P2 | Aufnahme nur mit dem iPhone | gesperrt |
+| P3 | Aufnahme mit beiden Sensoren, Ski-Ansicht ohne Karte | an |
+| P4 | Aufnahme mit beiden Sensoren, Karte offen | an |
+
+P1 minus P0 ist der Preis der Aufnahme, P4 minus P3 der Preis der Karte. Zusätzlich nach jedem Durchgang in Einstellungen, Batterie den Anteil von Alto notieren. Wer den Stand vor dem 24.12. zum Vergleich hat (`0aa8d76`), wiederholt P2 und P4 damit: dort sollen das seltenere Schreiben und die Karte am ehesten auffallen.
+
+Eintragen in eine Kopie von `BATTERY_LOG_TEMPLATE.csv`: Nummer des Durchgangs in `mode`, für das iPhone `phone` in `side`, `battery_mv_if_available` bleibt dort leer. Nicht abgelesene Werte leer lassen, nie schätzen.
+
+Mit Xcode und Kabel lässt sich später genauer nachsehen (Instruments: Energy Log, File Activity, SwiftUI). Das ersetzt die Durchgänge ohne Kabel nicht.
 
 ## Journal prüfen (A07)
 
@@ -54,6 +88,8 @@ Alles bestanden heißt nur: funktioniert innen mit genau diesem Stand. Es ist ke
 
 Lesehilfe: `unknown_record_kind`, `unreadable_records` und `invalid_packet` sollen 0 sein. Bei schneller Übertragung liegen Pakete rund 38 ms auseinander, bei langsamer rund 400 ms.
 
-Was der Bericht **nicht** sagt: wie viel Funk verloren ging und wie genau beide Uhren zusammenpassen. Das Journal enthält nur angenommene Pakete, keine Statusmeldungen und keine Verbindungswechsel. `forward_gap_candidates` sind Stellen zum Nachsehen, keine Verlustrate.
+Was der Bericht **nicht** sagt: wie viel Funk verloren ging und wie genau beide Uhren zusammenpassen. Das Journal enthält nur angenommene Pakete, keine Statusmeldungen (Akku, Temperatur, alle 5 s) und keine Verbindungswechsel. `forward_gap_candidates` sind Stellen zum Nachsehen, keine Verlustrate.
 
-Geprüft: 21 Tests des Berichts, dazu ein Journal, das der echte `RunJournal`-Code unter Linux geschrieben hat. Ein Export vom iPhone lag noch nicht vor.
+Seit dem 24.12. liegen die Rohdaten gebündelt im Journal (`RawPack`), damit weniger geschrieben wird. Der Bericht liest beide Formen. Die Sensorpakete bleiben Byte für Byte gleich, die Bewegungswerte des iPhones werden mit 7 statt 15 Stellen gespeichert, ihre Zeit ungekürzt. Nach einem Absturz der App oder plötzlichem Stromausfall fehlen höchstens rund 0,75 Sekunden einer laufenden Abfahrt. Fertige Läufe sind sofort sicher.
+
+Geprüft: 24 Tests des Berichts, dazu Journale, die der echte `RunJournal`-Code unter Linux geschrieben hat. Ein Export vom iPhone lag noch nicht vor.
