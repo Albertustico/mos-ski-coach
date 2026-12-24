@@ -111,6 +111,56 @@ final class AltoScoreTests: XCTestCase {
         XCTAssertEqual(style([d, d, d, d, d, d, d, d]), .skidded)
     }
 
+    // MARK: median
+
+    func testTheMedianNeedsTwoWindowsWithoutACommonTurn() throws {
+        XCTAssertNil(AltoMedian(row(same(15, 70))))
+        let m = try XCTUnwrap(AltoMedian(row(same(16, 70))))
+        XCTAssertEqual([m.value, m.windows], [112, 9])
+        XCTAssertEqual(m.version, AltoScore.currentVersion)
+        // two rows with a rejected turn between them
+        let two = AltoMedian(row(same(17, 70)) { i, m in if i == 8 { m.reliable = false } })
+        XCTAssertEqual(two?.windows, 2)
+        // eight good turns do not make a usual level out of seven more
+        XCTAssertNil(AltoMedian(row(same(16, 70)) { i, m in if i == 8 { m.reliable = false } }))
+    }
+
+    func testTheMedianIsTheMiddleOfTheSameWindows() throws {
+        let levels = (0..<40).map { 50 + 30 * sin(Double($0) * 0.7) + Double($0 % 5) }
+        let turns = row(levels)
+        let all = (0...32).map { TurnQuality.average(turns[$0..<($0 + 8)].compactMap(\.quality))!.iq }.sorted()
+        XCTAssertEqual(AltoScore.windows(turns).map(\.value).sorted(), all)
+        XCTAssertEqual(AltoMedian(turns)?.value, all[16])
+        XCTAssertLessThan(try XCTUnwrap(AltoMedian(turns)).value, try XCTUnwrap(AltoScore.best(turns)).value)
+    }
+
+    func testTheMedianStaysInTheStyleOfTheBestWindow() throws {
+        let long = row(same(16, 80)), short = row(same(20, 40), from: 200) { _, m in m.prediction = self.prediction(.short) }
+        let m = try XCTUnwrap(AltoMedian(long + short))
+        XCTAssertEqual(m.style, .long)
+        XCTAssertEqual([m.value, m.windows], [128, 9])
+        // one good window of a style is no usual level, also not with help from another style
+        XCTAssertNil(AltoMedian(Array(long.prefix(8)) + short))
+    }
+
+    func testNoMedianWithoutAnAltoIQ() {
+        let turns = row(same(20, 70))
+        var run = FinishedRun(summary: RunSummary(turns: turns), turns: turns, jumps: [], track: [])
+        XCTAssertEqual(run.altoMedian?.value, 112)
+        run.summary.hasGap = true
+        XCTAssertNil(run.altoMedian)
+        run.summary.hasGap = nil
+        run.summary.scoreVersion = "alto-iq.best8.1"
+        XCTAssertNil(run.altoMedian)
+    }
+
+    /// The first of several equal windows, also when the equal one comes from another part of the run.
+    func testTheSameTurnsAlwaysGiveTheSameWindow() {
+        let turns = row(same(8, 60)) + row(same(8, 75), from: 120) + row(same(8, 75), from: 140) + row(same(8, 60), from: 160)
+        for _ in 0..<5 { XCTAssertEqual(AltoScore.best(turns)?.turnRange, 8..<16) }
+        XCTAssertEqual(AltoScore.windows(turns).map(\.firstTurn), [0, 8, 16, 24])
+    }
+
     func testOldRunsKeepTheirScore() throws {
         var old = RunSummary(turns: row(same(6, 70)))
         old.score = nil; old.scoreVersion = nil; old.moIQ = 97

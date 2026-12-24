@@ -26,7 +26,7 @@ final class ReplayTests: XCTestCase {
             config.minTurn = 0.4        // as SkiSession does for the boot sensors
             let engine = SessionEngine(config: config)
             engine.enforceQuality = true
-            for side in Side.allCases { engine.restoreCalibration(MountCalibration(rBS: .identity, theta0: 0), side: side) }
+            for side in Side.allCases { engine.restoreCalibration(MountCalibration(rBS: .identity, theta0: 0), side: side, confirmed: true) }
             var clocks = [PacketClock(), PacketClock()], recovery = [PacketRecovery(), PacketRecovery()]
             var turns: [TurnMetrics] = []
             for i in 0..<trace.packets {

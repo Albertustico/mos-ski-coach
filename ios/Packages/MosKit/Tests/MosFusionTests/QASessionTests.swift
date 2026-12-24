@@ -139,7 +139,7 @@ final class QASessionTests: XCTestCase {
             config.minTurn = 0.4
             let engine = SessionEngine(config: config)
             engine.enforceQuality = true
-            for side in Side.allCases { engine.restoreCalibration(MountCalibration(rBS: .identity, theta0: 0), side: side) }
+            for side in Side.allCases { engine.restoreCalibration(MountCalibration(rBS: .identity, theta0: 0), side: side, confirmed: true) }
             var clocks = [PacketClock(), PacketClock()], recovery = [PacketRecovery(), PacketRecovery()]
             let middle = trace.start + trace.duration / 2
             for i in 0..<trace.packets {

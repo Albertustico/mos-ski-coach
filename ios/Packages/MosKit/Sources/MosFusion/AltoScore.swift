@@ -29,7 +29,12 @@ public struct AltoScore: Codable, Equatable, Sendable {
     /// All turns of one run in order of time, with the rejected ones. nil without 8 in a row that count. Of equal windows
     /// the first one stays, so that the score does not move while nothing gets better.
     public static func best(_ turns: [TurnMetrics]) -> AltoScore? {
-        var best: AltoScore?, length = 0
+        windows(turns).reduce(nil) { best, w in w.value > best?.value ?? -1 ? w : best }
+    }
+
+    /// Every window of 8 turns that counts, in order of time. Neighbouring ones share 7 turns.
+    public static func windows(_ turns: [TurnMetrics]) -> [AltoScore] {
+        var all: [AltoScore] = [], length = 0
         for i in turns.indices {
             length = follows(i, in: turns, after: length)
             guard length >= turnsNeeded else { continue }
@@ -37,11 +42,10 @@ public struct AltoScore: Codable, Equatable, Sendable {
             let uneven = window.map { $0.prediction?.uneven }
             guard Set(uneven.compactMap { $0 }).count <= 1, let style = style(of: window.compactMap { $0.prediction?.style }),
                   let quality = TurnQuality.average(window.compactMap(\.quality)) else { continue }
-            guard quality.iq > best?.value ?? -1 else { continue }
-            best = AltoScore(value: quality.iq, quality: quality, style: style, uneven: uneven.contains(nil) ? nil : uneven[0],
-                             firstTurn: first, start: turns[first].start, end: turns[i].end)
+            all.append(AltoScore(value: quality.iq, quality: quality, style: style, uneven: uneven.contains(nil) ? nil : uneven[0],
+                                 firstTurn: first, start: turns[first].start, end: turns[i].end))
         }
-        return best
+        return all
     }
 
     /// Medium turns go together with short or with long ones. Short and long turns, or skidded and others, never do.
@@ -71,5 +75,33 @@ public struct AltoScore: Codable, Equatable, Sendable {
         let last = turns[i - 1]
         let joined = last.prediction?.style.map { fits($0, style) } == true && last.isRight != t.isRight && abs(t.start - last.end) <= maxPause
         return joined ? length + 1 : 1
+    }
+}
+
+/// How the rider usually skied in a run, next to the best 8 turns: the median of all windows of the same kind. It uses the values of
+/// `AltoScore` and has no formula of its own. It is no Alto:IQ: never a record, a milestone or a comparison with one.
+public struct AltoMedian: Equatable, Sendable {
+    public let version: String
+    public let value: Int
+    public let style: TurnStyle
+    public let uneven: Bool?
+    /// How many windows it comes from. They overlap, so this is no number of independent measurements.
+    public let windows: Int
+
+    /// Of the windows that share style and terrain with the best one. nil unless at least two of them have no turn in common,
+    /// because otherwise all of them show the same few seconds.
+    public init?(_ turns: [TurnMetrics]) {
+        guard let best = AltoScore.best(turns) else { return nil }
+        let same = AltoScore.windows(turns).filter { $0.style == best.style && $0.uneven == best.uneven }
+        guard let first = same.first, let last = same.last, last.firstTurn >= first.turnRange.upperBound else { return nil }
+        version = best.version; style = best.style; uneven = best.uneven; windows = same.count
+        value = Int(median(same.map { Double($0.value) }).rounded())
+    }
+}
+
+public extension FinishedRun {
+    /// nil wherever the run has no Alto:IQ, and for runs scored by another version.
+    var altoMedian: AltoMedian? {
+        summary.altoIQ == nil || summary.scoreVersion != AltoScore.currentVersion ? nil : AltoMedian(turns)
     }
 }

@@ -177,14 +177,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
             gpsHeight = nil
             fix = nil
             saidReady = false
-            // the mounting of the last hours is probably still right, an older one is not
-            for side in Side.allCases where !phone {
-                if let m = Self.recentMount(side) {
-                    e.restoreCalibration(m, side: side)
-                    calibrated.insert(side)
-                }
-            }
             engine = e
+            restored = []
+            if !phone { for side in Side.allCases { restoreMount(side) } }
             let focus = coach.focus
             main { $0.onFocus?(focus) }
             if phone {
@@ -304,7 +299,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         queue.async { [self] in
             calibrated = []
             saidReady = false
-            for side in Side.allCases { UserDefaults.standard.removeObject(forKey: Self.mountKey(side)) }
+            for side in Side.allCases { mounts.remounted(side) }
             guard let engine else { return }
             engine.recalibrate()
             say([Cue("calib_start")])
@@ -339,6 +334,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         main { $0.onInfo?(side, new) }
         guard let engine, !engine.usesPhone else { return }
         if wasConnected && !new.connected { say([Cue(side == .left ? "lost_left" : "lost_right")]) }
+        restoreMount(side)
         announceReady()
     }
 
@@ -402,14 +398,17 @@ final class SkiSession: NSObject, @unchecked Sendable {
                     say([brief] + cues.filter { $0.id == "battery" })
                 } else { say(cues) }
             case .calibrated(let side, let m):
-                calibrated.insert(side)
+                // also when a stored mounting was confirmed, and again after the sensor was away for a while
+                let new = calibrated.insert(side).inserted
                 announceReady()
                 sensors.store(m, side: side)
-                Self.remember(m, side)
-                if calibrated.count == 2 { say([Cue("calib_done")]) }
+                if let i = info[side], let id = i.identifier, let firmware = i.firmware {
+                    mounts.save(m, side: side, sensor: id.uuidString, firmware: firmware)
+                }
+                if new, calibrated.count == 2 { say([Cue("calib_done")]) }
             case .slipped(let side):
                 calibrated.remove(side)
-                UserDefaults.standard.removeObject(forKey: Self.mountKey(side))
+                mounts.remounted(side)
                 say([coach.slipped(side, t: t)])
             }
         }
@@ -419,15 +418,15 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     // MARK: remembered mounting
 
-    private struct StoredMount: Codable { var date: Date; var mount: MountCalibration }
-    private static func mountKey(_ side: Side) -> String { "plus2.mount.\(side.rawValue)" }
-    private static func remember(_ m: MountCalibration, _ side: Side) {
-        UserDefaults.standard.set(try? JSONEncoder().encode(StoredMount(date: Date(), mount: m)), forKey: mountKey(side))
-    }
-    private static func recentMount(_ side: Side) -> MountCalibration? {
-        guard let d = UserDefaults.standard.data(forKey: mountKey(side)),
-              let s = try? JSONDecoder().decode(StoredMount.self, from: d), -s.date.timeIntervalSinceNow < 3 * 3600, s.mount.isValid else { return nil }
-        return s.mount
+    private let mounts = MountMemory()
+    private var restored: Set<Side> = []
+
+    /// Once per session and side, as soon as it is known which sensor is connected. A mounting of the last hours is only a starting
+    /// point: the engine reports `.calibrated` when the sensor has agreed with it while standing still.
+    private func restoreMount(_ side: Side) {
+        guard let engine, !engine.usesPhone, let i = info[side], i.connected, !i.imuError,
+              let id = i.identifier, let firmware = i.firmware, restored.insert(side).inserted, !calibrated.contains(side) else { return }
+        if let m = mounts.mount(side: side, sensor: id.uuidString, firmware: firmware) { engine.restoreCalibration(m, side: side) }
     }
 }
 

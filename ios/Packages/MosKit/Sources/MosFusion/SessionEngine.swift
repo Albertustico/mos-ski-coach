@@ -177,8 +177,10 @@ public final class SessionEngine {
         updateCalibrationText()
     }
 
-    public func restoreCalibration(_ m: MountCalibration, side: Side) {
-        if side == .left { calLeft.restore(m) } else { calRight.restore(m) }
+    /// A stored mounting. Until the sensor has agreed with it while standing still, its angles are doubtful and no turn is rated.
+    /// Then `.calibrated` is reported as after a new calibration. `confirmed`: known to be right, for replays.
+    public func restoreCalibration(_ m: MountCalibration, side: Side, confirmed: Bool = false) {
+        if side == .left { calLeft.restore(m, confirmed: confirmed) } else { calRight.restore(m, confirmed: confirmed) }
         forgetMountDoubt()
         updateCalibrationText()
     }
@@ -225,7 +227,9 @@ public final class SessionEngine {
             br.roll += edgeOffset
             let t = (l.t + r.t) / 2
             if live.state == .run && !l.reconstructed && !r.reconstructed && !l.clockUncertain && !r.clockUncertain {
-                live.motion.sample(t, (bl.roll + br.roll) / 2 - slopeNow.beta, l.vibration, r.vibration, sensitivity: iceSensitivity)
+                // at the end of its range the sensor does not tell how strong the vibration was
+                live.motion.sample(t, (bl.roll + br.roll) / 2 - slopeNow.beta, l.clipped ? nil : l.vibration,
+                                   r.clipped ? nil : r.vibration, sensitivity: iceSensitivity)
             }
             events += process(t: t, bl, br, measured: !l.reconstructed && !r.reconstructed)
         }
@@ -387,16 +391,20 @@ public final class SessionEngine {
             buffer = []
             segmenter.reset()
             apex = ApexDetector()
+            jumper.reset()
             lastTrack = min(lastTrack, t - 0.1)
             if live.state == .run && !usesPhone { missingData = true }
         }
         advance(t)
         var l = left, r = right
         var events: [Event] = []
-        if let j = jumper.push(t: t, gLeft: l.g, gRight: r.g) {
-            jumps.append(j)
-            events.append(.jump(j))
-        }
+        // Both boots have to show the whole flight themselves. The phone alone cannot, and what was interpolated never happened.
+        if !usesPhone, measured, live.state == .run, [l, r].allSatisfy({ $0.quality == .measured && !$0.timeDoubt }) {
+            if let j = jumper.push(t: t, gLeft: l.g, gRight: r.g), linkTrusted(t) {
+                jumps.append(j)
+                events.append(.jump(j))
+            }
+        } else { jumper.reset() }
         let k = 1 - exp(-2 * .pi * cfg.gLowPass / cfg.sampleRate)
         let fl = (gl ?? l.g) + k * (l.g - (gl ?? l.g))
         let fr = (gr ?? r.g) + k * (r.g - (gr ?? r.g))
@@ -407,7 +415,8 @@ public final class SessionEngine {
         if measured { s.rms = live.motion.energyMG; s.zcr = live.motion.crossings }
         // The mean of two angles on both sides of +-180 is near 0, so each boot has to be upright by itself.
         let upright = [l, r].allSatisfy { abs($0.roll) <= cfg.maxRoll && abs($0.pitch) <= cfg.maxPitch }
-        if measured, upright, !usesPhone, live.state == .run, let peak = apex.push(s) { events.append(.apex(peak)) }
+        let sure = [l, r].allSatisfy { $0.quality != .doubtful && !$0.timeDoubt && !$0.clipped }
+        if measured, upright, sure, !usesPhone, live.state == .run, let peak = apex.push(s) { events.append(.apex(peak)) }
         let edges = usesPhone ? (0, 0) : (s.edgeLeft, s.edgeRight)     // the phone knows nothing about the edges
         buffer.append(s)
         let before = segmenter.lastEdgeChange
@@ -482,6 +491,7 @@ public final class SessionEngine {
             for i in buffer.indices.dropFirst() where buffer[i].t >= span.start && buffer[i-1].t <= span.end {
                 if buffer[i].t - buffer[i-1].t > 0.075 {
                     if unexplained(buffer[i-1].t, buffer[i].t) > 0.075 { missingData = true }
+                    _ = calLeft.turnFinished(trusted: false); _ = calRight.turnFinished(trusted: false)
                     return []
                 }
             }
@@ -499,8 +509,10 @@ public final class SessionEngine {
             m = p
         }
         m.speed = live.knownSpeed ?? -1
-        let slippedLeft = calLeft.turnFinished() == .slipped, slippedRight = calRight.turnFinished() == .slipped
-        if !usesPhone { checkMounting(inTurn.filter { $0.t >= span.start && $0.t <= span.end }, right: m.isRight) }
+        // First whether the data is good, then what is learned from it. A rejected turn must not move the mounting.
+        let sound = usesPhone || (linkTrusted(live.t) && isSound(inTurn, span))
+        let slippedLeft = calLeft.turnFinished(trusted: sound) == .slipped, slippedRight = calRight.turnFinished(trusted: sound) == .slipped
+        if !usesPhone, sound { checkMounting(inTurn.filter { $0.t >= span.start && $0.t <= span.end }, right: m.isRight) }
         let mounted = !slippedLeft && !slippedRight && !calLeft.slipSuspected && !calRight.slipSuspected && !live.mountDoubt
         if !usesPhone, var quality = m.quality {
             let rows = inTurn.filter { $0.t >= span.start && $0.t <= span.end }
@@ -534,12 +546,12 @@ public final class SessionEngine {
                 quality.edging += (100-quality.edging)*relief
                 quality.rotary += (100-quality.rotary)*relief
             }
-            m.reliable = mounted && (!enforceQuality || (!wrongSide && health.permits(live.t))) && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
+            m.reliable = mounted && sound && (0.4...6).contains(m.duration) && turns.last?.isRight != m.isRight
                 && !rows.contains { $0.left.quality == .doubtful || $0.right.quality == .doubtful }
             m.quality = m.reliable == true ? quality : nil
             if m.reliable != true { m.edgingSmoothness = nil; m.prediction = nil }
             // only now, so that a rejected turn neither changes the model nor is shown
-            if m.reliable == true, let features, rows.allSatisfy({ $0.left.quality == .measured && $0.right.quality == .measured }) {
+            if m.reliable == true, let features, rows.allSatisfy({ [$0.left, $0.right].allSatisfy { $0.quality == .measured && !$0.clipped } }) {
                 classifier.learn(features)
             }
             if live.state == .run { live.quality = m.quality; live.prediction = m.prediction }
@@ -561,6 +573,23 @@ public final class SessionEngine {
             }
         }
         return events
+    }
+
+    /// Right sides and a radio link that has been good for seconds.
+    private func linkTrusted(_ t: Double) -> Bool { !enforceQuality || (!wrongSide && health.permits(t)) }
+
+    /// Whether the samples of this one turn can carry a rating. The link check looks at 10 s and does not notice what is missing in 1 s.
+    private func isSound(_ samples: [PairedSample], _ span: TurnSpan) -> Bool {
+        // a gap shows up one packet later, after samples whose times it makes wrong
+        guard !samples.contains(where: { $0.t >= span.start && $0.t <= span.end + 0.05 && ($0.left.timeDoubt || $0.right.timeDoubt) }) else { return false }
+        let rows = samples.filter { $0.t >= span.start && $0.t <= span.end }
+        var missing = 0.0
+        for (a, b) in zip(rows, rows.dropFirst()) {
+            // one sample at the limit is a hit, a row of them hides what happened
+            if [\PairedSample.left, \.right].contains(where: { a[keyPath: $0].clipped && b[keyPath: $0].clipped }) { return false }
+            if b.t - a.t > 0.025 || b.left.quality == .filled || b.right.quality == .filled { missing += b.t - a.t }
+        }
+        return !enforceQuality || missing <= cfg.maxMissing * (span.end - span.start)
     }
 
     /// Technique (A-frame, inside ski) changes its sign with the direction of the turn, a crooked sensor does not.
@@ -624,6 +653,7 @@ public final class SessionEngine {
         guard new != old else { return [] }
         if new == .lift || (new == .run && run.start == 0) { live.motion = MotionAnalyzer() }
         apex = ApexDetector()
+        jumper.reset()
         live.prediction = nil
         live.quality = nil
         live.state = new
@@ -737,7 +767,7 @@ public final class SessionEngine {
     }
 
     private func updateCalibrationText() {
-        live.calibration[.left] = CalibrationStatus(text: calLeft.phase.rawValue, progress: calLeft.progress)
-        live.calibration[.right] = CalibrationStatus(text: calRight.phase.rawValue, progress: calRight.progress)
+        live.calibration[.left] = CalibrationStatus(text: calLeft.text, progress: calLeft.progress)
+        live.calibration[.right] = CalibrationStatus(text: calRight.text, progress: calRight.progress)
     }
 }
