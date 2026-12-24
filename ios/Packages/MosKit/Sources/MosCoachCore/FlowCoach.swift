@@ -199,6 +199,8 @@ public struct LiftReview: Codable, Sendable {
                 "\(observation) \(tip)",
                 "Try \(focus.drill.rawValue) next? Tap to accept."]
     }
+    /// What was measured and what to do about it. nil: the parts of the score are not known.
+    public var advice: String? { parts.count == 4 ? parts[2] : nil }
     /// The measured area that fell most since the last comparable run. It does not claim to be the cause of the score.
     public var decline: String? {
         guard let previous, previous > iq, let old = previousScores, old.count == 4, scores.count == 4 else { return nil }

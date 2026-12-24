@@ -40,16 +40,55 @@ private struct Evidence: Codable, Sendable {
     var risk: Double { Double(failures+2)/Double(count+5) }
 }
 
-/// Beta-Bernoulli online learner. Context estimates shrink toward the
-/// whole-profile failure rate when only a few observations are available.
+/// Beta-Bernoulli learner. Context estimates shrink toward the whole-profile failure rate when only a few observations
+/// are available. It holds nothing but runs that are saved, each of them once.
 public struct RiderProfile: Codable, Sendable {
     private var data: [String: Evidence] = [:]
+    /// Runs something was learned from.
     public private(set) var runs = 0
-    public init() {}
-    fileprivate mutating func learn(_ drill: Drill, pass: Bool, contexts: [String]) {
-        for context in contexts { data[context + drill.rawValue, default: Evidence()].add(pass) }
+    /// Every saved run that was looked at, also those that proved nothing. In the same file as the numbers, so both are
+    /// saved together or not at all.
+    public private(set) var learned: LearnedRuns
+    /// `since`: runs that began earlier teach nothing, for example after a reset.
+    public init(since: Date = .distantPast) { learned = LearnedRuns(since: since) }
+
+    /// The profile for the first start with this version. The old one also counted unknown values as success, so it is
+    /// not taken over but learned again from the saved runs. `oldRuns`: runs in the old profile, nil without one.
+    /// `saved`: the runs with boot sensors. No run from before a reset comes back, so at most `oldRuns` are used.
+    public static func successor(oldRuns: Int?, saved: [RunMark], now: Date) -> Self {
+        guard let oldRuns else { return Self() }
+        let starts = saved.map(\.start).sorted(by: >).prefix(max(0, oldRuns))
+        return Self(since: starts.last ?? now)
     }
-    fileprivate mutating func finish() { runs += 1 }
+    /// How many runs a profile of an older version holds. nil: not readable.
+    public static func oldRuns(_ data: Data) -> Int? {
+        struct Old: Decodable { var runs: Int }
+        return (try? PropertyListDecoder().decode(Old.self, from: data))?.runs
+    }
+
+    /// Call it only after the run is saved. Later calls with the same run change nothing.
+    /// `turns`: all turns of the run in order of time, with the rejected ones. false: nothing was learned.
+    @discardableResult public mutating func learn(_ turns: [TurnMetrics], of summary: RunSummary, mark: RunMark, afternoon: Bool) -> Bool {
+        // a run that was still open during a reset is noted, but teaches nothing
+        guard learned.admit(mark), mark.start >= learned.since else { return false }
+        guard summary.measured, summary.hasGap != true, summary.interrupted != true, summary.countsInTotals,
+              turns.filter({ $0.reliable == true }).count >= Self.turnsNeeded else { return false }
+        var evidence = DrillEvidence(), any = false
+        for m in turns {
+            // a turn outside its run has a wrong clock
+            guard m.start >= summary.start - 1, m.end <= summary.end + 1 else { evidence.interrupt(); continue }
+            var contexts = ["all", afternoon ? "pm" : "am"]
+            if let grade = m.prediction?.grade, grade.isFinite { contexts.append(grade >= 18 ? "steep" : "flat") }
+            for (drill, pass) in evidence.checks(m) {
+                any = true
+                for context in contexts { data[context + drill.rawValue, default: Evidence()].add(pass) }
+            }
+        }
+        if any { runs += 1 }
+        return any
+    }
+    static let turnsNeeded = 6
+
     public func risk(_ drill: Drill, steep: Bool, afternoon: Bool) -> Double {
         var risk = (data["all"+drill.rawValue] ?? Evidence()).risk
         for key in [steep ? "steep" : "flat", afternoon ? "pm" : "am"] {
@@ -59,6 +98,8 @@ public struct RiderProfile: Codable, Sendable {
         }
         return risk
     }
+    /// Turns that proved something about the drill.
+    func count(_ drill: Drill) -> Int { data["all"+drill.rawValue]?.count ?? 0 }
     public func encoded() throws -> Data {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
@@ -69,12 +110,55 @@ public struct RiderProfile: Codable, Sendable {
     }
 }
 
+/// Lets every turn through once and in order of time. A turn that comes a second time or late counts for nothing.
+/// It belongs to one clock, so every recording needs a new one.
+public struct TurnOrder: Sendable {
+    public private(set) var lastEnd: Double?
+    public init() {}
+    public mutating func admit(_ turn: TurnMetrics) -> Bool {
+        guard turn.start.isFinite, turn.duration.isFinite, turn.duration > 0 else { return false }
+        if let lastEnd, turn.end <= lastEnd + TurnStreak.overlap || turn.start < lastEnd - TurnStreak.overlap { return false }
+        lastEnd = turn.end
+        return true
+    }
+}
+
+/// What one turn proves about the drills. A value that was not measured proves nothing, neither a hit nor a miss.
+struct DrillEvidence: Sendable {
+    private var last: TurnMetrics?
+    private var order = TurnOrder()
+
+    /// The next turn is not compared with the last one.
+    mutating func interrupt() { last = nil }
+
+    mutating func checks(_ m: TurnMetrics) -> [Drill: Bool] {
+        guard m.reliable == true, let quality = m.quality, m.start.isFinite, m.duration.isFinite, m.duration > 0, m.maxEdge.isFinite else {
+            interrupt()
+            return [:]
+        }
+        let lastEnd = order.lastEnd
+        guard order.admit(m) else { return [:] }
+        if let lastEnd, m.start - lastEnd > SkillSegment.longestGap { interrupt() }
+        var checks: [Drill: Bool] = [:]
+        if m.backseat { checks[.center] = false } else if quality.balance.isFinite { checks[.center] = quality.balance >= 70 }
+        if let ms = m.engagementMS { checks[.early] = ms <= 0 }
+        if m.aFrame || m.wedge == true { checks[.parallel] = false }
+        else if m.wedge == false, m.parallelism.isFinite { checks[.parallel] = m.parallelism >= 80 }
+        if let last {
+            checks[.rhythm] = abs(m.duration-last.duration) < 0.2*last.duration
+            // only the turn right before can be the other side
+            if last.isRight != m.isRight { checks[.symmetry] = abs(m.maxEdge-last.maxEdge) <= max(4,0.12*max(last.maxEdge,m.maxEdge)) }
+        }
+        last = m
+        return checks
+    }
+}
+
+/// Chooses the drill and counts its hits during the descent. The profile only learns from saved runs, see `learn`.
 public struct AdaptiveCoachAgent: Sendable {
     public private(set) var profile: RiderProfile
     public private(set) var progress: DrillProgress?
-    private var last: TurnMetrics?
-    private var previousSide: [Bool:Double] = [:]
-    private var observed = 0
+    private var evidence = DrillEvidence()
     public init(profile: RiderProfile = RiderProfile()) { self.profile = profile }
 
     public mutating func start(steep: Bool, afternoon: Bool, challenge: Bool, focus: CoachingFocus) -> DrillProgress {
@@ -89,41 +173,31 @@ public struct AdaptiveCoachAgent: Sendable {
         return current
     }
 
-    public mutating func observe(_ m: TurnMetrics, afternoon: Bool) -> DrillProgress? {
-        guard m.reliable != false else {        // nothing is learned from it, and no comparison reaches across it
-            last = nil
-            previousSide.removeAll()
-            return progress
-        }
-        var contexts = ["all",afternoon ? "pm" : "am"]
-        if let grade = m.prediction?.grade { contexts.append(grade >= 18 ? "steep" : "flat") }
-        var checks: [Drill:Bool] = [
-            .center: !m.backseat && (m.quality?.balance ?? 100) >= 70,
-            .early: m.engagementMS.map { $0 <= 0 } ?? (m.earlyEdging >= 65),
-            .parallel: !m.aFrame && m.wedge != true && m.parallelism >= 80
-        ]
-        if let other = previousSide[!m.isRight] {
-            checks[.symmetry] = abs(m.maxEdge-other) <= max(4,0.12*max(other,m.maxEdge))
-        }
-        if let last { checks[.rhythm] = abs(m.duration-last.duration) < 0.2*last.duration }
-        previousSide[m.isRight] = m.maxEdge
-        last = m
-        observed += 1
-        for (d,pass) in checks { profile.learn(d,pass: pass,contexts: contexts) }
-        guard var p = progress, !p.complete, let ok = checks[p.drill] else { return progress }
+    /// A turn that ended just now. Without evidence for the drill it is no attempt.
+    public mutating func observe(_ m: TurnMetrics) -> DrillProgress? {
+        let checks = evidence.checks(m)
+        guard var p = progress, !p.complete, let ok = checks[p.drill], !p.challenge || m.drift != nil else { return progress }
         p.attempts += 1
-        if ok && (!p.challenge || (m.drift != true && m.edgeSimilarity >= 85)) { p.hits += 1 }
+        if ok && (!p.challenge || (m.drift == false && m.edgeSimilarity >= 85)) { p.hits += 1 }
         progress = p
         return p
     }
+    /// A rejected, late or missing turn, a pause, or anything else after which the next turn has no neighbour.
+    public mutating func interrupt() { evidence.interrupt() }
 
+    /// The descent is over.
     public mutating func end() {
-        if observed > 0 { profile.finish() }
-        last = nil
-        observed = 0
-        previousSide.removeAll()
+        evidence = DrillEvidence()
         progress = nil
     }
+    /// See `RiderProfile.learn`.
+    @discardableResult public mutating func learn(_ turns: [TurnMetrics], of summary: RunSummary, mark: RunMark, afternoon: Bool) -> Bool {
+        profile.learn(turns,of: summary,mark: mark,afternoon: afternoon)
+    }
+    /// Forgets everything, so that the caller can learn again from the runs that are still saved. Runs from before a reset stay out.
+    public mutating func forget() { profile = RiderProfile(since: profile.learned.since) }
+    /// `now`: nothing recorded before is learned again, also not the rest of a run that is still open.
+    public mutating func reset(now: Date) { self = Self(profile: RiderProfile(since: now)) }
 }
 
 public enum CoachCommand: Equatable, Sendable {

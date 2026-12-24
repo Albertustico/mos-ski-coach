@@ -202,7 +202,7 @@ struct SkiScreen: View {
                     }
                     if model.active { live }
                     if model.active && !model.usesPhone && model.live.mountDoubt { MountDoubt() }
-                    if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem) {
+                    if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem ?? (model.active ? model.batteryNotice : nil)) {
                         Text(problem).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     SkiPanel(index: index, section: $section)

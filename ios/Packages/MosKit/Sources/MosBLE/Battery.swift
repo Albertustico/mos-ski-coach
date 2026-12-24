@@ -139,6 +139,14 @@ public struct BatteryWatch: Sendable {
         public var threshold: Int { level == .critical ? BatterySnapshot.criticalPercent : BatterySnapshot.lowPercent }
         /// Estimated. nil if only the sensor's own flag is known.
         public let percent: Int?
+        /// For the screen and the voice.
+        public var sentence: String { BatteryWatch.sentence(side, percent: percent) }
+    }
+    /// `connected` false: the last known value, which is not passed off as the present one.
+    public static func sentence(_ side: Side, percent: Int?, connected: Bool = true) -> String {
+        let name = side == .left ? "left" : "right"
+        guard let percent else { return "The \(name) sensor \(connected ? "reports" : "reported") a low battery." }
+        return "The \(name) sensor \(connected ? "has" : "had") about \(percent) percent battery left."
     }
 
     /// The voltage drops for a moment under load, so one status proves nothing.
@@ -181,6 +189,9 @@ public struct BatteryWatch: Sendable {
             return Warning(side: side, level: level, percent: last.percent)
         }
     }
+
+    /// No warning is open or was given, for example after charging.
+    public func isClear(_ side: Side) -> Bool { rows[side]?.confirmed == nil }
 
     /// Call when the warning was shown or spoken. A warning at 10 % includes the one at 20 %.
     public mutating func acknowledge(_ w: Warning) {

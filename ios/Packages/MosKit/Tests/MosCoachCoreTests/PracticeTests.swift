@@ -517,4 +517,144 @@ final class PracticeTests: XCTestCase {
         let old = #"[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","text":"Keep both skis together.","time":0}]"#
         XCTAssertNil(try JSONDecoder().decode([SpokenTip].self, from: Data(old.utf8))[0].playback)
     }
+
+    // MARK: written recommendations (N02) and what the rider asks to hear (N01)
+
+    private func recommendation(_ run: RunSummary, id: UUID = UUID(), number: Int = 1, time: Date) throws -> SpokenTip? {
+        let q = try XCTUnwrap(run.scoredQuality ?? TurnQuality(balance: 60, edging: 80, rotary: 80, rhythm: 80))
+        let review = LiftReview(iq: run.altoIQ ?? 100, previous: nil, left: 40, right: 40, scores: q.axes)
+        return SpokenTip.recommendation(review, for: run, id: id, number: number, focus: nil, time: time)
+    }
+
+    func testARecommendationIsWrittenWithoutAnySound() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000), run = UUID(), good = try summary(9)
+        var log = TipLog()
+        let tip = try XCTUnwrap(recommendation(good, id: run, time: now))
+        log.write(tip); log.write(try XCTUnwrap(recommendation(good, id: run, time: now.addingTimeInterval(5))))
+        XCTAssertEqual(log.tips.count, 1, "one for each run")
+        XCTAssertNil(log.tips[0].playback)
+        XCTAssertFalse(log.tips[0].heard, "written is not heard")
+        XCTAssertEqual(TipLog(try JSONDecoder().decode([SpokenTip].self, from: JSONEncoder().encode(log.tips))).tips, log.tips)
+
+        for bad in [try summary(7), try summary(9) { $0.reliable = nil }] { XCTAssertNil(try recommendation(bad, time: now)) }
+        for change: (inout RunSummary) -> Void in [{ $0.hasGap = true }, { $0.interrupted = true }, { $0.confirmed = false }] {
+            var other = good; change(&other)
+            XCTAssertNil(try recommendation(other, time: now))
+        }
+        log.write(try XCTUnwrap(recommendation(good, time: now.addingTimeInterval(172_800))))
+        XCTAssertEqual(log.tips.count, 1, "only today")
+    }
+
+    func testPlayingARecommendationAddsNoSecondTip() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000), good = try summary(9)
+        var log = TipLog()
+        let tip = try XCTUnwrap(recommendation(good, time: now))
+        log.write(tip)
+        log.expect("The words of a recording for it.", as: tip.id)
+        log.begin(SpokenTip(text: "Another sentence before it.", time: now))
+        log.begin(SpokenTip(text: "The words of a recording for it.", time: now))
+        XCTAssertEqual(log.tips.map(\.playback), [.interrupted, .started])
+        log.begin(SpokenTip(text: "The words of a recording for it.", time: now))       // the system voice takes over
+        log.end(completed: false)
+        XCTAssertEqual(log.tips[1].playback, .interrupted)
+
+        // repeated by hand
+        log.expect(tip.text, as: tip.id)
+        log.begin(SpokenTip(text: tip.text, time: now)); log.end(completed: true)
+        XCTAssertTrue(log.tips[1].heard)
+        log.expect(tip.text, as: tip.id)
+        log.begin(SpokenTip(text: tip.text, time: now)); log.end(completed: false)
+        XCTAssertTrue(log.tips[1].heard, "it was heard the first time")
+        XCTAssertEqual(log.tips.count, 2)
+
+        log.exclude("GPS accuracy is low.")
+        log.begin(SpokenTip(text: "GPS accuracy is low.", time: now))
+        log.begin(SpokenTip(text: "Ninety four degrees.", time: now), adds: false)
+        XCTAssertEqual(log.tips.count, 2, "a status and the numbers of the monitor are no tips")
+    }
+
+    func testTheTipOfAnEarlierRunIsNotTheCurrentOne() throws {
+        let start = Date(timeIntervalSince1970: 1_700_000_000), good = try summary(9)
+        var log = TipLog()
+        log.write(try XCTUnwrap(recommendation(good, number: 1, time: start.addingTimeInterval(60))))
+        XCTAssertNotNil(log.current(run: 1, since: start))
+        XCTAssertNil(log.current(run: 2, since: start), "the next run has begun")
+        XCTAssertNil(log.current(run: 1, since: start.addingTimeInterval(600)), "another recording")
+        log.begin(SpokenTip(text: "Run two, but only a sentence.", time: start.addingTimeInterval(90), run: 2))
+        XCTAssertNil(log.current(run: 2, since: start))
+    }
+
+    func testARequestIsOnlyAnsweredWhenItIsSafeAndWanted() {
+        let rest = SpokenRequest(recording: true, phase: .stopped, byTap: false, muted: false, silentMode: false, liftOnly: false, listening: false)
+        func refusal(_ change: (inout SpokenRequest) -> Void) -> SpokenRequest.Refusal? { var r = rest; change(&r); return r.refusal }
+        XCTAssertNil(rest.refusal)
+        XCTAssertNil(refusal { $0.phase = .lift })
+        for tap in [false, true] {
+            XCTAssertEqual(refusal { $0.byTap = tap; $0.phase = .ride }, .moving)
+            XCTAssertEqual(refusal { $0.byTap = tap; $0.phase = .uncertain }, .moving, "unknown movement")
+            XCTAssertEqual(refusal { $0.byTap = tap; $0.muted = true }, .muted)
+            XCTAssertEqual(refusal { $0.byTap = tap; $0.silentMode = true }, .silentMode)
+            XCTAssertEqual(refusal { $0.byTap = tap; $0.listening = true }, .listening)
+            XCTAssertEqual(refusal { $0.byTap = tap; $0.liftOnly = true }, .liftOnly)
+        }
+        XCTAssertNil(refusal { $0.liftOnly = true; $0.phase = .lift })
+        XCTAssertEqual(refusal { $0.recording = false }, .notRecording, "Siri does not know whether the rider moves")
+        XCTAssertNil(refusal { $0.recording = false; $0.byTap = true; $0.phase = .uncertain })
+        XCTAssertEqual(refusal { $0.recording = false; $0.byTap = true; $0.muted = true }, .muted)
+    }
+
+    func testTheAnswerForSiriIsTheScoreOfTheLastRun() throws {
+        let good = try summary(9), score = LastRunScore(run: 2, summary: good)
+        XCTAssertEqual(LastRunScore.sentence(score, run: 2), "Alto:IQ 128 for your last run.")
+        XCTAssertFalse(LastRunScore.sentence(score, run: 3).contains("128"), "a newer run has begun")
+        XCTAssertFalse(LastRunScore.sentence(nil, run: 0).contains { $0.isNumber })
+        XCTAssertEqual(LastRunScore.sentence(LastRunScore(run: 1, summary: try summary(7)), run: 1), "No Alto:IQ for your last run.")
+        var gap = good; gap.hasGap = true
+        XCTAssertNil(LastRunScore(run: 1, summary: gap).iq)
+    }
+
+    // MARK: one score for everything (A32), and streak and level are independent (A16)
+
+    /// The mean of all turns and the older index differ from the best eight, so a wrong source would show.
+    func testRecordMarkDebriefAndSiriReadTheSameScore() throws {
+        var run = try summary(12) { m in
+            if m.start < 6 { m.quality = TurnQuality(balance: 40, edging: 40, rotary: 40, rhythm: 40) }
+        }
+        run.msi = 33; run.moIQ = 44; run.maxEdge = 40
+        let iq = try XCTUnwrap(run.altoIQ)
+        XCTAssertEqual(iq, 128)
+        XCTAssertNotEqual(run.quality?.iq, iq)
+        XCTAssertEqual([run].comparableScores, [iq], "crew, trophies and history")
+        XCTAssertEqual(PersonalRecords([run]).iq, iq)
+        XCTAssertEqual(ScoreEvidence(run, id: UUID())?.iq, iq)
+        XCTAssertEqual(DayComparison(today: [run], before: [run])?.now, iq)
+        XCTAssertTrue(CoachCommand.report(run).contains("Alto:IQ \(iq),"))
+        XCTAssertTrue(LastRunScore.sentence(LastRunScore(run: 1, summary: run), run: 1).contains("\(iq)"))
+        XCTAssertEqual(try run.known()["altoIQ"], .int(iq))
+    }
+
+    func testAGapEndsTheStreakButNotTheWindowOfTheLevel() throws {
+        var streak = TurnStreak(), training = SkillTraining(level: 1, finished: false)
+        let card = PathSkill.card(.grip, .carving)
+        var rewards = [TurnReward](), earned = 0, order = TurnOrder()
+        let medium = try JSONDecoder().decode(SwingPrediction.self, from: Data(#"{"kind":"\#(SwingKind.medium.rawValue)","confidence":90,"highBand":0}"#.utf8))
+        for i in 0..<20 {
+            var m = turn(i, start: Double(i) * 1.8 + (i >= 8 ? 30 : 0))
+            m.isRight = i % 2 == 0; m.maxEdge = 40; m.maxEdgeInside = 40; m.parallelism = 100; m.edgeSimilarity = 100; m.earlyEdging = 100
+            m.quality = TurnQuality(balance: 100, edging: 100, rotary: 100, rhythm: 100)
+            m.prediction = medium
+            for _ in 0..<2 where order.admit(m) {       // delivered twice
+                let result = try XCTUnwrap(training.record(m, skill: card))
+                XCTAssertTrue(result.hit)
+                if result.earned != nil { earned += 1 }
+                if let reward = TurnReward.after(streak: streak.record(m, hit: true, scope: scope()), sounds: true, speech: true) { rewards.append(reward) }
+            }
+        }
+        XCTAssertEqual(rewards.filter { $0 == .tone(.five) }.count, 2, "once before and once after the gap")
+        XCTAssertEqual(rewards.filter { $0 == .tone(.ten) }.count, 1, "8 before the gap and 12 after it")
+        XCTAssertEqual(rewards.count, 20)
+        XCTAssertEqual(earned, 1, "the 20 turns of the level go on over the gap")
+        var late = turn(3); late.isRight = false
+        XCTAssertFalse(order.admit(late))
+    }
 }
