@@ -52,13 +52,17 @@ final class QualityTests: XCTestCase {
             a.linY = i.isMultiple(of: 2) ? 4 : -4; b.linY = a.linY
         }
         let wedge = try turn { _,a,b in
-            a.roll *= 0.5; b.roll *= 0.5; b.yawRate = 0
+            a.roll = a.roll/5 + 11; b.roll = b.roll/5 - 11       // both on their inside edges
         }
+        let apart = try turn { _,a,b in a.roll *= 0.5; b.roll *= 0.5; b.yawRate = 0 }
         let frame = try turn { _,_,b in b.roll *= 0.25 }
         XCTAssertTrue(chatter.drift == true)
         XCTAssertTrue(wedge.wedge == true)
+        XCTAssertFalse(wedge.aFrame, "the same difference has one name")
+        XCTAssertTrue(apart.wedge == false, "boots that turn differently on the same edges are no snowplough")
+        XCTAssertTrue(good.wedge == false && frame.wedge == false)
         XCTAssertTrue(frame.aFrame)
-        for t in [chatter,wedge,frame] { XCTAssertLessThan(t.quality!.rotary,good.quality!.rotary) }
+        for t in [chatter,wedge,apart,frame] { XCTAssertLessThan(t.quality!.rotary,good.quality!.rotary) }
     }
 
     func testRhythmAndWeights() throws {

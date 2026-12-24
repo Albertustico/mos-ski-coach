@@ -166,7 +166,7 @@ S = Sensorframe, B = Ski-/Schuhframe (x vorwärts, y links, z hoch), W = Welt (z
   `P_yaw = 100 · clamp(1 − Σ|ψ̇_L − ψ̇_R| / (Σ (|ψ̇_L|+|ψ̇_R|)/2 + ε), 0, 1)`,
   `P_roll = 100 · clamp(1 − mean|φ_L − φ_R| / max(|φ̄|_max, 15°), 0, 1)`,
   **`P = 0,6·P_yaw + 0,4·P_roll`**.
-- **A-Frame/Pflug-Flag:** `EA_out − EA_in > 8°` über ≥ 40 % der Schwungphase **und** `EA_out > 15°`. Ansage nur, wenn das in ≥ 3 von 5 Schwüngen auftritt.
+- **A-Frame:** `EA_out − EA_in > 8°` über ≥ 40 % der Schwungphase **und** `EA_out > 15°`, aber kein Pflugverdacht. **Pflugverdacht** (seit `best8.8`): beide Schuhe stehen in mehr als der Hälfte der Phase 10–90 % auf ihren Innenkanten, mit über 8° Unterschied, und `EA_out < 30°`. Keine Angabe zur Breite. Ansage nur, wenn das in ≥ 3 von 5 Schwüngen auftritt.
 - **Aufkantgeschwindigkeit (Roll Rate):** `max |dφ/dt|` im Fenster ±0,3 s um den Kantenwechsel, in °/s (Startziel 120 °/s).
 - **G-Kraft:** `g(t) = ‖ā(t)‖/9,81`. Seit `best8.6` ist ā die im Raum gemittelte Beschleunigung nach zwei Tiefpässen von je 3 Hz (`BootSmoother`), ebenso Gierrate und lineare Beschleunigung. Die Winkel werden nicht gefiltert. Je Schwung Peak und Integral.
 - **Vor-/Rücklage:** `Δθ = θ − θ₀`. **Rücklage**, wenn `Δθ < −3°` in der Steuerphase (20–80 % des Schwungs).

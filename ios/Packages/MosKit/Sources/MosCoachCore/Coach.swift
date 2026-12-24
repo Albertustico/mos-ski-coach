@@ -359,7 +359,7 @@ public enum CoachChat {
             return "Possible backseat in \(i(last.backseatShare * 100))% of your turns. \(advice(.balance))"
         }
         if has("parallel", "pflug", "innenski", "wedge", "inside ski") {
-            return "Parallel skis: \(i(last.parallelism))%. Edge similarity: \(i(last.edgeSimilarity)) out of 100. \(advice(.parallel))"
+            return "Parallel skis: \(i(last.parallelism))%, by how alike your boots move. Edge similarity: \(i(last.edgeSimilarity)) out of 100. \(advice(.parallel))"
         }
         if has("schnell", "geschwindigkeit", "tempo", "km", "fast", "speed") {
             guard let top = runs.compactMap(\.measuredTopSpeed).max() else { return "I have no speed reading for today." }

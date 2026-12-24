@@ -188,8 +188,8 @@ public struct RunReference: Codable, Sendable {
         }
         let groups = Dictionary(grouping: labels, by: { $0 })
         guard let key = groups.keys.sorted().first(where: { (groups[$0]?.count ?? 0)*2 > good.count }) else { return nil }
-        // v4: the parts of the score changed with best8.4, best8.6 and best8.7, older baselines are not compared
-        context = "v4-" + (restart ? "restart-" : "") + key
+        // v5: the parts of the score changed with best8.4 and best8.6 to best8.8, older baselines are not compared
+        context = "v5-" + (restart ? "restart-" : "") + key
         let l = good.filter { !$0.isRight }.map(\.duration), r = good.filter(\.isRight).map(\.duration)
         let difference = 2*(middle(r)-middle(l))/(middle(l)+middle(r))
         if restart {

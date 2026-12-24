@@ -89,7 +89,7 @@ public struct PathSkill: Hashable, Identifiable, Sendable {
 extension SkiSkill {
     var basis: String {
         switch self {
-        case .parallel: return "Measured: how closely the two boots turn together."
+        case .parallel: return "Measured: how alike the two boots turn and tip. The angle between your skis is not measured."
         case .balance: return "Measured: the fore and aft tilt of the boots. Not your body position."
         case .absorption: return "Estimated from how steady the boots stay fore and aft. The bend of your knees is not measured."
         case .control: return "Estimated from how both boots turn and tip together. Skidding itself is not measured."

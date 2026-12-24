@@ -1,6 +1,6 @@
 # Gewichtung des Alto:IQ je Fahrstil
 
-Version `alto-iq.best8.7`, Verträge in `ScoreContract.swift`. Eigene Formel, keine Carv-Formel. Nicht auf Schnee geprüft.
+Version `alto-iq.best8.8`, Verträge in `ScoreContract.swift`. Eigene Formel, keine Carv-Formel. Nicht auf Schnee geprüft.
 
 | Stil (vom Schwung geschätzt) | Vertrag | Balance | Edging | Rotary | Rhythm |
 |---|---|---|---|---|---|
@@ -47,6 +47,12 @@ Die beiden PDF-Dokumente wurden über einen Textauszug gelesen, dessen Spalten b
 - Der Rhythmus eines einzelnen Schwungs und `consistency` vergleichen nur noch mit den höchstens fünf Schwüngen, die lückenlos, gewertet und in passendem Stil direkt davor liegen (`AltoScore.row`). Nach einem verworfenen Schwung oder einer Lücke beginnt der Vergleich neu. Ohne Vergleich und ohne Zeit des Kantenwechsels ist der Rhythmus unbekannt (`rhythmKnown == false`): Die 50 wird weder angezeigt noch gemittelt noch als Fehlversuch gezählt.
 - Auswahl, Formel, Gewichte und das Fenster der acht Schwünge sind gleich geblieben. Ohne Karte ändert sich kein Alto:IQ.
 
+## Pflugverdacht an den Kanten erkannt (`best8.8`)
+- Bis `best8.7` galt ein Schwung als Pflug, wenn sich die Schuhe verschieden schnell drehten. In einem gleichmäßigen Pflug tun sie das aber nicht. In den simulierten Fahrten fand die Regel 2 von 34 Pflugschwüngen, verdächtigte aber 9 von 45 gerutschten Schwüngen mit genau parallelen Ski und zog ihnen 15 Punkte in Rotary ab.
+- Seit `best8.8` ist es ein Pflugverdacht, wenn beide Schuhe die meiste Zeit des Schwungs auf ihren Innenkanten stehen (`TurnQuality.standsOnInsideEdges`, Grenzen `aFrameDiff` und 30° wie bisher). Derselbe Unterschied heißt dann nicht zusätzlich A-Stellung, der Abzug fällt nur einmal an. Gewichte, Formel und Auswahl sind gleich geblieben.
+- "Parallel Skis" vergleicht, wie ähnlich sich beide Schuhe drehen und kippen. Der Winkel zwischen den Ski ist nicht messbar: Es gibt keinen Kompass, und kein Sensor sitzt am Ski. Ski, die immer gleich weit zueinander zeigen, können unbemerkt bleiben.
+- Der Pflug bekommt keinen eigenen Stil und keinen Alto:IQ. Die Teilwerte sind für ihn nicht gemacht: In der Simulation lägen Pflugschwünge damit über gerutschten parallelen.
+
 ## Warum sich ein Wert ändert
 - Verglichen wird nur bei gleicher Version, gleichem Stil, gleicher Gewichtung und gleichem Untergrund (`ScoreContext`). Mittlere Schwünge sind ein eigener Stil mit eigenem Bestwert, außer im Training: dort zählen sie zum gewählten Stil.
 - Ein Punkt eines Bereichs ist 1,6 × Gewicht wert. Daraus nennt `LiftReview.reason` den Bereich, der am meisten gab, und den, der am meisten kostete: "9 points down. Rhythm cost 8 points. Rotary added 1 point." Kleinere Beiträge bleiben ungenannt, die Summe muss darum nicht aufgehen.
@@ -57,7 +63,7 @@ Die beiden PDF-Dokumente wurden über einen Textauszug gelesen, dessen Spalten b
 - Dasselbe steht als Karte "Last run" im Aufnahmefenster (`RunRecap`), in jedem Modus, auch ohne Ton und nach STOP bis zum nächsten START.
 
 ## Segmente, Bestwert und Trophäen
-- Segmente neuer Läufe nutzen dieselben Verträge. Segmentwerte sind nicht gespeichert, sie werden aus den Schwüngen berechnet. Läufe vor `best8.3` werden darum weiter mit den damaligen Gewichten (`Discipline.weights`) gerechnet und tragen `scale = segment.1`. Sonst besteht `scale` aus Scoreversion und Vertrag, damit auch `best8.3` bis `best8.7` getrennt bleiben. Der Rhythmus eines Segments bleibt der Mittelwert seiner Schwünge.
+- Segmente neuer Läufe nutzen dieselben Verträge. Segmentwerte sind nicht gespeichert, sie werden aus den Schwüngen berechnet. Läufe vor `best8.3` werden darum weiter mit den damaligen Gewichten (`Discipline.weights`) gerechnet und tragen `scale = segment.1`. Sonst besteht `scale` aus Scoreversion und Vertrag, damit auch `best8.3` bis `best8.8` getrennt bleiben. Der Rhythmus eines Segments bleibt der Mittelwert seiner Schwünge.
 - `comparable` lässt je Stil nur die Skala des neuesten Segments zu. `bestLikeNewest` nimmt den besten Wert im zuletzt gefahrenen Stil. Stile stehen nebeneinander, nie in einer Rangfolge.
 - Bester Alto:IQ (Ansage, Coach, Bestenliste): nur Stil und Version des letzten gewerteten Laufs.
 - Trophäen: ein einzelner Lauf mit gültigem Alto:IQ der aktuellen Version genügt, gleich in welchem Stil. Verdiente bleiben.

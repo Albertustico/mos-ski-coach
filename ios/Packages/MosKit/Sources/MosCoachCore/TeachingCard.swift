@@ -64,7 +64,7 @@ public enum TeachingCard: String, CaseIterable, Sendable {
         case .bumps: return "Alto measures the beat of your turns. How you take each bump, and how light your skis get, is for you to check."
         case .cutUpSnow: return "Alto measures the beat of your turns and how closely the two boots turn together. The snow itself it can only estimate."
         case .slush: return "Alto measures how closely the two boots turn together. How heavy the snow is, only you can tell."
-        case .smallerWedge: return "Alto can only suspect a wedge from how the two boots turn. It cannot measure how wide your wedge is."
+        case .smallerWedge: return "Alto can only suspect a wedge when both boots stand on their inside edges. It cannot measure how wide your wedge is."
         case .roundFinish: return "Alto estimates how steadily your boots tip through the turn. How far across the slope you finish is not measured."
         case .softSnow: return "Alto measures the beat of your turns. How well your skis float is not measured."
         }
