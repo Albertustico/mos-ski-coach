@@ -115,7 +115,7 @@ extension TurnDay {
     @MainActor static func load(_ runs: [Run]) async -> [TurnDay] {
         let counted = runs.filter { $0.summary.rated && $0.summary.countsInTotals }
         guard let turns = await RunDigests.turns(counted) else { return [] }
-        return comparable(counted.map { ($0.start, $0.summary, turns[$0.persistentModelID] ?? []) })
+        return comparable(counted.map { ($0.shownStart, $0.summary, turns[$0.persistentModelID] ?? []) })
     }
 }
 
@@ -163,10 +163,10 @@ struct Highlight: Identifiable {
         if let best = entries.bestLikeNewest(\.segment) {
             out.append(Highlight(symbol: "star", title: "Best segment", value: "\(best.segment.discipline.rawValue), \(best.segment.iq), \(Show.shortDay(best.day))", route: best.route))
         }
-        if let top = SeasonDays.most(counted, date: \.start, total: { $0.reduce(0.0) { $0 + $1.descent } }) {
+        if let top = SeasonDays.most(counted, date: \.shownStart, total: { $0.reduce(0.0) { $0 + $1.descent } }) {
             out.append(Highlight(symbol: "arrow.down.right", title: "Day with the most vertical", value: "\(Show.shortDay(top.day)), \(Show.height(top.value))", route: .day(top.day)))
         }
-        if let top = SeasonDays.most(counted, date: \.start, total: { Double($0.reduce(0) { $0 + $1.turnCount }) }) {
+        if let top = SeasonDays.most(counted, date: \.shownStart, total: { Double($0.reduce(0) { $0 + $1.turnCount }) }) {
             out.append(Highlight(symbol: "point.topleft.down.to.point.bottomright.curvepath", title: "Day with the most turns", value: "\(Show.shortDay(top.day)), \(Show.turnText(Int(top.value)))", route: .day(top.day)))
         }
         if let top = Peak.highest(counted) { out.append(peak(top.run, top.metres)) }
@@ -289,7 +289,7 @@ struct KindView: View {
         .pageTitle("\(kind.title), \(period.title)")
         .task {
             var found = [Row]()
-            for run in runs.reversed() where period.contains(run.start) && run.summary.countsInTotals {
+            for run in runs.reversed() where period.contains(run.shownStart) && run.summary.countsInTotals {
                 if Task.isCancelled { return }
                 let turns = RunAnalysis.of(run).rows
                 let count = turns.filter { TurnTypes.kind($0) == kind }.count
@@ -304,7 +304,7 @@ struct KindView: View {
         HStack(spacing: 15) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Text("Run \(row.run.number), \(Show.shortDay(row.run.start))")
+                    Text("Run \(row.run.number), \(Show.shortDay(row.run.shownStart))")
                     Spacer()
                     Text("\(row.count) of \(row.total) turns").monospacedDigit()
                 }.font(MosFont.of(14, .medium))
@@ -441,9 +441,9 @@ struct TrendView: View {
         .onChange(of: span) { pick = nil }
         // also read again when a run is deleted or decided while the page is open
         .task(id: runs.map(\.summaryData)) {
-            summaries = runs.map { (id: $0.persistentModelID, start: $0.start, summary: $0.summary) }
+            summaries = runs.map { (id: $0.persistentModelID, start: $0.shownStart, summary: $0.summary) }
             allDays = nil
-            let loaded = await TurnDay.load(runs.filter { SeasonIndex.year(of: $0.start) == year })
+            let loaded = await TurnDay.load(runs.filter { SeasonIndex.year(of: $0.shownStart) == year })
             if !Task.isCancelled { days = loaded }
         }
         .task(id: span == .season && allDays == nil) {
@@ -474,7 +474,7 @@ struct TrendView: View {
         if let chosen {
             if bestRuns {
                 if let point = line.first(where: { $0.start == chosen.id }), let run = runs.first(where: { $0.persistentModelID == point.run }) {
-                    link(Route.run(point.run), "Run \(run.number), \(Show.shortDay(run.start))", value.text(chosen.value), "Opens the run")
+                    link(Route.run(point.run), "Run \(run.number), \(Show.shortDay(run.shownStart))", value.text(chosen.value), "Opens the run")
                 }
             } else {
                 switch span {
@@ -528,7 +528,7 @@ struct RecapView: View {
     @State private var loaded: Loaded?
     private struct Loaded { var entries: [SeasonIndex.Entry]; var days: [TurnDay]; var highlights: [Highlight]; var types: TurnTypes; var peak: Double }
 
-    private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == year } }
+    private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.shownStart) == year } }
 
     var body: some View {
         ScrollView {
@@ -560,7 +560,7 @@ struct RecapView: View {
 
     private func totals(_ loaded: Loaded) -> some View {
         let counted = season.counted
-        let days = Set(counted.map { Calendar.current.startOfDay(for: $0.start) }).count
+        let days = Set(counted.map { Calendar.current.startOfDay(for: $0.shownStart) }).count
         let best = loaded.entries.bestLikeNewest(\.segment)?.segment
         return VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 14) {

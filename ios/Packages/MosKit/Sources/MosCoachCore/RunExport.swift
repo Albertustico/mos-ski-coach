@@ -13,6 +13,8 @@ public struct RunExport: Codable {
     public private(set) var scope: Scope?
     /// What the rider said about segments of this run, each with the turns it was said for.
     public var riderNotes: [SegmentNote]?
+    /// How far the stored track can be relied on, so that an empty one is not taken for a run without GPS. nil in older files.
+    public var trackStatus: StoredTrack.Status?
 
     public struct Scope: Codable, Equatable {
         public enum Kind: String, Codable { case section, part, joined }
@@ -61,6 +63,7 @@ public struct RunExport: Codable {
         turns = try c.decode([JSONValue].self, forKey: .turns).map { try StoredRun.filled($0, blank: TurnMetrics()) }
         scope = try c.decodeIfPresent(Scope.self, forKey: .scope)
         riderNotes = try c.decodeIfPresent([SegmentNote].self, forKey: .riderNotes)
+        trackStatus = try c.decodeIfPresent(StoredTrack.Status.self, forKey: .trackStatus)
     }
     public func split(at index: Int) -> [Self] {
         guard index > 0 && index < track.count else { return [self] }
@@ -77,6 +80,7 @@ public struct RunExport: Codable {
         copy.turns += next.turns
         let notes = (riderNotes ?? []) + (next.riderNotes ?? [])
         copy.riderNotes = notes.isEmpty ? nil : notes
+        copy.trackStatus = StoredTrack.Status.joined(trackStatus, next.trackStatus)
         copy.describe(.joined)
         return copy
     }
@@ -199,6 +203,7 @@ extension RunExport {
                                       "summary": try summary.known(), "track": .array(points),
                                       "turns": .array(try turns.map { try $0.known() })]
         if let scope { o["scope"] = try JSONValue(scope) }
+        if let trackStatus { o["trackStatus"] = .string(trackStatus.rawValue) }
         if let riderNotes { o["riderNotes"] = try JSONValue(riderNotes) }
         return .object(o)
     }

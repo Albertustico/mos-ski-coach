@@ -14,7 +14,7 @@ struct ActivityView: View {
 
     private struct Day: Identifiable { var id: Date; var runs: [Run] }
     private var days: [Day] {
-        Dictionary(grouping: runs) { Calendar.current.startOfDay(for: $0.start) }
+        Dictionary(grouping: runs) { Calendar.current.startOfDay(for: $0.shownStart) }
             .map { Day(id: $0.key, runs: $0.value) }.sorted { $0.id > $1.id }
     }
 
@@ -100,7 +100,7 @@ struct ActivityView: View {
         let summary = run.summary
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)") · \(Show.clock(run.start))").font(MosFont.of(15, .medium))
+                Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)") · \(Show.clock(run.shownStart))").font(MosFont.of(15, .medium))
                 Text("\(Show.turnText(run.turnCount)) · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                 if let open = summary.openLabel { Text(open).font(MosFont.of(12, .medium)).foregroundStyle(MosColor.deepTeal) }
             }
@@ -141,9 +141,9 @@ struct RunDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 15) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(Show.day(run.start)).font(MosFont.of(17, .medium))
+                    Text(Show.day(run.shownStart)).font(MosFont.of(17, .medium))
                     Spacer()
-                    Text("\(Show.clock(run.start)) to \(Show.clock(run.end))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                    Text("\(Show.clock(run.shownStart)) to \(Show.clock(run.shownEnd))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                 }.padding(.horizontal, 6)
                 if summary.hasQuestion { RunDecision(run: run) }
                 if summary.phone == nil {

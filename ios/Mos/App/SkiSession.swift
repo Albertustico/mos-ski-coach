@@ -12,31 +12,26 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     private var journal: RunJournal?
     private var writeFailed = false
-    private var journalPhone = false
     /// Everything is on disk again: called every `RunJournal.flushSeconds` while recording and at the end.
     private func flushJournal() {
         persist {
             try $0.flush()
-            if writeFailed { writeFailed = false; main { $0.onProblem?(nil) } }
+            if writeFailed { writeFailed = false; main { $0.onJournal?(true) } }
         }
     }
     private var flusher: DispatchSourceTimer?
     var onCommit: (@MainActor (Bool) -> Void)?
+    /// Whether the journal takes what is recorded. Told only when that changes.
+    var onJournal: (@MainActor (Bool) -> Void)?
     var onReady: (@MainActor () -> Void)?
     var onGPS: (@MainActor (Bool) -> Void)?
     var onSkew: (@MainActor (Double?) -> Void)?
     private func persist(_ block: (RunJournal) throws -> Void) {
         do {
-            if journal == nil {
-                let j = try RunJournal()
-                journal = j
-                // also if the journal opens only later in the day; what fails here is kept and reported by the next flush
-                try? j.begin(epoch:MosClock.date(0),phone:journalPhone)
-            }
             if let journal { try block(journal) }
         } catch {
             // The journal keeps what it could not write and tries again.
-            if !writeFailed { main { $0.onProblem?("Journal not available. Check the free storage.") } }
+            if !writeFailed { main { $0.onJournal?(false) } }
             writeFailed = true
         }
     }
@@ -144,7 +139,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
     // MARK: control, called from the main thread
 
     /// `phone`: the iPhone is in the thigh pocket and replaces the boot sensors.
-    func start(memory: CoachMemory, phone: Bool) {
+    /// `journal`: has already written the start of this recording, see `StorageGate`.
+    func start(memory: CoachMemory, phone: Bool, journal: RunJournal) {
         self.phone = phone
         wantsLocation = true
         if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
@@ -158,9 +154,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             let e = SessionEngine(index:index,config:config,phone:phone)
             writeFailed = false
             e.enforceQuality = !phone
-            journal = nil
-            journalPhone = phone
-            persist { _ in }
+            self.journal = journal
             let timer = DispatchSource.makeTimerSource(queue:queue)
             timer.schedule(deadline:.now()+RunJournal.flushSeconds,repeating:RunJournal.flushSeconds)
             timer.setEventHandler { [weak self] in self?.flushJournal() }

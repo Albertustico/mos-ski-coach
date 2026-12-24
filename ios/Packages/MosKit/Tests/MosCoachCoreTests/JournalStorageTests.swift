@@ -138,6 +138,21 @@ final class JournalStorageTests: XCTestCase {
     }
 
     /// A complete run before the pause stays.
+    func testRunsKeepTheZoneOfTheirRecording() throws {
+        var j = try RunJournal(url)
+        try j.begin(epoch: Date(timeIntervalSince1970: 1_800_000_000), phone: false, zone: "America/Vancouver")
+        try j.flush(run: finished((0..<8).map(turn)), epoch: Date(timeIntervalSince1970: 1_800_000_000), id: UUID())
+        try j.begin(epoch: Date(timeIntervalSince1970: 1_800_100_000), phone: false, zone: "Europe/Vienna")
+        for s in 0..<20 { try j.append(.init(point: point(s))) }
+        try j.flush()
+        try j.begin(epoch: Date(timeIntervalSince1970: 1_800_200_000), phone: false)        // as an earlier version writes it
+        for s in 0..<20 { try j.append(.init(point: point(s))) }
+        try j.flush()
+        j = try RunJournal(url)
+        XCTAssertEqual(try j.recover().map(\.zone), ["America/Vancouver", "Europe/Vienna", nil])
+        XCTAssertEqual(j.unreadable, 0)
+    }
+
     func testPauseKeepsTheFinishedRun() throws {
         let j = try RunJournal(url)
         try j.begin(epoch: day, phone: false)

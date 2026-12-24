@@ -20,7 +20,7 @@ struct HomeView: View {
         let line = ScoreHistory.line(runs.map { (start: $0.start, summary: $0.summary) }).map { runs[$0] }
         return line.enumerated().compactMap { i, run in run.summary.altoIQ.map { Point(id: i, score: $0, run: run) } }
     }
-    private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.start) == SeasonIndex.year(of: Date()) }.counted }
+    private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.shownStart) == SeasonIndex.year(of: Date()) }.counted }
 
     var body: some View {
         let points = points
@@ -38,7 +38,7 @@ struct HomeView: View {
             .toolbar { Button("Done") { dismiss() } }
             .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }
-        .sheet(item: $detail) { run in IQDetail(title: "Run \(run.number), \(Show.shortDay(run.start))", quality: run.summary.scoredQuality, rows: RunAnalysis.of(run).rows, run: run) }
+        .sheet(item: $detail) { run in IQDetail(title: "Run \(run.number), \(Show.shortDay(run.shownStart))", quality: run.summary.scoredQuality, rows: RunAnalysis.of(run).rows, run: run) }
         .scoreCurtain(.sheet)
     }
 
@@ -50,7 +50,7 @@ struct HomeView: View {
                     ScoreText(score: chosen.score, size: 32)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Run \(chosen.run.number)").font(MosFont.of(15, .medium))
-                        Text("\(Show.shortDay(chosen.run.start)), \(Show.clock(chosen.run.start))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                        Text("\(Show.shortDay(chosen.run.shownStart)), \(Show.clock(chosen.run.shownStart))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                     }.padding(.leading, 12)
                     Spacer()
                     Button { detail = chosen.run } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }.accessibilityLabel("Open score details")
@@ -78,7 +78,7 @@ struct HomeView: View {
         return VStack(alignment: .leading, spacing: 17) {
             Caps(SeasonIndex.name(year), size: 12, color: MosColor.text)
             HStack {
-                StatLink(title: "Days", value: String(Set(season.map { Calendar.current.startOfDay(for: $0.start) }).count), route: .season(year, .runs))
+                StatLink(title: "Days", value: String(Set(season.map { Calendar.current.startOfDay(for: $0.shownStart) }).count), route: .season(year, .runs))
                 StatLink(title: "Runs", value: String(season.count), route: .season(year, .runs))
                 StatLink(title: "Turns", value: Show.turns(season.reduce(0) { $0 + $1.turnCount }), route: .season(year, .turns))
             }

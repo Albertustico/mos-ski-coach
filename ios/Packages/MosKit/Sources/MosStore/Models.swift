@@ -27,12 +27,12 @@ public final class Run {
     public var descent: Double      // m
     public var rough: Bool
     public var summaryData: Data
-    /// TrackCodec data, LZFSE compressed, 10 Hz. Also holds the orientation of the boots, so the schema stays the same.
+    /// See `StoredTrack`, 10 Hz. Also holds the orientation of the boots, so the schema stays the same.
     @Attribute(.externalStorage) public var trackData: Data
     @Relationship(deleteRule: .cascade, inverse: \TurnRecord.run) public var turns: [TurnRecord] = []
     public var session: Session?
 
-    public init(number: Int, start: Date, end: Date, finished f: FinishedRun, id: UUID = UUID()) {
+    public init(number: Int, start: Date, end: Date, finished f: FinishedRun, id: UUID = UUID(), zone: String? = nil) {
         let s = f.summary
         self.number = number
         self.start = start
@@ -45,7 +45,7 @@ public final class Run {
         distance = s.distance
         descent = s.descent
         rough = s.rough
-        summaryData = StoredRun.data(s, id: id)
+        summaryData = StoredRun.data(s, id: id, zone: zone)
         trackData = StoredRun.data(f.track)
     }
 
@@ -59,8 +59,29 @@ public final class Run {
         s.hasGap = true
         return s
     }
-    public var track: [TrackPoint] { StoredRun.track(trackData) ?? [] }
+    /// Without points it says why: no GPS is something else than a damaged track.
+    public var storedTrack: StoredTrack { StoredTrack(trackData) }
+    public var track: [TrackPoint] { storedTrack.points }
+    /// `start` as the clock showed it where the run was skied. For the day, month and season of the run and for labels, not for
+    /// durations. See `SkiClock`.
+    public var shownStart: Date { SkiClock.shown(start, recordedIn: RunZones.of(self)) }
+    public var shownEnd: Date { SkiClock.shown(end, recordedIn: RunZones.of(self)) }
     public var mark: RunMark { RunMark(id: StoredRun.runID(summaryData), start: start, end: end) }
+}
+
+/// The zone of a run never changes and lists ask for it all the time, so it is read once.
+private enum RunZones {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known = [PersistentIdentifier: TimeZone]()
+    static func of(_ run: Run) -> TimeZone {
+        let id = run.persistentModelID
+        lock.lock()
+        defer { lock.unlock() }
+        if let zone = known[id] { return zone }
+        let zone = StoredRun.timeZone(run.summaryData).flatMap(TimeZone.init(identifier:)) ?? SkiClock.zoneOfOldRuns()
+        known[id] = zone
+        return zone
+    }
 }
 
 @Model
@@ -104,7 +125,7 @@ public final class DeviceInfo {
 
 @MainActor
 public final class MosStore {
-    public let container: ModelContainer
+    public private(set) var container: ModelContainer
     public var context: ModelContext { container.mainContext }
     private static let rebuiltKey = "storeRebuilt"
     /// The database was damaged, and an empty one has taken its place. True until every run of the journal is back, see `restore`.
@@ -112,10 +133,13 @@ public final class MosStore {
     public func restored() { UserDefaults.standard.removeObject(forKey: Self.rebuiltKey) }
 
     /// True if the database could not be opened and nothing is kept after closing the app.
-    public let isTemporary: Bool
+    public private(set) var isTemporary: Bool
+    /// The container before `reopen`. A screen may still hold objects of it.
+    private var replaced: ModelContainer?
+    private static let schema = Schema([Session.self, Run.self, TurnRecord.self, CoachProfile.self, DeviceInfo.self])
 
-    public init() {
-        let schema = Schema([Session.self, Run.self, TurnRecord.self, CoachProfile.self, DeviceInfo.self])
+    /// nil if the database on the disk cannot be used.
+    private static func opened() -> ModelContainer? {
         let file = ModelConfiguration(schema: schema)
         var opened = try? ModelContainer(for: schema, configurations: [file])
         let readable = opened.map { (try? $0.mainContext.fetchCount(FetchDescriptor<Run>())) != nil } ?? false
@@ -126,17 +150,34 @@ public final class MosStore {
             let aside = (try? StoreFile.setAside(file.url)) != nil
             opened = try? ModelContainer(for: schema, configurations: [file])
             if aside, opened != nil { UserDefaults.standard.set(true, forKey: Self.rebuiltKey) }
+            return opened
         }
-        if let c = opened {
+        return readable ? opened : nil
+    }
+
+    public init() {
+        if let c = Self.opened() {
             container = c
             isTemporary = false
         } else {
             // swiftlint:disable:next force_try
-            container = try! ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+            container = try! ModelContainer(for: Self.schema, configurations: [ModelConfiguration(schema: Self.schema, isStoredInMemoryOnly: true)])
             isTemporary = true
         }
         _ = ExportFiles.problemAtLaunch       // once per start: nothing of an earlier start is still open
         closeInterruptedSessions()
+    }
+
+    /// Tries the database on the disk again. The temporary one has no runs, because nothing is recorded with it. Not during a recording.
+    /// Returns whether everything is kept from now on.
+    public func reopen() -> Bool {
+        guard isTemporary else { return true }
+        guard let c = Self.opened() else { return false }
+        replaced = container
+        container = c
+        isTemporary = false
+        closeInterruptedSessions()
+        return true
     }
 
     /// A crash or an empty battery leaves the session open. Its saved runs are complete, only its end is missing.
@@ -162,17 +203,22 @@ public final class MosStore {
         try? context.save()
     }
 
-    public func beginSession(at date: Date) -> Session {
+    /// nil if the session did not reach the disk.
+    public func beginSession(at date: Date) -> Session? {
+        guard !isTemporary else { return nil }
         let s = Session(start: date)
         context.insert(s)
-        try? context.save()
-        return s
+        do { try context.save(); return s } catch {
+            context.delete(s)
+            return nil
+        }
     }
 
-    @discardableResult public func add(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session, id: UUID = UUID()) -> Bool {
-        let r = insert(f, number: number, start: start, end: end, to: session, id: id)
+    @discardableResult public func add(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session, id: UUID = UUID(), zone: String? = nil) -> Bool {
+        let r = insert(f, number: number, start: start, end: end, to: session, id: id, zone: zone)
         do { try context.save(); return !isTemporary } catch {
             // Left in memory, the run would look saved and the recovery from the journal would pass over it.
+            r.session = nil         // the session must not count it either
             context.delete(r)
             return false
         }
@@ -180,13 +226,13 @@ public final class MosStore {
 
     /// A finished run together with a session of its own, in one step: either both are on disk or neither is.
     /// false: nothing was saved, the caller keeps its copy and can try again.
-    public func keep(_ f: FinishedRun, id: UUID = UUID(), start: Date, end: Date, sessionStart: Date) -> Bool {
+    public func keep(_ f: FinishedRun, id: UUID = UUID(), start: Date, end: Date, sessionStart: Date, zone: String? = nil) -> Bool {
         guard !isTemporary else { return false }
         try? context.save()         // what was pending before must not be lost by the rollback
         let s = Session(start: sessionStart)
         s.end = end
         context.insert(s)
-        _ = insert(f, number: 1, start: start, end: end, to: s, id: id)
+        _ = insert(f, number: 1, start: start, end: end, to: s, id: id, zone: zone)
         do { try context.save(); return true } catch {
             context.rollback()
             return false
@@ -195,22 +241,22 @@ public final class MosStore {
 
     /// Puts a finished run of the journal back into a new database. `session`: that of the run before, if both belong to one recording.
     /// Returns the session, nil if nothing was saved.
-    public func restore(_ f: FinishedRun, id: UUID, start: Date, end: Date, into session: Session?) -> Session? {
+    public func restore(_ f: FinishedRun, id: UUID, start: Date, end: Date, zone: String? = nil, into session: Session?) -> Session? {
         guard !isTemporary else { return nil }
         try? context.save()
         let s = session ?? Session(start: start)
         if session == nil { context.insert(s) }
         let number = s.runs.count + 1
         s.end = max(s.end ?? end, end)
-        _ = insert(f, number: number, start: start, end: end, to: s, id: id)
+        _ = insert(f, number: number, start: start, end: end, to: s, id: id, zone: zone)
         do { try context.save(); return s } catch {
             context.rollback()
             return nil
         }
     }
 
-    private func insert(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session, id: UUID) -> Run {
-        let r = Run(number: number, start: start, end: end, finished: f, id: id)
+    private func insert(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session, id: UUID, zone: String?) -> Run {
+        let r = Run(number: number, start: start, end: end, finished: f, id: id, zone: zone)
         context.insert(r)
         r.session = session
         for t in f.turns {
@@ -265,10 +311,10 @@ public final class MosStore {
         try? context.save()
     }
 
-    /// All runs as readable JSON, without the track. Values that were not measured are null.
+    /// All runs as readable JSON, without the track. Values that were not measured are null. `timeZone` is left out where it is not known.
     public func export() throws -> URL {
         struct Recording: Encodable { var start: Date; var skis: String?; var boots: String?; var note: String? }
-        struct Row: Encodable { var start: Date; var end: Date; var number: Int; var summary: JSONValue; var riderNotes: [SegmentNote]?; var recording: Recording? }
+        struct Row: Encodable { var start: Date; var end: Date; var timeZone: String?; var number: Int; var summary: JSONValue; var riderNotes: [SegmentNote]?; var recording: Recording? }
         let book = SkiDayBook()
         let runs = try context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start)]))
         let e = JSONEncoder()
@@ -282,7 +328,7 @@ public final class MosStore {
                 guard !n.isEmpty else { return nil }
                 return Recording(start: session.start, skis: n.skis.isEmpty ? nil : n.skis, boots: n.boots.isEmpty ? nil : n.boots, note: n.text.isEmpty ? nil : n.text)
             }
-            return Row(start: run.start, end: run.end, number: run.number, summary: try run.summary.known(), riderNotes: said.isEmpty ? nil : said, recording: recording)
+            return Row(start: run.start, end: run.end, timeZone: StoredRun.timeZone(run.summaryData), number: run.number, summary: try run.summary.known(), riderNotes: said.isEmpty ? nil : said, recording: recording)
         })
         return try ExportFiles.shared.write([("alto-runs", "json", data)])[0]
     }

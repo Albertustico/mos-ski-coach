@@ -53,14 +53,14 @@ public enum TrackCodec {
         return left == nil && right == nil ? nil : BootPoses(left: left, right: right, crossSlope: value(6) ?? 0)
     }
 
-    /// nil for damaged data.
+    /// nil for damaged data. A whole row that is missing at the end cannot be seen here, `StoredTrack` knows the number of points.
     public static func decode(_ data: Data) -> [TrackPoint]? {
         let b = [UInt8](data)
         guard let version = b.first, (1...3).contains(version) else { return nil }
         if b.count == 1 { return [] }
         let count = version == 1 ? 8 : 10
         let size = count * 4 + (version == 3 ? 15 : 0)
-        guard b.count >= 25, (b.count - 25) % size == 0 else { return nil }
+        guard b.count > 25, (b.count - 25) % size == 0 else { return nil }
         let points = (b.count - 25) / size, poses = 25 + points * count * 4
         func raw(_ o: Int, _ n: Int) -> UInt64 { (0..<n).reduce(0) { $0 | UInt64(b[o + $1]) << UInt64(8 * $1) } }
         let start = (0..<3).map { Double(bitPattern: raw(1 + $0 * 8, 8)) }

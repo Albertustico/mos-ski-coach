@@ -87,7 +87,7 @@ class Tests(unittest.TestCase):
         p=self.build([("boots",b"x"),("data",blob([r])),("run",b"private-marker")])
         s=json.dumps(report(p));self.assertNotIn("private-marker",s);self.assertNotIn("47.123456",s);self.assertIn('"valid_packet_rows": 1',s)
     def test_manual_pause_breaks_the_chain(self):
-        p=self.build([("boots",b"x"),("raw",blob([row(1,100,1)])),("cut",b"1"),("raw",blob([row(4,215,1.115)])),("end",b"1")])
+        p=self.build([("boots",b"x"),("zone",b"z"),("raw",blob([row(1,100,1)])),("cut",b"1"),("raw",blob([row(4,215,1.115)])),("end",b"1")])
         r=report(p);self.assertEqual(r["record_counts"]["manual_pauses"],1);self.assertEqual(r["record_counts"]["unknown_record_kind"],0)
         self.assertEqual(r["side_aggregates"]["left"]["forward_gap_candidates"],0);self.assertEqual(r["record_counts"]["valid_packet_rows"],2)
     def test_deleted_run_note_is_no_break(self):

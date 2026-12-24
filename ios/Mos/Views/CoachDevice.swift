@@ -42,7 +42,7 @@ struct StartSki: AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let model = CoachDevice.model
         if !model.active && !RawDataCleaner.shared.working { model.toggleSession() }
-        let answer = model.active ? (model.usesPhone ? "Recording is on, with the iPhone." : "Recording is on, with the boot sensors.") : model.asksForSource ? "The boot sensors are not both connected, so nothing is recorded yet. Choose in Alto." : RawDataCleaner.shared.working ? "The raw data is being deleted. Try again in a moment." : DataErasure().isRequested ? "Alto is waiting to delete all data. Open it to finish or to keep the data." : "The last ski day is still being saved."
+        let answer = model.active ? (model.usesPhone ? "Recording is on, with the iPhone." : "Recording is on, with the boot sensors.") : model.asksForSource ? "The boot sensors are not both connected, so nothing is recorded yet. Choose in Alto." : RawDataCleaner.shared.working ? "The raw data is being deleted. Try again in a moment." : DataErasure().isRequested ? "Alto is waiting to delete all data. Open it to finish or to keep the data." : model.storageProblem ?? "The last ski day is still being saved."
         return .result(dialog:"\(answer)")
     }
 }

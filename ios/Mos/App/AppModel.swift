@@ -51,7 +51,17 @@ final class AppModel {
             ski.pause()
         }
     }
-    private(set) var problem: String?
+    /// What is wrong, the storage first. It stays until it works again; everything else can only change the lines after it.
+    var problem: String? { storageProblem ?? deviceProblem ?? notice }
+    /// Why START does not record, or what of a running recording is not saved.
+    var storageProblem: String? { storage.message(recording: active) }
+    private var storage = StorageGate()
+    /// Location and motion sensors.
+    private var deviceProblem: String?
+    /// What has happened to earlier recordings.
+    private var notice: String?
+    /// Counts how often the database was opened after the start of the app.
+    private(set) var storeOpened = 0
     /// Bluetooth switched off or not allowed. Does not matter for the phone mode.
     private(set) var sensorProblem: String?
     /// The running session uses the iPhone in the pocket.
@@ -460,7 +470,6 @@ final class AppModel {
     }
     private var absent = [Side:Double]()
     private var gpsSince: Double?
-    private var indexed = true
     private var liftBuilder = LiftBuilder()
     private var pendingReviewID: String?
     private var pendingBrief: String?
@@ -485,7 +494,7 @@ final class AppModel {
                 guard let entry = try journal.finishedRun(record) else { continue }
                 let mark = entry.mark
                 if known.contains(where:{ $0.covers(mark,cutOff:entry.cutOff) }) { continue }
-                guard let s = store.restore(entry.run,id:entry.id ?? UUID(),start:mark.start,end:mark.end,into:sessions[recording]) else {
+                guard let s = store.restore(entry.run,id:entry.id ?? UUID(),start:mark.start,end:mark.end,zone:entry.zone,into:sessions[recording]) else {
                     throw CocoaError(.fileWriteUnknown)
                 }
                 sessions = [recording:s]
@@ -494,36 +503,69 @@ final class AppModel {
                 await Task.yield()          // a season takes a while, and the app has to stay usable
             }
             store.restored()
-            problem = "The run database was damaged. \(count) \(count == 1 ? "run was" : "runs were") restored from the journal. The damaged file is kept."
-        } catch { problem = "The run database was damaged. Restoring the runs from the journal did not finish and goes on at the next start." }
+            notice = "The run database was damaged. \(count) \(count == 1 ? "run was" : "runs were") restored from the journal. The damaged file is kept."
+        } catch { notice = "The run database was damaged. Restoring the runs from the journal did not finish and goes on at the next start." }
     }
-    private func recover() {
-        if store.isRebuilt, !store.isTemporary { Task { await restoreRuns() } }
+    /// Brings the runs that only the journal has into the database. false: not all of them are there.
+    private func recover() -> Bool {
+        guard !store.isTemporary else { return false }
+        if store.isRebuilt { Task { await restoreRuns() } }
         do {
             let journal = try RunJournal()
             let entries = try journal.recover()
-            guard !entries.isEmpty, !store.isTemporary else { return }
+            guard !entries.isEmpty else { return true }
             var known = try store.context.fetch(FetchDescriptor<Run>()).map(\.mark)
             for entry in entries {
                 let mark = entry.mark
                 if known.contains(where:{ $0.covers(mark,cutOff:entry.cutOff) }) { continue }
-                guard store.keep(entry.run,id:entry.id ?? UUID(),start:mark.start,end:mark.end,sessionStart:mark.start) else {
+                guard store.keep(entry.run,id:entry.id ?? UUID(),start:mark.start,end:mark.end,sessionStart:mark.start,zone:entry.zone) else {
                     throw CocoaError(.fileWriteUnknown)
                 }
                 known.append(mark)
             }
             try journal.flush(end:true)
             lastCue = "Recording restored from the journal."
-            if journal.unreadable > 0 { problem = "Restored, but \(journal.unreadable) journal records were damaged." }
-        } catch { problem = "Restoring failed. The journal is kept."; indexed = false }
+            if journal.unreadable > 0 { notice = "Restored, but \(journal.unreadable) journal records were damaged." }
+            return true
+        } catch { return false }
     }
+    /// Tries again what has failed, for example when the phone was not unlocked yet at the start of the app. Never during a recording,
+    /// and it never starts one.
+    @discardableResult private func repairStorage() -> Bool {
+        guard !active, closing == nil else { return false }
+        guard !storage.isSound else { return true }
+        let temporary = store.isTemporary
+        let ok = storage.repair(reopen:{ store.reopen() },recover:{ recover() })
+        if temporary && !store.isTemporary {
+            storeOpened += 1
+            memory = store.memory()
+            focus = memory.plan.focus
+            loadProfile()
+        } else if ok { learnSavedRuns(); keepProfile() }
+        return ok
+    }
+    /// The start of the recording on the disk, in the journal and in the database. nil: there is no recording.
+    private func beginStorage(phone: Bool, at now: Date) -> (journal: RunJournal, session: Session)? {
+        guard repairStorage() else { return nil }
+        let zone = TimeZone.current.identifier
+        guard let begun = storage.begin(journal:{
+            let journal = try RunJournal()
+            try journal.begin(epoch:MosClock.date(0),phone:phone,zone:zone)
+            return journal
+        },session:{ store.beginSession(at:now) }) else { return nil }
+        recordingZone = zone
+        return begun
+    }
+    /// Where the running or last recording was started.
+    @ObservationIgnored private var recordingZone: String?
     private func completeJournal(_ ok: Bool) {
-        guard ok, indexed, !store.isTemporary else { problem = "Not everything was saved. Check the journal."; return }
+        // the next START brings what is missing from the journal into the database first
+        guard ok, storage.isSound else { storage.report(.recovery); return }
         do {
             try RunJournal().flush(end:true)
             lastCue = "Ski day saved. Find your runs under Activity."
             voice.play(.sessionSaved, otherwise: "Ski day saved. Find your runs under Activity.")
-        } catch { problem = "The journal could not be closed." }
+        } catch { storage.report(.recovery) }
     }
     var coaching = CoachingFocus.automatic {
         didSet { updateCoaching(); if coaching != oldValue { progress = nil } }
@@ -669,7 +711,7 @@ final class AppModel {
                 + (flex == 0 ? 0 : Double(flex-100)/40)
             let version = flowCoach.version
             let event = focusMetric.map { flowCoach.turn(m,focus:$0,adjustment:offset) } ?? flowCoach.turn(q.axes,duration:m.duration,selected:axis,adjustment:offset)
-            if event.streak > longest { longest = event.streak; d.set(longest,forKey:"longest") }
+            if event.streak > longest, storage.keepsTurns { longest = event.streak; d.set(longest,forKey:"longest") }
             count(m,hit:event.ping,in:String(context.version),goal:"active."+(flowCoach.focusName ?? ""),version:version)
             guard liveAudio, !assistant.listening else { return }
             if event.raised && streakSpeech {
@@ -711,12 +753,12 @@ final class AppModel {
                 let level = training.level
                 guard let result = training.record(m,skill:card) else { streak.interrupt(); return }
                 if card.rewardable { count(m,hit:result.hit,in:card.discipline.rawValue,goal:card.key,version:level) }
-                if !isDemo {
+                if !isDemo, storage.keepsTurns {
                     trainingDays.record(card,earned:result.earned,at:Date())
                     UserDefaults.standard.set(try? PropertyListEncoder().encode(trainingDays),forKey:"trainingDays.v1")
                 }
                 if let done = result.earned {
-                    if !isDemo {
+                    if !isDemo, storage.keepsTurns {
                         levels.earn(done,card)
                         UserDefaults.standard.set(levels.saved,forKey:"skillLevels.v1")
                         UserDefaults.standard.set(try? PropertyListEncoder().encode(levels.records),forKey:"skillLevelRecords.v1")
@@ -732,7 +774,7 @@ final class AppModel {
             window.record(pass)
             if window.level > level { afterRun = [.levelUp] }
             else if window.hits > hits, let event = [5: VoiceEvent.drillHits5, 10: .drillHits10, 15: .drillHits15][window.hits] { afterRun = [event] }
-            UserDefaults.standard.set(try? PropertyListEncoder().encode(window),forKey:windowKey)
+            if storage.keepsTurns { UserDefaults.standard.set(try? PropertyListEncoder().encode(window),forKey:windowKey) }
             if let pass {
                 lastCue = pass ? "On target" : "Outside the target range"
             } else if let reason = exercise.notCounted(m) { lastCue = reason }
@@ -749,9 +791,9 @@ final class AppModel {
             let clean = (m.edgeReversal ?? 100) < 5 && m.parallelism >= 90 && m.prediction?.kind != .drift
             if missing { evenChain = 0; challenge = Consistency(); countdown = -1 }
             evenChain = clean && m.evenEdges ? evenChain+1 : 0
-            if evenChain > evenBest { evenBest = evenChain; UserDefaults.standard.set(evenBest,forKey:"evenChain") }
+            if evenChain > evenBest, storage.keepsTurns { evenBest = evenChain; UserDefaults.standard.set(evenBest,forKey:"evenChain") }
             let similarity = Int(m.edgeSimilarity.rounded(.down))
-            if similarity > symBest { symBest = similarity; UserDefaults.standard.set(similarity,forKey:"symBest") }
+            if similarity > symBest, storage.keepsTurns { symBest = similarity; UserDefaults.standard.set(similarity,forKey:"symBest") }
             guard clean else { challenge = Consistency(); countdown = -1; return }
             if challenge.start == nil { challenge.begin(now); countdown = -1 }
             _ = challenge.tick(now,duration:m.duration,similarity:m.edgeSimilarity)
@@ -774,7 +816,7 @@ final class AppModel {
                 if (15..<16).contains(now-start) { voice.play(.challengeHalfway) }
                 if (20..<21).contains(now-start) { voice.play(.challengeTenSeconds) }
             }
-            if let result = challenge.score, result > bestConsistency {
+            if let result = challenge.score, result > bestConsistency, storage.keepsTurns {
                 bestConsistency = result
                 UserDefaults.standard.set(result,forKey:"consistent30")
             }
@@ -864,6 +906,7 @@ final class AppModel {
             let saved = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.phone == nil }.map(\.mark)
             agent = AdaptiveCoachAgent(profile:.successor(oldRuns:old.map { RiderProfile.oldRuns($0) ?? 0 },saved:saved,now:Date()))
         }
+        guard !store.isTemporary else { return }        // made without the saved runs, it must not replace anything
         learnSavedRuns()
         keepProfile()
     }
@@ -876,7 +919,7 @@ final class AppModel {
         for (run,mark) in runs where pending.contains(mark) {
             // a turn that cannot be read stays as a rejected one, so that nothing is compared across it
             let turns = run.turns.sorted { $0.start < $1.start }.map { (try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData)) ?? TurnMetrics() }
-            agent.learn(turns,of:run.summary,mark:mark,afternoon:Calendar.current.component(.hour,from:run.start) >= 13)
+            agent.learn(turns,of:run.summary,mark:mark,afternoon:Calendar.current.component(.hour,from:run.shownStart) >= 13)
         }
     }
     var sensitivity = 1.0 { didSet { updateCoaching() } }
@@ -976,7 +1019,8 @@ final class AppModel {
         ski.onSay = { [weak self] cues in self?.say(cues) }
         ski.onRun = { [weak self] r in self?.save(r) }
         ski.onFocus = { [weak self] f in self?.focus = f }
-        ski.onProblem = { [weak self] p in self?.problem = p }
+        ski.onProblem = { [weak self] p in self?.deviceProblem = p }
+        ski.onJournal = { [weak self] ok in if ok { self?.storage.solved(.journal) } else { self?.storage.report(.journal) } }
         ski.onEnd = { [weak self] c, r in self?.ended = (c, r) }
         ski.onSensorProblem = { [weak self] p in
             #if DEBUG
@@ -996,7 +1040,7 @@ final class AppModel {
         ping = d.bool(forKey: "carvePing")
         restoreSettings()
         loadWindow()
-        recover()
+        if store.isTemporary { storage.report(.database) } else if !recover() { storage.report(.recovery) }
         ski.onSideCheck = { [weak self] value in
             self?.sideResult = value
             if value == SideCheck.swapped.title { self?.voice.play(.sidesMismatch) }
@@ -1022,6 +1066,11 @@ final class AppModel {
         }
         updateCoaching()
         ski.sensors.activate()
+        for name in [UIApplication.protectedDataDidBecomeAvailableNotification, UIApplication.didBecomeActiveNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { _ = self?.repairStorage() }
+            }
+        }
     }
 
     // MARK: session
@@ -1044,8 +1093,10 @@ final class AppModel {
     }
 
     private func start(_ chosen: RecordingSource) {
-        guard source.begin(chosen) else { return }
         asksForSource = false
+        let now = Date()
+        guard let begun = beginStorage(phone:chosen == .iPhone,at:now) else { feedbackMotor.tap(); return }
+        guard source.begin(chosen) else { store.finish(begun.session,at:now); return }
         recordsWithPhone = chosen == .iPhone
         if recordsWithPhone && mode == .challenge { mode = .flow }      // challenges need both boots
         voice.newSession()
@@ -1066,26 +1117,25 @@ final class AppModel {
         sideResult = ""
         beat = BeatSession(); challenge = Consistency()
         absent = [:]; gpsSince = nil; gpsOK = false; pendingBrief = nil
-        if !indexed { indexed = true; recover(); learnSavedRuns(); keepProfile() }
         lastMedia = -1
         latestTurn = nil
         feedbackMotor.tap()
         active = true
         curtainSince = nil
         if focusOnly { drawCurtain() }
-        problem = nil
+        deviceProblem = nil
+        if !store.isRebuilt { notice = nil }        // otherwise some runs are still missing
         report = nil
         ended = nil
-        let now = Date()
         started = now
         paused = false; pausedAt = nil; pausedSeconds = 0
         track = []
         rolls = []
-        session = store.beginSession(at: now)
+        session = begun.session
         // in the pocket the screen has to switch off, otherwise the leg presses buttons
         UIApplication.shared.isIdleTimerDisabled = false
         if useRemote { voice.enableRemoteCommands() }
-        ski.start(memory: memory, phone: recordsWithPhone)
+        ski.start(memory: memory, phone: recordsWithPhone, journal: begun.journal)
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "skiDemo") { playDemo(still: false, seconds: 50) }
         if UserDefaults.standard.bool(forKey: "skiStill") { playDemo(still: true, seconds: 12) }
@@ -1104,7 +1154,7 @@ final class AppModel {
     func stage(_ state: StagedRecording, from run: Run?) {
         guard !active else { return }
         staged = true
-        problem = nil; sensorProblem = nil; report = nil
+        deviceProblem = nil; notice = nil; sensorProblem = nil; report = nil
         for side in Side.allCases {
             var info = SensorInfo()
             info.connected = state != .sensorLost || side == .left
@@ -1213,9 +1263,8 @@ final class AppModel {
     /// Keeps the session of the report although no descent was recognised.
     func saveWhole() {
         guard let r = report, r.runs == 0, let f = r.whole else { return }
-        guard store.keep(f, start: MosClock.date(f.summary.start), end: MosClock.date(f.summary.end), sessionStart: r.start) else {
-            problem = "The recording could not be saved. Free some storage and try again."
-            report?.failure = problem
+        guard store.keep(f, start: MosClock.date(f.summary.start), end: MosClock.date(f.summary.end), sessionStart: r.start, zone: recordingZone) else {
+            report?.failure = "The recording could not be saved. Free some storage and try again."
             return
         }
         report = nil
@@ -1352,8 +1401,8 @@ final class AppModel {
             run.summary.baselineIQ = run.summary.altoIQ.map { d.object(forKey:"base."+AltoScore.currentVersion+"."+key) as? Int ?? $0 }
         }
         let mark = RunMark(id:r.id,start:MosClock.date(run.summary.start),end:MosClock.date(run.summary.end))
-        guard store.add(run,number:r.number,start:mark.start,end:mark.end,to:s,id:r.id) else {
-            indexed = false; problem = "The run could not be saved."; return
+        guard store.add(run,number:r.number,start:mark.start,end:mark.end,to:s,id:r.id,zone:recordingZone) else {
+            storage.report(.recovery); return          // the journal has it
         }
         // the coach only remembers what is on disk. A run that is recovered later is learned then
         memory = r.memory
@@ -1434,6 +1483,7 @@ final class AppModel {
     // MARK: crew
 
     func updateCrew() {
+        guard !store.isTemporary else { return }        // without the runs the own entry would lose its values
         let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.countsInTotals }.sorted { $0.start < $1.start }
         let all = runs.map(\.summary), onRough = runs.filter(\.rough).map(\.summary)
         let best = all.comparableScores.max() ?? 0
@@ -1485,7 +1535,7 @@ extension AppModel {
     private func answer(_ intent:Ask) {
         let runs = ((try? store.context.fetch(FetchDescriptor<Run>(sortBy:[SortDescriptor(\Run.start,order:.reverse)]))) ?? []).filter { $0.summary.countsInTotals }
         let cal = Calendar.current
-        let today = runs.filter { cal.isDateInToday($0.start) }
+        let today = runs.filter { cal.isDateInToday($0.shownStart) }
         let vertical = Int(today.reduce(0.0){ $0+$1.descent })
         // a finished run always goes down, so 0 means that no height was measured
         let heightKnown = today.isEmpty || vertical > 0
@@ -1500,7 +1550,7 @@ extension AppModel {
                 reply = "Edge similarity over your last five turns was \(Int(turns.reduce(0.0){$0+$1.edgeSimilarity}/5)) percent."
             } else { reply = missing }
         case .improvement:
-            if let c = DayComparison(today:today.map(\.summary),before:runs.filter { cal.isDateInYesterday($0.start) }.map(\.summary)) {
+            if let c = DayComparison(today:today.map(\.summary),before:runs.filter { cal.isDateInYesterday($0.shownStart) }.map(\.summary)) {
                 reply = "Your best for \(c.style.lowercased()) today is \(c.now), compared with \(c.before) yesterday."
             } else { reply = "I need a score in the same style for both days." }
         case .remaining: reply = heightKnown ? "\(max(0,10000-vertical)) vertical meters to your ten thousand meter goal." : missing
@@ -1536,8 +1586,8 @@ extension AppModel {
         var early = false
         var snow = Set<String>()
         for r in runs.sorted(by:{ $0.start < $1.start }) where r.summary.countsInTotals {
-            days[cal.startOfDay(for:r.start),default:0] += r.descent
-            if cal.component(.hour,from:r.start) < 9 && r.descent > 0 { early = true }
+            days[cal.startOfDay(for:r.shownStart),default:0] += r.descent
+            if cal.component(.hour,from:r.shownStart) < 9 && r.descent > 0 { early = true }
             let s = r.summary
             guard s.phone == nil, s.hasGap != true else { continue }
             rated.append(s)
