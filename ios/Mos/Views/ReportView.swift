@@ -8,14 +8,14 @@ struct ReportView: View {
     @State private var day: RouteSheet?
 
     var body: some View {
-        Screen(title: report.runs == 0 ? "No descent detected" : "Saved") {
+        Screen(title: report.runs == 0 ? "No descent detected" : report.secured ? "Secured" : "Saved") {
             if report.runs == 0 {
                 Card {
                     Text("A run counts once you ski downhill faster than about 9 km/h. Standing, walking or testing at home saves nothing.")
                         .font(MosFont.of(16))
                 }
             } else {
-                Button { day = RouteSheet(route: .day(Calendar.current.startOfDay(for: report.start))) } label: { Card {
+                Button { if !report.secured { day = RouteSheet(route: .day(Calendar.current.startOfDay(for: report.start))) } } label: { Card {
                     HStack {
                         Value(title: report.runs == 1 ? "Run" : "Runs", value: "\(report.runs)", size: 34, color: MosColor.text)
                         Value(title: "Turns", value: Show.turns(report.turns), size: 34)
@@ -24,8 +24,13 @@ struct ReportView: View {
                         Value(title: "Vertical", value: Show.height(report.descent))
                         Value(title: "Top speed", value: Show.topSpeed(report.topSpeed))
                     }
-                    HStack { Text("Open the day").font(MosFont.of(15, .medium)); Spacer(); Image(systemName: "chevron.right") }.frame(minHeight: 44)
-                } }.buttonStyle(.plain)
+                    if report.secured {
+                        Text("Only in the backup for now. Alto adds them to your runs as soon as the database opens again.")
+                            .font(MosFont.of(14)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        HStack { Text("Open the day").font(MosFont.of(15, .medium)); Spacer(); Image(systemName: "chevron.right") }.frame(minHeight: 44)
+                    }
+                } }.buttonStyle(.plain).allowsHitTesting(!report.secured)
             }
             checks
             // the current value, because a failed save adds the reason while the sheet is open

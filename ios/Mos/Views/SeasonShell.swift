@@ -107,6 +107,7 @@ struct RootView: View {
         .onChange(of: phase) { _, state in if state == .background { model.assistant.finish(cancel: true) } }
         .onChange(of: model.active) { _, active in if active { tab = .ski } }
         .onChange(of: model.asksForSource) { _, asks in if asks { tab = .ski } }     // START came from Siri
+        .onChange(of: model.asksToSecure) { _, asks in if asks != nil { tab = .ski } }
         .onAppear {
             #if DEBUG
             if !seeded { seeded = true; review() }

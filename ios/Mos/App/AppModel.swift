@@ -29,7 +29,7 @@ final class AppModel {
         return max(0, (pausedAt ?? now).timeIntervalSince(started) - pausedSeconds)
     }
     func togglePause() {
-        guard active, closing == nil else { return }
+        guard active, !isClosing else { return }
         #if DEBUG
         if staged { return }
         #endif
@@ -73,6 +73,8 @@ final class AppModel {
         var runs: Int, turns: Int, descent: Double, topSpeed: Double
         var check: PhoneCheck
         var whole: FinishedRun?
+        /// The runs are only in the journal.
+        var secured = false
         /// Set when "Save anyway" did not reach the disk. The report and its recording stay.
         var failure: String?
     }
@@ -91,6 +93,9 @@ final class AppModel {
     }
     /// START was asked for with boot sensors, but not both are connected. The ski screen then asks the rider.
     var asksForSource = false
+    /// START has found that the database does not take a recording. The ski screen then asks whether to record into the journal only,
+    /// with this source.
+    var asksToSecure: RecordingSource?
     private var connectedSensors: Int { Side.allCases.filter { sensors[$0]?.connected == true }.count }
     /// Both boot sensors are connected, but the iPhone is chosen.
     var offersSensors: Bool { source.offersSensors(connected: connectedSensors) }
@@ -99,7 +104,7 @@ final class AppModel {
 
     /// Hides Alto:IQ, best values, places and trophies until the session has ended. See `ScoreCurtain`.
     private(set) var focusOnly = false
-    private var curtain: ScoreCurtain { ScoreCurtain(on: focusOnly, recording: active, closing: closing != nil) }
+    private var curtain: ScoreCurtain { ScoreCurtain(on: focusOnly, recording: active, closing: isClosing) }
     /// For everything that can be seen or asked for.
     var hidesScores: Bool { curtain.hides }
     /// Since when the coach has said nothing about the score. Older sentences may contain one.
@@ -486,6 +491,7 @@ final class AppModel {
     }
     /// The database was damaged, and an empty one has taken its place. The journal still has every finished run.
     /// What the rider had answered about a run is not in there. Interrupted, it goes on at the next start.
+    @ObservationIgnored private var restoringRuns = false
     private func restoreRuns() async {
         do {
             let journal = try RunJournal()
@@ -509,10 +515,11 @@ final class AppModel {
     /// Brings the runs that only the journal has into the database. false: not all of them are there.
     private func recover() -> Bool {
         guard !store.isTemporary else { return false }
-        if store.isRebuilt { Task { await restoreRuns() } }
         do {
             let journal = try RunJournal()
             let entries = try journal.recover()
+            // behind the runs from below, so that it finds them in the database
+            defer { if store.isRebuilt, !restoringRuns { restoringRuns = true; Task { await restoreRuns(); restoringRuns = false } } }
             guard !entries.isEmpty else { return true }
             var known = try store.context.fetch(FetchDescriptor<Run>()).map(\.mark)
             for entry in entries {
@@ -522,6 +529,7 @@ final class AppModel {
                     throw CocoaError(.fileWriteUnknown)
                 }
                 known.append(mark)
+                credit(entry)
             }
             try journal.flush(end:true)
             lastCue = "Recording restored from the journal."
@@ -532,8 +540,9 @@ final class AppModel {
     /// Tries again what has failed, for example when the phone was not unlocked yet at the start of the app. Never during a recording,
     /// and it never starts one.
     @discardableResult private func repairStorage() -> Bool {
-        guard !active, closing == nil else { return false }
+        guard !active, !isClosing else { return false }
         guard !storage.isSound else { return true }
+        defer { if storage.isSound { asksToSecure = nil } }
         let temporary = store.isTemporary
         let ok = storage.repair(reopen:{ store.reopen() },recover:{ recover() })
         if temporary && !store.isTemporary {
@@ -545,16 +554,21 @@ final class AppModel {
         return ok
     }
     /// The start of the recording on the disk, in the journal and in the database. nil: there is no recording.
-    private func beginStorage(phone: Bool, at now: Date) -> (journal: RunJournal, session: Session)? {
-        guard repairStorage() else { return nil }
+    /// `secured`: the rider wants to record without the database, then there is no session.
+    private func beginStorage(phone: Bool, at now: Date, secured: Bool) -> (journal: RunJournal, session: Session?)? {
         let zone = TimeZone.current.identifier
-        guard let begun = storage.begin(journal:{
+        func journal() throws -> RunJournal {
             let journal = try RunJournal()
             try journal.begin(epoch:MosClock.date(0),phone:phone,zone:zone)
             return journal
-        },session:{ store.beginSession(at:now) }) else { return nil }
+        }
+        if repairStorage(), let begun = storage.begin(journal:journal,session:{ store.beginSession(at:now) }) {
+            recordingZone = zone
+            return (begun.journal,begun.session)
+        }
+        guard secured, let j = storage.beginSecured(journal:journal) else { return nil }
         recordingZone = zone
-        return begun
+        return (j,nil)
     }
     /// Where the running or last recording was started.
     @ObservationIgnored private var recordingZone: String?
@@ -751,14 +765,18 @@ final class AppModel {
         case .pro:
             if let card {
                 let level = training.level
-                guard let result = training.record(m,skill:card) else { streak.interrupt(); return }
+                // turns that are not kept count as a hit or a miss, but not for the level
+                var next = training
+                let recorded = next.record(m,skill:card)
+                if storage.keepsTurns || recorded == nil { training = next }
+                guard let result = recorded else { streak.interrupt(); return }
                 if card.rewardable { count(m,hit:result.hit,in:card.discipline.rawValue,goal:card.key,version:level) }
                 if !isDemo, storage.keepsTurns {
                     trainingDays.record(card,earned:result.earned,at:Date())
                     UserDefaults.standard.set(try? PropertyListEncoder().encode(trainingDays),forKey:"trainingDays.v1")
                 }
-                if let done = result.earned {
-                    if !isDemo, storage.keepsTurns {
+                if let done = result.earned, storage.keepsTurns {
+                    if !isDemo {
                         levels.earn(done,card)
                         UserDefaults.standard.set(levels.saved,forKey:"skillLevels.v1")
                         UserDefaults.standard.set(try? PropertyListEncoder().encode(levels.records),forKey:"skillLevelRecords.v1")
@@ -771,7 +789,7 @@ final class AppModel {
             }
             let pass = exercise.check(m,level:window.level)
             let level = window.level, hits = window.hits
-            window.record(pass)
+            if storage.keepsTurns { window.record(pass) }
             if window.level > level { afterRun = [.levelUp] }
             else if window.hits > hits, let event = [5: VoiceEvent.drillHits5, 10: .drillHits10, 15: .drillHits15][window.hits] { afterRun = [event] }
             if storage.keepsTurns { UserDefaults.standard.set(try? PropertyListEncoder().encode(window),forKey:windowKey) }
@@ -1077,7 +1095,7 @@ final class AppModel {
 
     /// Whatever is recorded after "Delete all Alto data" would be deleted at the next start.
     func toggleSession() {
-        guard closing == nil else { return }
+        guard !isClosing else { return }
         if active { stop(); return }
         guard !DataErasure().isRequested else { return }
         switch source.start(connected: connectedSensors) {
@@ -1088,15 +1106,31 @@ final class AppModel {
     /// The rider's answer to `asksForSource`. Only this session uses the iPhone, the choice for the next one stays.
     func recordOnceWithPhone() {
         asksForSource = false
-        guard !active, closing == nil, !DataErasure().isRequested else { return }
+        guard !active, !isClosing, !DataErasure().isRequested else { return }
         start(.iPhone)
     }
 
-    private func start(_ chosen: RecordingSource) {
+    /// The rider's answer to `asksToSecure`. If the database works again by now, it is a normal recording.
+    func recordSecured() {
+        guard let chosen = asksToSecure else { return }
+        asksToSecure = nil
+        guard !active, !isClosing, !DataErasure().isRequested else { return }
+        start(chosen,secured:true)
+    }
+    /// The running recording goes into the journal only.
+    var isSecuredOnly: Bool { storage.isSecuredOnly }
+
+    private func start(_ chosen: RecordingSource, secured: Bool = false) {
         asksForSource = false
+        asksToSecure = nil
         let now = Date()
-        guard let begun = beginStorage(phone:chosen == .iPhone,at:now) else { feedbackMotor.tap(); return }
-        guard source.begin(chosen) else { store.finish(begun.session,at:now); return }
+        guard let begun = beginStorage(phone:chosen == .iPhone,at:now,secured:secured) else {
+            feedbackMotor.tap()
+            if !secured, storage.maySecure { asksToSecure = chosen }
+            return
+        }
+        guard source.begin(chosen) else { if let s = begun.session { store.finish(s,at:now) }; storage.endSecured(); return }
+        securedRuns = []
         recordsWithPhone = chosen == .iPhone
         if recordsWithPhone && mode == .challenge { mode = .flow }      // challenges need both boots
         voice.newSession()
@@ -1236,11 +1270,28 @@ final class AppModel {
         session = nil
         // the last run arrives through the engine queue, so close the session behind it
         ski.queue.async {
-            DispatchQueue.main.async { MainActor.assumeIsolated { if let s { self.finish(s) } } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { if let s { self.finish(s) } else { self.finishSecured() } } }
         }
         closing = s
+        isClosing = true
     }
     @ObservationIgnored private var closing: Session?
+    /// Between STOP and the last run. Nothing may start or read the journal.
+    @ObservationIgnored private var isClosing = false
+    /// Runs of the recording that are only in the journal.
+    @ObservationIgnored private var securedRuns = [RunSummary]()
+    private func finishSecured() {
+        isClosing = false
+        guard storage.isSecuredOnly else { return }
+        storage.endSecured()
+        milestones.expire()
+        // perhaps the database opens by now
+        let saved = repairStorage()
+        let runs = securedRuns.filter(\.countsInTotals)
+        if !saved, storage.keepsJournal, !securedRuns.isEmpty { lastCue = "Ski day secured. Alto adds it to your runs as soon as the database opens again." }
+        showReport(start:runs.first.map { MosClock.date($0.start) } ?? Date(),
+                   totals:(runs.count,runs.map(\.turnCount).reduce(0,+),runs.map(\.descent).reduce(0,+),runs.map(\.topSpeed).max() ?? 0),secured:!saved)
+    }
     private func finish(_ s: Session) {
         let runs = s.runs.filter { $0.summary.countsInTotals }, start = s.start
         let totals = (runs.count, runs.map(\.turnCount).reduce(0, +), runs.map(\.descent).reduce(0, +), runs.map(\.topSpeed).max() ?? 0)
@@ -1249,25 +1300,42 @@ final class AppModel {
         store.finish(s, at: Date())
         if hasRuns { HealthExport.finish(s) }
         closing = nil
+        isClosing = false
         milestones.expire()
+        showReport(start: start, totals: totals, secured: false)
+    }
+    private func showReport(start: Date, totals: (Int, Int, Double, Double), secured: Bool) {
         guard let (check, whole) = ended else { return }
         ended = nil
         Task {
             // the STOP dialog has to be gone before the next sheet can appear
             try? await Task.sleep(for: .milliseconds(700))
             guard !active else { return }
-            report = Report(start: start, runs: totals.0, turns: totals.1, descent: totals.2, topSpeed: totals.3, check: check, whole: whole)
+            report = Report(start: start, runs: totals.0, turns: totals.1, descent: totals.2, topSpeed: totals.3, check: check, whole: whole, secured: secured)
         }
     }
 
     /// Keeps the session of the report although no descent was recognised.
     func saveWhole() {
         guard let r = report, r.runs == 0, let f = r.whole else { return }
-        guard store.keep(f, start: MosClock.date(f.summary.start), end: MosClock.date(f.summary.end), sessionStart: r.start, zone: recordingZone) else {
+        let id = UUID()
+        guard store.keep(f, id: id, start: MosClock.date(f.summary.start), end: MosClock.date(f.summary.end), sessionStart: r.start, zone: recordingZone)
+                || r.secured && secure(f, id: id) else {
             report?.failure = "The recording could not be saved. Free some storage and try again."
             return
         }
         report = nil
+    }
+
+    /// Writes a run into the journal, from where it reaches the database later.
+    private func secure(_ f: FinishedRun, id: UUID) -> Bool {
+        do {
+            let journal = try RunJournal()
+            try journal.begin(epoch: MosClock.date(0), phone: f.summary.phone != nil, zone: recordingZone)
+            try journal.flush(run: f, epoch: MosClock.date(0), id: id)
+            storage.report(.recovery)
+            return true
+        } catch { return false }
     }
 
     /// The rider says whether a descent without recognised turns was a ski run, nil takes the answer back.
@@ -1282,7 +1350,7 @@ final class AppModel {
     func recalibrate() { ski.recalibrate() }
     func blink(_ side: Side) { ski.sensors.send(.blink, to: side) }
     func sleep(_ side: Side) {
-        guard !active, closing == nil else { lastCue = Self.staysAwake; return }
+        guard !active, !isClosing else { lastCue = Self.staysAwake; return }
         ski.sensors.send(.sleep, to: side)
     }
     /// Pairing, mounting and battery state of this side, for a replacement. Stored runs stay. Not during a recording or its pause.
@@ -1384,7 +1452,35 @@ final class AppModel {
         #endif
     }
 
+    /// The run is in the journal only. It gets no score, no best value and no tip before `recover` has brought it into the database.
+    private func secured(_ r: SkiSession.RunResult) {
+        securedRuns.append(r.run.summary)
+        counter.closed(as:r.number)
+        lastRun = nil
+        pendingBrief = nil; pendingReviewID = nil
+        voice.stopBeat()
+        if mode == .beat { beat.finish() }
+        guard r.run.summary.phone == nil else { return }
+        agent.end()
+        progress = nil
+        review = nil
+        lastCue = storage.keepsJournal ? "Run secured. It is rated once the database opens again." : ""
+    }
+    /// Best values and marks for a run that has reached the database only now. Silent: it was skied earlier. The chosen style of that
+    /// time is not known, so only what the turns show counts.
+    private func credit(_ entry: RunJournal.Entry) {
+        let s = entry.run.summary
+        guard !isDemo, s.phone == nil, let id = entry.id, let iq = s.altoIQ else { return }
+        if let context = ScoreContext(s,conditions:nil) { _ = bests.record(iq,context) }
+        UserDefaults.standard.set(try? PropertyListEncoder().encode(bests),forKey:"runBests.v1")
+        if let evidence = ScoreEvidence(s,id:id) {
+            milestones.record(evidence,silent:true)
+            UserDefaults.standard.set(try? PropertyListEncoder().encode(milestones),forKey:"milestones.v1")
+        }
+    }
+
     private func save(_ r: SkiSession.RunResult) {
+        if storage.isSecuredOnly { secured(r); return }
         guard let s = closing ?? session else { return }
         counter.closed(as:r.number)
         if r.run.summary.phone == nil {
