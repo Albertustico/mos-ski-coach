@@ -26,6 +26,7 @@ struct IQDial: View {
 struct IQDetail: View {
     let title: String
     let quality: TurnQuality?
+    /// All turns of the run, or the one turn of `single`.
     let rows: [TurnMetrics]
     var single = false
     /// Saved run behind the values. Each line opens its chart then. Without it a line shows what the value means.
@@ -38,10 +39,17 @@ struct IQDetail: View {
     /// Control, Intensity and Line (true) or the four parts of the score.
     @AppStorage("techniqueCIL") private var cil = true
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
     @Query private var runs: [Run]
     @State private var best: [Double] = []
     @State private var high: Int?
     @State private var recordMetrics: [TurnMetrics] = []
+    @State private var usual: PersonalReference?
+    /// Which turns the values are made from, and what they have to do with the score.
+    private var explained: ScoreExplanation {
+        if single, let turn = rows.first { return ScoreExplanation(turn: turn, version: run == nil ? AltoScore.currentVersion : run?.summary.scoreVersion) }
+        return ScoreExplanation(run?.summary ?? RunSummary(), turns: rows)
+    }
     private static let advice = ["Stay centred over your feet and keep your shins in contact with the boot.", "Build your edge angle earlier and more evenly.",
                                  "Keep both skis parallel when you change direction.", "Make the next turns the same length."]
     private func scores(_ q: TurnQuality) -> [Double] { [q.balance,q.edging,q.rotary,q.rhythm] }
@@ -56,7 +64,8 @@ struct IQDetail: View {
     }
 
     private var content: some View {
-        Screen(title: title) {
+        let explained = explained
+        return Screen(title: title) {
             if let m = rows.first, single {
                 HStack {
                     Value(title:"Left boot",value:m.reliable == true ? "\(Show.int(m.isRight ? m.maxEdge : m.maxEdgeInside))°" : "--")
@@ -88,20 +97,26 @@ struct IQDetail: View {
                 Text("Control, Intensity, Line").tag(true)
                 Text("Score parts").tag(false)
             }.pickerStyle(.segmented)
-            if cil {
-                let kind = TechniqueLayout.discipline(of: rows)
-                Text(kind.map { "Parts for \($0.rawValue.lowercased()) turns" } ?? "No single kind of turn recognised, parts for carved turns")
+            if !rows.isEmpty {
+                Text(explained.scopeText + (single || run == nil ? "" : " The charts behind the lines show the whole run."))
                     .font(.footnote).foregroundStyle(MosColor.secondary)
-                ForEach(TechniqueLayout.groups(for: kind), id: \.category) { group($0) }
+            }
+            if cil {
+                Text(explained.layoutText).font(.footnote).foregroundStyle(MosColor.secondary)
+                ForEach(TechniqueLayout.groups(for: explained.discipline), id: \.category) { group($0, explained) }
                 Text("Grouping by Alto. It changes no score and has no score of its own.")
                     .font(.footnote).foregroundStyle(MosColor.secondary)
             } else {
                 ForEach(Metric.groups.indices,id:\.self) { i in
-                    pillar(i)
+                    pillar(i, explained)
                 }
                 if let text = single ? (quality == nil ? nil : "A single turn always uses the standard weights, whatever the style.") : run?.summary.scoreWeighting {
                     Text(text).font(.footnote).foregroundStyle(MosColor.secondary)
                 }
+            }
+            if let known = Metric.allCases.compactMap({ usual?.usual($0) }).max(by: { $0.runs < $1.runs }) {
+                Text("\"Usual\" is the median of up to \(known.runs) of your other runs, \(Show.shortDay(known.from)) to \(Show.shortDay(known.to)), with the same style, snow and score version. It is what you did, not a target and not other skiers.")
+                    .font(.footnote).foregroundStyle(MosColor.secondary)
             }
             Text("Local estimate from motion data. Each line is compared with your best measurement of the same kind. Load share comes from acceleration, turn shape from edge movement. Separation needs the iPhone fixed to your chest. Missing values show --.")
                 .font(.footnote).foregroundStyle(MosColor.secondary)
@@ -118,6 +133,7 @@ struct IQDetail: View {
         var maxima = Array(repeating:0.0,count:4)
         var top: Int?
         var winning: [TurnMetrics] = []
+        var winner: RunSummary?
         // a record only counts against runs scored in the same way and with the same kind of turn
         let group = self.run?.summary.scoreGroup
         for run in runs where run.summary.rated && (single || group == nil || run.summary.scoreGroup == group) {
@@ -131,31 +147,44 @@ struct IQDetail: View {
             } else if let q = run.summary.scoredQuality, let iq = run.summary.altoIQ {
                 maxima = zip(maxima,scores(q)).map { max($0.0,$0.1) }
                 if iq > (top ?? -1) {
-                    top=iq
+                    top=iq; winner=run.summary
                     winning=run.turns.compactMap { try? decoder.decode(TurnMetrics.self,from:$0.metricsData) }
                 }
             }
             await Task.yield()
             if Task.isCancelled { return }
         }
+        // of the winning run only the turns behind its score, like the values they stand next to
+        if !single, let summary = winner { winning = ScoreExplanation(summary, turns: winning.sorted { $0.start < $1.start }).turns }
         high=top; best=top == nil ? [] : maxima; recordMetrics=winning
+        if !single, let run = self.run {
+            let others = runs.filter { $0.persistentModelID != run.persistentModelID && $0.summary.rated && $0.summary.scoreGroup == group }
+                .sorted { $0.start > $1.start }.prefix(20)
+            let own = input(run), inputs = others.count < PersonalReference.runsNeeded ? [] : others.map(input)
+            let found = await Task.detached { PersonalReference(for: own, others: inputs) }.value
+            if !Task.isCancelled { usual = found }
+        }
+    }
+    private func input(_ run: Run) -> PisteRunInput {
+        PisteRunInput(id: "\(run.persistentModelID)", start: run.start, summary: run.summary, turns: run.turns.map(\.metricsData),
+                      track: Data(), notedSnow: model.dayNote(on: run.start).snow)
     }
 
-    private func pillar(_ i: Int) -> some View {
+    private func pillar(_ i: Int, _ explained: ScoreExplanation) -> some View {
         let v = quality.map { scores($0)[i] }
         return Card {
             if let id = run?.persistentModelID {
-                NavigationLink(value: Route.figure(id, nil, .pillar(i), turn: turn)) { head(i, v, arrow: true) }.accessibilityHint("Opens the chart")
-            } else { head(i, v, arrow: false) }
+                NavigationLink(value: Route.figure(id, nil, .pillar(i), turn: turn)) { head(i, v, explained.pointsText(i), arrow: true) }.accessibilityHint("Opens the chart")
+            } else { head(i, v, explained.pointsText(i), arrow: false) }
             ForEach(Metric.groups[i],id:\.self) { metric in
                 if let id = run?.persistentModelID {
-                    NavigationLink(value: Route.metric(id, nil, metric, turn: turn)) { line(metric, "chevron.right") }.accessibilityHint("Opens the chart")
+                    NavigationLink(value: Route.metric(id, nil, metric, turn: turn)) { line(metric, explained, "chevron.right") }.accessibilityHint("Opens the chart")
                 } else {
                     Button { withAnimation(.spring(duration: 0.3)) { open = open == metric ? nil : metric } } label: {
-                        line(metric, open == metric ? "chevron.up" : "chevron.down")
+                        line(metric, explained, open == metric ? "chevron.up" : "chevron.down")
                     }.accessibilityHint("Shows what the value means")
                     if open == metric {
-                        Text(metric.definition + (metric.meanValue(rows) == nil ? " " + (reason ?? metric.missing) : ""))
+                        Text(metric.definition + (metric.meanValue(explained.turns) == nil ? " " + (reason ?? metric.missing) : ""))
                             .font(.footnote).foregroundStyle(MosColor.secondary)
                     }
                 }
@@ -163,7 +192,7 @@ struct IQDetail: View {
         }
     }
     /// Without a value there is no bar, because an empty one looks like 0.
-    private func head(_ i: Int, _ v: Double?, arrow: Bool) -> some View {
+    private func head(_ i: Int, _ v: Double?, _ points: String?, arrow: Bool) -> some View {
         VStack(spacing:9) {
             HStack {
                 Text(Metric.pillars[i]).font(.title3.bold())
@@ -175,30 +204,31 @@ struct IQDetail: View {
                 if arrow { Image(systemName:"chevron.right").font(.system(size:13,weight:.semibold)) }
             }
             if let v { ProgressView(value:min(100,max(0,v)),total:100).tint(MosColor.navy) }
+            if let points { Text(points).font(.caption).foregroundStyle(MosColor.secondary).frame(maxWidth:.infinity,alignment:.leading) }
         }.frame(minHeight:44).contentShape(Rectangle())
     }
-    private func group(_ group: TechniqueLayout.Group) -> some View {
+    private func group(_ group: TechniqueLayout.Group, _ explained: ScoreExplanation) -> some View {
         Card {
             Text(group.category.rawValue).font(.title3.bold())
-            ForEach(group.items, id: \.self) { item($0) }
+            ForEach(group.items, id: \.self) { item($0, explained) }
         }
     }
-    @ViewBuilder private func item(_ item: TechniqueLayout.Item) -> some View {
+    @ViewBuilder private func item(_ item: TechniqueLayout.Item, _ explained: ScoreExplanation) -> some View {
         switch item {
         case .metric(let metric):
             if let id = run?.persistentModelID {
-                NavigationLink(value: Route.metric(id, nil, metric, turn: turn)) { line(metric, "chevron.right") }.accessibilityHint("Opens the chart")
+                NavigationLink(value: Route.metric(id, nil, metric, turn: turn)) { line(metric, explained, "chevron.right") }.accessibilityHint("Opens the chart")
             } else {
                 Button { withAnimation(.spring(duration: 0.3)) { open = open == metric ? nil : metric } } label: {
-                    line(metric, open == metric ? "chevron.up" : "chevron.down")
+                    line(metric, explained, open == metric ? "chevron.up" : "chevron.down")
                 }.accessibilityHint("Shows what the value means")
                 if open == metric {
-                    Text(metric.definition + (metric.meanValue(rows) == nil ? " " + (reason ?? metric.missing) : ""))
+                    Text(metric.definition + (metric.meanValue(explained.turns) == nil ? " " + (reason ?? metric.missing) : ""))
                         .font(.footnote).foregroundStyle(MosColor.secondary)
                 }
             }
-        case .smoothness: figureItem(item, .smoothness)
-        case .peakG: figureItem(item, .peakG)
+        case .smoothness: figureItem(item, .smoothness, explained)
+        case .peakG: figureItem(item, .peakG, explained)
         case .notMeasured(let name, let why):
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
@@ -206,18 +236,18 @@ struct IQDetail: View {
                     Spacer()
                     Text("--").monospacedDigit()
                 }
-                Text(why).font(.caption).foregroundStyle(MosColor.secondary)
+                Text(explained.note(item) + ". " + why).font(.caption).foregroundStyle(MosColor.secondary)
             }.frame(minHeight: 44).accessibilityElement(children: .combine)
         }
     }
-    @ViewBuilder private func figureItem(_ item: TechniqueLayout.Item, _ figure: TurnFigure) -> some View {
-        let value = item.value(rows).map(figure.text) ?? "--"
+    @ViewBuilder private func figureItem(_ item: TechniqueLayout.Item, _ figure: TurnFigure, _ explained: ScoreExplanation) -> some View {
+        let value = item.value(explained.turns).map(figure.text) ?? "--"
         if let id = run?.persistentModelID {
-            NavigationLink(value: Route.figure(id, nil, figure, turn: turn)) { row(figure.title, value, nil, "chevron.right") }
+            NavigationLink(value: Route.figure(id, nil, figure, turn: turn)) { row(figure.title, explained.note(item), value, nil, "chevron.right") }
                 .accessibilityHint("Opens the chart")
         } else {
             Button { withAnimation(.spring(duration: 0.3)) { openItem = openItem == item ? nil : item } } label: {
-                row(figure.title, value, nil, openItem == item ? "chevron.up" : "chevron.down")
+                row(figure.title, explained.note(item), value, nil, openItem == item ? "chevron.up" : "chevron.down")
             }.accessibilityHint("Shows what the value means")
             if openItem == item {
                 Text(figure.definition + (value == "--" ? " " + (reason ?? figure.missing) : ""))
@@ -225,19 +255,24 @@ struct IQDetail: View {
             }
         }
     }
-    private func line(_ metric: Metric,_ symbol: String) -> some View {
+    private func line(_ metric: Metric, _ explained: ScoreExplanation, _ symbol: String) -> some View {
         // Edge angle and turn time are no records, they would reward speed and risk.
-        let record = recordMetrics.isEmpty || metric == .angle || metric == .duration ? nil : display(metric,recordMetrics)
-        return row(metric.label, display(metric,rows), record, symbol)
+        let record = recordMetrics.isEmpty || metric == .angle || metric == .duration ? nil : "Best: " + display(metric,recordMetrics)
+        let usual = usual?.usual(metric).map { "Usual: " + metric.text($0.value) }
+        let beside = [record, usual].compactMap { $0 }
+        return row(metric.label, explained.note(.metric(metric)), display(metric,explained.turns), beside.isEmpty ? nil : beside.joined(separator: "\n"), symbol)
     }
-    private func row(_ label: String, _ value: String, _ record: String?, _ symbol: String) -> some View {
+    private func row(_ label: String, _ note: String, _ value: String, _ beside: String?, _ symbol: String) -> some View {
         HStack {
-            Text(label).font(.subheadline)
+            VStack(alignment:.leading,spacing:2) {
+                Text(label).font(.subheadline)
+                if !note.isEmpty { Text(note).font(.caption2).foregroundStyle(MosColor.secondary) }
+            }
             Spacer()
             VStack(alignment:.trailing) {
                 Text(value).monospacedDigit()
-                if let record {
-                    Text("Best: "+record).font(.caption2).foregroundStyle(MosColor.secondary)
+                if let beside {
+                    Text(beside).multilineTextAlignment(.trailing).font(.caption2).foregroundStyle(MosColor.secondary)
                 }
             }
             Image(systemName:symbol).font(.system(size:12,weight:.semibold)).frame(width:14)
