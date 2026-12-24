@@ -18,44 +18,164 @@ final class PairingTests: XCTestCase {
         defaults.set(old.uuidString, forKey: "sensor.left")
         let p = SensorPairing(defaults)
         XCTAssertEqual(p.state(.left), .paired)
-        XCTAssertEqual(p.paired(.left), old)
-        XCTAssertEqual(p.side(of: old, name: nil), .left)       // iOS does not always know the name
-        XCTAssertNil(p.side(of: new, name: nil))
-        XCTAssertNil(p.side(of: new, name: "MOS_OTHER"))
+        XCTAssertEqual(p.decision(for: old, name: nil), .pair(.left))       // iOS does not always know the name
+        XCTAssertEqual(p.decision(for: new, name: nil), .ignore)
+        XCTAssertEqual(p.decision(for: new, name: "MOS_OTHER"), .ignore)
     }
 
-    func testAForgottenSensorDoesNotComeBackBeforeItsReplacement() {
+    func testTheFirstSensorIsPairedByItsName() {
+        let p = SensorPairing(defaults)
+        XCTAssertEqual(p.decision(for: old, name: "MOS_LEFT"), .pair(.left))
+        XCTAssertEqual(p.decision(for: old, name: "MOS_RIGHT"), .pair(.right))
+        XCTAssertNil(p.side(of: old))               // what iOS restores is not paired by its name
+    }
+
+    func testAfterForgettingTheRiderChooses() {
         let p = SensorPairing(defaults)
         p.pair(old, as: .left)
         p.forget(.left)
-        XCTAssertEqual(p.state(.left), .awaitingReplacement)
-        XCTAssertNil(p.side(of: old, name: "MOS_LEFT"))
-        XCTAssertNil(p.side(of: old, name: nil))
-        XCTAssertNil(SensorPairing(defaults).side(of: old, name: "MOS_LEFT"))       // also after a restart of the app
-        XCTAssertEqual(p.side(of: new, name: "MOS_LEFT"), .left)
+        for p in [p, SensorPairing(defaults)] {     // also after a restart of the app
+            XCTAssertEqual(p.state(.left), .awaitingReplacement)
+            XCTAssertNil(p.side(of: old))
+            XCTAssertEqual(p.decision(for: old, name: "MOS_LEFT"), .offer(.left))
+            XCTAssertEqual(p.decision(for: new, name: "MOS_LEFT"), .offer(.left))
+            XCTAssertEqual(p.decision(for: old, name: nil), .ignore)
+        }
         p.pair(new, as: .left)
         XCTAssertEqual(p.state(.left), .paired)
-        XCTAssertNil(p.side(of: old, name: "MOS_LEFT"))
+        XCTAssertNil(p.side(of: old))
+        XCTAssertEqual(p.side(of: new), .left)
+        XCTAssertEqual(p.decision(for: old, name: "MOS_LEFT"), .ignore)
+    }
+
+    func testAnEarlierOldSensorDoesNotComeBackEither() {
+        let p = SensorPairing(defaults), third = UUID()
+        p.pair(old, as: .left); p.forget(.left)
+        p.pair(new, as: .left); p.forget(.left)
+        XCTAssertEqual(p.decision(for: old, name: "MOS_LEFT"), .offer(.left))
+        p.pair(third, as: .left)
+        XCTAssertEqual(p.decision(for: old, name: "MOS_LEFT"), .ignore)
+        XCTAssertEqual(p.decision(for: new, name: "MOS_LEFT"), .ignore)
     }
 
     func testTheOtherSideStaysPaired() {
         let p = SensorPairing(defaults)
         p.pair(old, as: .left); p.pair(new, as: .right)
         p.forget(.left)
-        XCTAssertEqual(p.paired(.right), new)
-        XCTAssertEqual(p.side(of: new, name: "MOS_RIGHT"), .right)
+        XCTAssertEqual(p.side(of: new), .right)
         XCTAssertEqual(p.state(.right), .paired)
+        XCTAssertEqual(p.decision(for: new, name: "MOS_LEFT"), .pair(.right))      // never offered for a second side
     }
 
-    func testTheOldSensorCanBeUsedAgain() {
+    func testTheOldSensorCanBeChosenAgain() {
         let p = SensorPairing(defaults)
         p.pair(old, as: .right)
         p.forget(.right)
         p.forget(.right)            // a second time changes nothing
         XCTAssertEqual(p.forgotten(.right), old)
-        p.readmit(.right)
-        XCTAssertEqual(p.state(.right), .unpaired)
-        XCTAssertEqual(p.side(of: old, name: "MOS_RIGHT"), .right)
+        p.pair(old, as: .right)
+        XCTAssertEqual(p.state(.right), .paired)
+        XCTAssertNil(p.forgotten(.right))
+    }
+
+    // MARK: late callbacks (N21)
+
+    /// A connected sensor.
+    private func ready(_ id: UUID) -> LinkGate {
+        var g = LinkGate()
+        XCTAssertTrue(g.claim(id)); XCTAssertTrue(g.link(id)); XCTAssertEqual(g.open(id), true)
+        return g
+    }
+
+    func testLateCallbacksOfTheOldSensorDoNotTouchTheNewOne() throws {
+        var g = ready(old)
+        g.release(connected: true)
+        XCTAssertFalse(g.accepts(old))              // before the disconnect has arrived
+        XCTAssertTrue(g.claim(new)); XCTAssertTrue(g.link(new)); XCTAssertEqual(g.open(new), true)
+        let ticket = try XCTUnwrap(g.ticket)
+        XCTAssertFalse(g.link(old))
+        XCTAssertNil(g.open(old))
+        XCTAssertFalse(g.accepts(old))
+        XCTAssertEqual(g.end(old), .left)
+        XCTAssertEqual(g.end(old), .foreign)
+        XCTAssertEqual(g.phase, .ready)
+        XCTAssertTrue(g.accepts(new))
+        XCTAssertTrue(g.isValid(ticket))
+    }
+
+    func testAPlannedReconnectionIsVoidAfterForgetting() throws {
+        var g = ready(old)
+        XCTAssertEqual(g.end(old), .ours)
+        let planned = try XCTUnwrap(g.ticket)
+        XCTAssertTrue(g.isValid(planned))
+        g.release(connected: false)
+        XCTAssertNil(g.ticket)
+        XCTAssertFalse(g.isValid(planned))
+        XCTAssertTrue(g.claim(new))
+        XCTAssertFalse(g.isValid(planned))
+        // the same sensor again is a new pairing as well
+        g.release(connected: false)
+        XCTAssertTrue(g.claim(old))
+        XCTAssertFalse(g.isValid(planned))
+    }
+
+    func testTheSameSensorWaitsForTheEndOfItsOldConnection() {
+        var g = ready(old)
+        g.release(connected: true)
+        XCTAssertFalse(g.claim(old))
+        XCTAssertEqual(g.end(old), .left)
+        XCTAssertTrue(g.claim(old))
+        XCTAssertEqual(g.phase, .waiting)
+        // without Bluetooth that end is never reported
+        g = ready(old)
+        g.release(connected: true)
+        g.bluetoothLost()
+        XCTAssertTrue(g.claim(old))
+    }
+
+    func testValuesCountOnlyWhileConnected() {
+        var g = LinkGate()
+        XCTAssertTrue(g.claim(old))
+        XCTAssertFalse(g.claim(new))                // the side is taken
+        XCTAssertFalse(g.accepts(old))
+        XCTAssertNil(g.open(old))
+        XCTAssertTrue(g.link(old))
+        XCTAssertEqual(g.open(old), true)
+        XCTAssertEqual(g.open(old), false)          // looked up twice, still the same connection
+        XCTAssertEqual(g.end(old), .ours)
+        XCTAssertFalse(g.accepts(old))
+        XCTAssertTrue(g.link(old))
+        XCTAssertEqual(g.open(old), true)
+        g.bluetoothLost()
+        XCTAssertFalse(g.accepts(old))
+        XCTAssertTrue(g.owns(old))
+    }
+
+    func testTheStatusHasToShowTheRightSensor() {
+        var status = MosProtocol.decodeStatus(Data([1, 2, 2, 249, 0xD6, 0x0D, 1, 2, 27]))!       // right, 2.2
+        var i = SensorInfo()
+        i.epoch = 3
+        i.take(status, as: .right, at: 10)
+        XCTAssertFalse(i.imuError)
+        XCTAssertEqual(i.power?.epoch, 3)
+        XCTAssertEqual(i.battery, 27)
+        i.take(status, as: .left, at: 15)
+        XCTAssertTrue(i.imuError)                   // its readings are not used
+        XCTAssertNil(i.power); XCTAssertNil(i.battery)
+        status.firmware = "3.0"
+        i.take(status, as: .right, at: 20)
+        XCTAssertTrue(i.imuError)
+    }
+
+    func testTheReplacementNeedsItsOwnMounting() {
+        let memory = MountMemory(defaults)
+        let mount = MountCalibration(rBS: MountCalibration.matrix(x: Vec3(1, 0.4, 0), z: Vec3(0.2, -0.3, 0.9)), theta0: 0)
+        for side in Side.allCases { memory.save(mount, side: side, sensor: old.uuidString, firmware: "2.2") }
+        XCTAssertNotNil(memory.mount(side: .left, sensor: old.uuidString, firmware: "2.2"))
+        XCTAssertNil(memory.mount(side: .left, sensor: new.uuidString, firmware: "2.2"))
+        memory.remounted(.left)
+        XCTAssertNil(memory.mount(side: .left, sensor: old.uuidString, firmware: "2.2"))      // also if the old one is chosen again
+        XCTAssertNotNil(memory.mount(side: .right, sensor: old.uuidString, firmware: "2.2"))
     }
 
     func testTheReplacementStartsWithoutTheWarningsOfTheOldSensor() {
