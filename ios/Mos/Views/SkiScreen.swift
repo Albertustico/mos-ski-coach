@@ -12,6 +12,7 @@ struct SkiScreen: View {
         var id: String { rawValue }
     }
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("lightMap") private var light = true
     @AppStorage("speedPath") private var speed = false
     let index: SeasonIndex
@@ -49,7 +50,7 @@ struct SkiScreen: View {
             .sheet(item: Binding(get: { sheet == .modes || sheet == .focus ? nil : sheet }, set: { sheet = $0 })) { item in
                 switch item {
                 case .modes, .focus: EmptyView()
-                case .metric: MetricPicker()
+                case .metric: MetricPicker(report: SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline))
                 case .cockpit: SkiView()
                 case .programs: ProgramView().padding(.top, 16).background(MosColor.background).presentationDragIndicator(.visible)
                 case .layers: NavigationStack { MapPage().environment(\.pageRoot, true).toolbar { Button("Done") { sheet = nil } } }.presentationDetents([.medium, .large])
@@ -159,6 +160,46 @@ struct SkiScreen: View {
         }.disabled(model.active && model.mode == .challenge && model.challenge.start != nil)
     }
 
+    /// The focus of the current mode, as in its header pill. Modes without a focus have none.
+    private var focus: (text: String, sheet: Sheet)? {
+        switch model.mode {
+        case .pro: return (model.discipline.rawValue, .focus)
+        case .active: return (model.focusMetric?.label ?? model.axis?.rawValue.capitalized ?? "Recommended", .metric)
+        case .monitor: return (model.monitorIQ ? ScoreName.title : model.metric.label, .metric)
+        default: return nil
+        }
+    }
+
+    /// Sound of the coach and focus value while recording, one tap each. With large type they stand below each other.
+    private var quickControls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { soundSwitch; focusRow }
+            VStack(spacing: 8) { soundSwitch; focusRow }
+        }
+    }
+    private var soundSwitch: some View {
+        Button { model.muted.toggle() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: model.muted ? "speaker.slash" : "speaker.wave.2").font(.system(size: 15))
+                Text(model.muted ? "Audio off" : "Audio on").font(MosFont.of(13, .medium)).lineLimit(1)
+            }.padding(.horizontal, 17).frame(maxWidth: .infinity, minHeight: 48).background(MosColor.tile, in: Capsule()).contentShape(Capsule())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Coach audio").accessibilityValue(model.muted ? "Off" : "On")
+    }
+    @ViewBuilder private var focusRow: some View {
+        if let focus {
+            Button { sheet = focus.sheet } label: {
+                HStack(spacing: 8) {
+                    Caps("Focus", size: 9)
+                    Text(focus.text).font(MosFont.of(13, .medium)).lineLimit(typeSize >= .xLarge ? nil : 1).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 12))
+                }.padding(.horizontal, 17).frame(maxWidth: .infinity, minHeight: 48).background(MosColor.tile, in: Capsule()).contentShape(Capsule())
+            }
+            .buttonStyle(.plain).accessibilityLabel("Focus, " + focus.text)
+        }
+    }
+
     // MARK: Map controls
 
     private func round(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
@@ -202,6 +243,8 @@ struct SkiScreen: View {
                     }
                     if model.offersSensors { sensorsReady }
                     if model.active { LiveNumbers() }
+                    // Track records without coaching, so there is nothing to switch.
+                    if model.active && model.mode != .track { quickControls }
                     if let recap = model.recap { LastRunCard(recap: recap) }
                     if model.active && !model.usesPhone { DoubtNotice() }
                     if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem ?? (model.active ? model.batteryNotice : nil)) {
