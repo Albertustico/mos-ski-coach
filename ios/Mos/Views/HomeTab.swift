@@ -8,6 +8,7 @@ import SwiftUI
 struct HomeTab: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorSchemeContrast) private var contrast
+    private var portraitShade: Color { WhiteTextBed.blue.opacity(WhiteTextBed.opacity(WhiteTextBed.portrait, contrast)) }
     let runs: [Run]
     let index: SeasonIndex
     @Binding var path: [Route]
@@ -69,7 +70,7 @@ struct HomeTab: View {
                     RiderPortrait(size: 58).overlay(alignment: .bottomTrailing) {
                         Text(index.best.map { String($0.iq) } ?? "--").font(MosFont.of(12, .medium)).monospacedDigit().foregroundStyle(.white)
                             .frame(width: 37, height: 37)
-                            .background(MosColor.navy.opacity(WhiteTextBed.opacity(contrast)), in: Circle())
+                            .background(portraitShade, in: Circle())
                             .background(LinearGradient(colors: [Color(hex: 0x7F8BE8), MosColor.glacier], startPoint: .top, endPoint: .bottom), in: Circle())
                             .overlay(Circle().stroke(MosColor.background, lineWidth: 1.5)).offset(x: 11, y: 3)
                     }

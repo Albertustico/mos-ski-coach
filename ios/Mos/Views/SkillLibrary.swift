@@ -119,11 +119,17 @@ struct CoachingTab: View {
     /// White is hard to read on the orange and on the grey without a score.
     private static func seasonText(_ best: Int?) -> Color { (best ?? 0) >= 120 ? .white : Color(hex: 0x25262F) }
 
+    /// The tile takes the tone of its card. The dark card of 120 to 159 needs none.
+    private static func seasonTone(_ best: Int?) -> Color? {
+        guard let best else { return MosColor.navy }
+        return best >= 160 ? WhiteTextBed.teal : best >= 120 ? nil : Color(hex: 0x5A2E14)
+    }
+
     private func seasonBest(_ report: SkillReport) -> some View {
         let best = report.best[discipline]
         return Button { leaders = true } label: {
             HStack {
-                ScoreTile(score: best, label: "Segment")
+                ScoreTile(score: best, label: "Segment", tone: Self.seasonTone(best))
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
                     Caps("Season best", size: 14, color: Self.seasonText(best))
@@ -391,9 +397,9 @@ struct DrillDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 story.overlay(alignment: .bottomLeading) {
-                    Text(exercise.rawValue).font(MosFont.of(18, .medium)).foregroundStyle(.white).whiteTextBed()
+                    Text(exercise.rawValue).font(MosFont.of(18, .medium)).foregroundStyle(.white)
                         .padding(.horizontal, 15).padding(.bottom, 40).frame(maxWidth: .infinity, minHeight: 130, alignment: .bottomLeading)
-                        .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.6), .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
                         .overlay(alignment: .bottom) { StoryBar().padding(.horizontal, 15).padding(.bottom, 22) }
                 }
                 Text("How do I do it?").font(MosFont.of(16, .semibold)).padding(.horizontal, 22)
