@@ -137,8 +137,11 @@ struct VideoView: View {
 
     private func preview(_ clock: FrameClock) -> some View {
         let t = clock.times[picture]
-        let row = measured.flatMap { $0.covers(t) ? replay.row(at: $0.trackTime(t)) : nil }
-        let edges = row?.edges()
+        // the same rule as in the finished video
+        let row = measured.flatMap {
+            VideoTelemetry(frames: [t], sync: $0, track: replay.points, turnStarts: turns.map(\.start), turnEnds: turns.map(\.end)).rows.first
+        }
+        let edges = row?.edges
         return Card {
             // A player shows its picture in one layer only.
             Group { if full { Color.black } else { FilmPicture(player: player) } }.frame(height: 260).background(.black).clipShape(RoundedRectangle(cornerRadius: 16))
@@ -152,7 +155,7 @@ struct VideoView: View {
             }
             HStack {
                 Value(title: "Video", value: String(format: "%.2f s", t), size: 18)
-                Value(title: "km/h", value: row?.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 18)
+                Value(title: "km/h", value: row?.point?.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 18)
                 if run.summary.phone == nil {
                     Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "--", size: 18)
                     Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "--", size: 18)
@@ -164,6 +167,10 @@ struct VideoView: View {
             }
             if let measured, !measured.covers(t) {
                 Text("No values here. They show only between your first and last marked turn.")
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
+            if run.summary.rated, let row, row.point != nil, !row.oneTurn {
+                Text("This picture may belong to two turns, so it gets no angles.")
                     .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             if run.summary.phone == nil, !run.summary.rated {
@@ -285,6 +292,7 @@ struct VideoView: View {
         let points = replay.points, phoneRhythm = summary.phone.flatMap { $0.rhythm == nil ? nil : share(.rhythm, summary.sub) }
         var data = HUDData(track: points, turnEnds: turns.map(\.end), focus: focus.title,
                            focusProgress: summary.rated ? share(focus, summary.sub) : phoneRhythm)
+        data.turnStarts = turns.map(\.start)
         if summary.rated, turns.contains(where: { $0.quality != nil }) {
             data.scores = ScoreLine.turnScores(at: points.map(\.t), turns: turns)
         }

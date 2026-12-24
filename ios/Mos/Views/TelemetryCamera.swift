@@ -152,8 +152,8 @@ struct TelemetryCamera: View {
         do {
             let duration = try await AVURLAsset(url:url).load(.duration).seconds
             let byEnd = max(0,(points.last?.t ?? 0)-duration)
-            let offset = firstPicture.map { max(0,$0.timeIntervalSince(started)) } ?? byEnd
-            let result = try await VideoOverlay.render(video:url,sync:VideoSync(offset:offset,uncertainty:abs(offset-byEnd)),data:hud) { p in
+            let sync = VideoSync(firstPicture:firstPicture.map { max(0,$0.timeIntervalSince(started)) },byEnd:byEnd)
+            let result = try await VideoOverlay.render(video:url,sync:sync,data:hud) { p in
                 message="HUD · \(Int(p*100)) %"
             }
             defer { try? FileManager.default.removeItem(at:result) }

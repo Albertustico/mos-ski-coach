@@ -46,19 +46,10 @@ public final class MapDownloader: NSObject {
         for name in missing where (try? PMTilesFile(contentsOf: old.appendingPathComponent(name))) != nil {
             try? fm.createDirectory(at: MapStyleLoader.downloads, withIntermediateDirectories: true)
             var target = MapStyleLoader.downloads.appendingPathComponent(name)
-            guard (try? MapDownloader.install(old.appendingPathComponent(name), as: target)) != nil else { continue }
+            guard (try? MapImport.swap(old.appendingPathComponent(name), into: target)) != nil else { continue }
             var v = URLResourceValues()
             v.isExcludedFromBackup = true
             try? target.setResourceValues(v)
-        }
-    }
-
-    /// Swaps the file in one step. If that fails, the old map is still there.
-    nonisolated static func install(_ new: URL, as target: URL) throws {
-        if FileManager.default.fileExists(atPath: target.path) {
-            _ = try FileManager.default.replaceItemAt(target, withItemAt: new)
-        } else {
-            try FileManager.default.moveItem(at: new, to: target)
         }
     }
 
@@ -145,7 +136,7 @@ private final class Relay: NSObject, URLSessionDownloadDelegate, @unchecked Send
         var target = folder.appendingPathComponent(name)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try MapDownloader.install(location, as: target)
+            try MapImport.swap(location, into: target)
             var v = URLResourceValues()
             v.isExcludedFromBackup = true
             try target.setResourceValues(v)
