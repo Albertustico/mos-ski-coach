@@ -27,7 +27,11 @@ public final class RunJournal {
         public let run: FinishedRun
         /// nil in journals written before runs had one, and for runs rebuilt from single rows.
         public var id: UUID?
-        public init(epoch: Date, run: FinishedRun, id: UUID? = nil) { self.epoch = epoch; self.run = run; self.id = id }
+        /// Identifier of the time zone at START. nil in journals written before it was recorded.
+        public var zone: String?
+        public init(epoch: Date, run: FinishedRun, id: UUID? = nil, zone: String? = nil) {
+            self.epoch = epoch; self.run = run; self.id = id; self.zone = zone
+        }
         public var mark: RunMark {
             RunMark(id: id, start: epoch.addingTimeInterval(run.summary.start), end: epoch.addingTimeInterval(run.summary.end))
         }
@@ -54,6 +58,7 @@ public final class RunJournal {
     /// Runs that the last `recover()` has put together from single rows.
     private var rebuilt = [Entry]()
     private let encoder = PropertyListEncoder()
+    private var zone: String?
 
     /// Raw records given up because the disk stayed full. Turns, points and runs are never given up.
     public private(set) var droppedRaw = 0
@@ -162,9 +167,11 @@ public final class RunJournal {
     }
 
     /// If this throws, the start is kept and written together with the first rows.
-    public func begin(epoch: Date, phone: Bool) throws {
+    public func begin(epoch: Date, phone: Bool, zone: String? = nil) throws {
         try seal()
+        self.zone = zone
         waiting.append((phone ? "phone" : "boots", try encoder.encode([epoch])))
+        if let zone { waiting.append(("zone", try encoder.encode([zone]))) }
         try write()
     }
 
@@ -186,7 +193,7 @@ public final class RunJournal {
             for e in rebuilt { waiting.append(("run", try encoder.encode(e))) }
             rebuilt = []
         }
-        if let run { waiting.append(("run", try encoder.encode(Entry(epoch: epoch, run: run, id: id)))) }
+        if let run { waiting.append(("run", try encoder.encode(Entry(epoch: epoch, run: run, id: id, zone: zone)))) }
         try write(end: end)
     }
 
@@ -332,7 +339,7 @@ public final class RunJournal {
             unreadable += 1
             return nil
         }
-        var entries = [Entry](), tail = [Int64](), phone = false
+        var entries = [Entry](), tail = [Int64](), phone = false, zone: String?
         /// Runs that have no record of their own yet.
         var loose = [Entry]()
         // only used if the record of the start is damaged
@@ -352,7 +359,7 @@ public final class RunJournal {
             tail = []
             // a single point has no duration and is no run
             guard points.contains(where: { $0.t > points[0].t }) || !turns.isEmpty else { return }
-            loose.append(Entry(epoch: epoch, run: FinishedRun(interrupted: turns, track: points, phone: phone)))
+            loose.append(Entry(epoch: epoch, run: FinishedRun(interrupted: turns, track: points, phone: phone), zone: zone))
             entries.append(loose[loose.count - 1])
         }
         for r in records {
@@ -366,7 +373,9 @@ public final class RunJournal {
             case "phone", "boots":
                 try partial()
                 phone = r.kind == "phone"
+                zone = nil
                 if let e = try read([Date].self, r.id)?.first { epoch = e }
+            case "zone": zone = try read([String].self, r.id)?.first
             default: unreadable += 1
             }
         }

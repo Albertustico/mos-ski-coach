@@ -15,7 +15,7 @@ struct SnowBestCard: View {
         let latest = scored.max { $0.start < $1.start }?.summary
         let items: [SnowBest.Run<PersistentIdentifier>] = scored.filter { $0.summary.scoreGroup == latest?.scoreGroup }.compactMap { run in
             guard let score = run.summary.altoIQ else { return nil }
-            return SnowBest.Run(score: score, noted: model.dayNote(on: run.start).snow, estimated: run.summary.rated ? RunDigests.of(run).terrain : nil, key: run.persistentModelID)
+            return SnowBest.Run(score: score, noted: model.dayNote(on: run.shownStart).snow, estimated: run.summary.rated ? RunDigests.of(run).terrain : nil, key: run.persistentModelID)
         }
         let noted = SnowBest.noted(items), estimated = SnowBest.estimated(items)
         VStack(alignment: .leading, spacing: 12) {

@@ -178,8 +178,8 @@ struct IQDetail: View {
         }
     }
     private func input(_ run: Run) -> PisteRunInput {
-        PisteRunInput(id: "\(run.persistentModelID)", start: run.start, summary: run.summary, turns: run.turns.map(\.metricsData),
-                      track: Data(), notedSnow: model.dayNote(on: run.start).snow)
+        PisteRunInput(id: "\(run.persistentModelID)", start: run.shownStart, summary: run.summary, turns: run.turns.map(\.metricsData),
+                      track: Data(), notedSnow: model.dayNote(on: run.shownStart).snow)
     }
 
     private func pillar(_ i: Int, _ explained: ScoreExplanation) -> some View {

@@ -33,7 +33,7 @@ struct SeasonIndex {
             if Task.isCancelled { return result }
             let parts = RunDigests.of(run).segments
             for i in parts.indices.reversed() {
-                result.append(Entry(day: run.start, run: run.persistentModelID, number: run.number, part: i, segment: parts[i]))
+                result.append(Entry(day: run.shownStart, run: run.persistentModelID, number: run.number, part: i, segment: parts[i]))
             }
             await Task.yield()
         }
@@ -107,6 +107,7 @@ struct RootView: View {
         .onChange(of: phase) { _, state in if state == .background { model.assistant.finish(cancel: true) } }
         .onChange(of: model.active) { _, active in if active { tab = .ski } }
         .onChange(of: model.asksForSource) { _, asks in if asks { tab = .ski } }     // START came from Siri
+        .onChange(of: model.asksToSecure) { _, asks in if asks != nil { tab = .ski } }
         .onAppear {
             #if DEBUG
             if !seeded { seeded = true; review() }
@@ -269,7 +270,7 @@ struct RootView: View {
         case 6: tab = .ski
         case 7: tab = .community
         case 8: tab = .more; more = [.audio]
-        case 9: open { [.day($0.start)] }
+        case 9: open { [.day($0.shownStart)] }
         case 11: tab = .coaching
         case 12: tab = .coaching; lesson = SkillRoute(card: PathSkill(.grip, .carving))
         case 13: open { [.segment($0.persistentModelID, 0)] }
@@ -295,7 +296,7 @@ struct RootView: View {
         case 33: detail(.noAltitude)
         case 34: detail(.oneSide)
         case 35: open(.long) { [.metric($0.persistentModelID, nil, .angle)] }
-        case 36: open(.gap) { [.day($0.start)] }
+        case 36: open(.gap) { [.day($0.shownStart)] }
         case 37: path = [.style(.carving)]
         case 38: open { [.trace($0.persistentModelID, nil, .altitude)] }
         case 39: reviewSheet = .score

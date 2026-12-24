@@ -121,6 +121,7 @@ def report(path):
             if kind=="cut":counts["manual_pauses"]+=1;reset();continue
             # only the note that a run was deleted later, no break in the stream
             if kind=="gone":counts["deleted_run_notes"]+=1;continue
+            if kind=="zone":continue
             if kind not in ("raw","data"):
                 counts["unknown_record_kind"]+=1;reset();continue
             counts["raw_records" if kind=="raw" else "legacy_data_records"]+=1

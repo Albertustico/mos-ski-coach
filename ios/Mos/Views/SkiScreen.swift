@@ -88,6 +88,7 @@ struct SkiScreen: View {
                 panel(panelHeight).frame(maxWidth: 620)
             }
             if model.asksForSource && sheet != .cockpit { SensorsMissing { leave(.diagnostics) }.transition(.opacity) }
+            if model.asksToSecure != nil && sheet != .cockpit { DatabaseMissing().transition(.opacity) }
         }
     }
 
@@ -363,6 +364,29 @@ struct SensorsMissing: View {
                 Button("CONNECT SENSORS") { close(); connect() }.buttonStyle(MainPillStyle())
                 Button("RECORD WITH THE IPHONE") { model.recordOnceWithPhone() }.buttonStyle(MainPillStyle(outlined: true)).disabled(RawDataCleaner.shared.working)
                 Text("The iPhone then measures this recording only. Next time Alto uses the boot sensors again.")
+                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                Button(action: close) {
+                    Text("Cancel").font(MosFont.of(15, .medium)).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }.padding(26).frame(maxWidth: 405).instrumentCard(38).padding(.horizontal, 15).frame(maxHeight: .infinity)
+        }
+    }
+}
+
+/// START without the database. Nothing is recorded until the rider has chosen.
+struct DatabaseMissing: View {
+    @Environment(AppModel.self) private var model
+    private func close() { withAnimation { model.asksToSecure = nil } }
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea().onTapGesture(perform: close)
+            VStack(spacing: 17) {
+                Text("Your runs cannot be opened").font(MosFont.of(20, .medium))
+                Text("Alto can still record into its backup. These runs are only secured for now: no best values, levels or trophies until Alto has added them to your runs.")
+                    .font(MosFont.of(14)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                Button("RECORD TO THE BACKUP") { withAnimation { model.recordSecured() } }.buttonStyle(MainPillStyle()).disabled(RawDataCleaner.shared.working)
+                Text("Alto adds them by itself as soon as the database opens again. Your earlier runs are not deleted.")
                     .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
                 Button(action: close) {
                     Text("Cancel").font(MosFont.of(15, .medium)).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())

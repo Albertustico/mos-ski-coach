@@ -93,7 +93,7 @@ struct SkiView: View {
         .sheet(isPresented:$inspect) {
             IQDetail(title:"Last turn",quality:model.latestTurn?.quality,rows:model.latestTurn.map { [$0] } ?? [],single:true)
         }
-        .overlay { if model.asksForSource { SensorsMissing { settings = true } } }
+        .overlay { if model.asksForSource { SensorsMissing { settings = true } } else if model.asksToSecure != nil { DatabaseMissing() } }
         .sheet(isPresented: $overview) { HomeView() }
         .sheet(isPresented: $settings) { SettingsView() }
         .sheet(isPresented: $options) { coachOptions.presentationDetents([.large]).presentationDragIndicator(.visible).presentationCornerRadius(30) }

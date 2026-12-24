@@ -10,6 +10,8 @@ import SwiftUI
 struct RunAnalysis {
     var rows: [TurnMetrics] = []
     var track: [TrackPoint] = []
+    /// Tells a run without GPS from one whose track is damaged. Turns and score do not depend on it.
+    var trackStatus = StoredTrack.Status.empty
     var segments: [SkillSegment] = []
     /// The usual level of the run next to its best 8 turns. No score: never used for records or trophies.
     var median: AltoMedian?
@@ -29,7 +31,8 @@ struct RunAnalysis {
         let decoder = JSONDecoder()
         var a = RunAnalysis()
         a.rows = run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
-        a.track = run.track
+        let stored = run.storedTrack
+        (a.track, a.trackStatus) = (stored.points, stored.status)
         a.technique = summary.rated
         if a.technique { a.segments = SkillSegment.split(a.rows, scoreVersion: summary.scoreVersion) } else {
             // a gap or a missing boot measurement makes every technique value of the run unusable, not only the turns next to it
@@ -106,7 +109,7 @@ struct RouteScreen: View {
     @ViewBuilder private var screen: some View {
         switch route {
         case .profile: ProfileView(runs: runs)
-        case .day(let date): DayView(date: date, runs: runs.filter { Calendar.current.isDate($0.start, inSameDayAs: date) })
+        case .day(let date): DayView(date: date, runs: runs.filter { Calendar.current.isDate($0.shownStart, inSameDayAs: date) })
         case .run(let id): found(id) { RunDetailView(run: $0) }
         case .segment(let id, let i): found(id) { SegmentView(run: $0, index: i) }
         case .metrics(let id, let i): found(id) { MetricsView(run: $0, segment: i) }
@@ -288,7 +291,7 @@ struct DayView: View {
                         if a.track.count > 1 { MapLegend(speed: !edge) }
                     }
                 }
-                .overlay { if a.track.isEmpty { NoMapNote() } }
+                .overlay { if a.track.isEmpty { NoMapNote(status: a.trackStatus) } }
         } else {
             MosMapView(styleVersion: model.maps.version).dayStyle(light)
         }
@@ -331,7 +334,7 @@ struct DayView: View {
             NavigationLink(value: Route.run(id)) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Caps(run.summary.phone?.manual == true ? "Recording (\(Show.clock(run.start)))" : "Run \(run.number) (\(Show.clock(run.start)))",
+                        Caps(run.summary.phone?.manual == true ? "Recording (\(Show.clock(run.shownStart)))" : "Run \(run.number) (\(Show.clock(run.shownStart)))",
                              size: 12, color: MosColor.text)
                         Spacer()
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
@@ -426,8 +429,9 @@ struct MapLegend: View {
 }
 
 struct NoMapNote: View {
+    let status: StoredTrack.Status
     var body: some View {
-        Text("No track. There was no GPS signal during this run.").font(MosFont.of(13, .medium)).multilineTextAlignment(.center)
+        Text(status.note ?? "No track.").font(MosFont.of(13, .medium)).multilineTextAlignment(.center)
             .padding(.horizontal, 18).padding(.vertical, 11).background(MosColor.card, in: Capsule()).allowsHitTesting(false)
     }
 }
@@ -461,7 +465,7 @@ struct SegmentView: View {
                             if a.track.count > 1 { MapLegend(speed: speed) }
                         }
                     }
-                    .overlay { if a.track.isEmpty { NoMapNote() } }
+                    .overlay { if a.track.isEmpty { NoMapNote(status: a.trackStatus) } }
                 if a.segments.indices.contains(index) { content(a, a.segments[index]) }
                 else { Text("This segment is no longer available.").padding() }
             }
@@ -822,7 +826,7 @@ struct MetricView: View {
                     AverageTurnPath(rows: scored.filter { $0.reliable == true }, points: a.track)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
                 MotionCard(run: run, turn: pick)
-                TrendLink(date: run.start, value: .metric(metric))
+                TrendLink(date: run.shownStart, value: .metric(metric))
             }
             .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }

@@ -16,6 +16,8 @@ struct ResortData: Sendable {
 
     struct Input: Sendable {
         var start: Date
+        /// See `Run.shownStart`.
+        var shownStart: Date
         var descent: Double
         var track: Data
         var counted: Bool
@@ -34,8 +36,8 @@ struct ResortData: Sendable {
             var last: TrackPoint?
             for run in runs.sorted(by: { $0.start < $1.start }) {
                 let track = StoredRun.track(run.track) ?? []
-                if let point = track.last(where: \.hasPosition) { last = point; data.lastSeen = run.start }
-                if run.counted { visits.append((run.start, run.descent, directory.visit(track))) }
+                if let point = track.last(where: \.hasPosition) { last = point; data.lastSeen = run.shownStart }
+                if run.counted { visits.append((run.shownStart, run.descent, directory.visit(track))) }
             }
             data.progress = PisteDirectory.progress(visits)
             data.nearest = last.flatMap { directory.nearestArea(lat: $0.lat, lon: $0.lon) }
@@ -145,7 +147,7 @@ struct ResortsView: View {
         .foregroundStyle(MosColor.text)
         .pageTitle("Resorts")
         .task(id: runs.count) {
-            let input = runs.map { ResortData.Input(start: $0.start, descent: $0.descent, track: $0.trackData, counted: $0.summary.countsInTotals) }
+            let input = runs.map { ResortData.Input(start: $0.start, shownStart: $0.shownStart, descent: $0.descent, track: $0.trackData, counted: $0.summary.countsInTotals) }
             let loaded = await ResortData.load(input, cached: data?.directory)
             data = loaded
             failed = loaded == nil

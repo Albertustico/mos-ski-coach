@@ -153,7 +153,7 @@ struct MotionView: View {
     }
 
     private var runMenu: some View {
-        let near = Array(runs.filter { Calendar.current.isDate($0.start, inSameDayAs: run.start) }.reversed())
+        let near = Array(runs.filter { Calendar.current.isDate($0.shownStart, inSameDayAs: run.shownStart) }.reversed())
         return Menu {
             Picker("Run", selection: Binding(get: { run.persistentModelID }, set: { id in
                 guard let next = runs.first(where: { $0.persistentModelID == id }), next.persistentModelID != run.persistentModelID else { return }
@@ -161,7 +161,7 @@ struct MotionView: View {
                 replay = nil
                 run = next
             })) {
-                ForEach(near, id: \.persistentModelID) { Text("Run \($0.number), \(Show.clock($0.start))").tag($0.persistentModelID) }
+                ForEach(near, id: \.persistentModelID) { Text("Run \($0.number), \(Show.clock($0.shownStart))").tag($0.persistentModelID) }
             }
         } label: { Label("Run \(run.number)", systemImage: "chevron.up.chevron.down").labelStyle(.titleAndIcon).font(MosFont.of(14, .medium)) }
     }

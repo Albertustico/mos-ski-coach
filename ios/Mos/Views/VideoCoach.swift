@@ -212,7 +212,7 @@ struct VideoCoach: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Run \(run.number)").font(MosFont.of(18, .semibold))
-                Text(run.start.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB")))).font(MosFont.of(12, .medium))
+                Text(run.shownStart.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB")))).font(MosFont.of(12, .medium))
             }
             Spacer()
             Button {
