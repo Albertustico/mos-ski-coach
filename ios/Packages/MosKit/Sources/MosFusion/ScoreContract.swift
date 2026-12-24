@@ -22,6 +22,11 @@ public struct ScoreContract: Equatable, Sendable {
         }
     }
 
+    /// Whether runs of this score version are weighed by contracts. Everything older keeps the weights it was made with.
+    public static func applies(to version: String?) -> Bool {
+        version != nil && version != "alto-iq.best8.1" && version != "alto-iq.best8.2"
+    }
+
     /// 0...160
     public func value(_ q: TurnQuality) -> Int {
         let weighted = balance * q.balance + edging * q.edging + rotary * q.rotary + rhythm * q.rhythm

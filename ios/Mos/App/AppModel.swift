@@ -1305,7 +1305,7 @@ final class AppModel {
     // MARK: crew
 
     func updateCrew() {
-        let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.countsInTotals }
+        let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.countsInTotals }.sorted { $0.start < $1.start }
         let best = runs.map(\.summary).comparableScores.max() ?? 0
         let edge = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.map(\.medianEdge).max() ?? 0
         let moguls = runs.filter(\.rough).map(\.summary).comparableScores.max() ?? 0
@@ -1370,7 +1370,7 @@ extension AppModel {
             reply = turns == 0 ? missing : "\(missed ? "At least " : "")\(turns) turns in completed runs today."
         case .runs: reply = "\(today.count) completed runs today."
         case .streak: reply = "Longest Active Coach streak, \(longest)."
-        case .best: reply = runs.map(\.summary).comparableScores.max().map { "Best \(ScoreName.title), \($0)." } ?? missing
+        case .best: reply = runs.reversed().map(\.summary).bestScoreSentence ?? missing
         case .speed:
             let phase = voicePhase(live)
             guard phase.resting else { return }
@@ -1391,7 +1391,7 @@ extension AppModel {
         var rated = [RunSummary](), even = 0, chain = 0
         var early = false
         var snow = Set<String>()
-        for r in runs where r.summary.countsInTotals {
+        for r in runs.sorted(by:{ $0.start < $1.start }) where r.summary.countsInTotals {
             days[cal.startOfDay(for:r.start),default:0] += r.descent
             if cal.component(.hour,from:r.start) < 9 && r.descent > 0 { early = true }
             let s = r.summary
@@ -1414,9 +1414,8 @@ extension AppModel {
             }
         }
         // a new score version does not take a trophy back
-        let kept = (UserDefaults.standard.stringArray(forKey:"awards29") ?? []).compactMap { name in Trophy.wall(iq:0,even:0,chain:0,vertical:0,early:false,conditions:0).first { $0.name == name && name.hasPrefix("Ski:IQ") }?.goal }
-        let best = max(rated.comparableScores.max() ?? 0,kept.max() ?? 0)
-        awards = Trophy.wall(iq:best,even:even,chain:chain,vertical:Int(days.values.max() ?? 0),early:early,conditions:snow.count)
+        let earned = Set(UserDefaults.standard.stringArray(forKey:"awards29") ?? [])
+        awards = Trophy.wall(runs:rated,earned:earned,even:even,chain:chain,vertical:Int(days.values.max() ?? 0),early:early,conditions:snow.count)
         let unlocked = awards.filter(\.unlocked)
         let d = UserDefaults.standard
         let known = Set(d.stringArray(forKey:"awards29") ?? [])

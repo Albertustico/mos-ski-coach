@@ -37,7 +37,7 @@ struct SeasonIndex {
         for run in runs where run.summary.rated && run.summary.countsInTotals {
             if Task.isCancelled { return result }
             let turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }
-            let parts = SkillSegment.split(turns.sorted { $0.start < $1.start })
+            let parts = SkillSegment.split(turns.sorted { $0.start < $1.start }, scoreVersion: run.summary.scoreVersion)
             for i in parts.indices.reversed() {
                 result.append(Entry(day: run.start, run: run.persistentModelID, number: run.number, part: i, segment: parts[i]))
             }
@@ -52,9 +52,10 @@ struct SeasonIndex {
         top(on: day)?.segment.iq
     }
     func top(on day: Date) -> Entry? {
-        ActivityPick.best(entries, on: day, date: \.day, score: \.segment.iq)
+        entries.filter { Calendar.current.isDate($0.day, inSameDayAs: day) }.bestLikeNewest(\.segment)
     }
-    var top: Entry? { entries.max { $0.segment.iq < $1.segment.iq } }
+    /// The best of the style skied last. Styles are not ranked against each other.
+    var top: Entry? { entries.bestLikeNewest(\.segment) }
     var best: SkillSegment? { top?.segment }
 }
 

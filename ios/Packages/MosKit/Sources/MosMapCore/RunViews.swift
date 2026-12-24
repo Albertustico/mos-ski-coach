@@ -66,15 +66,6 @@ public enum HeightBetweenRuns {
     }
 }
 
-/// Which scored part the shortcuts "Most recent" and "Day best" open.
-public enum ActivityPick {
-    /// The highest score of that day. `newestFirst` is in order of time, so of equal scores the newest one is taken.
-    public static func best<Entry>(_ newestFirst: [Entry], on day: Date, calendar: Calendar = .current,
-                                   date: (Entry) -> Date, score: (Entry) -> Int) -> Entry? {
-        newestFirst.filter { calendar.isDate(date($0), inSameDayAs: day) }.max { score($0) < score($1) }
-    }
-}
-
 /// Numbers that the turn screens work out from the stored turns.
 public enum TurnAverages {
     /// Turns per minute over the whole set: their number divided by their time, not the mean of the single tempos.

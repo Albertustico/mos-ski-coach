@@ -31,13 +31,17 @@ extension Discipline {
 }
 
 public extension Sequence where Element == RunSummary {
-    /// The scores that may be compared with each other: those of the newest score version among the runs. Older ones only
-    /// count as long as there is no newer one. In the order of the runs, all styles together: good for "best of all" and
-    /// never for a ranking of styles or for progress, see `scoreGroup`.
+    /// The scores that may be compared with each other: those of the same style and score version as the latest scored run
+    /// (`scoreGroup`). The runs have to be in order of time, the oldest first.
     var comparableScores: [Int] {
         let rated = filter { $0.altoIQ != nil }
-        let newest = rated.compactMap(\.scoreVersion).max { $0.compare($1, options: .numeric) == .orderedAscending }
-        return rated.filter { $0.scoreVersion == newest }.compactMap(\.altoIQ)
+        return rated.filter { $0.scoreGroup == rated.last?.scoreGroup }.compactMap(\.altoIQ)
+    }
+    /// "Best Alto:IQ in short turns, 120." nil without a score.
+    var bestScoreSentence: String? {
+        guard let best = comparableScores.max() else { return nil }
+        let style = filter { $0.altoIQ != nil }.last?.score?.style
+        return "Best \(ScoreName.title)\(style.map { " in " + $0.title.lowercased() } ?? ""), \(best)."
     }
 }
 

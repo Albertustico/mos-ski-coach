@@ -514,6 +514,37 @@ final class PracticeTests: XCTestCase {
         XCTAssertNil(try summary(7).scoreWeighting)
     }
 
+    func testTheSpokenBestIsOfTheStyleSkiedLast() throws {
+        let long = try summary(9), short = try summary(9) { $0.prediction?.kind = .short; $0.quality?.rotary = 60 }
+        XCTAssertEqual([long, short].bestScoreSentence, "Best Alto:IQ in short turns, 118.")
+        XCTAssertEqual([short, long].bestScoreSentence, "Best Alto:IQ in long turns, 128.")
+        XCTAssertEqual(PersonalRecords([long, short]).iq, 118)
+        XCTAssertNil([try summary(7)].bestScoreSentence)
+        var old = long; old.scoreVersion = nil; old.score = nil; old.moIQ = 150
+        XCTAssertEqual([old].bestScoreSentence, "Best Alto:IQ, 150.")
+        XCTAssertEqual([old, long].bestScoreSentence, "Best Alto:IQ in long turns, 128.")
+    }
+
+    func testTrophiesNeedAValidScoreAndStay() throws {
+        func clubs(_ runs: [RunSummary], _ earned: Set<String> = []) -> [Int] {
+            Trophy.wall(runs: runs, earned: earned, even: 0, chain: 0, vertical: 0, early: false, conditions: 0)
+                .filter { $0.unlocked }.map(\.goal)
+        }
+        let long = try summary(9), short = try summary(9) { $0.prediction?.kind = .short; $0.quality?.rotary = 60 }
+        XCTAssertEqual(clubs([long]), [100, 110, 120])
+        XCTAssertEqual(clubs([long, short]), [100, 110, 120], "each run stands for itself, the last style takes nothing away")
+        XCTAssertEqual(clubs([short]), [100, 110])
+        // not from an older way of computing it, a run without eight turns, one with a gap or an interrupted one
+        var old = long; old.scoreVersion = nil; old.score = nil; old.moIQ = 150
+        var gap = long; gap.hasGap = true
+        var cut = long; cut.interrupted = true
+        for run in [old, gap, cut, try summary(7)] { XCTAssertEqual(clubs([run]), []) }
+        // what was earned stays
+        XCTAssertEqual(clubs([short], ["Ski:IQ 140 Club", "Peak Angle 60"]), [100, 110, 120, 130, 140])
+        let open = try XCTUnwrap(Trophy.wall(runs: [long, short], earned: [], even: 0, chain: 0, vertical: 0, early: false, conditions: 0).first { $0.goal == 130 })
+        XCTAssertEqual(open.value, 118, "progress is the best of the style skied last")
+    }
+
     func testBestAndMostRecentAreOfOneStyle() throws {
         let long = try summary(9), short = try summary(9) { $0.prediction?.kind = .short; $0.quality?.rotary = 60 }
         XCTAssertEqual(short.altoIQ, 118)

@@ -97,7 +97,7 @@ struct HomeTab: View {
     }
 
     private var hero: some View {
-        let best = index.entries(year).max { $0.segment.iq < $1.segment.iq }
+        let best = index.entries(year).bestLikeNewest(\.segment)
         let counted = season.counted
         let days = Set(counted.map { Calendar.current.startOfDay(for: $0.start) }).count
         let banner = HStack(spacing: 12) {
@@ -218,7 +218,7 @@ struct ProfileView: View {
     @State private var problem = ""
 
     private var bests: [Discipline: Int] {
-        Dictionary(grouping: index.entries.map(\.segment), by: \.discipline).compactMapValues { $0.map(\.iq).max() }
+        Dictionary(grouping: index.entries.map(\.segment).comparable { $0 }, by: \.discipline).compactMapValues { $0.map(\.iq).max() }
     }
 
     var body: some View {

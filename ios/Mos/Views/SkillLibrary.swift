@@ -109,7 +109,7 @@ struct CoachingTab: View {
 
     /// Points between the best score of the first day in this style and the best of the season. nil without a second day or a gain.
     private var gain: Int? {
-        let own = entries.filter { $0.segment.discipline == discipline }
+        let own = entries.comparable(\.segment).filter { $0.segment.discipline == discipline }
         guard let first = own.map(\.day).min(), let best = own.map(\.segment.iq).max(),
               let start = own.filter({ Calendar.current.isDate($0.day, inSameDayAs: first) }).map(\.segment.iq).max(), best > start else { return nil }
         return best - start
@@ -169,7 +169,7 @@ struct CoachingTab: View {
 
     /// The segments behind `SkillReport.leaders`.
     private var top: [SeasonIndex.Entry] {
-        Array(entries.prefix(50).filter { $0.segment.discipline == discipline }.sorted { $0.segment.iq > $1.segment.iq }.prefix(5))
+        Array(entries.prefix(50).comparable(\.segment).filter { $0.segment.discipline == discipline }.sorted { $0.segment.iq > $1.segment.iq }.prefix(5))
     }
 
     private func performance(_ report: SkillReport) -> some View {

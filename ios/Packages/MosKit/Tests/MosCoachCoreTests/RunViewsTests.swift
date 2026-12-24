@@ -50,16 +50,6 @@ final class RunViewsTests: XCTestCase {
         XCTAssertNil(HeightBetweenRuns.gain(from: end(1, 0, nil), to: end(1, 0.2, 1500)))
         XCTAssertNil(HeightBetweenRuns.gain(from: end(1, 0, 1480), to: end(1, 0.2, 1500)))
     }
-
-    func testDayBestTakesTheNewestOfEqualScores() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
-        // newest first, as the season index is ordered
-        let parts: [(id: String, date: Date, score: Int)] = [("late", day(2), 130), ("early", day(1), 130), ("lower", day(0), 121), ("before", day(-48), 150)]
-        let best = ActivityPick.best(parts, on: day(1), calendar: calendar, date: \.date, score: \.score)
-        XCTAssertEqual(best?.id, "late")
-        XCTAssertNil(ActivityPick.best(parts, on: day(96), calendar: calendar, date: \.date, score: \.score))
-    }
 }
 
 final class TurnAveragesTests: XCTestCase {
