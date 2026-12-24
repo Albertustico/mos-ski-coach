@@ -57,9 +57,8 @@ struct IQDetail: View {
     private func scores(_ q: TurnQuality) -> [Double] { [q.balance,q.edging,q.rotary,q.rhythm] }
 
     var body: some View {
-        NavigationStack {
+        RouteStack {
             content.toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }
         .foregroundStyle(MosColor.text).buttonStyle(.plain)
         .task { await compare() }

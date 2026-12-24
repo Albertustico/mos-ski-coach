@@ -24,7 +24,7 @@ struct RiderWall: View {
     }
     var body: some View {
         let ranking = ranking
-        NavigationStack {
+        RouteStack {
             Form {
                 Section("Rider data") {
                     Picker("Ability",selection:$level) {
@@ -83,7 +83,6 @@ struct RiderWall: View {
             .scrollContentBackground(.hidden).background(MosColor.background)
             .pageTitle("Rider", root: true)
             .toolbar { Button("Save") { complete = true; dismiss() } }
-            .navigationDestination(for:Route.self) { RouteScreen(route:$0) }
         }
         .scoreCurtain(.sheet)
     }

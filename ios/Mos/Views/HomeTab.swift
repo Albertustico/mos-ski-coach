@@ -56,6 +56,7 @@ struct HomeTab: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }
+        .environment(\.pushRoute) { path.append($0) }
         .sheet(isPresented: $history) { HomeView() }
         #if DEBUG
         .onAppear { if UserDefaults.standard.string(forKey: "review") == "44" { year = SeasonIndex.year(of: Date()) - 1 } }

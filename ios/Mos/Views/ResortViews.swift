@@ -46,6 +46,35 @@ struct ResortData: Sendable {
     }
 }
 
+/// A resort page as a value on the path of More. A run opened from the progress of a piste then lands on top of these
+/// pages; a link with its view built in would be thrown off the stack by that, and Back would skip it.
+struct ResortPage: Hashable {
+    enum Target { case area(Int), map(PisteDirectory.Entry), progress(PisteDirectory.Entry) }
+    var data: ResortData
+    var target: Target
+
+    private var key: String {
+        switch target {
+        case .area(let area): "area \(area)"
+        case .map(let entry): "map \(entry.id)"
+        case .progress(let entry): "progress \(entry.id)"
+        }
+    }
+    static func == (a: ResortPage, b: ResortPage) -> Bool { a.key == b.key }
+    func hash(into hasher: inout Hasher) { hasher.combine(key) }
+}
+
+struct ResortScreen: View {
+    let page: ResortPage
+    var body: some View {
+        switch page.target {
+        case .area(let area): AreaView(data: page.data, area: area)
+        case .map(let entry): PisteMapView(data: page.data, entry: entry)
+        case .progress(let entry): PisteProgressView(directory: page.data.directory, entry: entry)
+        }
+    }
+}
+
 private enum PisteLook {
     static func color(_ kind: String?) -> Color {
         switch kind {
@@ -188,7 +217,7 @@ struct ResortsView: View {
         ForEach(hits) { entry in
             let ridden = entry.area.map { data.progress[$0]?.ridden.contains(entry.id) == true } ?? false
             let row = PisteRow(entry: entry, area: entry.area.map { data.directory.areas[$0].name } ?? "", ridden: ridden)
-            NavigationLink { PisteMapView(directory: data.directory, entry: entry) } label: { row.instrumentCard(26) }
+            NavigationLink(value: ResortPage(data: data, target: .map(entry))) { row.instrumentCard(26) }
         }
         if hits.count == 80 { Text("More matches. Type more to narrow them down.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
     }
@@ -201,7 +230,7 @@ struct ResortsView: View {
     }
 
     private func link(_ data: ResortData, _ area: Int, _ detail: String = "") -> some View {
-        NavigationLink { AreaView(data: data, area: area) } label: { AreaRow(name: data.directory.areas[area].name, detail: detail) }
+        NavigationLink(value: ResortPage(data: data, target: .area(area))) { AreaRow(name: data.directory.areas[area].name, detail: detail) }
     }
 }
 
@@ -237,7 +266,7 @@ struct AreaView: View {
                         .font(MosFont.of(13)).foregroundStyle(MosColor.secondary).padding(.top, 8)
                 }
                 ForEach(entries) { entry in
-                    NavigationLink { PisteMapView(directory: data.directory, entry: entry) } label: {
+                    NavigationLink(value: ResortPage(data: data, target: .map(entry))) {
                         PisteRow(entry: entry, ridden: progress?.ridden.contains(entry.id) == true).instrumentCard(26)
                     }.foregroundStyle(MosColor.text)
                 }
@@ -253,17 +282,18 @@ struct AreaView: View {
 
 /// One piste or lift, centred and highlighted on the offline map.
 struct PisteMapView: View {
-    var directory: PisteDirectory
+    var data: ResortData
     var entry: PisteDirectory.Entry
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        MosMapView(styleVersion: model.maps.version).dayStyle(true).highlight(directory.shape(of: entry.id))
+        let directory = data.directory
+        return MosMapView(styleVersion: model.maps.version).dayStyle(true).highlight(directory.shape(of: entry.id))
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .bottom) {
                 VStack(spacing: 6) {
                     if !entry.isLift && entry.isNamed {
-                        NavigationLink { PisteProgressView(directory: directory, entry: entry) } label: {
+                        NavigationLink(value: ResortPage(data: data, target: .progress(entry))) {
                             AreaRow(name: "Your progress on this piste").instrumentCard(26)
                         }
                     }

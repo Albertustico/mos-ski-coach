@@ -189,7 +189,7 @@ struct CoachingTab: View {
     }
 
     private func performance(_ report: SkillReport) -> some View {
-        NavigationStack {
+        RouteStack {
             ScrollView {
                 VStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 18) {
@@ -219,7 +219,6 @@ struct CoachingTab: View {
             }.background(MosColor.background).foregroundStyle(MosColor.text)
                 .pageTitle("Recent performance", root: true)
                 .toolbar { Button("Done") { leaders = false } }
-                .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }.buttonStyle(.plain)
     }
 }

@@ -65,7 +65,7 @@ struct RootView: View {
     @AppStorage("riderSetup") private var riderSetup = false
     @State private var tab = MainTab.home
     @State private var path = [Route]()
-    @State private var more = [MorePage]()
+    @State private var more = NavigationPath()
     @State private var lesson: SkillRoute?
     @State private var index = SeasonIndex()
     @State private var showRider = false
@@ -88,7 +88,7 @@ struct RootView: View {
             case .ski:
                 SkiScreen(index: index, start: skiStart) { page in
                     skiStart = .none
-                    if let page { more = [page]; tab = .more } else { tab = .home }
+                    if let page { more = NavigationPath([page]); tab = .more } else { tab = .home }
                 }
             case .community: CommunityTab { tab = .ski }.scoreCurtain(.tab)
             case .more: MoreTab(runs: runs, path: $more) { tab = .ski }
@@ -98,7 +98,7 @@ struct RootView: View {
         .background(MosColor.background.ignoresSafeArea())
         .font(MosFont.of(15)).foregroundStyle(MosColor.text).tint(MosColor.iceBlue)
         .buttonStyle(.plain)
-        .environment(\.openSki) { path = []; more = []; tab = .ski }
+        .environment(\.openSki) { path = []; more = NavigationPath(); tab = .ski }
         .task(id: runs.map { RunKey(id: $0.persistentModelID, summary: $0.summaryData, turns: $0.turnCount) }) { await rebuild() }
         .task {
             // from the sessions, not the runs: a day whose last run was deleted may still have to leave Health
@@ -200,7 +200,7 @@ struct RootView: View {
     /// A second tap on the open tab goes back to its first screen.
     private func choose(_ item: MainTab) {
         if tab == item {
-            path = []; more = []; lesson = nil
+            path = []; more = NavigationPath(); lesson = nil
         } else { tab = item }
     }
 
@@ -264,14 +264,14 @@ struct RootView: View {
         }
         func detail(_ kind: ReviewSeed.Case) { open(kind) { [.run($0.persistentModelID)] } }
         switch id {
-        case 1: tab = .more; more = [.lesson]
+        case 1: tab = .more; more = NavigationPath([MorePage.lesson])
         case 2: tab = .more
-        case 3: tab = .more; more = [.settings]
+        case 3: tab = .more; more = NavigationPath([MorePage.settings])
         case 4: tab = .coaching
         case 5: tab = .ski; skiStart = .modes
         case 6: tab = .ski
         case 7: tab = .community
-        case 8: tab = .more; more = [.audio]
+        case 8: tab = .more; more = NavigationPath([MorePage.audio])
         case 9: open { [.day($0.shownStart)] }
         case 11: tab = .coaching
         case 12: tab = .coaching; lesson = SkillRoute(card: PathSkill(.grip, .carving))
@@ -313,8 +313,8 @@ struct RootView: View {
         case 48: tab = .ski; model.prefer(phone: true); if !model.active { model.toggleSession() }; skiStart = .cockpit
         case 49: path = [.profile]
         case 50: reviewSheet = .history
-        case 51: tab = .more; more = [.video]
-        case 52: tab = .more; more = [.history]
+        case 51: tab = .more; more = NavigationPath([MorePage.video])
+        case 52: tab = .more; more = NavigationPath([MorePage.history])
         case 53: showRider = true
         case 54: reviewSheet = .friends
         case 55: reviewMotion = reviewRun(nil)

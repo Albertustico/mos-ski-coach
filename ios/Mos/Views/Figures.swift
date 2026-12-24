@@ -495,9 +495,8 @@ struct RouteSheetView: View {
     @Environment(\.dismiss) private var dismiss
     let route: Route
     var body: some View {
-        NavigationStack {
+        RouteStack {
             RouteScreen(route: route).environment(\.pageRoot, true)
-                .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }.foregroundStyle(MosColor.text).buttonStyle(.plain).presentationDragIndicator(.visible)
     }

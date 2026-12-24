@@ -24,7 +24,7 @@ struct HomeView: View {
 
     var body: some View {
         let points = points
-        NavigationStack {
+        RouteStack {
             ScrollView {
                 VStack(spacing: 15) {
                     history(points)
@@ -36,7 +36,6 @@ struct HomeView: View {
             .background(MosColor.background).foregroundStyle(MosColor.text).buttonStyle(.plain)
             .pageTitle("Score history", root: true)
             .toolbar { Button("Done") { dismiss() } }
-            .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
         }
         .sheet(item: $detail) { run in IQDetail(title: "Run \(run.number), \(Show.shortDay(run.shownStart))", quality: run.summary.scoredQuality, rows: RunAnalysis.of(run).rows, run: run) }
         .scoreCurtain(.sheet)

@@ -68,7 +68,8 @@ struct RowLabel: View {
 struct MoreTab: View {
     @Environment(AppModel.self) private var model
     let runs: [Run]
-    @Binding var path: [MorePage]
+    /// Untyped, because the pages here lead on to runs and resorts. A path of `MorePage` alone would not take their links.
+    @Binding var path: NavigationPath
     let openSki: () -> Void
     @State private var rider = false
 
@@ -105,7 +106,9 @@ struct MoreTab: View {
             .pageTitle("More", root: true)
             .navigationDestination(for: MorePage.self) { MorePageView(page: $0, openSki: openSki) }
             .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
+            .navigationDestination(for: ResortPage.self) { ResortScreen(page: $0) }
         }
+        .environment(\.pushRoute) { path.append($0) }
         .sheet(isPresented: $rider) { RiderWall(runs: runs) }
     }
     private func link(_ title: String, _ symbol: String, _ page: MorePage, _ value: String = "") -> some View {

@@ -98,6 +98,27 @@ enum Route: Hashable {
     case recap(Int)
 }
 
+private struct PushRouteKey: EnvironmentKey { static let defaultValue: (Route) -> Void = { _ in } }
+
+extension EnvironmentValues {
+    /// Opens a screen from code, for example from a pin on a map. It goes onto the path like a tapped link: a screen pushed
+    /// beside the path would be thrown away by the next link on it, and Back would skip it. Every stack with routes sets this.
+    var pushRoute: (Route) -> Void {
+        get { self[PushRouteKey.self] }
+        set { self[PushRouteKey.self] = newValue }
+    }
+}
+
+/// A navigation stack of routes for a sheet, which has no path of its own outside.
+struct RouteStack<Root: View>: View {
+    @State private var path = [Route]()
+    @ViewBuilder var root: Root
+    var body: some View {
+        NavigationStack(path: $path) { root.navigationDestination(for: Route.self) { RouteScreen(route: $0) } }
+            .environment(\.pushRoute) { path.append($0) }
+    }
+}
+
 /// Resolves a route to its screen and handles a run that has been deleted meanwhile.
 struct RouteScreen: View {
     let route: Route
@@ -126,7 +147,7 @@ struct RouteScreen: View {
 
     @ViewBuilder private func found<Content: View>(_ id: PersistentIdentifier, @ViewBuilder _ content: (Run) -> Content) -> some View {
         if let run = run(id) { content(run) } else {
-            Text("This run has been deleted.").frame(maxWidth: .infinity, maxHeight: .infinity).background(MosColor.tile)
+            Text("This run has been deleted.").frame(maxWidth: .infinity, maxHeight: .infinity).background(MosColor.tile).pageTitle("", color: MosColor.tile)
         }
     }
 }
@@ -142,7 +163,7 @@ struct DayView: View {
     let runs: [Run]
     private struct Spot: Equatable { var run: PersistentIdentifier; var segment: Int? }
     @State private var spot: Spot?
-    @State private var open: Route?
+    @Environment(\.pushRoute) private var push
     /// Tracks of all counted runs of the day. Shown until a row or the map is tapped.
     @State private var dayTrack: [TrackPoint] = []
 
@@ -194,7 +215,6 @@ struct DayView: View {
         .ignoresSafeArea(edges: .top)
         .mapPage()
         .foregroundStyle(MosColor.text)
-        .navigationDestination(item: $open) { RouteScreen(route: $0) }
         .task(id: whole.map(\.persistentModelID)) {
             dayTrack = DayTrack.join(whole.map { .init(start: $0.start.timeIntervalSinceReferenceDate, points: RunAnalysis.of($0).track) })
         }
@@ -247,7 +267,7 @@ struct DayView: View {
             .pins(pins)
             .onSelection { pin in
                 guard let n = Int(pin), list.indices.contains(n) else { return }
-                open = .segment(list[n].key.run.persistentModelID, list[n].key.segment)
+                push(.segment(list[n].key.run.persistentModelID, list[n].key.segment))
             }
             .onTap { lat, lon, reach in
                 for run in whole {
@@ -278,7 +298,7 @@ struct DayView: View {
             MosMapView(track: a.track, fitTrack: true, styleVersion: model.maps.version)
                 .dayStyle(light).colour(edge ? .edge : .speed)
                 .pins(pins(a, chosen?.run == id ? chosen?.segment : nil))
-                .onSelection { pin in open = Int(pin).map { .segment(id, $0) } }
+                .onSelection { pin in if let i = Int(pin) { push(.segment(id, i)) } }
                 .onTap { lat, lon, reach in
                     guard let turn = a.turn(lat, lon, within: reach) else { return }
                     if let i = a.segments.firstIndex(where: { $0.turnRange.contains(turn) }) { spot = Spot(run: id, segment: i) }
@@ -371,7 +391,7 @@ struct DayView: View {
                 }.frame(minHeight: 70).contentShape(Rectangle())
             }
             .accessibilityHint("Shows the segment on the map")
-            .accessibilityAction(named: "Open segment") { open = .segment(id, i) }
+            .accessibilityAction(named: "Open segment") { push(.segment(id, i)) }
             if on { arrow(.segment(id, i), "Open segment") }
         }
         .padding(.leading, 20).padding(.trailing, on ? 1 : 22).frame(minHeight: 70)
@@ -399,7 +419,7 @@ struct DayView: View {
                     Spacer()
                     Text(text).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.trailing)
                 }.frame(minHeight: 70).contentShape(Rectangle())
-            }.accessibilityHint("Shows the run on the map").accessibilityAction(named: "Open run") { open = .run(id) }
+            }.accessibilityHint("Shows the run on the map").accessibilityAction(named: "Open run") { push(.run(id)) }
             if on { arrow(.run(id), "Open run") }
         }
         .padding(.leading, 20).padding(.trailing, on ? 1 : 22).frame(minHeight: 70)
