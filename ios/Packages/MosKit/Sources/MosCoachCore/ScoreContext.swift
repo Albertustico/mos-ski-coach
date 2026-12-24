@@ -31,12 +31,13 @@ extension Discipline {
 }
 
 public extension Sequence where Element == RunSummary {
-    /// The scores that may be compared with each other: those of the present score version, or the older ones if there
-    /// is none yet. In the order of the runs.
+    /// The scores that may be compared with each other: those of the newest score version among the runs. Older ones only
+    /// count as long as there is no newer one. In the order of the runs, all styles together: good for "best of all" and
+    /// never for a ranking of styles or for progress, see `scoreGroup`.
     var comparableScores: [Int] {
         let rated = filter { $0.altoIQ != nil }
-        let current = rated.filter { $0.scoreVersion == AltoScore.currentVersion }
-        return (current.isEmpty ? rated.filter { $0.scoreVersion == nil } : current).compactMap(\.altoIQ)
+        let newest = rated.compactMap(\.scoreVersion).max { $0.compare($1, options: .numeric) == .orderedAscending }
+        return rated.filter { $0.scoreVersion == newest }.compactMap(\.altoIQ)
     }
 }
 
