@@ -220,6 +220,12 @@ public final class MosStore {
         try? context.save()
     }
 
+    /// Only what is known about the sensor. Runs do not refer to it.
+    public func forgetSensor(_ side: Side) {
+        for d in (try? context.fetch(FetchDescriptor<DeviceInfo>())) ?? [] where d.side == side.rawValue { context.delete(d) }
+        try? context.save()
+    }
+
     /// All runs as readable JSON, without the track. Values that were not measured are null.
     public func export() throws -> URL {
         struct Row: Encodable { var start: Date; var end: Date; var number: Int; var summary: JSONValue }

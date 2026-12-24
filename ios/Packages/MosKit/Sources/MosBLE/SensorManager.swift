@@ -57,6 +57,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
 
     private var central: CBCentralManager?
     private let links: [Side: Link] = [.left: Link(), .right: Link()]
+    private let pairing = SensorPairing()
     private var streaming = false
     private var syncTimer: DispatchSourceTimer?
 
@@ -107,7 +108,47 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Drops the sensor of this side and looks for another one. Call it on `queue`. Refused while the sensors are recording.
+    public func forget(_ side: Side) -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !streaming, let link = links[side] else { return false }
+        if let old = link.peripheral {
+            old.delegate = nil
+            // without Bluetooth there is no connection to end
+            if let central, central.state == .poweredOn { central.cancelPeripheralConnection(old) }
+        }
+        pairing.forget(side)
+        link.peripheral = nil
+        link.characteristics = [:]
+        link.restart()
+        link.checked = false
+        link.attempt = 0
+        // the count goes on, so that nothing of the old sensor passes for a value of the next connection
+        var info = SensorInfo()
+        info.epoch = link.info.epoch
+        link.info = info
+        onInfo?(side, info)
+        if central?.state == .poweredOn { onProblem?(nil) }      // it may have been about this sensor, otherwise it comes back with the next status
+        searchAgain()
+        return true
+    }
+
+    /// The forgotten sensor of this side may be paired again.
+    public func readmit(_ side: Side) {
+        queue.async { [self] in
+            pairing.readmit(side)
+            searchAgain()
+        }
+    }
+
     // MARK: internals
+
+    /// A running search reports every sensor only once, also one that was ignored.
+    private func searchAgain() {
+        guard let central, central.state == .poweredOn else { return }
+        central.stopScan()
+        scanIfNeeded()
+    }
 
     private func write(_ command: MosProtocol.Command, _ side: Side) {
         guard let link = links[side], link.info.connected, let ch = link.characteristics[Self.control] else { return }
@@ -124,22 +165,16 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         write(.timeSync(MosClock.milliseconds), side)
     }
 
-    private func side(of p: CBPeripheral, name: String? = nil) -> Side? {
-        if let known = Side.allCases.first(where: { links[$0]?.peripheral?.identifier == p.identifier }) { return known }
-        switch name ?? p.name {
-        case "MOS_LEFT": return .left
-        case "MOS_RIGHT": return .right
-        default: return Side.allCases.first { UserDefaults.standard.string(forKey: Self.key($0)) == p.identifier.uuidString }
-        }
+    /// The side a connected sensor is used for. nil for one that was forgotten and still reports something.
+    private func side(of p: CBPeripheral) -> Side? {
+        Side.allCases.first { links[$0]?.peripheral?.identifier == p.identifier }
     }
-
-    private static func key(_ side: Side) -> String { "sensor.\(side.rawValue)" }
 
     private func adopt(_ p: CBPeripheral, side: Side) {
         links[side]?.peripheral = p
         links[side]?.info.identifier = p.identifier
         p.delegate = self
-        UserDefaults.standard.set(p.identifier.uuidString, forKey: Self.key(side))
+        pairing.pair(p.identifier, as: side)
     }
 
     private func connect(_ side: Side) {
@@ -176,7 +211,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
 extension SensorManager: CBCentralManagerDelegate {
     public func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         for p in dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? [] {
-            if let s = side(of: p) { adopt(p, side: s) }
+            if let s = pairing.side(of: p.identifier, name: p.name) { adopt(p, side: s) }
         }
     }
 
@@ -198,8 +233,8 @@ extension SensorManager: CBCentralManagerDelegate {
             return
         }
         for side in Side.allCases {
-            if links[side]?.peripheral == nil, let text = UserDefaults.standard.string(forKey: Self.key(side)),
-               let id = UUID(uuidString: text), let p = central.retrievePeripherals(withIdentifiers: [id]).first {
+            if links[side]?.peripheral == nil, let id = pairing.paired(side),
+               let p = central.retrievePeripherals(withIdentifiers: [id]).first {
                 adopt(p, side: side)
             }
             connect(side)
@@ -210,13 +245,14 @@ extension SensorManager: CBCentralManagerDelegate {
     public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                                advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-        guard let s = side(of: peripheral, name: name), links[s]?.peripheral == nil else { return }
+        guard side(of: peripheral) == nil, let s = pairing.side(of: peripheral.identifier, name: name ?? peripheral.name), links[s]?.peripheral == nil else { return }
         adopt(peripheral, side: s)
         connect(s)
         scanIfNeeded()
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard side(of: peripheral) != nil else { central.cancelPeripheralConnection(peripheral); return }
         peripheral.discoverServices([Self.service])
     }
 
@@ -243,7 +279,7 @@ extension SensorManager: CBPeripheralDelegate {
         }
         guard service.uuid == Self.service else { return }
         link.attempt = 0
-        if !link.info.connected { link.info.epoch += 1; link.info.timeGaps = 0 }
+        if !link.info.connected { link.info.epoch += 1; link.info.timeGaps = 0; link.info.packets = 0 }
         link.info.connected = true
         onInfo?(side, link.info)
         syncTime(side)
@@ -257,7 +293,9 @@ extension SensorManager: CBPeripheralDelegate {
             guard link.checked, !link.info.imuError, let p = MosProtocol.decodeImu(data) else { return }
             let now = MosClock.now
             let samples = link.recovery.accept(link.clock.align(p, arrival: now))
-            if samples.first?.afterTimeGap == true { link.info.timeGaps += 1 }      // reported with the next status
+            // both are reported with the next status
+            if !samples.isEmpty { link.info.packets += 1 }
+            if samples.first?.afterTimeGap == true { link.info.timeGaps += 1 }
             // a write without response can get lost, do not wait for the next regular one
             if link.clock.needsSync, now - link.syncedAt > 2 { syncTime(side) }
             packetArrival = now
