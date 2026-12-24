@@ -568,7 +568,7 @@ struct RecapView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Caps(SeasonIndex.name(year), size: 14, color: .white)
                     Caps(best.map { "Season best, " + $0.discipline.rawValue } ?? "Season best", size: 10, color: .white)
-                }
+                }.whiteTextBed()
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible())], alignment: .leading, spacing: 12) {
                 link("Turns made", .turns, counted)

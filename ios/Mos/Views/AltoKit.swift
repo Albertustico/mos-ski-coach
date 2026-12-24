@@ -22,12 +22,16 @@ struct ScoreText: View {
     var color = MosColor.text
     /// A value of a single segment starts at three turns and is not the Alto:IQ: pass "Segment".
     var label: String = ScoreName.title
+    /// Tone of a shade behind the small label, for white text on a bright ground.
+    var bed: Color? = nil
     @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
-        VStack(spacing: 1) {
+        let under: Color = bed.map { $0.opacity(WhiteTextBed.opacity(WhiteTextBed.unit, contrast)) } ?? .clear
+        return VStack(spacing: 1) {
             Text(score.map(String.init) ?? "--").font(MosFont.of(size, .medium)).monospacedDigit()
                 .contentTransition(.numericText())
-            Text(label).font(MosFont.of(max(9, size * 0.42))).lineLimit(1).fixedSize().opacity(contrast == .increased ? 1 : 0.7)
+            Text(label).font(MosFont.of(max(9, size * 0.42))).lineLimit(1).fixedSize().opacity(bed == nil ? 0.7 : 1)
+                .background { Capsule().fill(under).padding(-5).blur(radius: 2) }
         }
         .foregroundStyle(color)
         .accessibilityElement(children: .ignore)
@@ -35,16 +39,49 @@ struct ScoreText: View {
     }
 }
 
+/// Shade behind white text on a bright ground. This is the only place that decides how dark it is. Each value is the
+/// least that reaches 4.5 to 1 for small text and 3 to 1 for large text on the brightest colour behind it.
+enum WhiteTextBed {
+    static let teal = Color(hex: 0x0A5258)      // the dark tone of the season gradient
+    static let blue = Color(hex: 0x10324A)      // of the blue end
+    static let small = 0.68                     // captions, directly behind them
+    static let tile = 0.45                      // the whole score tile, enough for the large number
+    static let unit = 0.42                      // added behind the small word under the number
+    static let portrait = 0.61
+    /// With Increase Contrast nothing is lighter than this.
+    static let increased = 0.8
+    static func opacity(_ standard: Double, _ contrast: ColorSchemeContrast) -> Double {
+        contrast == .increased ? max(standard, increased) : standard
+    }
+}
+
+private struct BedBehindWhiteText: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    func body(content: Content) -> some View {
+        let fill: Color = WhiteTextBed.teal.opacity(WhiteTextBed.opacity(WhiteTextBed.small, contrast))
+        // soft edge: it starts far enough outside, so that it is whole where the letters are. Nothing moves.
+        return content.background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(fill).padding(-8).blur(radius: 3) }
+    }
+}
+
+extension View {
+    func whiteTextBed() -> some View { modifier(BedBehindWhiteText()) }
+}
+
 /// Pale square with the score, set into gradient and dark capsules.
 struct ScoreTile: View {
     var score: Int?
     var color = Color.white
     var label: String = ScoreName.title
+    /// nil on a dark card, where the pale tile of the reference is readable as it is.
+    var tone: Color? = WhiteTextBed.teal
     @Environment(\.colorSchemeContrast) private var contrast
-    /// With Increase Contrast, white on a bright gradient gets a dark bed.
-    private var back: Color { contrast == .increased && color == .white ? MosColor.navy.opacity(0.8) : color.opacity(0.18) }
+    private var back: Color {
+        guard let tone, color == .white else { return color.opacity(0.18) }
+        return tone.opacity(WhiteTextBed.opacity(WhiteTextBed.tile, contrast))
+    }
     var body: some View {
-        ScoreText(score: score, size: 26, color: color, label: label)
+        ScoreText(score: score, size: 26, color: color, label: label, bed: color == .white ? tone : nil)
             .padding(.horizontal, 4).frame(minWidth: 79, minHeight: 80)
             .background(back, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
@@ -151,8 +188,9 @@ struct LevelBadge: View {
         .dynamicTypeSize(...DynamicTypeSize.large)
         .background {
             if filled {
-                // the reference shows levels 13 to 20 darker and 22 to 30 brighter
-                LevelShield().fill((level ?? 0) > 20 ? Color(hex: 0x10D7C3) : Color(hex: 0x04B5A5))
+                // the reference shows levels 13 to 20 darker and 22 to 30 brighter, here in the same hues but dark enough
+                // for white text: 5.7 and 4.5 to 1
+                LevelShield().fill((level ?? 0) > 20 ? Color(hex: 0x0A8579) : Color(hex: 0x03746A))
             } else {
                 LevelShield().fill(Color(hex: 0xD3DEE7))
                 LevelShield().stroke(MosColor.grey, lineWidth: 1)

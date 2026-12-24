@@ -43,7 +43,7 @@ struct CoachingTab: View {
                         if !model.hidesScores { seasonBest(report) }
                         ForEach(Array(discipline.cards.enumerated()), id: \.element) { i, item in
                             Button { lesson = SkillRoute(card: item) } label: { card(i, item, report) }
-                                .accessibilityHint(isEstimate(item, report) ? model.levelNote(item, report) : "")
+                                .accessibilityHint(item.leveled ? model.levelNote(item, report) : item.basis)
                         }
                         Text(report.included == 0 ? "Ski three turns in a row in this style to get your first levels."
                              : "Based on your best \(report.included) of the last 50 segments. Estimated from boot motion.")
@@ -119,16 +119,22 @@ struct CoachingTab: View {
     /// White is hard to read on the orange and on the grey without a score.
     private static func seasonText(_ best: Int?) -> Color { (best ?? 0) >= 120 ? .white : Color(hex: 0x25262F) }
 
+    /// The tile takes the tone of its card. The dark card of 120 to 159 needs none.
+    private static func seasonTone(_ best: Int?) -> Color? {
+        guard let best else { return MosColor.navy }
+        return best >= 160 ? WhiteTextBed.teal : best >= 120 ? nil : Color(hex: 0x5A2E14)
+    }
+
     private func seasonBest(_ report: SkillReport) -> some View {
         let best = report.best[discipline]
         return Button { leaders = true } label: {
             HStack {
-                ScoreTile(score: best, label: "Segment")
+                ScoreTile(score: best, label: "Segment", tone: Self.seasonTone(best))
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
                     Caps("Season best", size: 14, color: Self.seasonText(best))
                     if let gain { Text("+\(gain) since season start").font(MosFont.of(12, .medium)).foregroundStyle(Self.seasonText(best)) }
-                }.padding(.trailing, 12)
+                }.modifier(SeasonBed(on: (best ?? 0) >= 160)).padding(.trailing, 12)
             }
             .padding(13).frame(minHeight: 105)
             .background(Self.seasonFill(best), in: RoundedRectangle(cornerRadius: 38, style: .continuous))
@@ -144,27 +150,26 @@ struct CoachingTab: View {
         let earned = model.levels.earned(item)
         let level = earned ?? model.levels.estimate(item, report)
         let recommended = report.recommendedCard == item
-        // only an estimate: the lesson has the whole sentence, VoiceOver reads it on the card too
-        let estimated = isEstimate(item, report)
-        return VStack(alignment: .leading, spacing: 17) {
+        // one short line says what kind of level it is, the whole sentence is in the lesson and read by VoiceOver
+        let state: String? = !item.leveled ? nil : isEstimate(item, report) ? "Estimated · not earned yet" : level == nil ? "No level yet" : nil
+        return VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Caps("Skill \(i + 1)" + (recommended ? " (recommended)" : "") + (estimated ? " · estimate" : ""), size: 11)
-                        .lineLimit(typeSize >= .xLarge ? nil : 1).minimumScaleFactor(0.7).multilineTextAlignment(.leading)   // "estimate" is never cut off
+                VStack(alignment: .leading, spacing: 6) {
+                    Caps("Skill \(i + 1)" + (recommended ? " (recommended)" : ""), size: 11)
+                        .lineLimit(typeSize >= .xLarge ? nil : 1).minimumScaleFactor(0.7).multilineTextAlignment(.leading)
                     Text(item.title).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
+                    if let state { Text(state).font(MosFont.of(12, .medium)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading) }
                 }
                 Spacer()
                 // a grey shield is only an estimate
                 if item.leveled { LevelBadge(level: level, reached: earned != nil) }
             }
-            // a card without a level says why and still shows its reading
+            // a card without a level shows its reading
             if item.leveled {
                 LevelTiles(level: level).opacity(earned == nil ? 0.45 : 1)
-                if !estimated { Text(model.levelNote(item, report)).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading) }
             } else {
                 if let average = report.average(item) { Text("Your average: \(item.text(average))").font(MosFont.of(13, .medium)) }
                 if let note = report.wedgeNote(item) { Text(note).font(MosFont.of(13, .medium)).multilineTextAlignment(.leading) }
-                Text(item.basis).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.leading)
             }
         }
         .padding(.horizontal, 26).padding(.vertical, 20).frame(minHeight: 143)
@@ -266,15 +271,15 @@ struct SkillLesson: View {
                     Text(card.title).font(MosFont.of(15, .medium))
                     Text(card.tip).font(MosFont.of(14)).foregroundStyle(MosColor.secondary).lineSpacing(3)
                     Text(card.basis).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(24).instrumentCard()
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(24).instrumentCard().padding(.bottom, 12)
                 VStack(spacing: 16) {
                     Caps(card.leveled ? "How to level up" : "How to practise", size: 12, color: MosColor.text).frame(maxWidth: .infinity, alignment: .leading)
                     if card.leveled {
                         HStack(spacing: 14) {
-                            LevelBadge(level: current, reached: model.levels.earned(card) != nil, width: 62)
+                            LevelBadge(level: current, reached: model.levels.earned(card) != nil, width: 66)
                             if !model.levels.completed(card) {
                                 Image(systemName: "arrow.right").font(.system(size: 18))
-                                LevelBadge(level: next, reached: false, width: 62)
+                                LevelBadge(level: next, reached: false, width: 66)
                             }
                         }
                     }
@@ -394,7 +399,7 @@ struct DrillDetail: View {
                 story.overlay(alignment: .bottomLeading) {
                     Text(exercise.rawValue).font(MosFont.of(18, .medium)).foregroundStyle(.white)
                         .padding(.horizontal, 15).padding(.bottom, 40).frame(maxWidth: .infinity, minHeight: 130, alignment: .bottomLeading)
-                        .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.6), .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
                         .overlay(alignment: .bottom) { StoryBar().padding(.horizontal, 15).padding(.bottom, 22) }
                 }
                 Text("How do I do it?").font(MosFont.of(16, .semibold)).padding(.horizontal, 22)
@@ -582,5 +587,13 @@ struct TipJournal: View {
                 .pageTitle("Today's tips", color: MosColor.tile, root: true)
                 .toolbar { Button("Done") { dismiss() } }
         }
+    }
+}
+
+/// Only the bright gradient of a best season needs the bed, the dark and the orange card do not.
+private struct SeasonBed: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.whiteTextBed() } else { content }
     }
 }

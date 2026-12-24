@@ -562,7 +562,7 @@ struct StyleView: View {
                         ScoreTile(score: rated.map(\.segment.iq).max(), label: "Segment")
                         Spacer()
                         VStack(spacing: 10) {
-                            Caps("Best ever", size: 12, color: .white)
+                            Caps("Best ever", size: 12, color: .white).whiteTextBed()
                             DisciplineChip(discipline: discipline)
                         }.padding(.trailing, 16)
                     }.padding(12).background(MosColor.coaching, in: RoundedRectangle(cornerRadius: 37, style: .continuous))
