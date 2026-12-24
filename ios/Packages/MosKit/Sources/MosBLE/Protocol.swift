@@ -8,8 +8,6 @@ public enum MosProtocol {
     public static let control = "6D6F7302-5A1E-4C0A-9B7E-2F3C4D5E6F70"
     public static let status = "6D6F7303-5A1E-4C0A-9B7E-2F3C4D5E6F70"
     public static let calibration = "6D6F7304-5A1E-4C0A-9B7E-2F3C4D5E6F70"
-    public static let batteryService = "180F"
-    public static let battery = "2A19"
 
     public enum Command: Equatable, Sendable {
         case start, stop, timeSync(UInt32), biasCalibration, blink, sleep, liftMode(Bool), outputRate(UInt8)
@@ -25,6 +23,15 @@ public enum MosProtocol {
             case .liftMode(let on): return Data([0x08, on ? 1 : 0])
             case .outputRate(let hz): return Data([0x10, hz])
             }
+        }
+    }
+
+    /// Sleeping ends the connection, and a forced offset calibration takes slow turning for an error of the gyroscope.
+    /// Neither may happen while something is recorded, also not in a pause: the recording can go on at any time.
+    public static func allows(_ command: Command, recording: Bool) -> Bool {
+        switch command {
+        case .sleep, .biasCalibration: return !recording
+        default: return true
         }
     }
 

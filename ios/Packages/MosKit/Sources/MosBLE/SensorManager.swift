@@ -20,15 +20,6 @@ public enum MosClock {
     public static func prepare() { _ = now; _ = startDate }
 }
 
-public struct SensorInfo: Equatable, Sendable {
-    public var connected = false
-    public var battery: Int?
-    public var firmware: String?
-    public var temperature: Int?
-    public var imuError = false
-    public init() {}
-}
-
 /// Connects MOS_LEFT and MOS_RIGHT. Everything, including the callbacks, runs on `queue`.
 public final class SensorManager: NSObject, @unchecked Sendable {
     public let queue: DispatchQueue
@@ -40,6 +31,8 @@ public final class SensorManager: NSObject, @unchecked Sendable {
     public var onCalibration: ((Side, MountCalibration) -> Void)?
     /// Bluetooth switched off or not allowed: text for the UI, nil when everything is fine.
     public var onProblem: ((String?) -> Void)?
+    /// A command that was not sent because a recording is running, see `MosProtocol.allows`.
+    public var onRefused: ((Side, MosProtocol.Command) -> Void)?
 
     private final class Link {
         var peripheral: CBPeripheral?
@@ -49,17 +42,17 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         var recovery = PacketRecovery()
         var clock = PacketClock()
         var syncedAt = -Double.infinity
+        /// A status of this connection has shown that it is the right sensor with a working IMU.
+        var checked = false
         /// The counter, the clock and the rate of the sensor may all be different after this.
         func restart() { recovery = PacketRecovery(); clock = PacketClock() }
     }
 
     private static let service = CBUUID(string: MosProtocol.service)
-    private static let batteryService = CBUUID(string: MosProtocol.batteryService)
     private static let imu = CBUUID(string: MosProtocol.imu)
     private static let control = CBUUID(string: MosProtocol.control)
     private static let status = CBUUID(string: MosProtocol.status)
     private static let calibration = CBUUID(string: MosProtocol.calibration)
-    private static let battery = CBUUID(string: MosProtocol.battery)
     private static let backoff: [Double] = [1, 2, 5, 10]
 
     private var central: CBCentralManager?
@@ -99,8 +92,12 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Not during a recording if the command would interrupt it, see `onRefused`.
     public func send(_ command: MosProtocol.Command, to side: Side) {
-        queue.async { [self] in write(command, side) }
+        queue.async { [self] in
+            guard MosProtocol.allows(command, recording: streaming) else { onRefused?(side, command); return }
+            write(command, side)
+        }
     }
 
     public func store(_ c: MountCalibration, side: Side) {
@@ -140,6 +137,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
 
     private func adopt(_ p: CBPeripheral, side: Side) {
         links[side]?.peripheral = p
+        links[side]?.info.identifier = p.identifier
         p.delegate = self
         UserDefaults.standard.set(p.identifier.uuidString, forKey: Self.key(side))
     }
@@ -147,7 +145,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
     private func connect(_ side: Side) {
         guard let central, central.state == .poweredOn, let p = links[side]?.peripheral else { return }
         if p.state == .connected {
-            p.discoverServices([Self.service, Self.batteryService])
+            p.discoverServices([Self.service])
         } else {
             central.connect(p)      // does not time out, iOS waits until the sensor appears
         }
@@ -165,6 +163,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
     private func lost(_ side: Side) {
         guard let link = links[side] else { return }
         link.restart()
+        link.checked = false
         link.info.connected = false
         link.characteristics = [:]
         onInfo?(side, link.info)
@@ -192,6 +191,7 @@ extension SensorManager: CBCentralManagerDelegate {
             for side in Side.allCases where links[side]?.info.connected == true {
                 links[side]?.info.connected = false
                 links[side]?.restart()
+                links[side]?.checked = false
                 links[side]?.characteristics = [:]
                 if let info = links[side]?.info { onInfo?(side, info) }
             }
@@ -217,7 +217,7 @@ extension SensorManager: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        peripheral.discoverServices([Self.service, Self.batteryService])
+        peripheral.discoverServices([Self.service])
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -238,11 +238,12 @@ extension SensorManager: CBPeripheralDelegate {
         guard let side = side(of: peripheral), let link = links[side] else { return }
         for c in service.characteristics ?? [] {
             link.characteristics[c.uuid] = c
-            if [Self.imu, Self.status, Self.battery].contains(c.uuid) { peripheral.setNotifyValue(true, for: c) }
-            if [Self.status, Self.battery, Self.calibration].contains(c.uuid) { peripheral.readValue(for: c) }
+            if [Self.imu, Self.status].contains(c.uuid) { peripheral.setNotifyValue(true, for: c) }
+            if [Self.status, Self.calibration].contains(c.uuid) { peripheral.readValue(for: c) }
         }
         guard service.uuid == Self.service else { return }
         link.attempt = 0
+        if !link.info.connected { link.info.epoch += 1 }
         link.info.connected = true
         onInfo?(side, link.info)
         syncTime(side)
@@ -253,7 +254,7 @@ extension SensorManager: CBPeripheralDelegate {
         guard error == nil, let data = characteristic.value, let side = side(of: peripheral), let link = links[side] else { return }
         switch characteristic.uuid {
         case Self.imu:
-            guard !link.info.imuError, link.info.firmware != nil, let p = MosProtocol.decodeImu(data) else { return }
+            guard link.checked, !link.info.imuError, let p = MosProtocol.decodeImu(data) else { return }
             let now = MosClock.now
             let samples = link.recovery.accept(link.clock.align(p, arrival: now))
             // a write without response can get lost, do not wait for the next regular one
@@ -265,12 +266,13 @@ extension SensorManager: CBPeripheralDelegate {
             guard let s = MosProtocol.decodeStatus(data) else { return }
             link.info.firmware = s.firmware
             link.info.temperature = s.temperature == -128 ? nil : s.temperature
-            link.info.battery = s.battery
+            let power = BatterySnapshot(s, epoch: link.info.epoch, receivedAt: MosClock.now)
+            link.info.power = side == s.side ? power : nil
+            link.info.battery = link.info.power?.percent
+            link.info.flashError = s.flashError
+            link.checked = true
             link.info.imuError = s.imuError || side != s.side || !s.firmware.hasPrefix("2.")
             if side != s.side { onProblem?("The sensor reports a different side than the one it is paired as.") }
-            onInfo?(side, link.info)
-        case Self.battery:
-            link.info.battery = data.first.map(Int.init)
             onInfo?(side, link.info)
         case Self.calibration:
             if let c = MosProtocol.decodeCalibration(data) { onCalibration?(side, c) }
