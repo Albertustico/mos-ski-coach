@@ -129,6 +129,9 @@ public final class MosVoice: NSObject {
         return cue.spoken ?? english[cue.id] ?? catalog.clips[cue.id]?.text ?? cue.id.replacingOccurrences(of:"_",with:" ")
     }
 
+    /// What the voice says about sensors, saving and the like. None of it is a tip.
+    public var statusLines: [String] { english.filter { $0.key.hasPrefix("sys_") }.map(\.value) }
+
     public func music(_ index: Int) { stop(); mix.setMusic(index) }
     /// One tone for a confirmed hit. Without the private recording it is the built-in one.
     public func reward(_ tone: RewardTone) {

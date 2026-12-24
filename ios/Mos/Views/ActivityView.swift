@@ -235,6 +235,7 @@ struct RunDetailView: View {
         }
         dismiss()
         model.updateCrew()
+        model.relearn()
         if counted, let session { HealthExport.decided(session, counts: false) }
     }
 
