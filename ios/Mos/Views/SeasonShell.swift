@@ -172,6 +172,8 @@ struct RootView: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        // like a tab bar: the labels grow only as far as they fit under the icons
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .padding(.horizontal, 6).padding(.bottom, -14)
         .frame(maxWidth: 620).frame(maxWidth: .infinity)
         .background { MosColor.card.ignoresSafeArea(edges: .bottom) }

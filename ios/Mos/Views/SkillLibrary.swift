@@ -87,7 +87,7 @@ struct CoachingTab: View {
                                 DisciplineIcon(discipline: item)
                                 Caps(item.rawValue, size: 11, color: on ? .white : MosColor.secondary)
                             }
-                            .padding(.leading, 9).padding(.trailing, 15).frame(height: 45)
+                            .padding(.leading, 9).padding(.trailing, 15).frame(minHeight: 45)
                             .background(on ? MosColor.chip : MosColor.card, in: Capsule()).contentShape(Rectangle())
                         }.id(item).accessibilityAddTraits(on ? .isSelected : [])
                     }
@@ -130,7 +130,7 @@ struct CoachingTab: View {
                     if let gain { Text("+\(gain) since season start").font(MosFont.of(12, .medium)).foregroundStyle(Self.seasonText(best)) }
                 }.padding(.trailing, 12)
             }
-            .padding(13).frame(height: 105)
+            .padding(13).frame(minHeight: 105)
             .background(Self.seasonFill(best), in: RoundedRectangle(cornerRadius: 38, style: .continuous))
             .contentTransition(.opacity)
         }.padding(.horizontal, 15).accessibilityHint("Shows your recent scores")
@@ -357,8 +357,8 @@ struct SkillLesson: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 Caps("Drill", size: 11)
-                Text(item.rawValue).font(MosFont.of(15, .medium)).lineLimit(1)
-            }.padding(.horizontal, 26).padding(.top, 4).frame(height: 67)
+                Text(item.rawValue).font(MosFont.of(15, .medium)).lineLimit(2)
+            }.padding(.horizontal, 26).padding(.top, 4).frame(minHeight: 67)
             TurnStory(narrow: card.skill == .linking, height: 378, radius: 0).allowsHitTesting(false).overlay {
                 Image(systemName: "play.fill").font(.system(size: 24)).foregroundStyle(MosColor.navy)
             }

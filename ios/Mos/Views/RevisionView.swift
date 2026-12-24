@@ -20,7 +20,8 @@ struct Markup: View {
                     for p in group {
                         context.fill(Path(ellipseIn:CGRect(x:p.x-4,y:p.y-4,width:8,height:8)),with:.color(.white))
                     }
-                    if group.count == 3 {
+                    // an arm without length has no angle
+                    if group.count == 3, hypot(group[0].x-group[1].x,group[0].y-group[1].y) > 1, hypot(group[2].x-group[1].x,group[2].y-group[1].y) > 1 {
                         let b = group[1]
                         func angle(_ a: CGPoint) -> Double { atan2(Double(a.y-b.y),Double(a.x-b.x)) }
                         let value = acos(cos(angle(group[0])-angle(group[2]))) * 180 / Double.pi

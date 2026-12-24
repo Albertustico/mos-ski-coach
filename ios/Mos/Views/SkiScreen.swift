@@ -96,15 +96,15 @@ struct SkiScreen: View {
 
     private var header: some View {
         VStack(spacing: 26) {
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 Button { leave(nil) } label: {
                     Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold)).frame(width: 28, height: 28)
-                        .background(MosColor.background, in: Circle()).frame(width: 40, height: 44)
+                        .background(MosColor.background, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel("Back to Home")
                 if model.active { Circle().fill(model.paused ? MosColor.grey : MosColor.recording).frame(width: 9, height: 9).padding(.leading, 6) }
                 Text(model.paused ? "Paused" : model.active ? "Recording" : "Ski").font(MosFont.of(19.5, .medium)).padding(.leading, 8)
                 Spacer(minLength: 0)
-                Button { if model.active { camera = true } else { sheet = .studio } } label: { Image(systemName: "video").font(.system(size: 17)).frame(width: 40, height: 44) }
+                Button { if model.active { camera = true } else { sheet = .studio } } label: { Image(systemName: "video").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle()) }
                     .accessibilityLabel(model.active ? "Film with live values" : "Video studio")
                 Menu {
                     Button("Live cockpit", systemImage: "gauge.with.needle") { sheet = .cockpit }
@@ -114,7 +114,7 @@ struct SkiScreen: View {
                     FocusModeButton()
                     Button("Map style", systemImage: "map") { sheet = .layers }
                     Button("Calibration and diagnostics", systemImage: "gyroscope") { leave(.diagnostics) }
-                } label: { Image(systemName: "gearshape").font(.system(size: 18)).frame(width: 40, height: 44) }.accessibilityLabel("Settings")
+                } label: { Image(systemName: "gearshape").font(.system(size: 18)).frame(width: 44, height: 44).contentShape(Rectangle()) }.accessibilityLabel("Settings")
                 Button { leave(.hardware) } label: { equipment }.accessibilityLabel("Equipment, " + SensorPair.status(model))
             }
             HStack(spacing: 8) {
@@ -127,6 +127,8 @@ struct SkiScreen: View {
         .padding(.horizontal, 14).padding(.top, 21).padding(.bottom, 20)
         .floatingGlass(RoundedRectangle(cornerRadius: 43, style: .continuous))
         .padding(.top, 11)
+        // a bar over the map: the largest sizes would leave no map on a small iPhone
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private var equipment: some View {
@@ -225,7 +227,9 @@ struct SkiScreen: View {
 
     private func panel(_ height: CGFloat) -> some View {
         VStack(spacing: 0) {
-            Capsule().fill(MosColor.grey).frame(width: 42, height: 4).frame(maxWidth: .infinity, minHeight: 26).contentShape(Rectangle())
+            // looks 26 pt high as before, answers to 44 pt
+            Capsule().fill(MosColor.grey).frame(width: 42, height: 4).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                .padding(.vertical, -9).zIndex(1)
                 .gesture(DragGesture().updating($pull) { drag, state, _ in state = drag.translation.height }
                     .onEnded { drag in
                         withAnimation(.spring(duration: 0.4)) {
