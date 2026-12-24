@@ -1,4 +1,5 @@
 import MosCoachCore
+import MosMapCore
 import MosStore
 import SwiftData
 import SwiftUI
@@ -27,7 +28,7 @@ struct CoachView: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
-                    ForEach(CoachChat.suggestions, id: \.self) { s in
+                    ForEach(CoachChat.suggestions + [PisteQuestion.suggestion], id: \.self) { s in
                         Button(s) { ask(s) }.buttonStyle(BigButtonStyle()).fixedSize()
                     }
                 }
@@ -73,6 +74,11 @@ struct CoachView: View {
         guard !q.isEmpty else { return }
         input = ""
         messages.append(Message(mine: true, text: q))
+        if let piste = PisteQuestion.parse(q) {
+            let input = piste == .live ? [] : PisteRuns.inputs(runs, model: model)
+            Task { messages.append(Message(mine: false, text: await PisteRuns.answer(piste, q, runs: input))) }
+            return
+        }
         let today = runs.filter { Calendar.current.isDateInToday($0.start) }.map(\.summary).filter(\.countsInTotals)
         messages.append(Message(mine: false, text: CoachChat.answer(q, runs: today, memory: model.memory)))
     }

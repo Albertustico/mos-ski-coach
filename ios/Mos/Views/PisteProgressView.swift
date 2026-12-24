@@ -1,0 +1,151 @@
+import MosCoachCore
+import MosFusion
+import MosMapCore
+import MosStore
+import SwiftData
+import SwiftUI
+
+/// The rider's own runs as `PisteProgress` reads them, and the answer to a typed question about them.
+enum PisteRuns {
+    static func id(_ run: Run) -> String {
+        StoredRun.runID(run.summaryData)?.uuidString ?? String(run.start.timeIntervalSince1970)
+    }
+
+    @MainActor static func inputs(_ runs: [Run], model: AppModel) -> [PisteRunInput] {
+        runs.map { run in
+            let summary = run.summary
+            // turns are only read for runs that can count
+            return PisteRunInput(id: id(run), start: run.start, summary: summary,
+                                 turns: summary.altoIQ == nil ? [] : run.turns.map(\.metricsData),
+                                 track: run.trackData, notedSnow: model.dayNote(on: run.start).snow)
+        }
+    }
+
+    static func answer(_ question: PisteQuestion, _ text: String, runs: [PisteRunInput]) async -> String {
+        await Task.detached(priority: .userInitiated) { () -> String in
+            guard let url = Bundle.main.resourceURL?.appendingPathComponent("Maps/ski_index_at.json"),
+                  let json = try? Data(contentsOf: url), let directory = try? PisteDirectory(json: json) else {
+                return "The piste names could not be read."
+            }
+            return question.answer(text, histories: PisteProgress.histories(runs, directory: directory), directory: directory)
+        }.value
+    }
+}
+
+/// How the rider's scored runs on one piste went, group by group. Looks back only.
+struct PisteProgressView: View {
+    var directory: PisteDirectory
+    var entry: PisteDirectory.Entry
+    @Environment(AppModel.self) private var model
+    @Query(sort: \Run.start) private var runs: [Run]
+    @State private var history: PisteHistory?
+    @State private var loaded = false
+    @State private var metric = PisteMetric.iq
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 14) {
+                Text(entry.title).font(MosFont.of(22, .medium)).multilineTextAlignment(.center).padding(.vertical, 8)
+                if let history, !history.groups.isEmpty || !history.excluded.isEmpty {
+                    Picker("Value", selection: $metric) {
+                        ForEach(PisteMetric.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }.pickerStyle(.menu)
+                    ForEach(history.groups, id: \.context) { card($0) }
+                    if let text = history.notEnough { note(text) }
+                    else {
+                        ForEach(PisteExclusion.allCases, id: \.self) { reason in
+                            if let count = history.excluded[reason] { note("Not counted. " + reason.text(count)) }
+                        }
+                    }
+                } else if loaded {
+                    note("No recorded run has clearly followed this piste yet.")
+                } else {
+                    ProgressView().padding(.top, 40)
+                }
+                note("Only your own runs whose scored 8 turns lay on this piste from start to end, compared within the same style, snow and score version. All values are estimates from boot motion. This looks back and says nothing about conditions today.")
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }
+        .background(MosColor.background)
+        .foregroundStyle(MosColor.text)
+        .pageTitle("Your progress")
+        .task(id: runs.count) {
+            let input = PisteRuns.inputs(runs, model: model)
+            let directory = directory, piste = entry.id
+            history = await Task.detached(priority: .userInitiated) {
+                PisteProgress.histories(input, directory: directory, only: piste)[piste]
+            }.value
+            loaded = true
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
+    }
+
+    private func card(_ group: PisteGroup) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(group.context.title).font(MosFont.of(15, .medium))
+            if let comparison = group.comparison(metric) {
+                HStack {
+                    Stat(title: "First \(comparison.earlier.runs.count), median", value: String(comparison.earlier.median))
+                    Stat(title: "Latest \(comparison.latest.runs.count), median", value: String(comparison.latest.median))
+                    Stat(title: "Difference", value: comparison.change > 0 ? "+\(comparison.change)" : String(comparison.change))
+                }
+                Caps("First runs", size: 10)
+                ForEach(comparison.earlier.runs) { row($0) }
+                Caps("Latest runs", size: 10)
+                ForEach(comparison.latest.runs) { row($0) }
+            } else {
+                note("\(group.samples.count) of \(PisteGroup.runsNeeded) comparable runs. Not enough data to compare.")
+                ForEach(group.samples) { row($0) }
+            }
+        }
+        .padding(20).instrumentCard()
+    }
+
+    @ViewBuilder private func row(_ sample: PisteSample) -> some View {
+        if let run = runs.first(where: { PisteRuns.id($0) == sample.id }) {
+            NavigationLink(value: Route.run(run.persistentModelID)) {
+                HStack {
+                    Text("\(Show.shortDay(sample.start)), \(Show.clock(sample.start))").font(MosFont.of(14))
+                    Spacer()
+                    Text(sample.values[metric].map(String.init) ?? "--").font(MosFont.of(15, .medium)).monospacedDigit()
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+    }
+}
+
+/// First against second half of one segment, by time.
+struct SegmentHalvesCard: View {
+    var turns: [TurnMetrics]
+
+    var body: some View {
+        let halves = SegmentHalves.metrics.compactMap { SegmentHalves(turns, metric: $0) }
+        VStack(alignment: .leading, spacing: 10) {
+            Caps("First and second half", size: 10)
+            if let any = halves.first {
+                Text("\(any.firstTurns) turns, then \(any.secondTurns), split by time. Medians.")
+                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                ForEach(halves, id: \.metric) { half in
+                    HStack {
+                        Text(half.metric.label).font(MosFont.of(14))
+                        Spacer()
+                        Text("\(half.metric.text(half.first)) → \(half.metric.text(half.second))").font(MosFont.of(14, .medium)).monospacedDigit()
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(half.metric.label), first half \(half.metric.text(half.first)), second half \(half.metric.text(half.second))")
+                }
+                Text("Boot estimates. This describes what was recorded. It is no score and names no cause.")
+                    .font(MosFont.of(11)).foregroundStyle(MosColor.secondary)
+            } else {
+                Text("Not enough data. Each half needs \(SegmentHalves.turnsPerHalf) turns with a value in one unbroken segment.")
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(20).instrumentCard()
+    }
+}
