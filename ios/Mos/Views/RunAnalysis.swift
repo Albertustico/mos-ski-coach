@@ -11,6 +11,8 @@ struct RunAnalysis {
     var rows: [TurnMetrics] = []
     var track: [TrackPoint] = []
     var segments: [SkillSegment] = []
+    /// The usual level of the run next to its best 8 turns. No score: never used for records or trophies.
+    var median: AltoMedian?
     /// False for phone recordings and runs with a data gap. Those get no technique score.
     var technique = false
 
@@ -34,6 +36,7 @@ struct RunAnalysis {
             for i in a.rows.indices { a.rows[i].reliable = false }
         }
         if cache[id] == nil { order.append(id) }
+        if a.technique && summary.altoIQ != nil && summary.scoreVersion == AltoScore.currentVersion { a.median = AltoMedian(a.rows) }
         cache[id] = (revision, a)
         if order.count > 40 { cache[order.removeFirst()] = nil }
         return a
