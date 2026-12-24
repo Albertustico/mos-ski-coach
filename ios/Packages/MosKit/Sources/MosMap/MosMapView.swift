@@ -47,8 +47,11 @@ public enum MapStyleLoader {
 /// A place on the map. `color` is 0xRRGGBB, `symbol` an SF Symbol.
 public struct MapPin: Equatable, Sendable, Identifiable {
     public var id: String, title: String, lat: Double, lon: Double, color: UInt32, symbol: String
-    public init(id: String, title: String, lat: Double, lon: Double, color: UInt32 = 0x38BDF8, symbol: String = "mappin") {
+    /// A small dot without its symbol, for places that lie close to each other.
+    public var small: Bool
+    public init(id: String, title: String, lat: Double, lon: Double, color: UInt32 = 0x38BDF8, symbol: String = "mappin", small: Bool = false) {
         self.id = id; self.title = title; self.lat = lat; self.lon = lon; self.color = color; self.symbol = symbol
+        self.small = small
     }
 }
 
@@ -283,9 +286,21 @@ public struct MosMapView: UIViewRepresentable {
         public func mapView(_ mapView: MLNMapView, viewFor annotation: MLNAnnotation) -> MLNAnnotationView? {
             guard let p = (annotation as? PinAnnotation)?.pin else { return nil }
             let v = MLNAnnotationView(annotation: annotation, reuseIdentifier: nil)
+            let fill = UIColor(red: CGFloat(p.color >> 16 & 0xFF) / 255, green: CGFloat(p.color >> 8 & 0xFF) / 255, blue: CGFloat(p.color & 0xFF) / 255, alpha: 1)
+            if p.small {
+                // 28 points to touch, 10 points to see
+                v.frame = CGRect(x: 0, y: 0, width: 28, height: 28)
+                let dot = UIView(frame: v.bounds.insetBy(dx: 9, dy: 9))
+                dot.backgroundColor = fill
+                dot.layer.cornerRadius = 5
+                dot.layer.borderWidth = 1
+                dot.layer.borderColor = UIColor.black.cgColor
+                v.addSubview(dot)
+                return v
+            }
             v.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
             v.layer.cornerRadius = 17
-            v.backgroundColor = UIColor(red: CGFloat(p.color >> 16 & 0xFF) / 255, green: CGFloat(p.color >> 8 & 0xFF) / 255, blue: CGFloat(p.color & 0xFF) / 255, alpha: 1)
+            v.backgroundColor = fill
             let i = UIImageView(image: UIImage(systemName: p.symbol))
             i.tintColor = .black
             i.contentMode = .scaleAspectFit

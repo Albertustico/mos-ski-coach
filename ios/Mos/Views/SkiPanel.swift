@@ -513,7 +513,7 @@ struct FeedbackOptions: View {
                     Text(model.assistant.armed ? "Microphone active · say Hey Coach" : "Listening pauses at speed or in sustained noise. Needs offline speech recognition on this iPhone.").font(.caption)
                 }
                 Toggle("During turns",isOn:$settings.liveAudio)
-                Text("When you stop").font(.headline)
+                Text("When you stop").font(MosFont.of(17, .semibold))
                 Toggle("Chairlift only",isOn:$settings.liftOnly)
                 if !model.scoreOnly { Toggle(ScoreName.title,isOn:$settings.reportIQ) }
                 Toggle("Focus metric score",isOn:$settings.reportFocus)
