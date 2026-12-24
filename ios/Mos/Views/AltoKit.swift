@@ -27,12 +27,34 @@ struct ScoreText: View {
         VStack(spacing: 1) {
             Text(score.map(String.init) ?? "--").font(MosFont.of(size, .medium)).monospacedDigit()
                 .contentTransition(.numericText())
-            Text(label).font(MosFont.of(max(9, size * 0.42))).lineLimit(1).fixedSize().opacity(contrast == .increased ? 1 : 0.7)
+            Text(label).font(MosFont.of(max(9, size * 0.42))).lineLimit(1).fixedSize().opacity(WhiteTextBed.opacity(contrast) > 0 ? 1 : 0.7)
         }
         .foregroundStyle(color)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(score.map { "\(label) \($0)" } ?? "\(label) not available")
     }
+}
+
+/// Dark bed behind white text on a bright gradient. This is the only place that decides how dark it is.
+enum WhiteTextBed {
+    /// Normal view. 0.54 is the least that reaches 4.5 to 1 on the brightest colour of the season gradient.
+    static let standard = 0.55
+    /// With Increase Contrast.
+    static let increased = 0.65
+    static func opacity(_ contrast: ColorSchemeContrast) -> Double { contrast == .increased ? increased : standard }
+}
+
+private struct BedBehindWhiteText: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    func body(content: Content) -> some View {
+        let fill: Color = MosColor.navy.opacity(WhiteTextBed.opacity(contrast))
+        // reaches a little past the text and moves nothing
+        return content.background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill).padding(-6) }
+    }
+}
+
+extension View {
+    func whiteTextBed() -> some View { modifier(BedBehindWhiteText()) }
 }
 
 /// Pale square with the score, set into gradient and dark capsules.
@@ -41,8 +63,10 @@ struct ScoreTile: View {
     var color = Color.white
     var label: String = ScoreName.title
     @Environment(\.colorSchemeContrast) private var contrast
-    /// With Increase Contrast, white on a bright gradient gets a dark bed.
-    private var back: Color { contrast == .increased && color == .white ? MosColor.navy.opacity(0.8) : color.opacity(0.18) }
+    private var back: Color {
+        let bed: Double = WhiteTextBed.opacity(contrast)
+        return bed > 0 && color == .white ? MosColor.navy.opacity(bed) : color.opacity(0.18)
+    }
     var body: some View {
         ScoreText(score: score, size: 26, color: color, label: label)
             .padding(.horizontal, 4).frame(minWidth: 79, minHeight: 80)
@@ -139,6 +163,7 @@ struct LevelBadge: View {
     var reached = true
     var width: CGFloat = 52
     private var filled: Bool { reached && level != nil }
+    @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         VStack(spacing: -1) {
             Text("Level").font(MosFont.of(width * 0.18, .medium))
@@ -153,6 +178,7 @@ struct LevelBadge: View {
             if filled {
                 // the reference shows levels 13 to 20 darker and 22 to 30 brighter
                 LevelShield().fill((level ?? 0) > 20 ? Color(hex: 0x10D7C3) : Color(hex: 0x04B5A5))
+                LevelShield().fill(MosColor.navy.opacity(contrast == .increased ? WhiteTextBed.increased : 0))
             } else {
                 LevelShield().fill(Color(hex: 0xD3DEE7))
                 LevelShield().stroke(MosColor.grey, lineWidth: 1)

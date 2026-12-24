@@ -7,6 +7,7 @@ import SwiftUI
 
 struct HomeTab: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorSchemeContrast) private var contrast
     let runs: [Run]
     let index: SeasonIndex
     @Binding var path: [Route]
@@ -68,6 +69,7 @@ struct HomeTab: View {
                     RiderPortrait(size: 58).overlay(alignment: .bottomTrailing) {
                         Text(index.best.map { String($0.iq) } ?? "--").font(MosFont.of(12, .medium)).monospacedDigit().foregroundStyle(.white)
                             .frame(width: 37, height: 37)
+                            .background(MosColor.navy.opacity(WhiteTextBed.opacity(contrast)), in: Circle())
                             .background(LinearGradient(colors: [Color(hex: 0x7F8BE8), MosColor.glacier], startPoint: .top, endPoint: .bottom), in: Circle())
                             .overlay(Circle().stroke(MosColor.background, lineWidth: 1.5)).offset(x: 11, y: 3)
                     }
@@ -108,7 +110,7 @@ struct HomeTab: View {
             VStack(alignment: .leading, spacing: 4) {
                 Caps("Season best", size: 13, color: .white)
                 Caps(best.map { $0.segment.discipline.rawValue + " segment" } ?? "No scored segment yet", size: 10, color: .white)
-            }
+            }.whiteTextBed()
             Spacer()
             Image(systemName: "figure.skiing.downhill").font(.system(size: 62, weight: .ultraLight)).foregroundStyle(.white.opacity(0.35))
                 .padding(.trailing, 10).accessibilityHidden(true)
@@ -290,7 +292,7 @@ struct ProfileView: View {
             ScoreTile(score: index.best?.iq, label: "Segment")
             Spacer()
             VStack(spacing: 11) {
-                Caps("Best ever", size: 13, color: .white)
+                Caps("Best ever", size: 13, color: .white).whiteTextBed()
                 if let best = index.best { DisciplineChip(discipline: best.discipline) }
             }.padding(.trailing, 4)
         }

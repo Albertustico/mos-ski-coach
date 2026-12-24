@@ -511,8 +511,6 @@ struct SegmentView: View {
                 NavigationLink(value: Route.figure(id, index, .surface)) { surface(a) }
             }.fixedSize(horizontal: false, vertical: true)
             highlights(segment, id)
-            SegmentHalvesCard(turns: rows)
-            if let range = SegmentNote.Range(rows) { SegmentNoteCard(run: run.mark, range: range) }
             HStack(alignment: .top, spacing: 0) {
                 NavigationLink(value: Route.figure(id, index, .tempo)) { figure("metronome", "Tempo", RunAnalysis.tempo(rows).map { Show.int($0) + " tpm" }) }
                 divider
@@ -522,6 +520,9 @@ struct SegmentView: View {
             }.frame(minHeight: 133).instrumentCard()
             heading("Entire segment", MosColor.grey)
             stats(rows, a.track(index))
+            // Alto's own cards stand below what the reference shows, so that its order stays
+            SegmentHalvesCard(turns: rows)
+            if let range = SegmentNote.Range(rows) { SegmentNoteCard(run: run.mark, range: range) }
         }
         .padding(.horizontal, 14).frame(maxWidth: 620).frame(maxWidth: .infinity)
     }
