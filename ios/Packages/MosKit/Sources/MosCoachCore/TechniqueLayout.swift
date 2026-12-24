@@ -50,7 +50,7 @@ public enum TechniqueLayout {
     private static let finish = Item.notMeasured(name: "Turn finish across the slope",
         reason: "The direction of the skis is not measured well enough for this.")
     private static let unrated = Item.notMeasured(name: "Edge angle and early edging",
-        reason: "Not rated in bumps and soft snow.")
+        reason: "Too uncertain to show in bumps and soft snow. The Edging part of the score still uses them.")
 
     /// Without a kind of turn the parts for carved turns are used.
     public static func groups(for discipline: Discipline?) -> [Group] {

@@ -32,3 +32,11 @@ Die beiden PDF-Dokumente wurden über einen Textauszug gelesen, dessen Spalten b
 - Bester Alto:IQ (Ansage, Coach, Bestenliste): nur Stil und Version des letzten gewerteten Laufs.
 - Trophäen: ein einzelner Lauf mit gültigem Alto:IQ der aktuellen Version genügt, gleich in welchem Stil. Verdiente bleiben.
 - Freunde: Eine geteilte Datei trägt Stil und Version des Werts. Einen Platz gibt es nur bei gleichem Stil und gleicher Version, ältere Dateien bleiben lesbar und ohne Platz.
+
+## Erklärung neben dem Wert
+`ScoreExplanation` bestimmt für die Detailansicht, aus welchen Schwüngen die Werte neben dem Alto:IQ stammen.
+- Sowohl "Control, Intensity, Line" als auch "Score parts" zeigen die 8 Schwünge des Alto:IQ. Passen Zeiten oder Teilwerte der gespeicherten Schwünge nicht mehr zum Wert, erscheinen alle Schwünge des Laufs und die Ansicht sagt das. Die Diagramme hinter den Zeilen zeigen weiter den ganzen Lauf.
+- Punkte je Teil gibt es nur für die aktuelle Version, direkt aus dem Vertrag. Einzelne Messwerte und die Gruppen Control, Intensity und Line bekommen keine Punkte.
+- Jede Zeile nennt ihre Rolle (`ScoreRole`) und wie viele der Schwünge den Wert haben. Edging: Kantwinkel, Early Edging, Turn Shape. Rotary: Parallel, Edging Similarity. Rhythm: Transition Speed. Alles andere zählt nicht selbst.
+- "Usual" ist der Median aus mindestens 5 anderen eigenen Läufen mit gleichem Stil, Untergrund, Schnee und gleicher Version, unter den letzten 20 mit gleichem Stil und gleicher Version. Kein Ziel, kein Vergleich mit anderen, keine Angabe für Kantwinkel und Schwungdauer.
+- Bekannt: Auf schwierigem Schnee und über 15° Hangneigung hebt `SessionEngine` Edging und Rotary um höchstens 12 % des Abstands zu 100 an, davon höchstens 4 % wegen der Neigung. Die Ansicht nennt das. Eine Änderung bräuchte eine neue Scoreversion.
