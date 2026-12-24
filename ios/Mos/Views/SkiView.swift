@@ -266,6 +266,8 @@ struct SkiView: View {
         guard let slow = model.live.calibration.values.min(by: { $0.progress < $1.progress }), slow.progress < 1 else {
             return "Calibrated"
         }
+        // measured, but a remembered mounting still has to be confirmed: that asks for something, a percentage does not
+        if slow.progress >= 0.95 { return slow.text }
         return "Calibrating \(Show.int(slow.progress * 100)) %"
     }
 
