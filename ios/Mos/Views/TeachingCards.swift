@@ -68,6 +68,19 @@ struct TeachingDrawing: View {
             var ski = Path(); ski.move(to: a); ski.addLine(to: b)
             context.stroke(ski, with: .color(MosColor.navy), style: StrokeStyle(lineWidth: 6, lineCap: .round))
             label("The ski follows the bump", w / 2, h - 16)
+        case .cutUpSnow:
+            // small piles without any order, so that nobody takes them for moguls
+            func ground(_ u: Double) -> Double { 0.1 * sin(u * 9 * .pi) + 0.07 * sin(u * 23 * .pi + 1) - 0.35 }
+            line(MosColor.secondary.opacity(0.6), ground)
+            line(MosColor.navy.opacity(0.35), dash: [3, 6]) { 0.35 + 0.3 * sin($0 * 4 * .pi) }
+            dot(point(t, 0.35 + 0.3 * sin(t * 4 * .pi)), 7, MosColor.teal)
+            label("Uneven snow, steady beat", w / 2, h - 16)
+        case .slush:
+            line(MosColor.navy) { 0.75 * TeachingCard.tilt($0) + 0.13 }
+            line(MosColor.teal) { 0.75 * TeachingCard.tilt($0) - 0.13 }
+            dot(point(t, 0.75 * TeachingCard.tilt(t) + 0.13), 6, MosColor.navy)
+            dot(point(t, 0.75 * TeachingCard.tilt(t) - 0.13), 6, MosColor.teal)
+            label("Both skis go the same way", w / 2, h - 16)
         }
     }
 }
@@ -84,6 +97,13 @@ struct TeachingSheet: View {
                 ForEach(card.steps, id: \.self) { step in
                     HStack(alignment: .firstTextBaseline, spacing: 11) { Circle().frame(width: 5, height: 5); Text(step).font(MosFont.of(15)) }
                         .padding(.horizontal, 26)
+                }
+                if let check = card.selfCheck {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Notice for yourself").font(MosFont.of(15, .medium))
+                        Text(check).font(MosFont.of(15))
+                        Text("Alto does not measure this.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                    }.padding(.horizontal, 22)
                 }
                 Text(card.measured + " The drawing is an example, not your skiing.")
                     .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).padding(.horizontal, 22)

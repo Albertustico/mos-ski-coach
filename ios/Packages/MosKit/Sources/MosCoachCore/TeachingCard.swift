@@ -1,12 +1,16 @@
 import Foundation
 
-/// Teaching examples for four different movements. They are drawings by Alto, never a recording, and they speak only about
-/// the boots, the skis and the timing.
+/// Teaching examples for different movements. They are drawings by Alto, never a recording, and their steps speak only about
+/// the boots, the skis and the timing. What only the rider can feel is in `selfCheck`.
 public enum TeachingCard: String, CaseIterable, Sendable {
     case progressiveEdging = "Build the edge gradually"
     case edgeChange = "Change both edges together"
     case shortRhythm = "Keep short turns in time"
     case bumps = "Follow the shape of the bumps"
+    /// Uneven snow on a groomed run. No moguls.
+    case cutUpSnow = "Stay steady in cut-up snow"
+    /// Wet, heavy snow. No powder.
+    case slush = "Be patient in slush"
 
     public var steps: [String] {
         switch self {
@@ -18,10 +22,20 @@ public enum TeachingCard: String, CaseIterable, Sendable {
                     "Tip both onto the new edges together."]
         case .shortRhythm:
             return ["Pick a slow count and turn on every beat.", "Make left and right turns the same length.",
-                    "Only speed up once the beat feels steady."]
+                    "Keep a beat that lets you finish every turn and stop at any time. A faster beat is not a better one."]
         case .bumps:
             return ["Choose one bump for each turn.", "Let your feet come up over the bump and reach down behind it.",
                     "Keep the same beat from bump to bump."]
+        case .cutUpSnow:
+            return ["Stay on a marked run and choose a pace that leaves you time to react.",
+                    "Keep both skis pointing the same way when a pile of snow pushes one of them.",
+                    "Let your feet give a little over the piles and keep your own calm beat.",
+                    "Round off the turn before you start the next one."]
+        case .slush:
+            return ["Start each turn gently. Wet snow slows the skis unevenly.",
+                    "Turn and tip both skis together, so that neither one is caught alone.",
+                    "Make rounder turns and do not force them.",
+                    "Take a break or an easier run when the snow gets too heavy."]
         }
     }
 
@@ -32,6 +46,18 @@ public enum TeachingCard: String, CaseIterable, Sendable {
         case .edgeChange: return "Alto estimates the time between the edge changes of the two boots."
         case .shortRhythm: return "Alto measures how long your turns take."
         case .bumps: return "Alto measures the beat of your turns. How you take each bump is for you to check."
+        case .cutUpSnow: return "Alto measures the beat of your turns and how closely the two boots turn together. The snow itself it can only estimate."
+        case .slush: return "Alto measures how closely the two boots turn together. How heavy the snow is, only you can tell."
+        }
+    }
+
+    /// Something to notice about the own body. Boot sensors do not see it, so it is never a value.
+    public var selfCheck: String? {
+        switch self {
+        case .cutUpSnow: return "Do your knees stay soft, and does your upper body stay calm while your legs move?"
+        case .slush: return "Do you stand on both feet, without leaning back when the snow slows you down?"
+        case .shortRhythm: return "Does your upper body stay calm while your legs turn? Does the pole touch come without a rush?"
+        case .progressiveEdging, .edgeChange, .bumps: return nil
         }
     }
 
@@ -45,9 +71,9 @@ public enum TeachingCard: String, CaseIterable, Sendable {
 
     private static func style(_ discipline: Discipline) -> [TeachingCard] {
         switch discipline {
-        case .parallel: return [.edgeChange]
+        case .parallel: return [.edgeChange, .cutUpSnow, .slush]
         case .carving: return [.progressiveEdging, .edgeChange]
-        case .short: return [.shortRhythm, .edgeChange]
+        case .short: return [.shortRhythm, .edgeChange, .cutUpSnow]
         case .moguls: return [.bumps, .shortRhythm]
         case .powder: return [.shortRhythm]
         }
