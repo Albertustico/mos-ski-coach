@@ -348,6 +348,8 @@ struct AnalysisStudio: View {
         .fullScreenCover(isPresented: $filming) { Capture { url in filming = false; load(url) }.ignoresSafeArea() }
         .onDisappear { pause() }
         .onChange(of: phase) { _,p in if p != .active { pause() } }
+        // the marks name turns of one run in one revision
+        .onChange(of: markers) { _,_ in anchors = []; confirmed = false; turn = 0 }
         .task(id: playing) {
             while playing && !Task.isCancelled {
                 guard let first else { return }

@@ -50,7 +50,16 @@ struct VideoView: View {
     @State private var message: String?
     @State private var full = false
     @State private var shared: SharedFile?
-    @State private var rendered: URL?
+    /// The last finished video. It stays while this screen lives, so that a failed save does not cost another render.
+    @State private var rendered: KeptFile<Rendering>?
+    /// Everything that goes into the pictures of a finished video.
+    private struct Rendering: Equatable {
+        var video: URL
+        var sync: VideoSync
+        var summary: Data       // changes with every new revision of the run
+        var turns: [Data]
+        var focus: String
+    }
     private struct SharedFile: Identifiable { let id = UUID(); let url: URL }
 
     /// nil as long as nothing says when the video was recorded. It is never assumed to start with the run.
@@ -97,14 +106,13 @@ struct VideoView: View {
         .padding(.top, 16)
         .background(MosColor.background)
         .interactiveDismissDisabled(progress != nil)
-        .onAppear {
-            turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
-        }
+        .onAppear { readTurns() }
+        .onChange(of: run.summaryData) { _, _ in readTurns() }
         .fullScreenCover(isPresented: $full) {
             if let clock {
                 VideoCoach(run: run, turns: turns, clock: clock, player: player, line: ScoreLine(turns: turns, rated: run.summary.rated, sync: measured),
                            sync: measured, progress: progress, message: message) { Task { await export(sharing: true) } }
-                    .sheet(item: $shared, onDismiss: removeShared) { ShareFile(url: $0.url) }
+                    .sheet(item: $shared) { ShareFile(url: $0.url) }
             }
         }
         #if DEBUG
@@ -178,6 +186,14 @@ struct VideoView: View {
                     .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
         }
+    }
+
+    /// A mark names a turn of this revision of the run. Where the turns have changed, it and the confirmation are void.
+    private func readTurns() {
+        turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
+        turn = min(turn, max(turns.count - 1, 0))
+        let kept = anchors.filter { a in turns.contains { $0.start == a.track } }
+        if kept.count != anchors.count { anchors = kept; runConfirmed = false }
     }
 
     private func show(_ i: Int) {
@@ -256,6 +272,7 @@ struct VideoView: View {
         guard let url else { return }
         let before = video
         video = url
+        rendered = nil
         clock = nil; recorded = nil; anchors = []; runConfirmed = false; shift = 0; picture = 0; message = nil
         player.replaceCurrentItem(with: AVPlayerItem(url: url))
         player.isMuted = true
@@ -296,31 +313,32 @@ struct VideoView: View {
         if summary.rated, turns.contains(where: { $0.quality != nil }) {
             data.scores = ScoreLine.turnScores(at: points.map(\.t), turns: turns)
         }
+        let made = Rendering(video: video, sync: measured, summary: run.summaryData, turns: run.turns.map(\.metricsData).sorted { $0.lexicographicallyPrecedes($1) },
+                             focus: focus.title)
         do {
-            let out = try await VideoOverlay.render(video: video, sync: measured, data: data) { p in progress = p }
+            let file: KeptFile<Rendering>
+            if let rendered, rendered.holds(made) {
+                file = rendered
+            } else {
+                rendered = nil
+                file = KeptFile(try await VideoOverlay.render(video: video, sync: measured, data: data) { p in progress = p }, made: made)
+                rendered = file
+            }
             if sharing {
-                rendered = out
                 if full {
-                    shared = SharedFile(url: out)
+                    shared = SharedFile(url: file.url)
                 } else {
-                    removeShared()
                     message = "The video was not shared because Video Coach was closed. You can save it to Photos here."
                 }
             } else {
-                defer { try? FileManager.default.removeItem(at: out) }
-                try await VideoOverlay.saveToPhotos(out)
+                try await VideoOverlay.saveToPhotos(file.url)
                 message = "Done. The video is in Photos."
             }
         } catch {
-            message = error.localizedDescription
+            // the finished video is kept: the next try saves it without rendering again
+            message = error.localizedDescription + (rendered?.holds(made) == true ? " The video is ready, saving again does not render it again." : "")
         }
         progress = nil
-    }
-
-    /// The rendered copy is only needed while the share sheet is open.
-    private func removeShared() {
-        if let rendered { try? FileManager.default.removeItem(at: rendered) }
-        rendered = nil
     }
 
     private func share(_ f: Focus, _ s: SkiIndex.SubScores) -> Double {
