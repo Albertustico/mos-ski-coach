@@ -107,10 +107,23 @@ final class CrewImportTests: XCTestCase {
         let text = #"[{"id":"\#(UUID().uuidString)","name":" Old\nfriend with a very long name ","msi":140,"edge":40,"moguls":0,"updated":"2026-12-01T10:00:00Z"}]"#
         let file = try CrewImport(Data(text.utf8), into: [], me: me, now: now)
         XCTAssertEqual(file.new.first?.name, "Old friend with a very l")
-        XCTAssertEqual(file.new.first?.scoreSentence, "Alto:IQ 140 from an older file, without a place.")
-        XCTAssertEqual(friend("A", 120).scoreSentence, "Alto:IQ 120 in short turns.")
+        XCTAssertEqual(file.new.first?.scoreSentence(beside: nil), "Alto:IQ 140 from an older file, without a place.")
+        XCTAssertEqual(friend("A", 120).scoreSentence(beside: nil), "Alto:IQ 120 in short turns.")
         var none = friend("", 0); none.msiGroup = nil
         XCTAssertEqual(try check([none]).new.first?.name, "No name")
-        XCTAssertEqual(none.scoreSentence, "No Alto:IQ yet.")
+        XCTAssertEqual(none.scoreSentence(beside: nil), "No Alto:IQ yet.")
+    }
+
+    /// Right after an update the rider's own last score is of the earlier version. What the preview says must fit the ranking.
+    func testThePreviewSaysTheSameAsTheRankingAfterANewScoreVersion() {
+        var own = friend("Me", 100, id: me), same = friend("Same", 110), newer = friend("Newer", 120)
+        own.msiGroup = "alto-iq.best8.3|short"; same.msiGroup = own.msiGroup
+        newer.msiGroup = AltoScore.currentVersion + "|short"
+        let ranking = CrewRanking([own, same, newer], me: me, score: \.msi, group: \.msiGroup)
+        XCTAssertEqual(ranking.ranked.map(\.name), ["Same", "Me"])
+        XCTAssertEqual(same.scoreSentence(beside: own), "Alto:IQ 110 in short turns.")
+        XCTAssertTrue(newer.scoreSentence(beside: own).hasSuffix("without a place next to yours."))
+        own.msi = 0
+        XCTAssertEqual(newer.scoreSentence(beside: own), "Alto:IQ 120 in short turns.")
     }
 }

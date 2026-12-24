@@ -74,10 +74,11 @@ struct CrewView: View {
 
     /// Everybody in the file by name. Nothing is in the list before the button is pressed.
     private func preview(_ file: CrewImport) -> some View {
-        Card {
+        let own = model.crew.first(where: model.isMe)
+        return Card {
             Text("In this file").font(MosFont.of(18, .bold))
-            ForEach(file.new) { person($0.name, "New. \($0.scoreSentence) From \(Show.shortDay($0.updated)).") }
-            ForEach(file.updated) { person($0.name, "Newer values. \($0.scoreSentence) From \(Show.shortDay($0.updated)).") }
+            ForEach(file.new) { person($0.name, "New. \($0.scoreSentence(beside: own)) From \(Show.shortDay($0.updated)).") }
+            ForEach(file.updated) { person($0.name, "Newer values. \($0.scoreSentence(beside: own)) From \(Show.shortDay($0.updated)).") }
             ForEach(file.known) { person($0.name, "Already in your list with these values.") }
             ForEach(Array(file.refused.enumerated()), id: \.offset) { _, r in person(r.name, "Not imported. \(r.refusal.reason)") }
             Text("Shared scores from another phone. Alto cannot verify them.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)

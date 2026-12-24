@@ -40,8 +40,9 @@ final class TimeWindowTests: XCTestCase {
 
     // MARK: engine
 
-    /// Turns of 1.2 s with the iPhone, `hole` is not measured.
-    private func phone(_ hole: Range<Double>?) -> [TurnMetrics] {
+    /// Turns of 1.2 s with the iPhone, `holes` are not measured.
+    private func phone(_ hole: Range<Double>?) -> [TurnMetrics] { phone(holes: hole.map { [$0] } ?? []) }
+    private func phone(holes: [Range<Double>]) -> [TurnMetrics] {
         let e = SessionEngine(phone: true)
         var turns: [TurnMetrics] = []
         for i in 0..<4000 {
@@ -50,7 +51,7 @@ final class TimeWindowTests: XCTestCase {
                 _ = e.barometer(altitude: 2000 - 3 * t, t: t)
                 _ = e.location(LocationFix(t: t, lat: 47 - t * 1e-4, lon: 12, speed: 11, course: 180, accuracy: 4))
             }
-            if hole?.contains(t) == true { continue }
+            if holes.contains(where: { $0.contains(t) }) { continue }
             let rate = 0.7 * sin(.pi * t / 1.2)
             // the filters need a moment at the start
             for case .turn(let m) in e.phone(PhoneSample(t: t, gravity: Vec3(0, -1, 0), rotation: Vec3(0, -rate, 0), acceleration: Vec3(0, -1, 0))) where m.start > 5 { turns.append(m) }
@@ -69,6 +70,14 @@ final class TimeWindowTests: XCTestCase {
         }
         // iOS may deliver a few samples late or not at all
         XCTAssertEqual(phone(20.3..<20.34).count, whole.count)
+    }
+
+    /// The rhythm needs 8 turns that really follow each other, not 8 with others missing in between.
+    func testPhoneRhythmDoesNotJoinTurnsAcrossAHole() {
+        XCTAssertNotNil(RunSummary.phone(turns: phone(nil), config: FusionConfig()).phone?.rhythm)
+        let broken = phone(holes: stride(from: 5.5, to: 40, by: 6).map { $0..<($0 + 0.1) })
+        XCTAssertGreaterThan(broken.count, 8)
+        XCTAssertNil(RunSummary.phone(turns: broken, config: FusionConfig()).phone?.rhythm)
     }
 
     /// The load filter follows the time that has passed, not the number of samples.

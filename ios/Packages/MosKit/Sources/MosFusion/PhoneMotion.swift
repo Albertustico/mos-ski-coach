@@ -91,7 +91,10 @@ extension RunSummary {
             let l = turns.filter { !$0.isRight }.map(\.duration), r = turns.filter(\.isRight).map(\.duration)
             if !l.isEmpty { p.leftSeconds = median(l) }
             if !r.isEmpty { p.rightSeconds = median(r) }
-            if let best = SkiIndex.scoredSegment(turns, config: config) {
+            // a turn that a hole in the data has swallowed ends the row
+            var unbroken = config
+            unbroken.maxTurnGap = AltoScore.maxPause
+            if let best = SkiIndex.scoredSegment(turns, config: unbroken) {
                 p.rhythm = SkiIndex.subScores(best).rhythm
                 s.sub.rhythm = p.rhythm ?? 0
             }

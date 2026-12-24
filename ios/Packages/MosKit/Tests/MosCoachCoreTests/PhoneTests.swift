@@ -154,6 +154,15 @@ final class PhoneTests: XCTestCase {
         return m
     }
 
+    /// Every sixth turn is missing, because iOS delivered no motion data. Nobody skied 8 turns in a row that Alto has seen.
+    func testMissingTurnsEndTheRowOfEvenTurns() {
+        var c = Coach(phone: true), said: [Cue] = []
+        for i in 0..<60 where i % 6 != 5 {
+            if let q = c.turn(turn(Double(i), 1, right: i % 2 == 0), t: Double(i + 1)) { said.append(q) }
+        }
+        XCTAssertFalse(said.contains { $0.id == "phone_rhythm" }, "\(said)")
+    }
+
     func testCoachWithThePhone() {
         var memory = CoachMemory()
         memory.runsTotal = 7

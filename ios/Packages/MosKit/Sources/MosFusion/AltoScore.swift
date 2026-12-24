@@ -8,7 +8,7 @@ public struct AltoScore: Codable, Equatable, Sendable {
     public static let currentVersion = "alto-iq.best8.4"
     public static let turnsNeeded = 8
     /// Neighbouring turns share their edge change. Anything longer is a movement that was not recognised or rejected.
-    static let maxPause = 0.25              // s
+    public static let maxPause = 0.25              // s
     /// Turns near a border change between `medium` and their neighbour. From this many clear ones on, the window has their style.
     static let clearTurns = 6
 

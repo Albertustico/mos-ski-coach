@@ -115,11 +115,13 @@ public struct CrewImport: Equatable, Sendable {
 }
 
 public extension CrewEntry {
-    /// "Alto:IQ 120 in short turns." with a note if the score gets no place next to scores of today.
-    var scoreSentence: String {
+    /// "Alto:IQ 120 in short turns." with a note if the score gets no place because of its version. `own`: the entry of the rider,
+    /// whose last score can be of an earlier version than this app. Without a score of their own today's version counts.
+    func scoreSentence(beside own: CrewEntry?) -> String {
         guard msi > 0 else { return "No \(ScoreName.title) yet." }
         guard let group = msiGroup, let style = CrewRanking.style(group) else { return "\(ScoreName.title) \(msi) from an older file, without a place." }
         let text = "\(ScoreName.title) \(msi) in \(style.title.lowercased())."
-        return group.hasPrefix(AltoScore.currentVersion + "|") ? text : text + " Another score version, without a place next to yours."
+        let version = own.flatMap { $0.msi > 0 && CrewRanking.style($0.msiGroup) != nil ? $0.msiGroup : nil }?.split(separator: "|").first.map(String.init)
+        return group.hasPrefix((version ?? AltoScore.currentVersion) + "|") ? text : text + " Another score version, without a place next to yours."
     }
 }

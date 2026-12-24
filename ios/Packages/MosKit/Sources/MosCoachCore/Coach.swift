@@ -88,6 +88,8 @@ public struct Coach: Sendable {
             recent = []; streak = 0; pendingAFrame = nil
             return nil
         }
+        // with the phone a missing turn is dropped without a word, the turns around it do not follow each other
+        if usesPhone, let last = recent.last, m.start - last.end > AltoScore.maxPause { recent = []; streak = 0 }
         recent.append(m)
         if recent.count > 6 { recent.removeFirst() }
         if usesPhone { return phoneTurn(m, t: t) }
