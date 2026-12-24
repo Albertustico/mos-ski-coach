@@ -156,7 +156,8 @@ S = Sensorframe, B = Ski-/Schuhframe (x vorwärts, y links, z hoch), W = Welt (z
 
 ### 6.4 Metriken
 - **Hangneigung unter dem Ski (Entscheidung):** Die Falllinie wird durch die nächste Pistenmittellinie aus den Kartendaten genähert. `α = atan(Δh/Δs)` entlang der Piste über ein 100-m-Fenster (Barometer-Höhe gegen Wegstrecke). `ψ` ist der vorzeichenbehaftete Winkel von der Falllinie zum GPS-Kurs (positiv, wenn das Gelände nach rechts abfällt). Querneigung `β = atan(tan α · sin ψ)`. Findet sich keine Pisten-Zuordnung oder ist der GPS-Speed < 2 m/s, gilt β = 0.
-- **Kantenwinkel (je Ski):** `EA_i = |φ_i − β|`. Im Scheitel gilt ungefähr `EA ≈ φ`.
+  **Seit `best8.7` zählt β nicht mehr zum Kantenwinkel**, sondern nur noch als geschätzte Steilheit für Untergrund und Anzeige: Die Kartenlinie ist nicht die Falllinie unter dem Ski, und der GPS-Kurs kommt rund 1 s zu spät. Höhen gelten nur aus derselben Abfahrt (60 s), nach 3 s ohne GPS ist die Steilheit unbekannt.
+- **Kantenwinkel (je Ski):** `EA_i = |φ_i|`, die Neigung des Schuhs gegen die Schwerkraft (bis `best8.6` `|φ_i − β|`). Das ist kein gemessener Winkel zum Schnee.
 - **Max Edge Angle je Schwung:** Maximum des Außenski-EA. Der Run-Wert ist der **Median** über alle Schwünge. Außenski bei Rechtskurve (s = +1) ist der linke Ski.
 - **Early Edging (0–100):** `t₈₀` = Zeit ab Schwungbeginn bis 80 % des Max-EA, `T` = Schwungdauer.
   `EE = 100 · clamp(1 − (t₈₀/T − 0,15)/0,5, 0, 1)`.

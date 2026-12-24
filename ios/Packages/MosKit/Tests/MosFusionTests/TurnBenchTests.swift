@@ -65,7 +65,10 @@ final class TurnBenchTests: XCTestCase {
         var config = FusionConfig()         // as SkiSession sets it for the boot sensors
         config.minTurn = 0.4
         config.stillSeconds = 5
-        let engine = SessionEngine(config: config)
+        // The piste of the simulated rides, 14 deg straight down the fall line: the best case for the cross slope from a map.
+        let piste = ProcessInfo.processInfo.environment["ALTO_BENCH_PISTE"] == nil ? nil
+            : try? PisteIndex(json: Data(#"{"runs":[[12,47.03,1167.3,12,46.999,2027.8]],"lifts":[]}"#.utf8))
+        let engine = SessionEngine(index: piste, config: config)
         engine.enforceQuality = true
         var clocks = [PacketClock(), PacketClock()], recovery = [PacketRecovery(), PacketRecovery()]
         var r = Result(), o = 0, now = 0.0, lastRoll = 0.0, lastDoubt: Double?

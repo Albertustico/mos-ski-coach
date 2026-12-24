@@ -90,8 +90,8 @@ struct SettingsView: View {
             HStack {
                 Text(side == .left ? "Left sensor" : "Right sensor").font(MosFont.of(18, .semibold))
                 Spacer()
-                Text(info.connected ? "Connected" : "Searching")
-                    .font(MosFont.of(15)).foregroundStyle(info.connected ? MosColor.text : MosColor.warning)
+                Text(info.stage.title)
+                    .font(MosFont.of(15)).foregroundStyle(info.stage.warns ? MosColor.warning : MosColor.text)
             }
             // checked again from time to time, because a value that is not renewed turns old
             TimelineView(.periodic(from: .now, by: 5)) { _ in
@@ -114,6 +114,7 @@ struct SettingsView: View {
                 }
                 if model.active { Text("Sleep is off while a run is recorded.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
                 Text(info.timeGapText).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                if let text = info.linkText { Text(text).font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
             }
             pairing(side)
         }

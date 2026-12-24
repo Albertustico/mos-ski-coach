@@ -16,8 +16,9 @@ public struct PhoneSample: Sendable {
 
 /// Results of a run that was recorded with the phone only. They are not edge angles.
 public struct PhoneSummary: Codable, Equatable, Sendable {
-    /// Estimated inclination of the body in degrees, median and maximum over the turns.
-    public var inclination = 0.0, maxInclination = 0.0
+    /// Estimated inclination of the body in degrees, median and maximum over the turns whose speed was known. nil without any: that is
+    /// unknown and not upright.
+    public var inclination: Double?, maxInclination: Double?
     /// Median duration of the turns to each side in seconds, nil without such turns.
     public var leftSeconds: Double?, rightSeconds: Double?
     /// 0...100, nil with fewer than 8 turns in a row.
@@ -25,6 +26,24 @@ public struct PhoneSummary: Codable, Equatable, Sendable {
     /// The user saved the whole recording, because no descent was recognised.
     public var manual: Bool?
     public init() {}
+
+    /// Of the turns with a known inclination.
+    public mutating func lean(_ turns: [TurnMetrics]) {
+        let known = turns.compactMap(\.inclination)
+        inclination = known.isEmpty ? nil : median(known)
+        maxInclination = known.max()
+    }
+
+    /// Runs saved before the values could be unknown contain 0 for it.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        maxInclination = try c.decodeIfPresent(Double.self, forKey: .maxInclination).flatMap { $0 > 0 ? $0 : nil }
+        inclination = maxInclination == nil ? nil : try c.decodeIfPresent(Double.self, forKey: .inclination)
+        leftSeconds = try c.decodeIfPresent(Double.self, forKey: .leftSeconds)
+        rightSeconds = try c.decodeIfPresent(Double.self, forKey: .rightSeconds)
+        rhythm = try c.decodeIfPresent(Double.self, forKey: .rhythm)
+        manual = try c.decodeIfPresent(Bool.self, forKey: .manual)
+    }
 }
 
 /// What arrived during a session with the phone. Shows after STOP whether the sensors work, also at home.
@@ -84,9 +103,7 @@ extension RunSummary {
         var s = RunSummary(), p = PhoneSummary()
         s.turnCount = turns.count
         if !turns.isEmpty {
-            let lean = turns.compactMap(\.inclination)
-            p.inclination = median(lean)
-            p.maxInclination = lean.max() ?? 0
+            p.lean(turns)
             s.gPeak = median(turns.map(\.gPeak))
             let l = turns.filter { !$0.isRight }.map(\.duration), r = turns.filter(\.isRight).map(\.duration)
             if !l.isEmpty { p.leftSeconds = median(l) }

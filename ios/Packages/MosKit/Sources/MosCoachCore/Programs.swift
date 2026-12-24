@@ -78,7 +78,7 @@ public enum Exercise: String, CaseIterable, Sendable {
         case .outside: return t.syncRMS.map { $0 <= 14-9*x }
         case .leapers: return t.syncMS.map { Double($0) <= 220-150*x }
         case .pivot: return t.rotationDPS.map { $0 > 8 && t.parallelism >= 55+30*x && t.maxEdge <= 30-10*x }
-        case .steps: return t.quality.map { $0.rhythm >= 55+35*x }
+        case .steps: return t.quality.flatMap { $0.rhythmKnown == false ? nil : $0.rhythm >= 55+35*x }
         }
     }
 }
@@ -188,8 +188,8 @@ public struct RunReference: Codable, Sendable {
         }
         let groups = Dictionary(grouping: labels, by: { $0 })
         guard let key = groups.keys.sorted().first(where: { (groups[$0]?.count ?? 0)*2 > good.count }) else { return nil }
-        // v3: the parts of the score changed with best8.4 and best8.6, older baselines are not compared
-        context = "v3-" + (restart ? "restart-" : "") + key
+        // v4: the parts of the score changed with best8.4, best8.6 and best8.7, older baselines are not compared
+        context = "v4-" + (restart ? "restart-" : "") + key
         let l = good.filter { !$0.isRight }.map(\.duration), r = good.filter(\.isRight).map(\.duration)
         let difference = 2*(middle(r)-middle(l))/(middle(l)+middle(r))
         if restart {

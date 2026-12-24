@@ -24,7 +24,10 @@ python3 score.py <ordner> <ergebnis> [<ergebnis einer anderen Fassung>]
 ```
 - `ALTO_BENCH_MOUNT=1` gibt die Lage der Sensoren vor. So lässt sich die Schwungerkennung getrennt von der Kalibrierung beurteilen.
 - `ALTO_BENCH_GENEROUS=1` nimmt die Pakete, bei denen die App den Sensoren im Stand die großzügige Grenze erlaubt hat (Kommando 0x08).
+- `ALTO_BENCH_PISTE=1` gibt der App eine Karte mit der Falllinie der simulierten Fahrten. Seit `best8.7` darf sich dadurch kein Winkel und kein Score ändern.
 - `--holdout` (bei boots `score.py --held-back`) gibt die zurückgehaltenen Fahrten: andere Tage, andere Zufallszahlen, steilerer Hang. Sie sind nur für die letzte Prüfung einer fertigen Änderung da. Wer nach dem Ansehen weiter ändert, braucht neue.
 
 ## Lesen
 `found`: in derselben Richtung und mindestens zur Hälfte überdeckt. `rated`: gefunden und von der App als verlässlich gewertet. `dbl`: ein zweiter Schwung in einem schon gefundenen. `wrong`: ein Schwung, der zu keinem bekannten passt. `extra`: ein Schwung, wo niemand geschwungen hat. `late`: Sekunden zwischen dem Ende des Schwungs und dem Zeitpunkt, an dem die App ihn kennt (Median/90 %). `doubt`: Sekunden mit "ein Sensor sitzt schief". `runs`: Läufe mit Score. Mehr gewertete Schwünge zählen nur als Fortschritt, wenn `found` nicht sinkt und `extra` nicht steigt.
+
+Ein Schwung reicht hier und in der App von Kantenwechsel zu Kantenwechsel des Schuhs (Durchgang durch die flache Stellung). Er ist kein Bogen mit gemessenem Radius: Die Namen kurz, mittel und lang beschreiben Dauer und Fahrweise. Fremde Aufnahmen mit anderem Bezugspunkt (Wade, Ski, Körperschwerpunkt) legen den Wechsel anders fest, ihre Zeiten sind darum nur ungefähr vergleichbar.

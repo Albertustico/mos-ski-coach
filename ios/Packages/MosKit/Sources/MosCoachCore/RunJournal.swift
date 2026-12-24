@@ -439,9 +439,7 @@ extension FinishedRun {
             s = RunSummary()
             s.turnCount = turns.count
             var p = PhoneSummary()
-            let lean = turns.compactMap(\.inclination)
-            p.inclination = median(lean)
-            p.maxInclination = lean.max() ?? 0
+            p.lean(turns)
             let l = turns.filter { !$0.isRight }.map(\.duration), r = turns.filter(\.isRight).map(\.duration)
             if !l.isEmpty { p.leftSeconds = median(l) }
             if !r.isEmpty { p.rightSeconds = median(r) }

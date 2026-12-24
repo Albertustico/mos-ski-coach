@@ -147,16 +147,19 @@ public final class PisteIndex: @unchecked Sendable {   // immutable after init
     }
 }
 
-/// Cross slope under the ski from piste direction, course and barometer.
+/// Slope from piste direction, course and barometer. It describes the piste and not the edges: the direction of the map line is not the fall
+/// line under the ski, and the course comes about a second late, which in short turns is on the wrong side. In tools/bench/turns subtracting
+/// `beta` from the roll of the boots made the edge angles worse even with a perfect map, so edge angles are measured against gravity.
 public struct SlopeEstimator: Sendable {
     public struct Result: Equatable, Sendable {
         public var beta = 0.0          // cross slope, deg, positive = terrain drops to the right
         public var pitch = 0.0         // slope along the course, deg, positive = downhill
     }
-    private struct Row: Sendable { var line: Int; var station: Double; var alt: Double }
+    private struct Row: Sendable { var t: Double; var line: Int; var station: Double; var alt: Double }
     private let cfg: FusionConfig
     private let index: PisteIndex?
     private var history: [Row] = []
+    private static let memory = 60.0        // s
 
     public init(index: PisteIndex?, config: FusionConfig = FusionConfig()) { self.index = index; cfg = config }
 
@@ -168,8 +171,10 @@ public struct SlopeEstimator: Sendable {
         else { return Result() }
         var alpha = h.mapSlope          // until 100 m of barometer track exist on this piste
         if let alt = altitude {
+            // only this descent: the barometer drifts, and whoever comes back to a place must not be compared with an earlier time
             if history.last?.line != h.line { history = [] }
-            history.append(Row(line: h.line, station: h.station, alt: alt))
+            history.removeAll { p.t - $0.t > Self.memory || $0.t >= p.t || $0.station >= h.station }
+            history.append(Row(t: p.t, line: h.line, station: h.station, alt: alt))
             if let i = history.lastIndex(where: { h.station - $0.station >= cfg.slopeWindow }) {
                 alpha = atan((history[i].alt - alt) / (h.station - history[i].station)) * deg
                 history.removeFirst(i)

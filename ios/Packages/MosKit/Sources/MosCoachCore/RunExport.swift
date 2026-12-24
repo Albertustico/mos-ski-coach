@@ -165,7 +165,7 @@ extension RunSummary {
         if topSpeed <= 0 { o["topSpeed"] = .null }
         if distance <= 0 { o["distance"] = .null }
         if descent <= 0 { o["descent"] = .null }
-        if phone != nil, turnCount == 0 { o["phone", "inclination"] = .null; o["phone", "maxInclination"] = .null }
+        if phone != nil, turnCount == 0 || phone?.inclination == nil { o["phone", "inclination"] = .null; o["phone", "maxInclination"] = .null }
         return o
     }
 }
