@@ -292,7 +292,7 @@ public struct Calibrator: Sendable {
         guard s.q.isUnit, !s.clockUncertain else { dropEvidence(); return nil }
         let gap = s.t - (lastT ?? s.t)
         let discontinuity = gap <= 0 || gap > (s.lowRate ? 0.16 : 0.065)
-        // One lost packet does not end a standstill: nobody lifts a foot and puts it back in that time, and the window is checked for turning.
+        // One or two lost packets do not end a standstill: nobody lifts a foot and puts it back in that time, and the window is checked for turning.
         if discontinuity, gap <= 0 || gap > cfg.stillHole { clearWindow() }
         if discontinuity { lean.clearStep(); turnLean.clearStep(); turnBroken = turnBroken || lastT != nil }
         if abs(gap) > cfg.bootGap { dropEvidence() }

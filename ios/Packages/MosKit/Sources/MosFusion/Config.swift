@@ -14,7 +14,7 @@ public struct FusionConfig: Sendable {
     public var standGyro = 8.0
     /// g by which the length of gravity may be wrong. The zero offset of the MPU6886 is 40 mg typical and 100 at most.
     public var accelError = 0.1
-    public var stillHole = 0.1            // s without data that a standstill may have, one packet
+    public var stillHole = 0.1            // s without data that a standstill may have, two packets
     // The long axis from the lean, see `LeanAxis`. Set on the first half of real rides and on simulated ones.
     public var leanSeconds = 5.0          // of riding, at least
     public var leanChanges = 5            // changes of direction in it, at least

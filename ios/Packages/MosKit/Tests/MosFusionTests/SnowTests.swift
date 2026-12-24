@@ -88,7 +88,8 @@ final class SnowTests: XCTestCase {
 
     /// With a packet lost or overtaken every second there was never a standstill without a hole, and so no calibration all day.
     func testLostPacketsDoNotPreventTheCalibration() {
-        for filled in [false, true] {
+        // one packet that was filled in, one and two that are missing
+        for (lost, filled) in [(1, true), (1, false), (2, false)] {
             var config = FusionConfig()
             config.stillSeconds = 5
             var c = Calibrator(config: config)
@@ -96,10 +97,10 @@ final class SnowTests: XCTestCase {
             var events: [Calibrator.Event] = []
             for i in 0..<(26 * 104) {
                 var s = boot.sample(Double(i) / 104)
-                if i / 4 % 25 == 7 { guard filled else { continue }; s.reconstructed = true }
+                if i / 4 % 25 < lost { guard filled else { continue }; s.reconstructed = true }
                 if let e = c.process(s, speed: s.t < 8 ? 0 : 9) { events.append(e) }
             }
-            XCTAssertEqual(events, [.calibrated], "\(filled)")
+            XCTAssertEqual(events, [.calibrated], "\(lost) \(filled)")
         }
         // half a second is long enough to take a step
         var c = Calibrator()
