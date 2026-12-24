@@ -260,6 +260,11 @@ struct PisteMapView: View {
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .bottom) {
                 VStack(spacing: 6) {
+                    if !entry.isLift && entry.isNamed {
+                        NavigationLink { PisteProgressView(directory: directory, entry: entry) } label: {
+                            AreaRow(name: "Your progress on this piste").instrumentCard(26)
+                        }
+                    }
                     PisteRow(entry: entry, area: entry.area.map { directory.areas[$0].name } ?? "").instrumentCard(26)
                     MapCredit()
                 }.padding(.horizontal, 14).padding(.bottom, 8).frame(maxWidth: 620)

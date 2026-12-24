@@ -533,6 +533,7 @@ struct SegmentView: View {
                 NavigationLink(value: Route.figure(id, index, .surface)) { surface(a) }
             }.fixedSize(horizontal: false, vertical: true)
             highlights(segment, id)
+            SegmentHalvesCard(turns: rows)
             HStack(alignment: .top, spacing: 0) {
                 NavigationLink(value: Route.figure(id, index, .tempo)) { figure("metronome", "Tempo", RunAnalysis.tempo(rows).map { Show.int($0) + " tpm" }) }
                 divider

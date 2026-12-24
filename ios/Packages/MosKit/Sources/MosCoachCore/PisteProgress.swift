@@ -1,0 +1,191 @@
+import Foundation
+import MosFusion
+import MosMapCore
+
+/// The rider's own Alto:IQ on one piste over time. Only looks back: it says nothing about today's conditions and
+/// recommends no route. Nothing is stored; it is worked out again from the runs and the bundled map, so a deleted or
+/// corrected run no longer counts and all runs are matched against the same map.
+
+/// What Alto:IQ consists of. There is no formula here, the values are those of the scored 8 turns.
+public enum PisteMetric: String, CaseIterable, Sendable {
+    case iq, balance, edging, rotary, rhythm
+    public var title: String { self == .iq ? ScoreName.title : rawValue.capitalized }
+}
+
+/// Snow of the scored turns. What the rider noted and what the sensors estimate are never mixed.
+public enum PisteSnow: Hashable, Sendable {
+    case noted(SkiDayNote.Snow)
+    case estimated(String)
+
+    /// The note of the day if it names exactly one kind. Without a note, the estimate that more than half of the scored
+    /// turns share. nil: unknown, also if the rider noted several kinds.
+    public init?(noted: Set<SkiDayNote.Snow>, turns: [TurnMetrics]) {
+        if let one = noted.first {
+            guard noted.count == 1 else { return nil }
+            self = .noted(one)
+            return
+        }
+        let labels = turns.compactMap { $0.prediction?.snow }.map { surface in
+            switch surface {
+            case .ice: return "Ice"
+            case .hard, .grip: return "Firm snow"
+            case .soft: return "Soft snow"
+            }
+        }
+        guard let label = SnowBest.estimate(labels), labels.filter({ $0 == label }).count * 2 > turns.count else { return nil }
+        self = .estimated(label)
+    }
+
+    public var title: String {
+        switch self {
+        case .noted(let s): return "\(s.title) (your note)"
+        case .estimated(let label): return "\(label) (estimate)"
+        }
+    }
+}
+
+/// Two runs are compared only if all of this is the same.
+public struct PisteContext: Hashable, Sendable {
+    public let piste: Int
+    public let style: TurnStyle
+    public let uneven: Bool
+    public let snow: PisteSnow
+    public let version: String
+    public var title: String { "\(style.title)\(uneven ? " on uneven snow" : ""), \(snow.title)" }
+}
+
+/// One run whose whole scored stretch lies on one piste.
+public struct PisteSample: Sendable, Identifiable {
+    public let id: String
+    public let start: Date
+    public let context: PisteContext
+    public let values: [PisteMetric: Int]
+}
+
+/// Why a run that went along a piste does not count for it.
+public enum PisteExclusion: Int, CaseIterable, Sendable {
+    case noScore, notWhollyOnPiste, unknownTerrain, unknownSnow
+
+    public func text(_ count: Int) -> String {
+        let runs = count == 1 ? "1 run" : "\(count) runs"
+        let has = count == 1 ? "has" : "have"
+        switch self {
+        case .noScore: return "\(runs) \(has) no \(ScoreName.title)."
+        case .notWhollyOnPiste: return "\(runs): the scored 8 turns were not clearly on this piste from start to end."
+        case .unknownTerrain: return "\(runs): it is unknown whether the snow was even or uneven."
+        case .unknownSnow: return "\(runs): the kind of snow is unknown."
+        }
+    }
+}
+
+/// A recorded run as the database keeps it.
+public struct PisteRunInput: Sendable {
+    public let id: String
+    public let start: Date
+    public let summary: RunSummary
+    public let turns: [Data]
+    public let track: Data
+    public let notedSnow: Set<SkiDayNote.Snow>
+    public init(id: String, start: Date, summary: RunSummary, turns: [Data], track: Data, notedSnow: Set<SkiDayNote.Snow>) {
+        self.id = id; self.start = start; self.summary = summary; self.turns = turns; self.track = track; self.notedSnow = notedSnow
+    }
+}
+
+/// Two groups of runs in the same context that share no run: the first ones and the latest ones.
+public struct PisteComparison: Sendable {
+    public struct Group: Sendable {
+        public let median: Int
+        /// In order of time.
+        public let runs: [PisteSample]
+    }
+    public let metric: PisteMetric
+    public let earlier, latest: Group
+    public var change: Int { latest.median - earlier.median }
+}
+
+public struct PisteGroup: Sendable {
+    /// A chosen minimum so that one good or bad run does not decide. No proof that a difference means something.
+    public static let groupSize = 3
+    public static var runsNeeded: Int { 2 * groupSize }
+    public let context: PisteContext
+    /// One per run, in order of time.
+    public let samples: [PisteSample]
+
+    /// nil with fewer than `runsNeeded` runs.
+    public func comparison(_ metric: PisteMetric) -> PisteComparison? {
+        let known = samples.filter { $0.values[metric] != nil }
+        guard known.count >= Self.runsNeeded else { return nil }
+        func group(_ runs: [PisteSample]) -> PisteComparison.Group {
+            .init(median: Int(median(runs.compactMap { $0.values[metric].map(Double.init) }).rounded()), runs: runs)
+        }
+        return PisteComparison(metric: metric, earlier: group(Array(known.prefix(Self.groupSize))),
+                               latest: group(Array(known.suffix(Self.groupSize))))
+    }
+}
+
+public struct PisteHistory: Sendable {
+    public let piste: Int
+    /// Most recently skied first.
+    public var groups: [PisteGroup] = []
+    public var excluded: [PisteExclusion: Int] = [:]
+    public init(piste: Int) { self.piste = piste }
+
+    /// Why nothing can be compared yet. nil if at least one group can.
+    public var notEnough: String? {
+        if groups.contains(where: { $0.samples.count >= PisteGroup.runsNeeded }) { return nil }
+        var text = "Not enough data. A comparison needs \(PisteGroup.runsNeeded) runs with the same style and snow, "
+            + "the first \(PisteGroup.groupSize) against the latest \(PisteGroup.groupSize)."
+        if let most = groups.map(\.samples.count).max() { text += " The most you have is \(most)." }
+        for reason in PisteExclusion.allCases { if let n = excluded[reason] { text += " " + reason.text(n) } }
+        return text
+    }
+}
+
+public enum PisteProgress {
+    /// History of every piste that a run went along. `only`: of this piste alone, which is much quicker.
+    public static func histories(_ runs: [PisteRunInput], directory: PisteDirectory, only: Int? = nil) -> [Int: PisteHistory] {
+        var samples: [PisteSample] = []
+        var result: [Int: PisteHistory] = [:]
+        var seen = Set<String>()
+        for run in runs.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }) {
+            guard run.summary.countsInTotals, run.summary.interrupted != true, seen.insert(run.id).inserted,
+                  let track = StoredRun.track(run.track) else { continue }
+            var pistes = directory.visit(track).pistes
+            var sample: PisteSample?
+            var reason = PisteExclusion.noScore
+            if let score = run.summary.score, let iq = run.summary.altoIQ, let quality = run.summary.scoredQuality {
+                reason = .notWhollyOnPiste
+                if let piste = directory.pisteOfWhole(track, from: score.start, to: score.end) {
+                    pistes.insert(piste)
+                    let decoder = JSONDecoder()
+                    let turns = run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0) }.sorted { $0.start < $1.start }
+                    let window = turns.count >= score.turnRange.upperBound ? Array(turns[score.turnRange]) : []
+                    if let uneven = score.uneven {
+                        if let snow = PisteSnow(noted: run.notedSnow, turns: window) {
+                            let values: [PisteMetric: Double] = [.balance: quality.balance, .edging: quality.edging,
+                                                                 .rotary: quality.rotary, .rhythm: quality.rhythm]
+                            var rounded = values.filter { $0.value.isFinite }.mapValues { Int($0.rounded()) }
+                            rounded[.iq] = iq
+                            sample = PisteSample(id: run.id, start: run.start,
+                                                 context: PisteContext(piste: piste, style: score.style, uneven: uneven, snow: snow, version: score.version),
+                                                 values: rounded)
+                        } else { reason = .unknownSnow }
+                    } else { reason = .unknownTerrain }
+                }
+            }
+            if let sample { samples.append(sample) }
+            for piste in pistes where only == nil || piste == only {
+                // a run counts for the one piste its scored turns lie on, never for the others it went along
+                var history = result[piste] ?? PisteHistory(piste: piste)
+                if sample?.context.piste != piste { history.excluded[sample == nil ? reason : .notWhollyOnPiste, default: 0] += 1 }
+                result[piste] = history
+            }
+        }
+        let groups = Dictionary(grouping: samples.filter { only == nil || $0.context.piste == only }, by: \.context)
+        for (context, samples) in groups { result[context.piste]?.groups.append(PisteGroup(context: context, samples: samples)) }
+        for piste in result.keys {
+            result[piste]?.groups.sort { ($0.samples.last?.start ?? .distantPast, $0.context.title) > ($1.samples.last?.start ?? .distantPast, $1.context.title) }
+        }
+        return result
+    }
+}

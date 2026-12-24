@@ -269,8 +269,9 @@ extension Metric {
         default: return Show.int(value) + unit
         }
     }
-    /// What the app really evaluates, in one sentence.
-    var definition: String {
+    /// What the app really evaluates, and where that is only an estimate from the boots, what it is not.
+    var definition: String { [evaluated, bootNote].compactMap { $0 }.joined(separator: " ") }
+    private var evaluated: String {
         switch self {
         case .centered: return "How far your boots lean forward or back from the middle while you steer."
         case .stability: return "How much the forward and backward lean of your boots varies during the turn."
