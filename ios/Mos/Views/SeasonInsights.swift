@@ -530,6 +530,7 @@ struct RecapView: View {
 
     private var season: [Run] { runs.filter { SeasonIndex.year(of: $0.shownStart) == year } }
 
+    @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
@@ -566,9 +567,9 @@ struct RecapView: View {
             HStack(spacing: 14) {
                 ScoreTile(score: best?.iq, label: "Segment")
                 VStack(alignment: .leading, spacing: 5) {
-                    Caps(SeasonIndex.name(year), size: 14, color: .white)
-                    Caps(best.map { "Season best, " + $0.discipline.rawValue } ?? "Season best", size: 10, color: .white)
-                }.whiteTextBed()
+                    Caps(SeasonIndex.name(year), size: 14, color: GradientText.color(contrast))
+                    Caps(best.map { "Season best, " + $0.discipline.rawValue } ?? "Season best", size: 10, color: GradientText.color(contrast))
+                }
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible())], alignment: .leading, spacing: 12) {
                 link("Turns made", .turns, counted)

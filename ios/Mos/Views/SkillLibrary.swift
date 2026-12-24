@@ -125,11 +125,11 @@ struct CoachingTab: View {
         // As the reference in the normal view. With Increase Contrast dark text on the same gradient, at least 6 to 1;
         // the dark card of 120 to 159 keeps white, which is readable there.
         let dark = best.map { $0 >= 120 && $0 < 160 } ?? false
-        let ink: Color? = contrast == .increased && !dark ? Color(hex: 0x041441) : nil
+        let ink: Color? = contrast == .increased && !dark ? GradientText.ink : nil
         let caption: Color = ink ?? Self.seasonText(best)
         return Button { leaders = true } label: {
             HStack {
-                ScoreTile(score: best, color: ink ?? .white, label: "Segment", tone: nil)
+                ScoreTile(score: best, label: "Segment", onDark: dark)
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
                     Caps("Season best", size: 14, color: caption)
