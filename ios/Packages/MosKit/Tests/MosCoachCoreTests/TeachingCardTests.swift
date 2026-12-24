@@ -3,8 +3,8 @@ import XCTest
 
 final class TeachingCardTests: XCTestCase {
     func testEveryCardHasItsOwnSteps() {
-        XCTAssertEqual(TeachingCard.allCases.count, 4)
-        XCTAssertEqual(Set(TeachingCard.allCases.map(\.steps)).count, 4)
+        XCTAssertEqual(TeachingCard.allCases.count, 6)
+        XCTAssertEqual(Set(TeachingCard.allCases.map(\.steps)).count, 6)
     }
 
     func testNoCardSpeaksAboutWhatTheSensorsCannotSee() {
@@ -14,6 +14,26 @@ final class TeachingCardTests: XCTestCase {
             for banned in ["knee", "knees", "hip", "hips", "pressure", "pole", "poles"] {
                 XCTAssertFalse(words.contains(banned), "\(card): \(banned)")
             }
+        }
+    }
+
+    /// Cut-up snow is no mogul run and slush is no powder. No card names a number, a jump or terrain away from the runs.
+    func testSnowCardsStayWithTheirSnowAndSetNoTarget() {
+        XCTAssertTrue(TeachingCard.cards(for: .parallel, in: .parallel).contains(.cutUpSnow))
+        XCTAssertTrue(TeachingCard.cards(for: .parallel, in: .parallel).contains(.slush))
+        for discipline in [Discipline.moguls, .powder] {
+            for card in discipline.path + discipline.extras {
+                XCTAssertFalse(TeachingCard.cards(for: card).contains { $0 == .cutUpSnow || $0 == .slush }, card.title)
+            }
+        }
+        for card in TeachingCard.allCases {
+            let text = (card.steps + [card.rawValue, card.measured, card.selfCheck ?? ""]).joined(separator: " ").lowercased()
+            XCTAssertNil(text.rangeOfCharacter(from: .decimalDigits), "\(card)")
+            for banned in ["jump", "tree", "off-piste", "speed up"] { XCTAssertFalse(text.contains(banned), "\(card): \(banned)") }
+        }
+        for card in [TeachingCard.cutUpSnow, .slush] {
+            let text = (card.steps + [card.rawValue]).joined(separator: " ").lowercased()
+            for other in ["bump", "mogul", "powder", "deep snow"] { XCTAssertFalse(text.contains(other), "\(card): \(other)") }
         }
     }
 
