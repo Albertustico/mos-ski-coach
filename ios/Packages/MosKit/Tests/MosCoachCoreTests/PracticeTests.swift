@@ -691,6 +691,24 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ScoreContext.self, from: JSONEncoder().encode(a)), a)
     }
 
+    func testADeletedRunIsNoRecordAnyMore() throws {
+        func medium(_ rotary: Double) throws -> RunSummary {
+            try summary(9) { $0.prediction?.styleConfidence = 50; $0.prediction?.cleanConfidence = 90; $0.quality?.rotary = rotary }
+        }
+        let low = try medium(60), high = try medium(80), other = try summary(9) { $0.quality?.rotary = 60 }
+        let c = try XCTUnwrap(ScoreContext(low, conditions: nil)), long = try XCTUnwrap(ScoreContext(other, conditions: nil))
+        var bests = RunBests()
+        for (s, context) in [(low, c), (high, c), (other, long)] { bests.record(try XCTUnwrap(s.altoIQ), context) }
+        var lower = bests
+        lower.release(low, remaining: [high, other])
+        XCTAssertEqual(lower, bests, "it held no record")
+        bests.release(high, remaining: [low, other])
+        XCTAssertEqual(bests[c], low.altoIQ)
+        bests.release(low, remaining: [other])
+        XCTAssertNil(bests[c])
+        XCTAssertEqual(bests[long], other.altoIQ)
+    }
+
     /// Medium turns count as short for a rider who trains short ones, but they are weighed like long ones.
     func testScoresWithOtherWeightsShareNoBestValue() throws {
         let short = try summary(9) { $0.prediction?.kind = .short; $0.quality?.rotary = 60 }

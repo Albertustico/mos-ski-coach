@@ -970,6 +970,23 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey:Self.oldProfileKey)
         keepProfile()
     }
+    /// What later runs are compared with because of this run. Read it before the run is deleted.
+    func comparisons(with run: Run) -> (summary: RunSummary, baselines: [String]) {
+        let s = run.summary
+        guard let iq = s.altoIQ, s.baselineIQ == iq, let version = s.scoreVersion else { return (s,[]) }
+        // it was the first of its kind. In which mode it was skied is not stored
+        let turns = run.turns.sorted { $0.start < $1.start }.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }
+        let contexts = [false,true].compactMap { RunReference(turns,restart:$0)?.context }
+        return (s,contexts.flatMap { c in SkiMode.allCases.map { "base."+version+"."+$0.rawValue+"."+c } }
+            .filter { UserDefaults.standard.object(forKey:$0) as? Int == iq })
+    }
+    /// After that run was deleted: the next run of the kind begins a new baseline. Trophies that were earned stay.
+    func release(_ held: (summary: RunSummary, baselines: [String])) {
+        held.baselines.forEach(UserDefaults.standard.removeObject)
+        guard held.summary.altoIQ != nil, let runs = savedRuns else { return }
+        bests.release(held.summary,remaining:runs.map(\.summary))
+        UserDefaults.standard.set(try? PropertyListEncoder().encode(bests),forKey:"runBests.v1")
+    }
     /// After a run was deleted: what was learned from it goes too.
     func relearn() {
         guard savedRuns != nil else { return }      // forgetting without learning again would lose everything

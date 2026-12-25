@@ -220,7 +220,7 @@ struct RunDetailView: View {
 
     /// The crew entry and the ski day in Health must not keep values of a deleted run. Season and trophies follow in SeasonShell.
     private func delete() {
-        let session = run.session, counted = run.summary.countsInTotals, mark = run.mark
+        let session = run.session, counted = run.summary.countsInTotals, mark = run.mark, held = model.comparisons(with: run)
         // first the journal, so that a crash cannot bring the run back from an open recording
         let journal: RunJournal, note: Int64
         do { journal = try RunJournal(); note = try journal.forget(run.mark) } catch { deleteFailed = true; return }
@@ -239,6 +239,7 @@ struct RunDetailView: View {
         if let session, session.end != nil, session.runs.isEmpty { model.saveRecordingNote(SkiDayNote(), started: session.start) }
         model.updateCrew()
         model.relearn()
+        model.release(held)
         if counted, let session { HealthExport.decided(session, counts: false) }
     }
 

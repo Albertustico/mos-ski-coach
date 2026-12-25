@@ -9,6 +9,9 @@ final class StoredRunTests: XCTestCase {
         TrackPoint(t: 1, lat: 47.4, lon: 12.2, speed: speed, alt: alt, edgeLeft: edge, edgeRight: edge, g: 1.1)
     }
 
+    /// `s` seconds and some metres on.
+    private func later(_ p: TrackPoint, _ s: Double) -> TrackPoint { var q = p; q.t += s; q.lat -= s * 1e-4; return q }
+
     private func csv(_ e: RunExport) throws -> [[String]] {
         String(decoding: try e.data("csv"), as: UTF8.self).split(separator: "\n").map {
             $0.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
@@ -309,7 +312,7 @@ final class StoredRunTests: XCTestCase {
     func testUnknownPointsAreEmptyInCSVAndGPX() throws {
         var s = RunSummary()
         s.hasGap = true; s.maxEdge = 45
-        let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: [point(edge: 0, speed: -1, alt: 0), point(edge: 31)], turns: [])
+        let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: [point(edge: 0, speed: -1, alt: 0), later(point(edge: 31), 1)], turns: [])
         let rows = try csv(e)
         XCTAssertEqual(rows[1].count, rows[0].count)
         XCTAssertEqual(Array(rows[1][4...7]), ["", "", "", ""])
@@ -344,7 +347,7 @@ final class StoredRunTests: XCTestCase {
         s.maxEdge = 45; s.turnCount = 1; s.distance = 300; s.topSpeed = -1; s.descent = 0
         var m = TurnMetrics()
         m.duration = 2; m.maxEdge = 40; m.reliable = true       // turning at speed 0 means that no speed was known
-        let track = [point(edge: 30, speed: -1, alt: 0), point(edge: 30, speed: .nan, alt: .nan), point(edge: 30, speed: 0, alt: -3)]
+        let track = [point(edge: 30, speed: -1, alt: 0), later(point(edge: 30, speed: .nan, alt: .nan), 1), later(point(edge: 30, speed: 0, alt: -3), 2)]
         let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: track, turns: [m])
         XCTAssertEqual(try csv(e)[1...3].map { Array($0[4...5]) }, [["", ""], ["", ""], ["-3.0", "0.0"]])
         let gpx = String(decoding: try e.data("gpx"), as: UTF8.self)

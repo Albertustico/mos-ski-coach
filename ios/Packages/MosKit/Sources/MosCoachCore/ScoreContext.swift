@@ -88,6 +88,20 @@ public struct RunBests: Codable, Equatable, Sendable {
         best[Self.key(context)] = max(before ?? iq, iq)
         return before
     }
+    /// The rider has deleted `run`. If a best score was its, the best of the `remaining` runs takes the place, or none. A chosen style
+    /// is not stored with a run, so every style that fits it is looked at: rather too high than a new best that is none.
+    public mutating func release(_ run: RunSummary, remaining: [RunSummary]) {
+        func scores(_ s: RunSummary, _ chosen: [Discipline?]) -> [String: Int] {
+            guard let iq = s.altoIQ else { return [:] }
+            return Dictionary(chosen.compactMap { ScoreContext(s, chosen: $0, conditions: nil).map { (Self.key($0), iq) } }, uniquingKeysWith: max)
+        }
+        let any = [nil] + Discipline.allCases
+        // another run has the same score in this style: the record is still there
+        let held = scores(run, any).filter { key, iq in best[key] == iq && !remaining.contains { scores($0, [nil])[key] == iq } }
+        guard !held.isEmpty else { return }
+        let others = remaining.map { scores($0, any) }
+        for key in held.keys { best[key] = others.compactMap { $0[key] }.max() }
+    }
 }
 
 public extension LiftReview {
