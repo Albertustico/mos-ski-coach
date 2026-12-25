@@ -119,8 +119,8 @@ public extension LiftReview {
         let gap = before - iq
         // the last run was the best one: `change` has just said how far apart they are
         if gap != 0, previous == before { return [gap > 0 ? "Your best for \(style) is \(before)." : "New best for \(style)."] }
-        if gap > 0 { return ["Your best for \(style) is \(before).", "\(gap) points to your best for \(style)."] }
+        if gap > 0 { return ["Your best for \(style) is \(before).", "\(points(gap)) to your best for \(style)."] }
         if gap == 0 { return ["You matched your best for \(style)."] }
-        return ["You beat your best for \(style) by \(-gap).", "New best for \(style), up \(-gap) points."]
+        return ["You beat your best for \(style) by \(-gap).", "New best for \(style), up \(points(-gap))."]
     }
 }
