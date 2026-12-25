@@ -182,6 +182,21 @@ public struct SkiDayBook {
         try write(root)
     }
 
+    /// Adds the notes of another iPhone. Where both have written something about the same day, recording or run, the one here stays.
+    /// If this throws, nothing has changed.
+    public mutating func add(_ data: Data) throws {
+        guard let other = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let version = other["version"] as? Int else { throw Problem.damaged }
+        guard version <= Self.version else { throw Problem.newerVersion }
+        var root = rest
+        root["days"] = days
+        for (key, value) in other where key != "version" {
+            guard let more = value as? [String: Any] else { if root[key] == nil { root[key] = value }; continue }
+            root[key] = (root[key] as? [String: Any] ?? [:]).merging(more) { mine, _ in mine }
+        }
+        try write(root)
+        days = (root["days"] as? [String: Any] ?? [:]).compactMapValues { $0 as? [String: Any] }
+    }
+
     /// The skis and boots of the last day before this one, as a suggestion. The rider has to accept it.
     public func lastEquipment(before date: Date, _ zone: TimeZone = .current) -> (skis: String, boots: String)? {
         let key = Self.key(date, zone)

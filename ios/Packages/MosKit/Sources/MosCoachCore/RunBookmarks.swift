@@ -14,5 +14,11 @@ public struct RunBookmarks: Codable, Equatable, Sendable {
         if keys.remove(Self.key(run)) == nil { keys.insert(Self.key(run)) }
     }
     public mutating func forget(_ run: RunMark) { keys.remove(Self.key(run)) }
+    /// Everything marked in one of both. nil if one cannot be read.
+    static func joined(_ a: Data, _ b: Data) -> Data? {
+        guard var all = try? JSONDecoder().decode(Self.self, from: a), let more = try? JSONDecoder().decode(Self.self, from: b) else { return nil }
+        all.keys.formUnion(more.keys)
+        return try? JSONEncoder().encode(all)
+    }
     public var isEmpty: Bool { keys.isEmpty }
 }

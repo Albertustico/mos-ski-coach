@@ -421,6 +421,29 @@ public final class RunJournal {
         return found
     }
 
+    /// Whether the record of a finished run can be read, also if the rider has deleted it.
+    func isReadable(_ record: Int64) throws -> Bool { (try? PropertyListDecoder().decode(Entry.self, from: payload(record))) != nil }
+
+    // MARK: a copy from another iPhone
+
+    static func isDatabase(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        return (try? h.read(upToCount: 15)) == Data("SQLite format 3".utf8)
+    }
+
+    /// Throws if the file is damaged, cut off or no journal. Opened as a journal it would be set aside and begun again.
+    static func check(_ url: URL) throws {
+        var db: OpaquePointer?, stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt); sqlite3_close(db) }
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+              sqlite3_prepare_v2(db, "PRAGMA integrity_check(1)", -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW,
+              sqlite3_column_text(stmt, 0).map({ String(cString: $0) }) == "ok" else { throw BackupFile.Problem.damaged }
+        sqlite3_finalize(stmt)
+        stmt = nil
+        guard sqlite3_prepare_v2(db, "SELECT id,kind,payload FROM log LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { throw BackupFile.Problem.notABackup }
+    }
+
     /// nil if the record is damaged or the rider has deleted the run.
     public func finishedRun(_ record: Int64) throws -> Entry? {
         let decoder = PropertyListDecoder()

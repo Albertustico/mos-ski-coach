@@ -98,6 +98,8 @@ final class AppModel {
     var startWaits: String? {
         if active { return nil }
         if isSaving { return "The last ski day is still being saved. Try START again in a moment." }
+        if isTransferring { return "Alto is working on your data. Try START again in a moment." }
+        if settingsWait { return "Close Alto and open it again. Then your settings from the other iPhone are here, and START works." }
         return report?.isOpen == true ? "Your last recording has no descent. Choose in Alto whether to keep it, then tap START again." : nil
     }
     private var source: SourceChoice
@@ -1602,11 +1604,47 @@ final class AppModel {
         review = nil
         lastCue = storage.keepsJournal ? "Run secured. It is rated once the database opens again." : ""
     }
+
+    // MARK: another iPhone
+
+    private(set) var isTransferring = false
+    /// Settings from another iPhone are used from the next start on. What is recorded until then would mix with them.
+    private(set) var settingsWait = false
+    /// Why nothing can be handed out or taken over now, nil if it can.
+    var transferWaits: String? {
+        if active { return "Not possible while recording." }
+        if let startWaits { return startWaits }
+        return store.isTemporary || store.isRebuilt || restoringRuns ? "Not possible until the database works again." : nil
+    }
+    func backup() async throws -> URL {
+        isTransferring = true
+        defer { isTransferring = false }
+        return try await store.backup()
+    }
+    /// Returns what has happened, for the rider.
+    func take(_ transfer: DataTransfer, progress: (Int) -> Void) async throws -> String {
+        isTransferring = true
+        defer { isTransferring = false }
+        // the runs that are in the database count, also if the rest did not work
+        defer {
+            learnSavedRuns(); keepProfile()
+            readMemory()
+            updateCrew(); updateAwards()
+        }
+        let taken = try await store.take(transfer,progress:progress)
+        for run in taken.added { if let id = run.mark.id { credit(run.summary,id:id) } }
+        if taken.completed > 0 { relearn() }
+        settingsWait = taken.restart
+        var said = [taken.added.isEmpty ? "All runs were already here." : "\(taken.added.count) \(taken.added.count == 1 ? "run" : "runs") added."]
+        if taken.completed > 0 { said.append("\(taken.completed) \(taken.completed == 1 ? "run was" : "runs were") completed.") }
+        return (said + taken.problems).joined(separator:" ")
+    }
+
     /// Best values and marks for a run that has reached the database only now. Silent: it was skied earlier. The chosen style of that
     /// time is not known, so only what the turns show counts.
-    private func credit(_ entry: RunJournal.Entry) {
-        let s = entry.run.summary
-        guard !isDemo, s.phone == nil, let id = entry.id, let iq = s.altoIQ else { return }
+    private func credit(_ entry: RunJournal.Entry) { if let id = entry.id { credit(entry.run.summary,id:id) } }
+    private func credit(_ s: RunSummary, id: UUID) {
+        guard !isDemo, s.phone == nil, s.countsInTotals, let iq = s.altoIQ else { return }
         if let context = ScoreContext(s,conditions:nil) { _ = bests.record(iq,context) }
         UserDefaults.standard.set(try? PropertyListEncoder().encode(bests),forKey:"runBests.v1")
         if let evidence = ScoreEvidence(s,id:id) {
