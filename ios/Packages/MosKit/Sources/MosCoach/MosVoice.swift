@@ -68,6 +68,7 @@ public final class MosVoice: NSObject {
     private var fallback = ""
     private var advice = false              // of the current cue
     private let english: [String:String]
+    private let german: GermanCoach
     public private(set) var speaking = false
     private var history = RecentCueHistory()
     public func newSession() {
@@ -104,6 +105,8 @@ public final class MosVoice: NSObject {
         self.folder = folder
         english = (try? JSONDecoder().decode([String:String].self,from:Data(contentsOf:folder.appendingPathComponent("english.json")))) ?? [:]
         catalog = (try? VoiceCatalog(folder: folder)) ?? .empty
+        let texts = catalog.clips.compactMapValues(\.text).merging(english) { $1 }
+        german = (try? GermanCoach(json: Data(contentsOf: folder.appendingPathComponent("german.json")), english: texts)) ?? .empty
         super.init()
         for trigger in catalog.triggers.values { for clip in trigger.clips { triggerOf[clip] = trigger.id } }
         if let data = UserDefaults.standard.data(forKey: Self.ledgerKey) {
@@ -201,7 +204,9 @@ public final class MosVoice: NSObject {
         guard !muted, let trigger = catalog[event], let phase = gate.phase, trigger.phases.contains(phase) else { return false }
         let date = Date()
         var cue: Cue
-        if let clip = ledger.choose(trigger, catalog: catalog, installed: Set(files.keys), phase: phase, now: date) {
+        // a chosen iOS voice reads the text, so it does not need the recording
+        let ready = selectedVoice == nil ? Set(files.keys) : Set(files.keys).union(trigger.clips.filter { words(Cue($0)) != nil })
+        if let clip = ledger.choose(trigger, catalog: catalog, installed: ready, phase: phase, now: date) {
             cue = Cue(clip)
             if catalog.clips[clip]?.isSound == true && speaking { return false }
         } else {
@@ -364,8 +369,16 @@ public final class MosVoice: NSObject {
         let cue = rest.removeFirst()
         fallback = text(for:cue)
         advice = cue.spoken == nil && (cue.id.hasPrefix("mx_") || triggerOf[cue.id].flatMap(VoiceEvent.init)?.isAdvice == true)
+        if speaksGerman, cue.spoken != nil || words(cue) != nil, var line = german.say(fallback) {
+            // the screen and everything that waits for this sentence know the English text
+            if names(cue) { line = SpokenText.greet(line, name: riderName, language: .german) }
+            guard gate.phase != .ride || RideSpeech.line(line, clip: nil, voice: voiceKey, pace: pace) != nil else { playNextCue(); return }
+            if let trigger = triggerOf[cue.id] { remember(trigger, cue.id) }
+            speakFallback(fallback, as: line)
+            return
+        }
         if selectedVoice != nil, var line = words(cue) {
-            if triggerOf[cue.id]?.hasPrefix("greeting.") == true { line = SpokenText.greet(line, name: riderName) }
+            if names(cue) { line = SpokenText.greet(line, name: riderName) }
             if gate.phase == .ride {
                 guard let fits = RideSpeech.line(line, clip: cue.id, voice: voiceKey, pace: pace) else { playNextCue(); return }
                 line = fits
@@ -413,9 +426,11 @@ public final class MosVoice: NSObject {
         guard cue.spoken == nil, let clip = catalog.clips[cue.id], !clip.isSound else { return nil }
         return english[cue.id] ?? clip.text
     }
-    /// The iOS voices that can read the English texts.
+    /// The announcements with the first name of the rider: the greeting and the end of the day.
+    private func names(_ cue: Cue) -> Bool { triggerOf[cue.id].map { $0.hasPrefix("greeting.") || $0 == VoiceEvent.sessionSaved.rawValue } == true }
+    /// The iOS voices there are texts for, English and German.
     public static var iOSVoices: [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices().filter { VoiceChoice.reads($0.language) }.sorted { ($0.language, $0.name) < ($1.language, $1.name) }
+        AVSpeechSynthesisVoice.speechVoices().filter { SpokenLanguage(voice: $0.language) != nil }.sorted { ($0.language, $0.name) < ($1.language, $1.name) }
     }
     /// What the saved choice means on this phone, for the settings and for playing.
     public static func choice(_ saved: String?) -> VoiceChoice {
@@ -423,24 +438,29 @@ public final class MosVoice: NSObject {
     }
     /// The voice that speaks everything instead of the recordings. nil: the recordings.
     private var selectedVoice: AVSpeechSynthesisVoice? {
-        guard case .system(let id) = Self.choice(UserDefaults.standard.string(forKey: VoiceChoice.key)) else { return nil }
+        guard case .system(let id, _) = Self.savedChoice else { return nil }
         return AVSpeechSynthesisVoice(identifier: id)
     }
+    private static var savedChoice: VoiceChoice { choice(UserDefaults.standard.string(forKey: VoiceChoice.key)) }
+    /// What the rider hears now, also for the recogniser.
+    public static var language: SpokenLanguage { savedChoice.language }
+    private var speaksGerman: Bool { Self.language == .german }
 
-    private func speakFallback(_ text: String) {
+    /// `german`: what a German voice says for it. Without it the text is English, and no German voice reads that.
+    private func speakFallback(_ text: String, as german: String? = nil) {
         guard !text.isEmpty else {
             playNextCue()
             return
         }
         generation += 1
-        let u = AVSpeechUtterance(string: SpokenText.prepare(text))
-        u.voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "en-US")
+        let u = AVSpeechUtterance(string: SpokenText.prepare(german ?? text))
+        u.voice = (german == nil && speaksGerman ? nil : selectedVoice) ?? AVSpeechSynthesisVoice(language: "en-US")
         currentSpeech = u
         speechBegan = now
         synthesizer.speak(u)
         history.played(text); sentenceBegins(text)
         // the measured pace may be wrong, so the limit of the descent also holds for the clock
-        watch(generation, seconds: gate.phase == .ride ? RideSpeech.longest : 6 + Double(text.count) / 6)
+        watch(generation, seconds: gate.phase == .ride ? RideSpeech.longest : 6 + Double((german ?? text).count) / 6)
     }
 
     private static let paceKey = "voicePace.v1"
@@ -459,7 +479,11 @@ public final class MosVoice: NSObject {
     public var ridePaceNote: String? {
         guard selectedVoice != nil else { return nil }
         let clips = catalog.triggers.values.filter { $0.phases.contains(.ride) }.flatMap(\.clips).filter { catalog.clips[$0]?.isSound != true }
-        return RideSpeech.note(Dictionary(clips.map { ($0, text(for: Cue($0))) }) { a, _ in a }, voice: voiceKey, pace: pace)
+        // the shorter wordings are English, so a German text counts under a name without one
+        return RideSpeech.note(Dictionary(clips.map { id -> (String, String) in
+            let text = text(for: Cue(id))
+            return speaksGerman ? ("de." + id, german.say(text) ?? text) : (id, text)
+        }) { a, _ in a }, voice: voiceKey, pace: pace)
     }
 
     // MARK: calls, headphones, restart of the media services

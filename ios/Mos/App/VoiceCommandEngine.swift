@@ -1,6 +1,7 @@
 import AVFoundation
 import Observation
 import Speech
+import MosCoach
 import MosCoachCore
 
 private final class NoiseWindow: @unchecked Sendable {
@@ -79,10 +80,10 @@ final class VoiceCommandEngine {
     }
     private(set) var message = ""
     @ObservationIgnored private var audio = AVAudioEngine()
-    /// The coach speaks and listens in English. Only on an iPhone without offline English is German used, because the
-    /// German phrases are still understood and a coach that does not listen at all would be worse.
-    private let recognizer = ["en-US","de-DE"].lazy.compactMap { SFSpeechRecognizer(locale: Locale(identifier: $0)) }
-        .first(where: \.supportsOnDeviceRecognition)
+    /// The coach listens in the language it speaks. If the iPhone does not know that one offline, the other one is used: the
+    /// phrases of both are understood, and a coach that does not listen at all would be worse.
+    @ObservationIgnored private var recognizer: SFSpeechRecognizer?
+    @ObservationIgnored private var language = [String]()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var generation = 0
@@ -95,8 +96,14 @@ final class VoiceCommandEngine {
         if listening { finish(); return }
         if armed { finish(cancel:true) }
         retry = Date().addingTimeInterval(30)
+        // a new one only for another language, not for every question
+        let wanted = MosVoice.language.recognizers
+        if recognizer == nil || language != wanted {
+            language = wanted
+            recognizer = wanted.lazy.compactMap { SFSpeechRecognizer(locale: Locale(identifier: $0)) }.first(where: \.supportsOnDeviceRecognition)
+        }
         guard let recognizer, recognizer.supportsOnDeviceRecognition else {
-            message = "Offline English speech recognition isn't installed. Use the buttons."
+            message = "Offline speech recognition isn't installed. Use the buttons."
             return
         }
         generation += 1
@@ -129,7 +136,8 @@ final class VoiceCommandEngine {
                 let req = SFSpeechAudioBufferRecognitionRequest()
                 req.requiresOnDeviceRecognition = true
                 req.shouldReportPartialResults = true
-                req.contextualStrings = ["Hey Coach","Active Coach","edge angle","symmetry","flow mode","last run","rhythm","next drill"]
+                req.contextualStrings = ["Hey Coach","Active Coach","edge angle","symmetry","flow mode","last run","rhythm","next drill",
+                                         "Kantenwinkel","letzte Abfahrt","Rhythmus","Schwünge","Höhenmeter"]
                 request = req
                 let noise = NoiseWindow()
                 input.installTap(onBus: 0,bufferSize: 1024,format: format) { [weak self] buffer,_ in

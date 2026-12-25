@@ -15,7 +15,7 @@ public struct RecentCueHistory {
 
 public enum Ask:String,CaseIterable {
     case symmetry, improvement,remaining,edging,beat,vertical,turns,runs,streak,best,speed,duration,angle,tempo,musicOff
-    /// The coach speaks and listens in English. The older German phrases still work.
+    /// English and German phrases, whatever language the coach speaks.
     public static func parse(_ s:String) -> Self? {
         let q = s.lowercased()
         func has(_ parts:String...) -> Bool { parts.contains { q.contains($0) } }
@@ -42,7 +42,7 @@ public enum Ask:String,CaseIterable {
 public enum Agreement {
     public static func given(_ phrase:String) -> Bool {
         let words = phrase.lowercased().split { !$0.isLetter }.joined(separator:" ")
-        return ["yes","yes please","yeah","yep","sure","okay","ok","ja"].contains(words)
+        return ["yes","yes please","yeah","yep","sure","okay","ok","ja","ja bitte","ja gerne","gerne","klar"].contains(words)
     }
 }
 public enum Wake {
