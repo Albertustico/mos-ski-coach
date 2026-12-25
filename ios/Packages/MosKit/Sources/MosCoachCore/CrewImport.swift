@@ -118,7 +118,8 @@ public struct CrewImport: Equatable, Sendable {
     private static func name(_ raw: String) -> String {
         let line = raw.split { $0.isWhitespace || $0.unicodeScalars.allSatisfy(CharacterSet.controlCharacters.subtracting(["\u{200D}"]).contains) }
             .joined(separator: " ")
-        return line.isEmpty ? "No name" : String(line.prefix(24))
+        // "Ich" is what an app without a typed name stores, and would read as the own row
+        return line.isEmpty || line == "Ich" ? "No name" : String(line.prefix(24))
     }
 }
 

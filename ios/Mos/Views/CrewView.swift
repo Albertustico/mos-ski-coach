@@ -62,7 +62,8 @@ struct CrewView: View {
             if let chosen = groups.groups.first(where: { $0.id == group }) { members(of: chosen) }
             Card {
                 Text("Your name").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
-                TextField("Name", text: $model.userName)
+                // the stored default "Ich" is not a name: the field is empty and asks for one
+                TextField("Name", text: Binding(get: { model.userName == "Ich" ? "" : model.userName }, set: { model.userName = $0 }))
                     .font(MosFont.of(20, .semibold))
                     .frame(minHeight: 64)
                     .onSubmit { refresh() }
@@ -188,7 +189,7 @@ struct CrewView: View {
         HStack {
             Button { withAnimation(.spring(duration: 0.3)) { open = open == e.id ? nil : e.id } } label: { HStack {
             Text(place.map(String.init) ?? "--").font(MosFont.number(20)).foregroundStyle(MosColor.secondary).frame(width: 34)
-            Text(e.name).font(MosFont.of(18, model.isMe(e) ? .bold : .regular))
+            Text(model.isMe(e) ? model.riderName : e.name).font(MosFont.of(18, model.isMe(e) ? .bold : .regular))
             Spacer()
             Text(scoreText(e)).font(MosFont.number(26)).foregroundStyle(MosColor.text)
             }.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Shows all values")

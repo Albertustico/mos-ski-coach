@@ -111,6 +111,8 @@ final class CrewImportTests: XCTestCase {
         XCTAssertEqual(friend("A", 120).scoreSentence(beside: nil), "Alto:IQ 120 in short turns.")
         var none = friend("", 0); none.msiGroup = nil
         XCTAssertEqual(try check([none]).new.first?.name, "No name")
+        // a sender who never typed a name
+        XCTAssertEqual(try check([friend("Ich", 90)]).new.first?.name, "No name")
         XCTAssertEqual(none.scoreSentence(beside: nil), "No Alto:IQ yet.")
     }
 
