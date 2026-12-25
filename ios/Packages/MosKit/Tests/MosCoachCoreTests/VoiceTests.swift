@@ -348,9 +348,12 @@ final class RideCoachTests: XCTestCase {
     func testTheChosenVoiceIsWhatSpeaks() {
         XCTAssertEqual(VoiceChoice(nil, language: nil), .studio)
         XCTAssertEqual(VoiceChoice("", language: nil), .studio)
-        XCTAssertEqual(VoiceChoice("a", language: "en-GB"), .system("a"))
+        XCTAssertEqual(VoiceChoice("a", language: "en-GB"), .system("a", .english))
         XCTAssertEqual(VoiceChoice("a", language: nil), .missing)
-        XCTAssertEqual(VoiceChoice("a", language: "de-DE"), .missing, "no German voice for English texts")
+        XCTAssertEqual(VoiceChoice("a", language: "de-DE"), .system("a", .german))
+        XCTAssertEqual(VoiceChoice("a", language: "fr-FR"), .missing, "no texts for this voice")
+        XCTAssertEqual(VoiceChoice("a", language: "de-AT").language, .german)
+        XCTAssertEqual([VoiceChoice.studio, .missing].map(\.language), [.english, .english], "the recordings are English")
     }
 
     func testUnevenRhythm() {

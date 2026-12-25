@@ -8,9 +8,13 @@ public enum SpokenText {
         text.replacingOccurrences(of: "[: ]IQ\\b", with: " I Q", options: .regularExpression)
     }
     /// The greeting with the first name. Unchanged without a name, or if it is something nobody could read out.
-    public static func greet(_ text: String, name: String) -> String {
+    public static func greet(_ text: String, name: String, language: SpokenLanguage = .english) -> String {
         guard let first = name.split(separator: " ").first.map(String.init), first != "Ich", (2...20).contains(first.count),
               first.allSatisfy({ $0.isLetter || $0 == "-" || $0 == "'" }) else { return text }
+        if language == .german {
+            for hello in ["Guten Morgen", "Willkommen zurück"] where text.hasPrefix(hello) { return hello + ", " + first + text.dropFirst(hello.count) }
+            return first + ", " + text      // German nouns keep their capital letter
+        }
         if text.contains(", mate") { return text.replacingOccurrences(of: "mate", with: first) }
         return first + ", " + text.prefix(1).lowercased() + text.dropFirst()
     }
