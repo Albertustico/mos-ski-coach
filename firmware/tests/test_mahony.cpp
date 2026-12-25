@@ -48,7 +48,7 @@ int main() {
     c.add(15, {0.02f, 0, 0});
     check(fabsf(c.at(0).x - 0.02f) < 1e-6f, "too few points: latest bias, no slope", c.at(0).x);
   }
-  {  // still detection finds a 5 deg/s offset, then relaxed mode moves it by 25 %
+  {  // still detection finds a 5 deg/s offset, relaxed mode learns nothing
     BiasModel b;
     StillDetector s;
     int n = 0;
@@ -58,7 +58,7 @@ int main() {
     s.relaxed = true;
     n = 0;
     for (int i = 0; i < (int)(3.2f * 208); i++) n += s.update({9 * kDeg, 0, 0}, {0, 0, 1.05f * kG}, 20, DT, b);
-    check(n == 1 && fabsf(b.at(20).x / kDeg - 6) < 0.01f, "relaxed lift mode, weight 0.25 [deg/s]", b.at(20).x / kDeg);
+    check(n == 0 && s.still() && fabsf(b.at(20).x / kDeg - 5) < 0.01f, "lift mode: still, but no offset learned [deg/s]", b.at(20).x / kDeg);
     s = StillDetector();
     n = 0;
     for (int i = 0; i < 4 * 208; i++) n += s.update({20 * kDeg, 0, 0}, {0, 0, kG}, 20, DT, b);

@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #define MOS_FW_MAJOR 2
-#define MOS_FW_MINOR 2
+#define MOS_FW_MINOR 3
 
 // 6D6F73xx-5A1E-4C0A-9B7E-2F3C4D5E6F70, little endian byte order
 #define MOS_UUID(xx) \

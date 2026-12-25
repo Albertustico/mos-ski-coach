@@ -45,6 +45,10 @@ class Mahony {
     t_ = 0;
   }
   void clearIntegral() { eInt_ = Vec3f(); }
+  // Keeps the attitude and starts the fast alignment to gravity again.
+  void resettle() { t_ = 0; }
+  // The next acceleration has no neighbour to be compared with.
+  void forgetAccel() { compare_ = false; }
 
   // w: bias-corrected gyro, a: specific force, dt in seconds.
   void update(Vec3f w, Vec3f a, float dt) {
@@ -52,8 +56,9 @@ class Mahony {
     Vec3f wc = w;
     if (n > 0.01f) {
       const bool calm = fabsf(n - kG) <= accelGate;
-      const float jerk = t_ > 0 && dt > 0 ? (a - previousAccel).norm() / (kG * dt) : 0;
+      const float jerk = compare_ && t_ > 0 && dt > 0 ? (a - previousAccel).norm() / (kG * dt) : 0;
       previousAccel = a;
+      compare_ = true;
       const float confidence = mos_r2::unitWeight(fabsf(n / kG - 1), .05, .20) *
                                mos_r2::unitWeight(jerk, 1, 6);
       float kp = kpDynamic + (kpNormal - kpDynamic) * confidence;
@@ -64,8 +69,12 @@ class Mahony {
       if (kp > 0.5f) eInt_ = eInt_ + e * (ki * dt);
       wc = wc + e * kp;
     }
-    wc = wc + eInt_;
+    turn(wc + eInt_, dt);
     t_ += dt;
+  }
+
+  // Rotation only, without gravity.
+  void turn(Vec3f wc, float dt) {
     const float h = 0.5f * dt;
     const float a0 = q0, b = q1, c = q2, d = q3;
     q0 += h * (-b * wc.x - c * wc.y - d * wc.z);
@@ -87,11 +96,13 @@ class Mahony {
  private:
   Vec3f eInt_;
   float t_ = 0;
+  bool compare_ = true;
 };
 
 // b_g(T) = b0 + k (T - T0), fitted from up to 16 (T, b) points. Plain data: saved to flash as is.
 struct BiasModel {
   static constexpr int kMax = 16;
+  static constexpr float kMaxBias = 20 * kDeg;  // the still detector accepts nothing larger
   uint32_t magic = 0x4D4F5342;  // "MOSB"
   int32_t count = 0;
   int32_t next = 0;
@@ -100,7 +111,15 @@ struct BiasModel {
   float T0 = 0;
   Vec3f b0, k;
 
-  bool valid() const { return magic == 0x4D4F5342 && count >= 0 && count <= kMax && next >= 0 && next < kMax; }
+  // The flash memory checks its own entries, so only the meaning is checked here. Layout and key are those of firmware 2.2.
+  bool valid() const {
+    if (magic != 0x4D4F5342 || count < 0 || count > kMax || next < 0 || next >= kMax) return false;
+    if (count < kMax && next != count) return false;
+    for (int i = 0; i < count; i++)
+      if (!(T[i] >= -40 && T[i] <= 100) || !(b[i].norm() <= kMaxBias)) return false;
+    if (!(T0 >= -40 && T0 <= 100) || !(b0.norm() <= kMaxBias)) return false;
+    return !(k.norm() > kMaxBias) && k.norm() == k.norm() && (count > 0 || b0.norm() == 0);
+  }
   Vec3f at(float temp) const { return b0 + k * (temp - T0); }
 
   void add(float temp, Vec3f bias) {
@@ -149,7 +168,7 @@ struct BiasModel {
 // Finds still windows and feeds the bias model.
 class StillDetector {
  public:
-  bool relaxed = false;  // lift mode (command 0x08)
+  bool relaxed = false;  // lift mode (command 0x08): wider limits for "still", but nothing is learned
   bool force = false;    // command 0x04: accept any constant rate as bias
 
   // Returns true when a window completed and the model was updated.
@@ -157,7 +176,7 @@ class StillDetector {
     const bool rel = relaxed && !force;
     const float wLim = (rel ? 10.0f : 3.0f) * kDeg;
     const float aLim = (rel ? 0.10f : 0.03f) * kG;
-    const float need = rel ? 3.0f : 1.5f;
+    const float need = 1.5f;
     // Without a known bias the offset itself may exceed 3 deg/s. Then the rate is
     // compared with the running mean of the window instead.
     const bool unknown = force || m.count == 0;
@@ -172,17 +191,18 @@ class StillDetector {
     n_++;
     t_ += dt;
     if (t_ < need) return false;
-    Vec3f mean = sum_ * (1.0f / n_);
-    if (rel && m.count > 0) {
-      const Vec3f cur = m.at(temp);
-      mean = cur + (mean - cur) * 0.25f;
+    if (rel) {  // a chair that turns slowly looks the same as an offset
+      clear();
+      return false;
     }
-    m.add(temp, mean);
+    m.add(temp, sum_ * (1.0f / n_));
     force = false;
     clear();
     return true;
   }
   bool still() const { return still_; }
+  // Readings are missing, or a new command: the window begins again.
+  void reset() { clear(); still_ = false; }
 
  private:
   void clear() {
