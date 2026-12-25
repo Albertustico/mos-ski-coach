@@ -21,8 +21,8 @@ struct RunAnalysis {
     var replay = TrackReplay([], rated: false)
 
     /// Where the middle of a turn was. nil in a GPS gap: no pin is better than a pin at the wrong place.
-    func place(_ turn: TurnMetrics) -> (Double, Double)? {
-        replay.position(at: turn.start + turn.duration / 2).map { ($0.lat, $0.lon) }
+    func place(_ turn: TurnMetrics, marking: Bool = false) -> (Double, Double)? {
+        replay.position(at: turn.start + turn.duration / 2).flatMap { !marking || $0.marksPlace ? ($0.lat, $0.lon) : nil }
     }
 
     /// What the analysis was made from. A run that has changed is read again.
@@ -278,7 +278,8 @@ struct DayView: View {
         let edge = !speed && whole.contains { RunAnalysis.of($0).technique }
         let pins: [MapPin] = list.enumerated().compactMap { n, entry in
             let a = RunAnalysis.of(entry.key.run), part = a.turns(entry.key.segment)
-            guard !part.isEmpty, let place = a.place(part[part.count / 2]) else { return nil }
+            // no star where the GPS was too coarse to say where the segment was skied
+            guard !part.isEmpty, let place = a.place(part[part.count / 2], marking: true) else { return nil }
             return MapPin(id: String(n), title: "Best \(entry.style.rawValue), segment score \(entry.score)",
                           lat: place.0, lon: place.1, color: 0x3BE6CD, symbol: "star.fill")
         }
