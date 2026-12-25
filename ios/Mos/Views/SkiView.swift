@@ -1,3 +1,4 @@
+import MosCoach
 import MosCoachCore
 import MosBLE
 import MosFusion

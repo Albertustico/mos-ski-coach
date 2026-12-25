@@ -6,6 +6,10 @@ public struct WhatsNew: Equatable, Sendable {
     public let lines: [String]
 
     public static let entries = [
+        WhatsNew(number: 2, title: "A coach in German", lines: [
+            "Choose a German iOS voice under Coach voices, and the coach speaks and listens in German. The studio recordings stay English.",
+            "A chosen iOS voice also uses your first name at the end of the day, and it needs no private recordings."
+        ]),
         WhatsNew(number: 1, title: "Maps and history", lines: [
             "Where you skied: all recorded tracks on one map.",
             "Import GPX files and see them on that map. They never count as your runs.",
