@@ -18,6 +18,10 @@ extension MosStore {
         public var added = [Run]()
         /// Runs that were here and got what they lacked: track and turns, or an answer.
         public var completed = 0
+        /// Runs of the file that the rider has deleted on this iPhone. They stay deleted.
+        public var deleted = 0
+        /// Runs that fit to one here by their times, but not by their turns. Nothing of them was used.
+        public var unclear = 0
         /// Everything else that did not work, for the rider.
         public var problems = [String]()
         /// Settings are waiting for the next start.
@@ -69,22 +73,29 @@ extension MosStore {
         }
     }
 
-    public func missing(_ t: DataTransfer) throws -> [RunMark] {
-        let here = try context.fetch(FetchDescriptor<Run>()).map(\.mark)
-        return t.runs.filter { r in !here.contains { TransferRun.same($0, r) } }
+    public func missing(_ t: DataTransfer) throws -> [RunMark] { try sorted(t).new }
+
+    /// The runs of the file that are not here, apart from those the rider has deleted on this iPhone.
+    private func sorted(_ t: DataTransfer) throws -> (new: [RunMark], deleted: [RunMark]) {
+        let here = try context.fetch(FetchDescriptor<Run>()).map(\.mark), gone = try RunJournal().deletedRuns()
+        let absent = t.runs.filter { r in !here.contains { TransferRun.same($0, r) } }
+        func isGone(_ r: RunMark) -> Bool { gone.contains { TransferRun.same($0, r) } }
+        return (absent.filter { !isGone($0) }, absent.filter(isGone))
     }
 
-    /// How many runs of the file are missing here, and whether this iPhone has none of its own. Then the settings of the file replace those here.
-    public func compare(_ t: DataTransfer) throws -> (new: Int, replacing: Bool) {
+    /// How many runs of the file are missing here, how many of them were deleted here and stay so, and whether this iPhone has none of its own. Then the settings of the file replace those here.
+    public func compare(_ t: DataTransfer) throws -> (new: Int, deleted: Int, replacing: Bool) {
         let here = try context.fetch(FetchDescriptor<Run>()).map(\.mark)
-        return (try missing(t).count, here.allSatisfy { h in t.runs.contains { TransferRun.same($0, h) } })
+        let absent = try sorted(t)
+        return (absent.new.count, absent.deleted.count, here.allSatisfy { h in t.runs.contains { TransferRun.same($0, h) } })
     }
 
     /// Adds what is missing. A run that is already here keeps every value it has. Interrupted, it goes on when the same file is chosen again.
     public func take(_ t: DataTransfer, waiting: SettingsTransfer.Waiting = .init(), progress: (Int) -> Void = { _ in }) async throws -> Taken {
         guard !isTemporary, !isRebuilt else { throw CocoaError(.fileWriteNoPermission) }
         var taken = Taken(), fresh = [Run](), done = 0
-        let replacing = try compare(t).replacing
+        let replacing = try compare(t).replacing, gone = try sorted(t).deleted
+        taken.deleted = gone.count
         var known = try context.fetch(FetchDescriptor<Run>()).map { (mark: $0.mark, run: $0) }
         var open = [String: Session]()
         func save() throws {
@@ -102,9 +113,12 @@ extension MosStore {
                 guard let r = next.run else { continue }
                 let mark = r.mark, group = "\(n) \(r.session)", run: Run
                 if let have = known.first(where: { TransferRun.same($0.mark, mark) })?.run {
+                    if TransferRun.isUnclear(have.mark, turns: have.turnCount, mark, turns: r.turnCount) { taken.unclear += 1; continue }
                     if try complete(have, from: r, { try save() }), !taken.added.contains(where: { $0 === have }) { taken.completed += 1 }
                     run = have
                     if open[group] == nil { open[group] = have.session }
+                } else if t.isDeleted(mark) || gone.contains(where: { TransferRun.same($0, mark) }) {
+                    continue
                 } else {
                     let s = open[group] ?? Session(start: r.sessionStart)
                     if open[group] == nil { s.end = r.sessionEnd ?? r.end; context.insert(s); open[group] = s }

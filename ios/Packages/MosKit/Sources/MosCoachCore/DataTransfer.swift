@@ -43,6 +43,9 @@ public struct TransferRun: Codable, Sendable {
         if let x = a.id, let y = b.id { return x == y }
         return abs(a.start.timeIntervalSince(b.start)) < 1.001 && abs(a.end.timeIntervalSince(b.end)) < 1.001
     }
+    /// Two runs that are the same only by their times, but not by what was counted. Files of two iPhones may have been mixed up, so
+    /// the answers and notes of one do not go to the other.
+    public static func isUnclear(_ a: RunMark, turns: Int, _ b: RunMark, turns others: Int) -> Bool { (a.id == nil || b.id == nil) && turns != others }
 }
 
 /// Runs of a transfer whose best values and marks are still to be counted. Written down before the first one is saved, because a transfer
@@ -95,8 +98,18 @@ public struct DataTransfer: Sendable {
     let sources: [Source]
     /// Every run once.
     public private(set) var runs = [RunMark]()
-    /// Runs that come with their track and turns.
+    /// Runs that come with their track or turns.
     public private(set) var complete = 0
+    /// Runs the rider has deleted on the other iPhone. An older file may still have them, they are not taken from it.
+    public private(set) var deleted = [RunMark]()
+    /// Runs that would have come back that way.
+    public private(set) var leftOut = 0
+    /// With a journal and a list of runs: how many are only in one of them. That does not mean that they were deleted.
+    public private(set) var onlyInJournal = 0, onlyInList = 0
+    /// Runs of the list that fit to another run by their times, but not by their turns.
+    public private(set) var unclear = 0
+    /// A journal was taken from an app at work.
+    public private(set) var isInUse = false
     public private(set) var photos = 0, tracks = 0
     /// Records of a journal that nobody can read. They are left out.
     public private(set) var unreadable = 0
@@ -124,12 +137,28 @@ public struct DataTransfer: Sendable {
         // the richest first: what comes later only completes it
         sources = backups + journals + lists
         guard !sources.isEmpty else { throw BackupFile.Problem.notABackup }
-        for source in sources { try look(source) }
+        for case .journal(let url) in journals {
+            deleted += try RunJournal(reading: url).deletedRuns()
+            isInUse = isInUse || RunJournal.isInUse(url)
+        }
+        var seen = [Seen](), marks = [[RunMark]]()
+        for source in sources { marks.append(try look(source, &seen)) }
+        runs = seen.map(\.mark)
+        complete = seen.filter(\.isComplete).count
+        if !journals.isEmpty, !lists.isEmpty {
+            func only(_ a: ArraySlice<[RunMark]>, _ b: ArraySlice<[RunMark]>) -> Int { a.joined().filter { x in !b.joined().contains { TransferRun.same($0, x) } }.count }
+            let j = marks[backups.count..<backups.count + journals.count], l = marks[(backups.count + journals.count)...]
+            onlyInJournal = only(j, l); onlyInList = only(l, j)
+        }
         guard !runs.isEmpty || settings != nil else { throw BackupFile.Problem.notABackup }
     }
 
-    private mutating func look(_ source: Source) throws {
-        var found = [RunMark](), whole = 0
+    private struct Seen { var mark: RunMark, turns: Int, isComplete: Bool }
+
+    /// Returns the runs of this file that count.
+    private mutating func look(_ source: Source, _ seen: inout [Seen]) throws -> [RunMark] {
+        var found = [Seen]()
+        func add(_ r: TransferRun) { found.append(Seen(mark: r.mark, turns: r.turnCount, isComplete: !r.track.isEmpty || !r.turns.isEmpty)) }
         if case .backup(let url) = source {
             var first = true, header = false
             let decoder = PropertyListDecoder()
@@ -143,7 +172,7 @@ public struct DataTransfer: Sendable {
                 switch kind {
                 case .run:
                     guard let r = try? decoder.decode(TransferRun.self, from: data) else { throw BackupFile.Problem.damaged }
-                    found.append(r.mark); whole += 1
+                    add(r)
                 case .settings: guard SettingsTransfer.read(data) != nil else { throw BackupFile.Problem.damaged }; settings = data
                 case .coach: coach = data
                 case .notes: notes = data
@@ -154,14 +183,20 @@ public struct DataTransfer: Sendable {
             }
             guard header else { throw BackupFile.Problem.damaged }
         } else {
-            unreadable += try each(source) { r, _ in
-                found.append(r.mark)
-                if !r.track.isEmpty { whole += 1 }
-            }
+            unreadable += try each(source) { r, _ in add(r) }
         }
-        for m in found where !runs.contains(where: { TransferRun.same($0, m) }) { runs.append(m) }
-        complete = max(complete, whole)
+        var marks = [RunMark]()
+        for f in found {
+            if let n = seen.firstIndex(where: { TransferRun.same($0.mark, f.mark) }) {
+                if TransferRun.isUnclear(seen[n].mark, turns: seen[n].turns, f.mark, turns: f.turns) { unclear += 1 } else { seen[n].isComplete = seen[n].isComplete || f.isComplete }
+            } else if isDeleted(f.mark) { leftOut += 1; continue } else { seen.append(f) }
+            marks.append(f.mark)
+        }
+        return marks
     }
+
+    /// Whether the rider has deleted this run on the other iPhone.
+    public func isDeleted(_ run: RunMark) -> Bool { deleted.contains { TransferRun.same($0, run) } }
 
     // MARK: reading
 
@@ -193,7 +228,7 @@ public struct DataTransfer: Sendable {
         public mutating func next() throws -> (run: TransferRun?, said: Said)? {
             if let u = url {
                 url = nil
-                if isJournal { let j = try RunJournal(u); journal = j; records = try j.finishedRuns().reversed() } else { backup = try BackupFile.Reader(u) }
+                if isJournal { let j = try RunJournal(reading: u); journal = j; records = try j.finishedRuns().reversed() } else { backup = try BackupFile.Reader(u) }
             }
             if let backup {
                 while let (kind, data) = try backup.next() {

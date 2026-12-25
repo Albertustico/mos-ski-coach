@@ -1654,8 +1654,10 @@ final class AppModel {
         creditTransfer()
         if taken.completed > 0 { relearn() }
         settingsWait = taken.restart
-        var said = [taken.added.isEmpty ? "All runs were already here." : "\(taken.added.count) \(taken.added.count == 1 ? "run" : "runs") added."]
+        var said = [taken.added.isEmpty ? taken.deleted > 0 ? "No run added." : "All runs were already here." : "\(taken.added.count) \(taken.added.count == 1 ? "run" : "runs") added."]
         if taken.completed > 0 { said.append("\(taken.completed) \(taken.completed == 1 ? "run was" : "runs were") completed.") }
+        if taken.deleted > 0 { said.append("\(taken.deleted) \(taken.deleted == 1 ? "run stays" : "runs stay") deleted.") }
+        if taken.unclear > 0 { said.append("\(taken.unclear) \(taken.unclear == 1 ? "run was" : "runs were") left out, because another run was recorded at the same time.") }
         return (said + taken.problems).joined(separator:" ")
     }
 

@@ -14,7 +14,7 @@ struct DataTransferCard: View {
 
     /// A file that was checked completely. Nothing has changed yet.
     private struct Found {
-        let transfer: DataTransfer, new: Int, replacing: Bool
+        let transfer: DataTransfer, new: Int, deleted: Int, replacing: Bool
     }
 
     var body: some View {
@@ -64,6 +64,13 @@ struct DataTransferCard: View {
             if t.complete < t.runs.count {
                 Text("\(count(t.runs.count - t.complete, "run")) without track and turns. Add the journal export to get them.")
             }
+            if f.deleted > 0 { Text("\(count(f.deleted, "run")) deleted on this iPhone \(f.deleted == 1 ? "stays" : "stay") deleted.") }
+            if t.leftOut > 0 { Text("\(count(t.leftOut, "run")) deleted on the other iPhone \(t.leftOut == 1 ? "is" : "are") left out.") }
+            if t.onlyInJournal + t.onlyInList > 0 {
+                Text("The two files differ: \(count(t.onlyInJournal, "run")) only in the journal, \(count(t.onlyInList, "run")) only in the data export. If they are not from the same iPhone and day, cancel and export both again.")
+            }
+            if t.unclear > 0 { Text("\(count(t.unclear, "run")) of the data export \(t.unclear == 1 ? "fits" : "fit") only by time. Answers and notes of \(t.unclear == 1 ? "it" : "them") are not used.") }
+            if t.isInUse { Text("This journal was not made with “Export journal”. The last runs may be missing.") }
             if t.unreadable > 0 { Text("\(count(t.unreadable, "record")) cannot be read and will be left out.") }
             if t.photos + t.tracks > 0 { Text("\(count(t.photos, "day photo")), \(count(t.tracks, "imported track")).") }
             if !t.hasSettings {
@@ -104,7 +111,7 @@ struct DataTransferCard: View {
                     })
                 }.value
                 let c = try model.store.compare(transfer)
-                found = Found(transfer: transfer, new: c.new, replacing: c.replacing)
+                found = Found(transfer: transfer, new: c.new, deleted: c.deleted, replacing: c.replacing)
             } catch {
                 message = error.localizedDescription
                 forget()

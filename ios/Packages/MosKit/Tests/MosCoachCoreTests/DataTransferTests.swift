@@ -3,6 +3,7 @@ import Foundation
 @testable import MosCoachCore
 import MosFusion
 import MosMapCore
+import SQLite3
 import XCTest
 
 final class DataTransferTests: XCTestCase {
@@ -205,6 +206,89 @@ final class DataTransferTests: XCTestCase {
             try data.prefix(n).write(to: file("cut.json"))
             XCTAssertEqual(problem(file("cut.json")), .damaged)
         }
+    }
+
+    /// The list was made before the rider deleted a run, the journal afterwards. Also an older backup does not bring it back.
+    func testNoOlderFileBringsADeletedRunBack() throws {
+        let ids = [UUID(), UUID()], url = file("list.json")
+        try list([(0, 1, nil, nil), (600, 2, true, nil)]).write(to: url)
+        let j = try journal { j in
+            try j.begin(epoch: day, phone: false)
+            for (n, id) in ids.enumerated() { try j.flush(run: finished(Double(n) * 600), epoch: day, id: id, end: true) }
+            try j.forget(RunMark(id: ids[1], start: day.addingTimeInterval(600), end: day.addingTimeInterval(660)))
+        }
+        for urls in [[j, url], [url, j], [j, try backup(runs: [run(0, id: ids[0]), run(600, id: ids[1])])]] {
+            let t = try DataTransfer(urls)
+            XCTAssertEqual(t.runs.map(\.id), [ids[0]])
+            XCTAssertEqual([t.leftOut, t.onlyInJournal, t.onlyInList], [1, 0, 0])
+        }
+    }
+
+    /// A run that is only in one of the two files is neither deleted nor lost, and the rider hears that they differ.
+    func testFilesThatDoNotBelongTogetherAreNamed() throws {
+        let url = file("list.json")
+        try list([(0, 1, nil, nil), (5000, 2, false, nil), (9000, 1, nil, nil)]).write(to: url)
+        let j = try journal { j in
+            try j.begin(epoch: day, phone: false)
+            for n in [0.0, 600, 700] { try j.flush(run: finished(n), epoch: day, id: UUID(), end: true) }
+        }
+        let t = try DataTransfer([url, j])
+        XCTAssertEqual([t.runs.count, t.complete, t.onlyInJournal, t.onlyInList, t.leftOut, t.unclear], [5, 3, 2, 2, 0, 0])
+        // tracks are counted over all files
+        XCTAssertEqual(try DataTransfer([j, backup(runs: [run(20000), run(21000)])]).complete, 5)
+    }
+
+    /// The same second at start and end, but other turns: that proves nothing.
+    func testARunThatFitsOnlyByTimeIsNamed() throws {
+        var other = finished(0)
+        other.summary.turnCount = 9
+        let url = file("list.json"), j = try journal { j in try j.begin(epoch: day, phone: false); try j.flush(run: other, epoch: day, id: UUID(), end: true) }
+        try list([(0, 1, false, "Blue")]).write(to: url)
+        let t = try DataTransfer([url, j])
+        XCTAssertEqual([t.runs.count, t.unclear], [1, 1])
+        let a = run(0).mark, b = RunMark(id: nil, start: a.start, end: a.end)
+        XCTAssertTrue(TransferRun.isUnclear(a, turns: 2, b, turns: 9))
+        XCTAssertFalse(TransferRun.isUnclear(a, turns: 2, b, turns: 2))
+        XCTAssertFalse(TransferRun.isUnclear(a, turns: 2, a, turns: 9), "the ID decides alone")
+    }
+
+    /// Reading writes nothing, and a database of another app does not become an empty journal.
+    func testFilesAreOnlyRead() throws {
+        func database(_ name: String, _ sql: String) throws -> URL {
+            let url = file(name)
+            var db: OpaquePointer?
+            defer { sqlite3_close(db) }
+            guard sqlite3_open(url.path, &db) == SQLITE_OK, sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
+            return url
+        }
+        let good = try journal { j in try j.begin(epoch: day, phone: false); try j.flush(run: finished(0), epoch: day, id: UUID(), end: true) }
+        let foreign = [try database("other", "CREATE TABLE pets(name TEXT); INSERT INTO pets VALUES('x');"),
+                       try database("view", "CREATE TABLE t(id INTEGER, kind TEXT, payload BLOB); CREATE VIEW log AS SELECT * FROM t;"),
+                       try database("columns", "CREATE TABLE log(id INTEGER, text TEXT);")]
+        for url in foreign + [good] {
+            let before = try Data(contentsOf: url)
+            if url == good {
+                let t = try DataTransfer([url])
+                var reader = t.reader()[0]
+                while try reader.next() != nil {}
+                XCTAssertFalse(t.isInUse)
+            } else {
+                XCTAssertEqual(problem(url), .notABackup, url.lastPathComponent)
+                XCTAssertEqual(problem(good, url), .notABackup)
+            }
+            XCTAssertEqual(try Data(contentsOf: url), before, url.lastPathComponent)
+        }
+        XCTAssertThrowsError(try DataTransfer([file("missing.sqlite")]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file("missing.sqlite").path))
+    }
+
+    /// Copied out of the app instead of exported: what was still in the file beside it is missing, and the rider hears that.
+    func testAJournalInUseIsNamed() throws {
+        let live = file("live"), j = try RunJournal(live)
+        try j.begin(epoch: day, phone: false)
+        try j.flush(run: finished(0), epoch: day, id: UUID(), end: true)
+        XCTAssertTrue(RunJournal.isInUse(live))
+        XCTAssertFalse(RunJournal.isInUse(try j.snapshot(into: ExportFiles(root: file("copies")))))
     }
 
     func testOnlyOpenAnswersAreCompleted() throws {

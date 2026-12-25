@@ -81,6 +81,12 @@ public final class RunJournal {
         }
     }
 
+    /// A copy from another iPhone, only for reading: no table is made in it, and a damaged one is not set aside.
+    init(reading url: URL) throws {
+        file = url
+        try check(sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil))
+    }
+
     deinit { sqlite3_close(db) }
 
     // MARK: SQLite
@@ -248,6 +254,17 @@ public final class RunJournal {
 
     /// Takes a note of `forget` back, for a deletion that did not happen.
     public func withdraw(_ note: Int64) throws { try sql("DELETE FROM log WHERE id=\(note) AND kind='gone'") }
+
+    /// The runs the rider has deleted.
+    public func deletedRuns() throws -> [RunMark] {
+        let decoder = PropertyListDecoder()
+        var gone = [RunMark]()
+        try query("SELECT payload FROM log WHERE kind='gone'") { s in
+            guard let bytes = sqlite3_column_blob(s, 0) else { return }
+            if let m = try? decoder.decode(RunMark.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(s, 0)))) { gone.append(m) }
+        }
+        return gone
+    }
 
     // MARK: deleting raw data
 
@@ -432,6 +449,13 @@ public final class RunJournal {
         return (try? h.read(upToCount: 15)) == Data("SQLite format 3".utf8)
     }
 
+    /// Whether the file was taken from an app at work instead of "Export journal". The last runs may still have been in a file beside it.
+    static func isInUse(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        return (try? h.read(upToCount: 20)).map { $0.count == 20 && $0[18] == 2 } ?? false       // WAL, an export never has it
+    }
+
     /// Throws if the file is damaged, cut off or no journal. Opened as a journal it would be set aside and begun again.
     static func check(_ url: URL) throws {
         var db: OpaquePointer?, stmt: OpaquePointer?
@@ -439,6 +463,10 @@ public final class RunJournal {
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
               sqlite3_prepare_v2(db, "PRAGMA integrity_check(1)", -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW,
               sqlite3_column_text(stmt, 0).map({ String(cString: $0) }) == "ok" else { throw BackupFile.Problem.damaged }
+        sqlite3_finalize(stmt)
+        stmt = nil
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='log'", -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW
+        else { throw BackupFile.Problem.notABackup }
         sqlite3_finalize(stmt)
         stmt = nil
         guard sqlite3_prepare_v2(db, "SELECT id,kind,payload FROM log LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { throw BackupFile.Problem.notABackup }
