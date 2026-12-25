@@ -234,6 +234,7 @@ struct RunDetailView: View {
 
     /// The crew entry and the ski day in Health must not keep values of a deleted run. Season and trophies follow in SeasonShell.
     private func delete() {
+        guard !model.isTransferring else { deleteFailed = true; return }       // the transfer still holds the runs
         let session = run.session, counted = run.summary.countsInTotals, mark = run.mark, held = model.comparisons(with: run)
         // first the journal, so that a crash cannot bring the run back from an open recording
         let journal: RunJournal, note: Int64
@@ -560,6 +561,7 @@ struct RunDetailView: View {
                 }
             }
             Button("Delete run", role: .destructive) { confirmDelete = true }.font(MosFont.of(15, .medium)).foregroundStyle(MosColor.warning).frame(minHeight: 48)
+                .disabled(model.isTransferring)
         }
     }
 }

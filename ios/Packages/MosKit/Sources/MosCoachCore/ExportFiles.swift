@@ -10,6 +10,8 @@ public struct ExportFiles: Sendable {
         case journal
         /// Videos copied in to be looked at.
         case video
+        /// Copies of files from another iPhone while they are taken over.
+        case transfer
     }
 
     public struct NotDeleted: LocalizedError, Equatable {

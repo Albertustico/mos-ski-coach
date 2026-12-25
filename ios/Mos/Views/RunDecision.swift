@@ -65,6 +65,6 @@ struct RunDecision: View {
                 .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46)
                 .background(on ? MosColor.navy : MosColor.tile, in: Capsule()).contentShape(Capsule())
         }
-        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).disabled(model.isTransferring)
     }
 }

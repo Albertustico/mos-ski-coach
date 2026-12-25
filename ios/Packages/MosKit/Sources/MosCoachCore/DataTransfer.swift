@@ -1,0 +1,301 @@
+#if canImport(SQLite3)
+import Foundation
+import MosFusion
+import MosMapCore
+
+/// A run on its way to another iPhone, as the database holds it.
+public struct TransferRun: Codable, Sendable {
+    public struct Turn: Codable, Sendable {
+        public var start: Double, isRight: Bool, maxEdge: Double, duration: Double, metrics: Data
+        public init(start: Double, isRight: Bool, maxEdge: Double, duration: Double, metrics: Data) {
+            self.start = start; self.isRight = isRight; self.maxEdge = maxEdge; self.duration = duration; self.metrics = metrics
+        }
+        init(_ m: TurnMetrics) { self.init(start: m.start, isRight: m.isRight, maxEdge: m.maxEdge, duration: m.duration, metrics: StoredRun.data(m)) }
+    }
+    /// The same for all runs between START and STOP.
+    public var session: String
+    public var sessionStart: Date
+    /// nil if it is not known. Then the end of the last run is taken.
+    public var sessionEnd: Date?
+    public var number: Int
+    public var start, end: Date
+    public var msi: Int?
+    public var turnCount: Int
+    public var medianEdge, maxEdge, topSpeed, distance, descent: Double
+    public var rough: Bool
+    public var summary: Data
+    /// Empty if the file does not have it.
+    public var track: Data
+    public var turns: [Turn]
+
+    public init(session: String, sessionStart: Date, sessionEnd: Date?, number: Int, start: Date, end: Date, summary s: RunSummary, stored: Data, track: Data, turns: [Turn]) {
+        self.session = session; self.sessionStart = sessionStart; self.sessionEnd = sessionEnd
+        self.number = number; self.start = start; self.end = end
+        msi = s.msi; turnCount = s.turnCount; medianEdge = s.medianEdge; maxEdge = s.maxEdge
+        topSpeed = s.topSpeed; distance = s.distance; descent = s.descent; rough = s.rough
+        summary = stored; self.track = track; self.turns = turns
+    }
+
+    public var mark: RunMark { RunMark(id: StoredRun.runID(summary), start: start, end: end) }
+
+    /// Whether both are the same run. The export of the first versions has neither the ID nor parts of a second.
+    public static func same(_ a: RunMark, _ b: RunMark) -> Bool {
+        if let x = a.id, let y = b.id { return x == y }
+        return abs(a.start.timeIntervalSince(b.start)) < 1.001 && abs(a.end.timeIntervalSince(b.end)) < 1.001
+    }
+}
+
+/// Runs of a transfer whose best values and marks are still to be counted. Written down before the first one is saved, because a transfer
+/// can stop or be ended at any time, and the next one finds its runs already here.
+public struct TransferCredit {
+    static let key = "transferCredit"
+    private let defaults: UserDefaults
+    public init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    private var waiting: [RunMark] { defaults.data(forKey: Self.key).flatMap { try? PropertyListDecoder().decode([RunMark].self, from: $0) } ?? [] }
+    public var isWaiting: Bool { defaults.object(forKey: Self.key) != nil }
+
+    public func add(_ runs: [RunMark]) {
+        let old = waiting, all = old + runs.filter { r in !old.contains { TransferRun.same($0, r) } }
+        guard !all.isEmpty else { return }
+        defaults.set(try? PropertyListEncoder().encode(all), forKey: Self.key)
+    }
+    public func contains(_ run: RunMark) -> Bool { waiting.contains { TransferRun.same($0, run) } }
+    public func done() { defaults.removeObject(forKey: Self.key) }
+}
+
+extension StoredRun {
+    /// The old iPhone read runs without a zone with its own one. It goes along, otherwise their days could move.
+    public static func placed(_ summary: Data, zone: String) -> Data {
+        guard timeZone(summary) == nil, var o = try? JSONDecoder().decode(JSONValue.self, from: summary), case .object = o else { return summary }
+        o["timeZone"] = .string(zone)
+        return (try? JSONEncoder().encode(o)) ?? summary
+    }
+
+    /// Adds only what `summary` leaves open: the rider's answer and the score the run was compared with. nil if there is nothing to add.
+    public static func completed(_ summary: Data, from other: RunSummary) -> Data? {
+        guard let s = self.summary(summary), var o = try? JSONDecoder().decode(JSONValue.self, from: summary) else { return nil }
+        var changed = false
+        if s.confirmed == nil, let answer = other.confirmed { o["confirmed"] = .bool(answer); changed = true }
+        if s.baselineIQ == nil, let base = other.baselineIQ { o["baselineIQ"] = .int(base); changed = true }
+        return changed ? try? JSONEncoder().encode(o) : nil
+    }
+}
+
+/// Everything that can be taken over from another iPhone: the backup of this version, or what the first versions could already hand out,
+/// which is the journal ("Export journal") and the list of runs ("Data export"). Checked completely before the rider is asked.
+public struct DataTransfer: Sendable {
+    /// What the list of runs says beyond the run itself.
+    public struct Said: Sendable {
+        public var notes: [SegmentNote] = []
+        public var equipment: SkiDayNote?
+    }
+    enum Source: Sendable { case backup(URL), journal(URL), list([(run: TransferRun, said: Said)]) }
+
+    let sources: [Source]
+    /// Every run once.
+    public private(set) var runs = [RunMark]()
+    /// Runs that come with their track and turns.
+    public private(set) var complete = 0
+    public private(set) var photos = 0, tracks = 0
+    /// Records of a journal that nobody can read. They are left out.
+    public private(set) var unreadable = 0
+    public private(set) var settings: Data?
+    public private(set) var coach: Data?
+    public private(set) var notes: Data?
+    public var hasSettings: Bool { settings != nil }
+
+    public struct Header: Codable, Sendable {
+        public static let current = 1
+        public var version = Header.current, created: Date
+        public init(created: Date) { self.created = created }
+    }
+
+    /// `urls`: copies that belong to the app. Reads them completely, so do not call it on the main thread. If this throws, one of them cannot be used.
+    public init(_ urls: [URL]) throws {
+        var backups = [Source](), journals = [Source](), lists = [Source]()
+        for url in urls {
+            if BackupFile.isBackup(url) { backups.append(.backup(url)) }
+            else if RunJournal.isDatabase(url) {
+                try RunJournal.check(url)
+                journals.append(.journal(url))
+            } else { lists.append(.list(try Self.list(Data(contentsOf: url)))) }
+        }
+        // the richest first: what comes later only completes it
+        sources = backups + journals + lists
+        guard !sources.isEmpty else { throw BackupFile.Problem.notABackup }
+        for source in sources { try look(source) }
+        guard !runs.isEmpty || settings != nil else { throw BackupFile.Problem.notABackup }
+    }
+
+    private mutating func look(_ source: Source) throws {
+        var found = [RunMark](), whole = 0
+        if case .backup(let url) = source {
+            var first = true, header = false
+            let decoder = PropertyListDecoder()
+            try BackupFile.read(url) { kind, data in
+                if first {
+                    guard kind == .header, let h = try? decoder.decode(Header.self, from: data) else { throw BackupFile.Problem.damaged }
+                    guard h.version <= Header.current else { throw BackupFile.Problem.newerVersion }
+                    first = false; header = true
+                    return
+                }
+                switch kind {
+                case .run:
+                    guard let r = try? decoder.decode(TransferRun.self, from: data) else { throw BackupFile.Problem.damaged }
+                    found.append(r.mark); whole += 1
+                case .settings: guard SettingsTransfer.read(data) != nil else { throw BackupFile.Problem.damaged }; settings = data
+                case .coach: coach = data
+                case .notes: notes = data
+                case .photo: photos += 1
+                case .track: tracks += 1
+                case .header, .end: break
+                }
+            }
+            guard header else { throw BackupFile.Problem.damaged }
+        } else {
+            unreadable += try each(source) { r, _ in
+                found.append(r.mark)
+                if !r.track.isEmpty { whole += 1 }
+            }
+        }
+        for m in found where !runs.contains(where: { TransferRun.same($0, m) }) { runs.append(m) }
+        complete = max(complete, whole)
+    }
+
+    // MARK: reading
+
+    /// Returns the number of records that could not be read.
+    @discardableResult private func each(_ source: Source, _ use: (TransferRun, Said) throws -> Void) throws -> Int {
+        var bad = 0, reader = RunReader(source)
+        while let next = try reader.next() { if let r = next.run { try use(r, next.said) } else { bad += 1 } }
+        return bad
+    }
+
+    /// The runs of all files one after the other.
+    public func reader() -> [RunReader] { sources.map(RunReader.init) }
+
+    public struct RunReader {
+        private var backup: BackupFile.Reader?, url: URL?
+        private var journal: RunJournal?, records = [(recording: Int64, record: Int64)](), first = [Int64: Date](), numbers = [Int64: Int]()
+        private var list = [(run: TransferRun, said: Said)]()
+        private var isJournal = false
+
+        init(_ source: Source) {
+            switch source {
+            case .backup(let u): url = u
+            case .journal(let u): url = u; isJournal = true
+            case .list(let l): list = l.reversed()
+            }
+        }
+
+        /// nil at the end. `run` is nil for a record of a journal that cannot be read.
+        public mutating func next() throws -> (run: TransferRun?, said: Said)? {
+            if let u = url {
+                url = nil
+                if isJournal { let j = try RunJournal(u); journal = j; records = try j.finishedRuns().reversed() } else { backup = try BackupFile.Reader(u) }
+            }
+            if let backup {
+                while let (kind, data) = try backup.next() {
+                    if kind == .run { return (try PropertyListDecoder().decode(TransferRun.self, from: data), Said()) }
+                }
+                return nil
+            }
+            if let journal {
+                while let r = records.popLast() {
+                    guard let e = try journal.finishedRun(r.record) else {
+                        if try journal.isReadable(r.record) { continue }       // the rider has deleted it
+                        return (nil, Said())
+                    }
+                    let m = e.mark, begun = first[r.recording] ?? m.start, n = (numbers[r.recording] ?? 0) + 1
+                    first[r.recording] = begun; numbers[r.recording] = n
+                    return (TransferRun(session: "journal \(r.recording)", sessionStart: begun, sessionEnd: nil, number: n, start: m.start, end: m.end, summary: e.run.summary,
+                                        // a new ID at every reading would make another run of it each time
+                                        stored: StoredRun.data(e.run.summary, id: e.id, zone: e.zone), track: StoredRun.data(e.run.track), turns: e.run.turns.map(TransferRun.Turn.init)), Said())
+                }
+                return nil
+            }
+            return list.popLast().map { ($0.run, $0.said) }
+        }
+    }
+
+    /// Photos and imported tracks. What is already there stays, and nothing is ever written outside of the two folders.
+    /// Returns how many could not be added.
+    public func addFiles(photos: URL = DayPhotos.standard, tracks: ImportedTracks = .app) throws -> Int {
+        var failed = 0
+        for case .backup(let url) in sources {
+            try BackupFile.read(url) { kind, data in
+                switch kind {
+                case .photo:
+                    guard let f = try? PropertyListDecoder().decode(Photo.self, from: data), f.isSound else { failed += 1; return }
+                    let folder = photos.appendingPathComponent(f.day, isDirectory: true), target = folder.appendingPathComponent(f.name)
+                    guard !FileManager.default.fileExists(atPath: target.path) else { return }
+                    do {
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        try f.data.write(to: target, options: .atomic)
+                    } catch { failed += 1 }
+                case .track:
+                    guard let t = try? JSONDecoder().decode(ImportedTrack.self, from: data) else { failed += 1; return }
+                    do { try tracks.add(t) } catch ImportedTracks.Refusal.known {} catch { failed += 1 }
+                default: break
+                }
+            }
+        }
+        return failed
+    }
+
+    public struct Photo: Codable, Sendable {
+        public var day: String, name: String, data: Data
+        public init(day: String, name: String, data: Data) { self.day = day; self.name = name; self.data = data }
+        /// The names `DayPhotos` gives. Nothing else may choose a path.
+        public var isSound: Bool {
+            let parts = day.split(separator: "-", omittingEmptySubsequences: false)
+            return parts.map(\.count) == [4, 2, 2] && parts.allSatisfy { $0.allSatisfy { ("0"..."9").contains($0) } }
+                && name.hasSuffix(".photo") && name.dropLast(6).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") } && name.count > 6 && name.count < 100
+        }
+        public static func all(_ root: URL = DayPhotos.standard) -> [URL] {
+            let fm = FileManager.default
+            return ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).sorted().flatMap { day in
+                let folder = root.appendingPathComponent(day, isDirectory: true)
+                return ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted().map { folder.appendingPathComponent($0) }
+            }
+        }
+        public init(_ url: URL) throws { self.init(day: url.deletingLastPathComponent().lastPathComponent, name: url.lastPathComponent, data: try Data(contentsOf: url)) }
+    }
+
+    // MARK: the list of runs
+
+    /// `MosStore.export()`, also that of the first version. It has the values of each run, but neither its track nor its turns.
+    static func list(_ data: Data) throws -> [(run: TransferRun, said: Said)] {
+        struct Recording: Decodable { var start: Date; var skis: String?; var boots: String?; var note: String? }
+        struct Row: Decodable { var start: Date; var end: Date; var timeZone: String?; var number: Int; var summary: JSONValue; var riderNotes: [SegmentNote]?; var recording: Recording? }
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        guard let root = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+            // a list that was cut off begins like one
+            throw data.first(where: { !" \n\r\t".utf8.contains($0) }) == UInt8(ascii: "[") ? BackupFile.Problem.damaged : .notABackup
+        }
+        guard case .array = root else { throw BackupFile.Problem.notABackup }
+        guard let rows = try? d.decode([Row].self, from: data) else { throw BackupFile.Problem.damaged }
+        var result = [(run: TransferRun, said: Said)](), session = 0, sessionStart = Date.distantPast, last: Row?
+        for row in rows.sorted(by: { $0.start < $1.start }) {
+            guard row.end >= row.start, let s = try? StoredRun.filled(row.summary, blank: RunSummary()) else { throw BackupFile.Problem.damaged }
+            // which runs belong together is only said for recordings with equipment
+            if last == nil || row.number <= last!.number || row.recording?.start != last!.recording?.start || row.start.timeIntervalSince(last!.end) > 6 * 3600 {
+                session += 1
+                sessionStart = row.recording?.start ?? row.start
+            }
+            last = row
+            var said = Said(notes: row.riderNotes ?? [])
+            if let r = row.recording {
+                var n = SkiDayNote()
+                n.skis = r.skis ?? ""; n.boots = r.boots ?? ""; n.text = r.note ?? ""
+                said.equipment = n.isEmpty ? nil : n
+            }
+            result.append((TransferRun(session: "list \(session)", sessionStart: sessionStart, sessionEnd: nil, number: row.number, start: row.start, end: row.end, summary: s,
+                                       stored: StoredRun.data(s, id: nil, zone: row.timeZone), track: Data(), turns: []), said))
+        }
+        return result
+    }
+}
+#endif

@@ -52,6 +52,7 @@ struct SettingsView: View {
                 Text("Open a run and choose Video with overlay.").font(MosFont.of(15)).foregroundStyle(MosColor.secondary)
             }
             data
+            DataTransferCard()
             Card {
                 Text("Raw data journal. It contains location and sensor data, including runs you removed from the history.")
                 Button("Create offline copy") {

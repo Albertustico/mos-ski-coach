@@ -98,6 +98,8 @@ final class AppModel {
     var startWaits: String? {
         if active { return nil }
         if isSaving { return "The last ski day is still being saved. Try START again in a moment." }
+        if isTransferring { return "Alto is working on your data. Try START again in a moment." }
+        if settingsWait { return "Close Alto and open it again. Then your settings from the other iPhone are here, and START works." }
         return report?.isOpen == true ? "Your last recording has no descent. Choose in Alto whether to keep it, then tap START again." : nil
     }
     private var source: SourceChoice
@@ -580,10 +582,10 @@ final class AppModel {
             return true
         } catch { return false }
     }
-    /// Tries again what has failed, for example when the phone was not unlocked yet at the start of the app. Never during a recording,
-    /// and it never starts one.
+    /// Tries again what has failed, for example when the phone was not unlocked yet at the start of the app. Never during a recording
+    /// or a transfer, and it never starts one.
     @discardableResult private func repairStorage() -> Bool {
-        guard !active, !isClosing else { return false }
+        guard !active, !isClosing, !isTransferring else { return false }
         guard !storage.isSound else { return true }
         defer { if storage.isSound { asksToSecure = nil } }
         let temporary = store.isTemporary
@@ -592,6 +594,7 @@ final class AppModel {
             storeOpened += 1
             readMemory()
             loadProfile()
+            creditTransfer()
         } else if ok { learnSavedRuns(); keepProfile() }
         return ok
     }
@@ -1207,6 +1210,7 @@ final class AppModel {
         ski.onGPS = { [weak self] ok in self?.gpsOK = ok }
         ski.onSkew = { [weak self] value in self?.skew = value }
         loadProfile()
+        creditTransfer()
         ski.onBootTurn = { [weak self] turn in self?.evaluate(turn) }
         ski.onTurnsWithdrawn = { [weak self] time in self?.withdraw(from:time) }
         ski.onPing = { [weak self] _ in
@@ -1480,7 +1484,7 @@ final class AppModel {
     /// The rider says whether a descent without recognised turns was a ski run, nil takes the answer back.
     /// false: not saved, nothing has changed.
     @discardableResult func setConfirmed(_ confirmed: Bool?, for run: Run) -> Bool {
-        guard store.setConfirmed(confirmed, for: run) else { return false }
+        guard !isTransferring, store.setConfirmed(confirmed, for: run) else { return false }
         updateCrew()
         updateAwards()
         return true
@@ -1603,14 +1607,58 @@ final class AppModel {
         review = nil
         lastCue = storage.keepsJournal ? "Run secured. It is rated once the database opens again." : ""
     }
+
+    // MARK: another iPhone
+
+    private(set) var isTransferring = false
+    /// Settings from another iPhone are used from the next start on. What is recorded until then would mix with them.
+    private(set) var settingsWait = false
+    /// Why nothing can be handed out or taken over now, nil if it can.
+    var transferWaits: String? {
+        if active { return "Not possible while recording." }
+        if let startWaits { return startWaits }
+        return store.isTemporary || store.isRebuilt || restoringRuns ? "Not possible until the database works again." : nil
+    }
+    func backup() async throws -> URL {
+        isTransferring = true
+        defer { isTransferring = false }
+        return try await store.backup()
+    }
+    /// Returns what has happened, for the rider.
+    func take(_ transfer: DataTransfer, progress: (Int) -> Void) async throws -> String {
+        isTransferring = true
+        defer { isTransferring = false }
+        // the runs that are in the database count, also if the rest did not work
+        defer {
+            learnSavedRuns(); keepProfile()
+            readMemory()
+            updateCrew(); updateAwards()
+        }
+        TransferCredit().add(try store.missing(transfer))
+        let taken = try await store.take(transfer,progress:progress)
+        creditTransfer()
+        if taken.completed > 0 { relearn() }
+        settingsWait = taken.restart
+        var said = [taken.added.isEmpty ? "All runs were already here." : "\(taken.added.count) \(taken.added.count == 1 ? "run" : "runs") added."]
+        if taken.completed > 0 { said.append("\(taken.completed) \(taken.completed == 1 ? "run was" : "runs were") completed.") }
+        return (said + taken.problems).joined(separator:" ")
+    }
+
     /// Best values and marks for a run that has reached the database only now. Silent: it was skied earlier. The chosen style of that
     /// time is not known, so only what the turns show counts.
-    private func credit(_ entry: RunJournal.Entry) {
-        let s = entry.run.summary
-        guard !isDemo, s.phone == nil, let id = entry.id, let iq = s.altoIQ else { return }
+    /// Only once all answers are here: a rejected run is no best value. After a transfer that has stopped at the next one, or at the next start.
+    private func creditTransfer() {
+        let waiting = TransferCredit()
+        guard waiting.isWaiting, !store.isTemporary, let runs = savedRuns else { return }
+        for (run,mark) in runs.map({ ($0,$0.mark) }).sorted(by:{ $0.1.start < $1.1.start }) where waiting.contains(mark) { credit(run.summary,id:mark.id) }
+        waiting.done()
+    }
+    private func credit(_ entry: RunJournal.Entry) { if let id = entry.id { credit(entry.run.summary,id:id) } }
+    private func credit(_ s: RunSummary, id: UUID?) {
+        guard !isDemo, s.phone == nil, s.countsInTotals, let iq = s.altoIQ else { return }
         if let context = ScoreContext(s,conditions:nil) { _ = bests.record(iq,context) }
         UserDefaults.standard.set(try? PropertyListEncoder().encode(bests),forKey:"runBests.v1")
-        if let evidence = ScoreEvidence(s,id:id) {
+        if let id, let evidence = ScoreEvidence(s,id:id) {
             milestones.record(evidence,silent:true)
             UserDefaults.standard.set(try? PropertyListEncoder().encode(milestones),forKey:"milestones.v1")
         }

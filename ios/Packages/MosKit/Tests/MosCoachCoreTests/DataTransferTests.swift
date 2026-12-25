@@ -1,0 +1,311 @@
+#if canImport(SQLite3)
+import Foundation
+@testable import MosCoachCore
+import MosFusion
+import MosMapCore
+import XCTest
+
+final class DataTransferTests: XCTestCase {
+    private var dir: URL!
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    override func tearDown() { try? FileManager.default.removeItem(at: dir) }
+
+    private let day = Date(timeIntervalSince1970: 1_770_000_000.123)
+    private func file(_ name: String) -> URL { dir.appendingPathComponent(name) }
+    private func turn(_ t: Double) -> TurnMetrics { var m = TurnMetrics(); m.start = t; m.duration = 1; m.maxEdge = 40; m.reliable = true; return m }
+    private func finished(_ t: Double) -> FinishedRun {
+        var s = RunSummary(turns: [turn(t), turn(t + 1)])
+        s.start = t; s.end = t + 60
+        return FinishedRun(summary: s, turns: [turn(t), turn(t + 1)], jumps: [], track: (0..<5).map { TrackPoint(t: t + Double($0), lat: 47 + Double($0) / 1e4, lon: 12, speed: 8, alt: 1500, edgeLeft: 0, edgeRight: 0, g: 1) })
+    }
+    private func run(_ t: Double, id: UUID? = UUID()) -> TransferRun {
+        let f = finished(t)
+        return TransferRun(session: "1", sessionStart: day, sessionEnd: nil, number: 1, start: day.addingTimeInterval(t), end: day.addingTimeInterval(t + 60), summary: f.summary,
+                           stored: StoredRun.data(f.summary, id: id), track: StoredRun.data(f.track), turns: f.turns.map(TransferRun.Turn.init))
+    }
+    private func backup(_ name: String = "a", runs: [TransferRun], version: Int = 1, more: (BackupFile.Writer) throws -> Void = { _ in }) throws -> URL {
+        let url = file(name), w = try BackupFile.Writer(url), e = PropertyListEncoder()
+        var h = DataTransfer.Header(created: day)
+        h.version = version
+        try w.add(.header, e.encode(h))
+        for r in runs { try w.add(.run, e.encode(r)) }
+        try more(w)
+        try w.finish()
+        return url
+    }
+    private func problem(_ urls: URL...) -> BackupFile.Problem? {
+        do { _ = try DataTransfer(urls); return nil } catch { return error as? BackupFile.Problem }
+    }
+
+    // MARK: the backup
+
+    func testABackupIsReadCompletely() throws {
+        let runs = [run(0), run(600)]
+        let url = try backup(runs: runs) {
+            try $0.add(.settings, SettingsTransfer.data(["name": "A", "sensor.left": "x", "AppleLanguages": ["de"]]))
+            try $0.add(.photo, PropertyListEncoder().encode(DataTransfer.Photo(day: "2027-02-13", name: "1-A.photo", data: Data([1]))))
+        }
+        let t = try DataTransfer([url])
+        XCTAssertEqual(t.runs, runs.map(\.mark))
+        XCTAssertEqual([t.complete, t.photos, t.tracks, t.unreadable], [2, 1, 0, 0])
+        XCTAssertEqual(SettingsTransfer.read(try XCTUnwrap(t.settings))?.keys.sorted(), ["name"], "a sensor has another name on every iPhone")
+        var reader = t.reader()[0]
+        let first = try XCTUnwrap(reader.next()?.run)
+        XCTAssertEqual(first.summary, runs[0].summary)
+        XCTAssertEqual(first.track, runs[0].track)
+        XCTAssertEqual(first.turns.map(\.metrics), runs[0].turns.map(\.metrics))
+    }
+
+    /// Cut off anywhere, or one byte changed anywhere: nothing of it is used.
+    func testNoDamagedBackupIsAccepted() throws {
+        let whole = try Data(contentsOf: backup(runs: [run(0)]) { try $0.add(.notes, Data("{}".utf8)) }), url = file("b")
+        for n in stride(from: 8, to: whole.count, by: 3) {
+            try whole.prefix(n).write(to: url)
+            XCTAssertEqual(problem(url), .damaged, "\(n) of \(whole.count)")
+        }
+        for at in stride(from: 8, to: whole.count, by: 5) {
+            var bad = whole
+            bad[at] ^= 1
+            try bad.write(to: url)
+            XCTAssertEqual(problem(url), .damaged, "byte \(at)")
+        }
+        try (whole + [0]).write(to: url)
+        XCTAssertEqual(problem(url), .damaged)
+    }
+
+    func testAMissingRecordIsSeen() throws {
+        let a = try Data(contentsOf: backup("a", runs: [run(0), run(600)])), b = try Data(contentsOf: backup("b", runs: [run(0)])), url = file("c")
+        // the records of one with the end of the other
+        try (b.dropLast(17) + a.suffix(17)).write(to: url)
+        XCTAssertEqual(problem(url), .damaged)
+    }
+
+    func testOtherFilesAreRefused() throws {
+        XCTAssertEqual(problem(try backup(runs: [run(0)], version: 2)), .newerVersion)
+        for (i, text) in ["", "hello", "{\"version\":1}", "[]", "SQLite format 3"].enumerated() {
+            let url = file("x\(i)")
+            try Data(text.utf8).write(to: url)
+            XCTAssertNotNil(problem(url), text)
+        }
+        let good = try backup("good", runs: [run(0)])
+        XCTAssertNotNil(problem(good, file("x1")), "one bad file and nothing is taken over")
+    }
+
+    // MARK: files of the first version
+
+    private func journal(_ use: (RunJournal) throws -> Void) throws -> URL {
+        let j = try RunJournal(file("journal"))
+        try use(j)
+        return try j.snapshot(into: ExportFiles(root: file("copies")))
+    }
+
+    func testTheJournalBringsEveryRunThatWasNotDeleted() throws {
+        let ids = (0..<4).map { _ in UUID() }
+        let url = try journal { j in
+            for (n, id) in ids.enumerated() {
+                if n % 2 == 0 { try j.begin(epoch: day, phone: false, zone: "Europe/Vienna") }
+                try j.append(.init(side: .left, packet: Data([1])))
+                try j.flush(run: finished(Double(n) * 600), epoch: day, id: id, end: n % 2 == 1)
+            }
+            try j.forget(RunMark(id: ids[1], start: day.addingTimeInterval(600), end: day.addingTimeInterval(660)))
+        }
+        let t = try DataTransfer([url])
+        XCTAssertEqual(t.runs.map(\.id), [ids[0], ids[2], ids[3]])
+        XCTAssertEqual(t.unreadable, 0)
+        XCTAssertFalse(t.hasSettings)
+        var reader = t.reader()[0], runs = [TransferRun]()
+        while let r = try reader.next() { runs.append(try XCTUnwrap(r.run)) }
+        XCTAssertEqual(runs.map(\.number), [1, 1, 2])
+        XCTAssertEqual(runs[1].session, runs[2].session)
+        XCTAssertNotEqual(runs[0].session, runs[1].session)
+        XCTAssertEqual(StoredTrack(runs[0].track).points.count, 5)
+        XCTAssertEqual(runs[0].turns.count, 2)
+        XCTAssertEqual(StoredRun.timeZone(runs[0].summary), "Europe/Vienna")
+    }
+
+    /// Journals from before runs had an ID: a new one at every reading would make another run of it each time.
+    func testARunWithoutIDStaysTheSameRun() throws {
+        let url = try journal { j in try j.begin(epoch: day, phone: false); try j.flush(run: finished(0), epoch: day, id: nil, end: true) }
+        let a = try DataTransfer([url]).runs, b = try DataTransfer([url]).runs
+        XCTAssertEqual(a.count, 1)
+        XCTAssertNil(a[0].id)
+        XCTAssertTrue(TransferRun.same(a[0], b[0]))
+        XCTAssertEqual(try DataTransfer([url, url]).runs.count, 1)
+    }
+
+    /// The best values of a transfer that has stopped are not lost.
+    func testRunsWaitUntilTheyAreCounted() throws {
+        let suite = "TransferCredit", d = try XCTUnwrap(UserDefaults(suiteName: suite))
+        d.removePersistentDomain(forName: suite)
+        defer { d.removePersistentDomain(forName: suite) }
+        let a = run(0).mark, b = run(600).mark
+        TransferCredit(d).add([])
+        XCTAssertFalse(TransferCredit(d).isWaiting)
+        TransferCredit(d).add([a])
+        TransferCredit(d).add([a, b])          // the next try
+        XCTAssertTrue([a, b].allSatisfy(TransferCredit(d).contains))
+        XCTAssertFalse(TransferCredit(d).contains(run(1200).mark), "a run of this iPhone is not counted again")
+        TransferCredit(d).done()
+        XCTAssertFalse(TransferCredit(d).isWaiting)
+    }
+
+    func testADamagedJournalIsRefusedAndNotTouched() throws {
+        let whole = try Data(contentsOf: journal { j in
+            try j.begin(epoch: day, phone: false)
+            for n in 0..<20 { try j.flush(run: finished(Double(n) * 600), epoch: day, id: UUID(), end: true) }
+        }), url = file("cut")
+        for part in [0.3, 0.6, 0.95] {
+            let cut = whole.prefix(Int(Double(whole.count) * part))
+            try cut.write(to: url)
+            XCTAssertEqual(problem(url), .damaged)
+            XCTAssertEqual(try Data(contentsOf: url), cut)
+        }
+    }
+
+    /// As `MosStore.export()` writes it: whole seconds, no ID, values that were not measured are null.
+    private func list(_ rows: [(t: Double, number: Int, answer: Bool?, skis: String?)]) throws -> Data {
+        let iso = ISO8601DateFormatter()
+        return try JSONEncoder().encode(rows.map { r -> JSONValue in
+            var s = finished(r.t).summary
+            s.confirmed = r.answer; s.baselineIQ = 120
+            var o = [String: JSONValue]()
+            o["start"] = .string(iso.string(from: day.addingTimeInterval(r.t))); o["end"] = .string(iso.string(from: day.addingTimeInterval(r.t + 60)))
+            o["number"] = .int(r.number); o["summary"] = try s.known(); o["timeZone"] = .string("Europe/Vienna")
+            if let skis = r.skis { o["recording"] = .object(["start": .string(iso.string(from: day.addingTimeInterval(-60))), "skis": .string(skis)]) }
+            return .object(o)
+        })
+    }
+
+    func testTheListOfRunsHasValuesButNoTrack() throws {
+        let url = file("list.json")
+        try list([(0, 1, nil, "Blue"), (600, 2, false, "Blue"), (4000, 1, nil, nil)]).write(to: url)
+        let t = try DataTransfer([url])
+        XCTAssertEqual([t.runs.count, t.complete], [3, 0])
+        var reader = t.reader()[0], all = [(run: TransferRun, said: DataTransfer.Said)]()
+        while let r = try reader.next() { all.append((try XCTUnwrap(r.run), r.said)) }
+        XCTAssertEqual(all[0].run.session, all[1].run.session)
+        XCTAssertNotEqual(all[1].run.session, all[2].run.session)
+        XCTAssertEqual(all[0].said.equipment?.skis, "Blue")
+        XCTAssertNil(all[2].said.equipment)
+        XCTAssertEqual(StoredRun.summary(all[1].run.summary)?.confirmed, false)
+        XCTAssertEqual(StoredRun.summary(all[0].run.summary)?.turnCount, 2)
+        XCTAssertEqual(StoredTrack(all[0].run.track).status, .missing, "said as it is, not as a run without GPS")
+        // the same runs in the journal: every one counts once
+        let ids = [UUID(), UUID(), UUID()], times = [0.0, 600, 4000]
+        let j = try journal { j in try j.begin(epoch: day, phone: false); for (id, x) in zip(ids, times) { try j.flush(run: finished(x), epoch: day, id: id, end: true) } }
+        let both = try DataTransfer([url, j])
+        XCTAssertEqual(both.runs.map(\.id), ids, "the journal comes first, it knows more")
+        XCTAssertEqual(both.complete, 3)
+        // cut off
+        let data = try Data(contentsOf: url)
+        for n in [1, data.count / 2, data.count - 1] {
+            try data.prefix(n).write(to: file("cut.json"))
+            XCTAssertEqual(problem(file("cut.json")), .damaged)
+        }
+    }
+
+    func testOnlyOpenAnswersAreCompleted() throws {
+        var mine = finished(0).summary, other = mine
+        other.confirmed = false; other.baselineIQ = 99
+        let added = try XCTUnwrap(StoredRun.completed(StoredRun.data(mine, id: UUID()), from: other))
+        XCTAssertEqual(StoredRun.summary(added)?.confirmed, false)
+        XCTAssertEqual(StoredRun.summary(added)?.baselineIQ, 99)
+        XCTAssertNotNil(StoredRun.runID(added))
+        mine.confirmed = true; mine.baselineIQ = 100
+        XCTAssertNil(StoredRun.completed(StoredRun.data(mine, id: UUID()), from: other), "what the rider has said stays")
+    }
+
+    // MARK: settings
+
+    func testSettingsOfAnIPhoneInUseStay() throws {
+        let friend = CrewEntry(id: UUID(), name: "F", msi: 1, edge: 1, moguls: 1, updated: day), old = CrewEntry(id: UUID(), name: "Me", msi: 1, edge: 1, moguls: 1, updated: day)
+        let here: [String: Any] = ["name": "New", "longest": 5, "symBest": 90, "awards29": ["a"], "runMarkers": [day], "crew": try CrewEntry.encode([])]
+        let file: [String: Any] = ["name": "Old", "longest": 9, "symBest": 80, "awards29": ["a", "b"], "runMarkers": [day.addingTimeInterval(-5), day], "muted": true,
+                                   "userID": old.id.uuidString, "crew": try CrewEntry.encode([friend, old])]
+        let new = SettingsTransfer.changes(from: file, to: here, replacing: false)
+        XCTAssertNil(new["name"])
+        XCTAssertEqual(new["longest"] as? Int, 9)
+        XCTAssertNil(new["symBest"])
+        XCTAssertEqual(new["awards29"] as? [String], ["a", "b"])
+        XCTAssertEqual((new["runMarkers"] as? [Date])?.count, 2)
+        XCTAssertEqual(new["muted"] as? Bool, true)
+        XCTAssertEqual(try CrewEntry.decode(XCTUnwrap(new["crew"] as? Data)).map(\.id), [friend.id], "the rider is no friend")
+        XCTAssertEqual(SettingsTransfer.changes(from: file, to: here, replacing: true)["name"] as? String, "Old")
+    }
+
+    func testSettingsWaitForTheNextStart() throws {
+        let suite = "DataTransferTests", d = try XCTUnwrap(UserDefaults(suiteName: suite)), waiting = SettingsTransfer.Waiting(dir)
+        d.removePersistentDomain(forName: suite)
+        defer { d.removePersistentDomain(forName: suite) }
+        waiting.apply(to: d)
+        d.set("New", forKey: "name")
+        try waiting.put(SettingsTransfer.data(["name": "Old", "longest": 3]), replacing: true)
+        XCTAssertTrue(waiting.isWaiting)
+        XCTAssertEqual(d.string(forKey: "name"), "New")
+        waiting.apply(to: d)
+        XCTAssertEqual(d.string(forKey: "name"), "Old")
+        XCTAssertEqual(d.integer(forKey: "longest"), 3)
+        XCTAssertFalse(waiting.isWaiting)
+    }
+
+    /// A new setting has to say whether it goes to another iPhone.
+    func testEverySettingOfTheAppIsKnown() throws {
+        let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardizedFileURL
+        let pattern = try NSRegularExpression(pattern: #"(?:@AppStorage\(|\.(?:set|object|data|string|bool|integer|double|array|dictionary|stringArray|removeObject)\([^\n"]*?forKey: ?)"([^"\\]+)""#)
+        let named = try NSRegularExpression(pattern: #"static let \w*[kK]ey ?(?:: String )?= "([^"\\]+)""#)
+        var found = Set<String>()
+        for folder in ["Mos", "Packages/MosKit/Sources"] {
+            let files = try XCTUnwrap(FileManager.default.enumerator(at: ios.appendingPathComponent(folder), includingPropertiesForKeys: nil))
+            for case let url as URL in files where url.pathExtension == "swift" {
+                let text = try String(contentsOf: url, encoding: .utf8), all = NSRange(text.startIndex..., in: text)
+                guard text.contains("UserDefaults") || text.contains("@AppStorage") || text.contains("static let key") else { continue }
+                for p in [pattern, named] { for m in p.matches(in: text, range: all) { found.insert(String(text[Range(m.range(at: 1), in: text)!])) } }
+            }
+        }
+        try XCTSkipIf(found.isEmpty, "the sources of the app are not here")
+        XCTAssertTrue(found.isSuperset(of: ["voiceID", "skillLevels.v1", "mos.rider.binary.v2", "healthLedger", "riderPhoto", "coachSettings.v1"]), "\(found)")
+        let unknown = found.filter { k in !SettingsTransfer.travels(k) && !SettingsTransfer.staying.contains(k) && !SettingsTransfer.stayingPrefixes.contains { k.hasPrefix($0) } }
+        XCTAssertEqual(unknown.subtracting(["opacity", "contents", "AltoSession"]), [], "say in SettingsTransfer whether they travel")
+    }
+
+    // MARK: notes and photos
+
+    func testNotesOfBothIPhonesAreKept() throws {
+        var a = SkiDayBook(file("a.json")), b = SkiDayBook(file("b.json")), n = SkiDayNote()
+        let next = day.addingTimeInterval(86400), mark = RunMark(id: UUID(), start: day, end: next)
+        n.text = "here"; try a.set(n, on: day)
+        n.text = "old"; try b.set(n, on: day); try b.set(n, on: next); try b.set(n, recording: day)
+        let old = try Data(contentsOf: file("b.json"))
+        try a.add(old)
+        for book in [a, SkiDayBook(file("a.json"))] {
+            XCTAssertEqual(book.note(on: day).text, "here")
+            XCTAssertEqual(book.note(on: next).text, "old")
+            XCTAssertEqual(book.note(recording: day).text, "old")
+            XCTAssertEqual(book.segmentNotes(of: mark).count, 0)
+        }
+        XCTAssertThrowsError(try a.add(Data("{".utf8)))
+        XCTAssertThrowsError(try a.add(Data("{\"version\":9}".utf8)))
+        XCTAssertEqual(a.note(on: day).text, "here")
+    }
+
+    func testFilesOnlyGoWhereTheyBelong() throws {
+        let photos = [("2027-02-13", "1-A.photo"), ("..", "x.photo"), ("2027-02-13", "../../x.photo"), ("2027-02-13", "x.sqlite")]
+        let track = ImportedTrack(name: "T", date: nil, segments: [[.init(lat: 47, lon: 12), .init(lat: 47.1, lon: 12)]])
+        let url = try backup(runs: [run(0)]) { w in
+            for (d, n) in photos { try w.add(.photo, PropertyListEncoder().encode(DataTransfer.Photo(day: d, name: n, data: Data([7])))) }
+            try w.add(.track, JSONEncoder().encode(track))
+        }
+        let t = try DataTransfer([url]), root = file("DayPhotos"), tracks = ImportedTracks(folder: file("Tracks"))
+        XCTAssertEqual(try t.addFiles(photos: root, tracks: tracks), 3)
+        let one = root.appendingPathComponent("2027-02-13/1-A.photo")
+        XCTAssertEqual(DataTransfer.Photo.all(root).map(\.lastPathComponent), ["1-A.photo"])
+        try Data([9]).write(to: one)
+        XCTAssertEqual(try t.addFiles(photos: root, tracks: tracks), 3)
+        XCTAssertEqual(try Data(contentsOf: one), Data([9]), "a photo that is here stays")
+        XCTAssertEqual(tracks.all(), [track])
+    }
+}
+#endif
