@@ -153,6 +153,16 @@ final class MapFileTests: XCTestCase {
         XCTAssertEqual(PisteFade.opacity(layer: "runs_halo", daylight: true, ownTrack: true), 0.6)
     }
 
+    /// The map drops a line shorter than its tolerance, and a track is made of one short line per GPS step:
+    /// a whole run or ski day disappeared when zoomed out.
+    func testNoStepOfTheTrackIsSimplifiedAway() throws {
+        let u = URL(fileURLWithPath: "/m/x.pmtiles")
+        for daylight in [true, false] {
+            let sources = try XCTUnwrap(try style(.init(base: u, austria: nil, ski: u, contours: u), daylight: daylight)["sources"] as? [String: [String: Any]])
+            for name in ["track", "track_open", "section"] { XCTAssertEqual(sources[name]?["tolerance"] as? Int, 0, name) }
+        }
+    }
+
     func testStyleUsesOnlyLocalFiles() throws {
         let u = URL(fileURLWithPath: "/m/x.pmtiles")
         for daylight in [true, false] {
