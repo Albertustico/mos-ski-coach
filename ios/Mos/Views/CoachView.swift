@@ -78,8 +78,7 @@ struct CoachView: View {
         messages.append(Message(mine: true, text: q))
         if let piste = PisteQuestion.parse(q) {
             if model.hidesScores { messages.append(Message(mine: false, text: ScoreCurtain.answer)); return }
-            let input = piste == .live ? [] : PisteRuns.inputs(runs, model: model)
-            Task { messages.append(Message(mine: false, text: await PisteRuns.answer(piste, q, runs: input))) }
+            Task { messages.append(Message(mine: false, text: await PisteRuns.answer(piste, q, runs: piste == .live ? [] : runs, model: model))) }
             return
         }
         let today = runs.filter { Calendar.current.isDateInToday($0.shownStart) }.map(\.summary)       // the answer itself leaves out what does not count

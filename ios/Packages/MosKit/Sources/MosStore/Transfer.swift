@@ -34,24 +34,22 @@ extension MosStore {
     /// Checked after writing, so what is handed out can be read.
     public func backup(settings: [String: Any] = UserDefaults.standard.dictionaryRepresentation(), at date: Date = Date()) async throws -> URL {
         guard !isTemporary, !isRebuilt else { throw CocoaError(.fileReadNoPermission) }
+        // the runs are read from the file of the database, a few at a time and beside the screen: a season is too much for the memory
+        if context.hasChanges { try context.save() }
+        let container = context.container
         let url = try ExportFiles.shared.reserve("alto-backup", extension: "altobackup", kind: .export, at: date)
         do {
             let out = try BackupFile.Writer(url), e = PropertyListEncoder(), oldZone = SkiClock.zoneOfOldRuns().identifier
             e.outputFormat = .binary
             try out.add(.header, e.encode(DataTransfer.Header(created: date)))
-            for (n, session) in try sessions().enumerated() {
-                for run in session.sortedRuns {
-                    let turns = run.turns.sorted { $0.start < $1.start }.map {
-                        TransferRun.Turn(start: $0.start, isRight: $0.isRight, maxEdge: $0.maxEdge, duration: $0.duration, metrics: $0.metricsData)
+            for (n, id) in try sessions().map(\.persistentModelID).enumerated() {
+                try await Task.detached {
+                    let context = ModelContext(container)
+                    guard let session = try context.fetch(FetchDescriptor<Session>(predicate: #Predicate { $0.persistentModelID == id })).first else {
+                        throw CocoaError(.fileReadUnknown)
                     }
-                    var r = TransferRun(session: String(n), sessionStart: session.start, sessionEnd: session.end, number: run.number, start: run.start, end: run.end,
-                                        summary: run.summary, stored: StoredRun.placed(run.summaryData, zone: oldZone), track: run.trackData, turns: turns)
-                    // the columns as they are, also of a damaged run
-                    r.msi = run.msi; r.turnCount = run.turnCount; r.medianEdge = run.medianEdge; r.maxEdge = run.maxEdge
-                    r.topSpeed = run.topSpeed; r.distance = run.distance; r.descent = run.descent; r.rough = run.rough
-                    try out.add(.run, e.encode(r))
-                    await Task.yield()
-                }
+                    for run in session.sortedRuns { try autoreleasepool { try out.add(.run, e.encode(Self.transferred(run, of: session, group: n, zone: oldZone))) } }
+                }.value
             }
             try out.add(.settings, SettingsTransfer.data(settings))
             let known = memory()
@@ -71,6 +69,18 @@ extension MosStore {
             try? ExportFiles.shared.remove(url)
             throw error
         }
+    }
+
+    nonisolated private static func transferred(_ run: Run, of session: Session, group: Int, zone: String) -> TransferRun {
+        let turns = run.turns.sorted { $0.start < $1.start }.map {
+            TransferRun.Turn(start: $0.start, isRight: $0.isRight, maxEdge: $0.maxEdge, duration: $0.duration, metrics: $0.metricsData)
+        }
+        var r = TransferRun(session: String(group), sessionStart: session.start, sessionEnd: session.end, number: run.number, start: run.start, end: run.end,
+                            summary: run.summary, stored: StoredRun.placed(run.summaryData, zone: zone), track: run.trackData, turns: turns)
+        // the columns as they are, also of a damaged run
+        r.msi = run.msi; r.turnCount = run.turnCount; r.medianEdge = run.medianEdge; r.maxEdge = run.maxEdge
+        r.topSpeed = run.topSpeed; r.distance = run.distance; r.descent = run.descent; r.rough = run.rough
+        return r
     }
 
     public func missing(_ t: DataTransfer) throws -> [RunMark] { try sorted(t).new }

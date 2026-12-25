@@ -186,6 +186,26 @@ final class AdaptiveTests: XCTestCase {
         XCTAssertTrue(next.learn(turns, of: s, mark: mark(3), afternoon: false))
     }
 
+    /// The app learns a season beside the screen and then goes on with the result.
+    func testAProfileLearnedElsewhereIsAdoptedDuringADescent() throws {
+        let turns = good(), s = summary(good()), marks = (0..<5).map { mark($0) }
+        var a = AdaptiveCoachAgent(), whole = AdaptiveCoachAgent()
+        for n in 0..<4 { a.learn(turns, of: s, mark: marks[n], afternoon: false) }
+        for n in 1..<5 { whole.learn(turns, of: s, mark: marks[n], afternoon: false) }
+        _ = a.start(steep: false, afternoon: false, challenge: false, focus: .automatic)
+        let drill = a.observe(turns[0])
+        // run 0 was deleted, run 4 is saved while the others are being learned
+        var beside = RiderProfile(since: a.profile.learned.since)
+        for n in 1..<4 { beside.learn(turns, of: s, mark: marks[n], afternoon: false) }
+        a.learn(turns, of: s, mark: marks[4], afternoon: false)
+        a.adopt(beside)
+        XCTAssertEqual(a.progress?.attempts, drill?.attempts, "the drill of the descent goes on")
+        XCTAssertEqual(a.profile.learned.pending(Array(marks[1...])), [marks[4]])
+        XCTAssertTrue(a.learn(turns, of: s, mark: marks[4], afternoon: false))
+        let e = JSONEncoder(); e.outputFormatting = .sortedKeys
+        XCTAssertEqual(try e.encode(a.profile), try e.encode(whole.profile))
+    }
+
     func testTheProfileOfAnOlderVersionIsLearnedAgain() throws {
         let saved = (0..<5).map { mark($0) }, now = mark(9).start
         func pending(_ runs: Int?) -> Int { RiderProfile.successor(oldRuns: runs, saved: saved, now: now).learned.pending(saved).count }

@@ -291,15 +291,14 @@ struct KindView: View {
         .background(MosColor.background).foregroundStyle(MosColor.text)
         .pageTitle("\(kind.title), \(period.title)")
         .task {
-            var found = [Row]()
-            for run in runs.reversed() where period.contains(run.shownStart) && run.summary.countsInTotals {
-                if Task.isCancelled { return }
-                let turns = RunAnalysis.of(run).rows
-                let count = turns.filter { TurnTypes.kind($0) == kind }.count
-                if count > 0 { found.append(Row(run: run, count: count, total: turns.count)) }
-                await Task.yield()
-            }
-            rows = found
+            let shown = Array(runs.reversed().filter { period.contains($0.shownStart) && $0.summary.countsInTotals }), kind = kind
+            // as in RunAnalysis: without technique no turn of the run has a type
+            guard let turns = await RunDigests.map(shown, { run -> (count: Int, total: Int) in
+                guard run.summary.rated else { return (0, 0) }
+                let all = RunDigests.decoded(run)
+                return (all.filter { TurnTypes.kind($0) == kind }.count, all.count)
+            }) else { return }
+            rows = shown.compactMap { run in turns[run.persistentModelID].flatMap { $0.count > 0 ? Row(run: run, count: $0.count, total: $0.total) : nil } }
         }
     }
 

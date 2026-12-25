@@ -14,33 +14,36 @@ struct ResortData: Sendable {
     /// Day of the last recorded position.
     var lastSeen: Date?
 
-    struct Input: Sendable {
+    /// One run without its track.
+    private struct Seen: Sendable {
         var start: Date
         /// See `Run.shownStart`.
         var shownStart: Date
         var descent: Double
-        var track: Data
-        var counted: Bool
+        var last: TrackPoint?
+        /// nil if the run does not count.
+        var visit: PisteDirectory.Visit?
     }
 
-    static func load(_ runs: [Input], cached: PisteDirectory?) async -> ResortData? {
-        await Task.detached(priority: .userInitiated) { () -> ResortData? in
-            var directory = cached
-            if directory == nil, let url = Bundle.main.resourceURL?.appendingPathComponent("Maps/ski_index_at.json"),
-               let json = try? Data(contentsOf: url) {
-                directory = try? PisteDirectory(json: json)
-            }
-            guard let directory else { return nil }
+    static func directory() async -> PisteDirectory? {
+        await Task.detached(priority: .userInitiated) {
+            (Bundle.main.resourceURL?.appendingPathComponent("Maps/ski_index_at.json")).flatMap { try? Data(contentsOf: $0) }.flatMap { try? PisteDirectory(json: $0) }
+        }.value
+    }
+
+    /// nil if the task was cancelled.
+    @MainActor static func load(_ runs: [Run], directory: PisteDirectory) async -> ResortData? {
+        guard let seen = await RunDigests.map(runs, turns: false, { run -> Seen in
+            let track = StoredRun.track(run.trackData) ?? []
+            return Seen(start: run.start, shownStart: run.shownStart, descent: run.descent, last: track.last(where: \.hasPosition),
+                        visit: run.summary.countsInTotals ? directory.visit(track) : nil)
+        }) else { return nil }
+        return await Task.detached(priority: .userInitiated) {
             var data = ResortData(directory: directory)
-            var visits: [(start: Date, descent: Double, visit: PisteDirectory.Visit)] = []
-            var last: TrackPoint?
-            for run in runs.sorted(by: { $0.start < $1.start }) {
-                let track = StoredRun.track(run.track) ?? []
-                if let point = track.last(where: \.hasPosition) { last = point; data.lastSeen = run.shownStart }
-                if run.counted { visits.append((run.shownStart, run.descent, directory.visit(track))) }
-            }
-            data.progress = PisteDirectory.progress(visits)
-            data.nearest = last.flatMap { directory.nearestArea(lat: $0.lat, lon: $0.lon) }
+            let ordered = seen.values.sorted { $0.start < $1.start }, last = ordered.last { $0.last != nil }
+            data.lastSeen = last?.shownStart
+            data.progress = PisteDirectory.progress(ordered.compactMap { run in run.visit.map { (run.shownStart, run.descent, $0) } })
+            data.nearest = last?.last.flatMap { directory.nearestArea(lat: $0.lat, lon: $0.lon) }
             return data
         }.value
     }
@@ -176,10 +179,10 @@ struct ResortsView: View {
         .foregroundStyle(MosColor.text)
         .pageTitle("Resorts")
         .task(id: runs.count) {
-            let input = runs.map { ResortData.Input(start: $0.start, shownStart: $0.shownStart, descent: $0.descent, track: $0.trackData, counted: $0.summary.countsInTotals) }
-            let loaded = await ResortData.load(input, cached: data?.directory)
-            data = loaded
-            failed = loaded == nil
+            var names = data?.directory
+            if names == nil { names = await ResortData.directory() }
+            guard let names else { failed = true; return }
+            if let loaded = await ResortData.load(runs, directory: names) { data = loaded }
         }
     }
 

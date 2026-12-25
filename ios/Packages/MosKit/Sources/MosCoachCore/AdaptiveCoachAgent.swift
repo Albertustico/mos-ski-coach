@@ -196,6 +196,8 @@ public struct AdaptiveCoachAgent: Sendable {
     }
     /// Forgets everything, so that the caller can learn again from the runs that are still saved. Runs from before a reset stay out.
     public mutating func forget() { profile = RiderProfile(since: profile.learned.since) }
+    /// Goes on with a profile that was learned elsewhere. The drill of the descent stays.
+    public mutating func adopt(_ profile: RiderProfile) { self.profile = profile }
     /// `now`: nothing recorded before is learned again, also not the rest of a run that is still open.
     public mutating func reset(now: Date) { self = Self(profile: RiderProfile(since: now)) }
 }
