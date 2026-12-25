@@ -171,6 +171,7 @@ final class PracticeRunTests: XCTestCase {
     func testTheGreetingUsesAReadableFirstName() {
         XCTAssertEqual(SpokenText.greet("Morning, mate — let's go.", name: "Mo Berg"), "Morning, Mo — let's go.")
         XCTAssertEqual(SpokenText.greet("Welcome to the day.", name: "Mo"), "Mo, welcome to the day.")
+        XCTAssertEqual(SpokenText.greet("Alto:IQ 118.", name: "Mo Berg"), "Mo, Alto:IQ 118.")
         for name in ["", "Ich", "x", "mo_123"] { XCTAssertEqual(SpokenText.greet("Welcome.", name: name), "Welcome.") }
     }
 }

@@ -984,7 +984,7 @@ final class AppModel {
                                  achievements: reportAchievements, angles: reportAngles, speed: reportSpeed)
         let hiding = curtain.silences
         let debrief = scoreOnly ? [] : liftBuilder.build(review,runID:id,stopped:true,enabled:!muted,hidingScore:hiding)
-        let advice = hiding ? 1 : 2
+        let advice = LiftBuilder.tipIndex(review,hidingScore:hiding)
         // the part after the strongest area is the written tip, perhaps in the words of a recording
         if debrief.count > advice, let tip = tipLog.current(run:counter.number,since:start ?? .distantFuture) {
             tipLog.expect(voice.text(for:debrief[advice]),as:tip.id)
@@ -993,6 +993,7 @@ final class AppModel {
         // only against runs of the same style and score version
         let records = choice.recordLines(review, hidingScore: hiding)
         if !records.isEmpty, let phrase = voice.newLine(records) { cues.append(.speech(phrase)) }
+        voice.address(cues.first)
         voice.say(cues)
         offer.clear()       // a tap accepts only what was heard
         guard !scoreOnly, !muted else { return }
