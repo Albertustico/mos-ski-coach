@@ -23,6 +23,8 @@ public enum StyleBuilder {
                               "#2A3646": "#E5E9EC", "#3C4B60": "#CEDCE4", "#232B36": "#D9D5C9",
                               "#1B222C": "#EAE5E1", "#FFFFFF": "#384657", "#090B0E": "#FEFEFE", "#AAB7C5": "#677888"]
 
+    static let dayPisteOpacity = 0.4
+
     public static func build(template: Data, files: Files, glyphs: String, daylight: Bool = false) throws -> Data {
         var text = String(decoding: template, as: UTF8.self)
         if daylight { for (from, to) in day { text = text.replacingOccurrences(of: from, with: to) } }
@@ -53,6 +55,14 @@ public enum StyleBuilder {
             var paint = layers[i]["paint"] as? [String: Any] ?? [:]
             paint["line-color"] = TrackScale.expression(daylight: daylight)
             layers[i]["paint"] = paint
+        }
+        // On the white map the pistes are background, as in the reference: the own track has to stand out.
+        if daylight {
+            for i in layers.indices where ["runs", "runs_at", "runs_halo", "runs_halo_at"].contains(layers[i]["id"] as? String) {
+                var paint = layers[i]["paint"] as? [String: Any] ?? [:]
+                paint["line-opacity"] = (layers[i]["id"] as? String)?.hasPrefix("runs_halo") == true ? 0.6 : dayPisteOpacity
+                layers[i]["paint"] = paint
+            }
         }
         style["sources"] = sources
         style["layers"] = layers

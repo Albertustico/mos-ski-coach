@@ -31,6 +31,7 @@ struct VideoCoach: View {
 
     private struct Detail: Identifiable { let id: Int }
     private static let turnWidth: CGFloat = 26
+    private static let axisWidth: CGFloat = 36
     private static let tempos = [1.0, 0.5, 0.25]
 
     var body: some View {
@@ -133,7 +134,10 @@ struct VideoCoach: View {
             let y = { (v: Double) -> CGFloat in
                 8 + (size.height - 24) * CGFloat(Double(line.high) - v) / CGFloat(line.high - line.low)
             }
-            Canvas { context, _ in
+            Canvas { whole, _ in
+                // the numbers keep a margin of their own, as in the reference: nothing is drawn under them
+                var context = whole
+                context.clip(to: Path(CGRect(x: Self.axisWidth, y: 0, width: max(0, size.width - Self.axisWidth), height: size.height)))
                 for v in stride(from: line.low, through: line.high, by: 10) {
                     var grid = Path()
                     grid.move(to: CGPoint(x: 0, y: y(Double(v))))
@@ -173,7 +177,7 @@ struct VideoCoach: View {
                     }
                 }
                 for v in stride(from: line.low, through: line.high, by: 20) {
-                    context.draw(Text(String(v)).font(MosFont.of(11, .semibold)).foregroundStyle(.white), at: CGPoint(x: 8, y: y(Double(v))), anchor: .leading)
+                    whole.draw(Text(String(v)).font(MosFont.of(11, .semibold)).foregroundStyle(.white), at: CGPoint(x: 8, y: y(Double(v))), anchor: .leading)
                 }
             }
             .contentShape(Rectangle())

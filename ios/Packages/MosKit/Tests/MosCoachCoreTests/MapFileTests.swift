@@ -134,6 +134,17 @@ final class MapFileTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: d) as? [String: Any])
     }
 
+    func testPistesStandBackOnTheDayMapOnly() throws {
+        let u = URL(fileURLWithPath: "/m/x.pmtiles")
+        for daylight in [true, false] {
+            let s = try style(.init(base: u, austria: nil, ski: u, contours: u), daylight: daylight)
+            let layers = try XCTUnwrap(s["layers"] as? [[String: Any]])
+            let paint = try XCTUnwrap(layers.first { $0["id"] as? String == "runs" }?["paint"] as? [String: Any])
+            XCTAssertEqual(paint["line-opacity"] as? Double, daylight ? 0.4 : nil)
+            XCTAssertNil((layers.first { $0["id"] as? String == "track" }?["paint"] as? [String: Any])?["line-opacity"])
+        }
+    }
+
     func testStyleUsesOnlyLocalFiles() throws {
         let u = URL(fileURLWithPath: "/m/x.pmtiles")
         for daylight in [true, false] {

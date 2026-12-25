@@ -322,13 +322,13 @@ public struct MosMapView: UIViewRepresentable {
             let v = MLNAnnotationView(annotation: annotation, reuseIdentifier: nil)
             let fill = UIColor(red: CGFloat(p.color >> 16 & 0xFF) / 255, green: CGFloat(p.color >> 8 & 0xFF) / 255, blue: CGFloat(p.color & 0xFF) / 255, alpha: 1)
             if p.small {
-                // 28 points to touch, 10 points to see
+                // 28 points to touch, 8 points to see: the dots must not hide the track under them
                 v.frame = CGRect(x: 0, y: 0, width: 28, height: 28)
-                let dot = UIView(frame: v.bounds.insetBy(dx: 9, dy: 9))
+                let dot = UIView(frame: v.bounds.insetBy(dx: 10, dy: 10))
                 dot.backgroundColor = fill
-                dot.layer.cornerRadius = 5
-                dot.layer.borderWidth = 1
-                dot.layer.borderColor = UIColor.black.cgColor
+                dot.layer.cornerRadius = 4
+                dot.layer.borderWidth = 1.5
+                dot.layer.borderColor = UIColor.white.cgColor
                 v.addSubview(dot)
                 return v
             }
