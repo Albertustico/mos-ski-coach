@@ -29,6 +29,9 @@ public struct ReplayPosition: Equatable, Sendable {
     public let isFix: Bool
     /// Radius of the area of uncertainty. Without a recorded accuracy the error of the GPS is missing in it.
     public var radius: Double { spread + (accuracy ?? 0) }
+    /// Good enough to mark a place of its own, the same limit of 20 m that counts as GPS while recording.
+    /// Older tracks have no accuracy and keep their places.
+    public var marksPlace: Bool { (accuracy ?? 0) <= 20 }
 }
 
 /// Takes the rows of a track one after the other and finds the new positions in them.
