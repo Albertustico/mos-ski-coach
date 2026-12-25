@@ -21,7 +21,7 @@ concurrency:
 jobs:
   ios:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 330
+    timeout-minutes: 350
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     defaults:
@@ -265,38 +265,59 @@ jobs:
           grep 'TEST EXECUTE SUCCEEDED' build/motion.log
       - name: Capture the views on the iPhone
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
-        timeout-minutes: 60
+        timeout-minutes: 75
         run: |
-          failed=""
           cat > build/capture.sh <<'SH'
-          # capture.sh <simulator> <file prefix>: one picture of every review screen
-          failed=""
+          # capture.sh <simulator> <file prefix> [review numbers]: one picture of every review screen,
+          # with numbers one of the lower end of these screens
+          sim=$1 name=$2 numbers=${3:-} failed=""
           mkdir -p build/crashes
-          # ascending order, because 49 to 54 delete the review data and 55 creates it again
-          # the app names its last review screen itself, so a new one is never forgotten here
-          last=$(sed -nE 's/.*\(0\.\.\.([0-9]+)\)\.contains\(id\).*/\1/p' Mos/Views/SeasonShell.swift)
-          test -n "$last" || { echo "::error::The last review screen is not named in SeasonShell.swift"; exit 1; }
-          echo "Views $2 0 to $last"
-          for ((i = 0; i <= last; i++)); do
-            echo "$(date +%T) $2$i"
-            xcrun simctl launch --terminate-running-process "$1" com.mos.skicoach -review "$i" || failed="$failed $i"
-            case "$i" in
-              6|9|13|17|19|23|24|29|3[0-6]|47|48|55|57|58|60|63|6[4-8]|71) sleep 13 ;;   # maps, 3D and calculated recordings
-              *) sleep 5 ;;
-            esac
-            xcrun simctl spawn "$1" launchctl list | grep com.mos.skicoach || failed="$failed $i"
-            xcrun simctl io "$1" screenshot "build/$2$i.png" || failed="$failed $i"
-          done
+          size() { stat -f %z "$1"; }
+          shot() { xcrun simctl io "$sim" screenshot "$1" >/dev/null 2>&1; }
+          view() {   # <number> <file> <seconds the drawn view needs> [arguments]
+            local i=$1 file=$2 rest=$3 drawn="" n s; shift 3
+            echo "$(date +%T) $file"
+            xcrun simctl launch --terminate-running-process "$sim" com.mos.skicoach -review "$i" "$@" || failed="$failed $i"
+            # on a slow Mac the white launch screen or the home screen can stay for a minute
+            for n in {1..20}; do
+              sleep 2
+              shot build/probe.png || continue
+              s=$(size build/probe.png)
+              if [ "$s" -gt 110000 ] && [ $((s > home ? s - home : home - s)) -gt $((home / 50)) ]; then drawn=yes; break; fi
+            done
+            [ -n "$drawn" ] || { echo "not drawn: $i"; failed="$failed $i"; }
+            sleep "$rest"
+            xcrun simctl spawn "$sim" launchctl list | grep com.mos.skicoach || failed="$failed $i"
+            shot "$file" || failed="$failed $i"
+          }
+          xcrun simctl terminate "$sim" com.mos.skicoach 2>/dev/null || true
+          sleep 5
+          shot build/probe.png
+          home=$(size build/probe.png)
+          if [ -n "$numbers" ]; then
+            view 9 build/probe.png 5       # the review data again
+            for i in $numbers; do view "$i" "build/$name$i-end.png" 5 -end YES; done
+          else
+            # the app names its last review screen itself, so a new one is never forgotten here
+            last=$(sed -nE 's/.*\(0\.\.\.([0-9]+)\)\.contains\(id\).*/\1/p' Mos/Views/SeasonShell.swift)
+            test -n "$last" || { echo "::error::The last review screen is not named in SeasonShell.swift"; exit 1; }
+            echo "Views $name 0 to $last"
+            # ascending order, because 49 to 54 delete the review data and 55 creates it again
+            for ((i = 0; i <= last; i++)); do
+              case "$i" in
+                6|9|13|17|19|23|24|29|3[0-6]|47|48|55|57|58|60|63|6[4-8]|71) rest=12 ;;   # maps, 3D and calculated recordings
+                *) rest=4 ;;
+              esac
+              view "$i" "build/$name$i.png" "$rest"
+            done
+          fi
+          rm -f build/probe.png
           cp ~/Library/Logs/DiagnosticReports/Mos*.ips build/crashes/ 2>/dev/null || true
-          test -z "$failed" || { echo "::error::Views $2 crashed or without a picture:$failed"; exit 1; }
+          test -z "$failed" || { echo "::error::Views $name crashed, not drawn or without a picture:$failed"; exit 1; }
           SH
+          failed=""
           bash build/capture.sh "$ID" view || failed=yes
-          # the lower end of long screens, before the review data is needed again
-          xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -review 9 && sleep 5
-          for i in 3 9 12 14 16 19 23 26 29 37 65 70; do
-            xcrun simctl launch --terminate-running-process "$ID" com.mos.skicoach -review "$i" -end YES && sleep 7
-            xcrun simctl io "$ID" screenshot "build/view$i-end.png" || failed=yes
-          done
+          bash build/capture.sh "$ID" view "3 9 12 14 16 19 23 26 29 37 65 70" || failed=yes
           test -z "$failed"
       # kept before the longest step, in case GitHub loses the Mac
       - uses: actions/upload-artifact@v4
@@ -314,6 +335,7 @@ jobs:
         timeout-minutes: 45
         run: |
           set -o pipefail
+          pkill -f build/capture.sh || true    # a series over its time limit goes on and would restart the app under the tests
           xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO \
             -only-testing:MotionTests/FlowTests -derivedDataPath build/dd -resultBundlePath build/flow.xcresult \
             test-without-building 2>&1 | tee build/flow.log | grep --line-buffered -E "Test Case|error:|TEST EXECUTE" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -328,7 +350,7 @@ jobs:
           retention-days: 14
       - name: Capture the views on an iPad
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
-        timeout-minutes: 105
+        timeout-minutes: 130
         run: |
           xcrun simctl shutdown "$ID" || true
           read -r PAD NAME <<< "$(xcrun simctl list devices available -j | python3 -c "
