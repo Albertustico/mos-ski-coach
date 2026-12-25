@@ -95,7 +95,7 @@ struct HomeView: View {
             RowGroup(title: "Best run by estimated surface") {
                 ForEach([false, true], id: \.self) { rough in
                     if let best = scored.filter({ $0.rough == rough }).max(by: { (value($0) ?? 0) < (value($1) ?? 0) }) {
-                        Button { detail = best } label: { RowLabel(title: rough ? "Rough" : "Smooth", symbol: rough ? "water.waves" : "minus", value: value(best).map(String.init) ?? "--") }
+                        Button { detail = best } label: { RowLabel(title: rough ? "Rough" : "Other", symbol: rough ? "water.waves" : "minus", value: value(best).map(String.init) ?? "--") }
                     }
                 }
             }

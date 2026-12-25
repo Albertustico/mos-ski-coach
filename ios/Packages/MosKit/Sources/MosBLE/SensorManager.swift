@@ -76,6 +76,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
     /// Brought back by iOS although they are not paired any more.
     private var strays: [CBPeripheral] = []
     private var streaming = false
+    private var problems = SensorProblems() { didSet { if problems.text != oldValue.text { onProblem?(problems.text) } } }
     private var syncTimer: DispatchSourceTimer?
 
     public init(queue: DispatchQueue) {
@@ -150,7 +151,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         old?.delegate = nil
         if on, let old { central?.cancelPeripheralConnection(old) }      // without Bluetooth there is no connection to end
         onInfo?(side, info)
-        if on { onProblem?(nil) }       // it may have been about this sensor, otherwise it comes back with the next status
+        problems.forget(side)
         offer(side, [])
         searchAgain()
         return true
@@ -263,9 +264,9 @@ extension SensorManager: CBCentralManagerDelegate {
 
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state {
-        case .poweredOn: onProblem?(nil)
-        case .unauthorized: onProblem?("Bluetooth is not allowed for this app. Open Settings → Privacy & Security → Bluetooth.")
-        case .poweredOff: onProblem?("Bluetooth is off.")
+        case .poweredOn: problems.bluetooth = nil
+        case .unauthorized: problems.bluetooth = "Bluetooth is not allowed for this app. Open Settings → Privacy & Security → Bluetooth."
+        case .poweredOff: problems.bluetooth = "Bluetooth is off."
         default: return
         }
         guard central.state == .poweredOn else {
@@ -326,6 +327,12 @@ extension SensorManager: CBPeripheralDelegate {
         for s in peripheral.services ?? [] { peripheral.discoverCharacteristics(nil, for: s) }
     }
 
+    /// The old characteristics are void although the connection stays. The side is looked up again like after a disconnect.
+    public func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        guard invalidatedServices.contains(where: { $0.uuid == Self.service }), side(of: peripheral) != nil else { return }
+        ended(peripheral)
+    }
+
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard let side = side(of: peripheral), let link = links[side] else { return }
         for c in service.characteristics ?? [] {
@@ -365,7 +372,7 @@ extension SensorManager: CBPeripheralDelegate {
         case Self.status:
             guard let s = MosProtocol.decodeStatus(data) else { return }
             link.info.take(s, as: side, at: MosClock.now)
-            if side != s.side { onProblem?("The sensor reports a different side than the one it is paired as.") }
+            problems.status(s.side, of: side)
             onInfo?(side, link.info)
         case Self.calibration:
             if link.mounts == 0, let mount = link.mount { link.info.link.mount = data == mount ? .confirmed : .failed; link.mount = nil }

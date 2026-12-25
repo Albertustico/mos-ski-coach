@@ -255,6 +255,9 @@ struct SkiScreen: View {
                     if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem ?? (model.active ? model.batteryNotice : nil)) {
                         Text(problem).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    if model.active && !model.paused && model.usesPhone && model.live.stale {
+                        Text("No motion data from the iPhone. Turns are not detected.").font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     SkiPanel(index: index, section: $section)
                 }.padding(.horizontal, 15).padding(.bottom, 14)
             }
