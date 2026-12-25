@@ -235,6 +235,14 @@ public struct SkillTraining: Codable, Equatable, Sendable {
         self.finished = finished && self.level == Self.top
     }
 
+    /// The same window, without the notes about turns that did not count.
+    var resumed: Self {
+        var next = self
+        next.lastSkip = nil
+        next.skippedCount = 0
+        return next
+    }
+
     public struct Result: Equatable, Sendable {
         public let hit: Bool
         /// The level that was completed with this turn.

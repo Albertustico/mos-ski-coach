@@ -14,11 +14,14 @@ public struct RunRecap: Equatable, Sendable {
     public let text: String?
     /// The exercise that fits `text`, the same one the voice offers. nil in a mode that offers none.
     public let drill: Exercise?
+    /// What was practised in this run and how often it was on target.
+    public let practice: String?
 
     /// `review`: the one of this run. `scoreOnly`: the rider wants no advice. nil: a run with the iPhone, or nothing may be shown.
-    public init?(run: Int, summary: RunSummary, review: LiftReview?, mode: SkiMode, scoreOnly: Bool, hidingScore: Bool) {
+    public init?(run: Int, summary: RunSummary, review: LiftReview?, mode: SkiMode, practice: String? = nil, scoreOnly: Bool, hidingScore: Bool) {
         guard summary.phone == nil else { return nil }
         self.run = run
+        self.practice = scoreOnly ? nil : practice
         guard let score = summary.altoIQ, let review, review.iq == score else {
             iq = nil; change = nil; best = nil; drill = nil
             text = summary.needsConfirmation ? "No turns were recognised. Confirm under Activity that it was a ski run."

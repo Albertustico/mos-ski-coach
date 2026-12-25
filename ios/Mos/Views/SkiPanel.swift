@@ -154,8 +154,8 @@ struct SkiPanel: View {
             Button { skills = true } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Caps(card.map { c in "Skill \((model.discipline.cards.firstIndex(of: c) ?? 0) + 1)" + (report.recommendedCard == c ? " (recommended)" : "") } ?? model.mode.menuTitle, size: 9)
-                        Text(card?.title ?? "Choose a skill to train").font(MosFont.of(13, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                        Caps(card.map { c in "Skill \((model.discipline.cards.firstIndex(of: c) ?? 0) + 1)" + (report.recommendedCard == c ? " (recommended)" : "") } ?? "Drill level \(model.window.level) of 20", size: 9)
+                        Text(model.practice.title).font(MosFont.of(13, .medium)).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 14))
@@ -182,6 +182,10 @@ struct SkiPanel: View {
                 .accessibilityLabel("Training level \(model.training.level). " + (best.map { (earned == nil ? "Estimated level " : "Earned level ") + String($0) } ?? "No level yet"))
                 .accessibilityAddTraits(.isButton).accessibilityHint("Opens the lesson of this skill")
                 if model.active { HitDots(hits: model.training.hits) }
+            }
+            if card == nil {
+                note(model.exercise.instruction)
+                if model.active { HitDots(hits: model.window.window) }
             }
             if model.active { note(model.programDetail) }
         }.padding(14).padding(.bottom, 2).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 38, style: .continuous))

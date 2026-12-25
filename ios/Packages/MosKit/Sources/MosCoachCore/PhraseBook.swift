@@ -7,6 +7,13 @@ public enum SpokenText {
     public static func prepare(_ text: String) -> String {
         text.replacingOccurrences(of: "[: ]IQ\\b", with: " I Q", options: .regularExpression)
     }
+    /// The greeting with the first name. Unchanged without a name, or if it is something nobody could read out.
+    public static func greet(_ text: String, name: String) -> String {
+        guard let first = name.split(separator: " ").first.map(String.init), first != "Ich", (2...20).contains(first.count),
+              first.allSatisfy({ $0.isLetter || $0 == "-" || $0 == "'" }) else { return text }
+        if text.contains(", mate") { return text.replacingOccurrences(of: "mate", with: first) }
+        return first + ", " + text.prefix(1).lowercased() + text.dropFirst()
+    }
 }
 
 /// manifest.json of the voice pack: turns a cue into a list of clips and a readable sentence.

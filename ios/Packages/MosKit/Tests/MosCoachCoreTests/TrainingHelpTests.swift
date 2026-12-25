@@ -64,10 +64,10 @@ final class TrainingHelpTests: XCTestCase {
     func testADayShowsWhatWasTrainedAndEarnedThen() {
         var days = TrainingDays()
         XCTAssertTrue(days.entries(on: day, utc).isEmpty)
-        days.record(card, earned: nil, at: day, utc)
-        days.record(card, earned: 2, at: day, utc)
-        days.record(card, earned: 3, at: day.addingTimeInterval(86400), utc)
-        XCTAssertEqual(days.entries(on: day, utc), [TrainingDays.Entry(card: card, turns: 2, earned: 2)])
+        days.record(.card(card), earned: nil, at: day, utc)
+        days.record(.card(card), earned: 2, at: day, utc)
+        days.record(.card(card), earned: 3, at: day.addingTimeInterval(86400), utc)
+        XCTAssertEqual(days.entries(on: day, utc), [TrainingDays.Entry(practice: .card(card), turns: 2, earned: 2)])
         XCTAssertEqual(days.entries(on: day.addingTimeInterval(86400), utc).first?.earned, 3)
     }
 
