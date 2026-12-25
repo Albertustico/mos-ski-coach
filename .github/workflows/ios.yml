@@ -21,7 +21,7 @@ concurrency:
 jobs:
   ios:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 210
+    timeout-minutes: 330
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     defaults:
@@ -265,7 +265,7 @@ jobs:
           grep 'TEST EXECUTE SUCCEEDED' build/motion.log
       - name: Capture 71 views on the iPhone
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
-        timeout-minutes: 30
+        timeout-minutes: 60
         run: |
           failed=""
           cat > build/capture.sh <<'SH'
@@ -274,6 +274,7 @@ jobs:
           mkdir -p build/crashes
           # ascending order, because 49 to 54 delete the review data and 55 creates it again
           for i in {0..70}; do
+            echo "$(date +%T) $2$i"
             xcrun simctl launch --terminate-running-process "$1" com.mos.skicoach -review "$i" || failed="$failed $i"
             case "$i" in
               6|9|13|17|19|23|24|29|3[0-6]|47|48|55|57|58|60|63|6[4-8]) sleep 13 ;;   # maps, 3D and calculated recordings
@@ -293,17 +294,37 @@ jobs:
             xcrun simctl io "$ID" screenshot "build/view$i-end.png" || failed=yes
           done
           test -z "$failed"
+      # kept before the longest step, in case GitHub loses the Mac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
+        with:
+          name: simulator-iphone
+          path: |
+            ios/build/*.png
+            ios/build/device.txt
+            ios/build/crashes
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Tap through the app on the iPhone
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
-        timeout-minutes: 25
+        timeout-minutes: 45
         run: |
           set -o pipefail
           xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$ID" -parallel-testing-enabled NO \
             -only-testing:MotionTests/FlowTests -derivedDataPath build/dd -resultBundlePath build/flow.xcresult \
-            test-without-building 2>&1 | tee build/flow.log | grep -E "Test Case|error:|TEST EXECUTE" | tee -a "$GITHUB_STEP_SUMMARY"
+            test-without-building 2>&1 | tee build/flow.log | grep --line-buffered -E "Test Case|error:|TEST EXECUTE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
+        with:
+          name: logs-taps
+          path: |
+            ios/build/flow.log
+            ios/build/flow.xcresult
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Capture 71 views on an iPad
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
-        timeout-minutes: 35
+        timeout-minutes: 95
         run: |
           xcrun simctl shutdown "$ID" || true
           read -r PAD NAME <<< "$(xcrun simctl list devices available -j | python3 -c "
