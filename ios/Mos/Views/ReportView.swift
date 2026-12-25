@@ -7,30 +7,30 @@ struct ReportView: View {
     let report: AppModel.Report
 
     var body: some View {
-        Screen(title: report.runs == 0 ? "Keine Abfahrt erkannt" : "Gespeichert") {
+        Screen(title: report.runs == 0 ? "No descent detected" : "Saved") {
             if report.runs == 0 {
                 Card {
-                    Text("Eine Abfahrt zählt erst, wenn du bergab fährst und schneller als etwa 9 km/h bist. Im Stehen, beim Gehen oder zuhause speichert die App von selbst nichts.")
+                    Text("A run counts once you ski downhill faster than about 9 km/h. Standing, walking or testing at home saves nothing.")
                         .font(MosFont.of(16))
                 }
             } else {
                 Card {
                     HStack {
-                        Value(title: report.runs == 1 ? "Lauf" : "Läufe", value: "\(report.runs)", size: 34, color: MosColor.text)
+                        Value(title: report.runs == 1 ? "Run" : "Runs", value: "\(report.runs)", size: 34, color: MosColor.text)
                         Value(title: "Turns", value: "\(report.turns)", size: 34)
                     }
                     HStack {
-                        Value(title: "Höhenmeter", value: Show.int(report.descent))
-                        Value(title: "Top", value: Show.speed(report.topSpeed))
+                        Value(title: "Vertical", value: Show.height(report.descent))
+                        Value(title: "Top speed", value: Show.topSpeed(report.topSpeed))
                     }
                 }
             }
             checks
             if report.runs == 0 && report.whole != nil {
-                Button("Trotzdem speichern") { model.saveWhole() }.buttonStyle(BigButtonStyle(filled: true))
-                Button("Verwerfen", role: .destructive) { model.report = nil }.buttonStyle(BigButtonStyle())
+                Button("Save anyway") { model.saveWhole() }.buttonStyle(BigButtonStyle(filled: true))
+                Button("Discard", role: .destructive) { model.report = nil }.buttonStyle(BigButtonStyle())
             } else {
-                Button("Fertig") { model.report = nil }.buttonStyle(BigButtonStyle(filled: true))
+                Button("Done") { model.report = nil }.buttonStyle(BigButtonStyle(filled: true))
             }
         }
         .padding(.top, 16)
@@ -42,21 +42,21 @@ struct ReportView: View {
     private var checks: some View {
         let c = report.check
         return Card {
-            Text("Sensoren des iPhones").font(MosFont.of(18, .semibold))
-            row("Aufgezeichnet", Show.time(c.seconds), c.seconds > 0)
-            row("Bewegungssensor", c.samples > 0 ? "\(c.samples) Messwerte" : "keine Daten", c.samples > 0)
-            row("Drehungen links/rechts", "\(c.swings)", c.swings > 0)
-            row("Standort", c.accuracy.map { "auf \(Show.int($0)) m genau" } ?? "nicht empfangen", (c.accuracy ?? 1000) < 50)
-            row("Barometer", c.barometer ? "misst" : "keine Daten", c.barometer)
+            Text("iPhone sensors").font(MosFont.of(18, .semibold))
+            row("Recorded", Show.time(c.seconds), c.seconds > 0)
+            row("Motion sensor", c.samples > 0 ? "\(c.samples) samples" : "no data", c.samples > 0)
+            row("Rotations left/right", "\(c.swings)", c.swings > 0)
+            row("Location", c.accuracy.map { "within \(Show.int($0)) m" } ?? "not received", (c.accuracy ?? 1000) < 50)
+            row("Barometer", c.barometer ? "working" : "no data", c.barometer)
             if let h = hint(c) { Text(h).font(MosFont.of(14)).foregroundStyle(MosColor.warning) }
-            Text("Drehungen zählen auch im Stehen. Schwünge zählen erst mit Tempo.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            Text("Rotations also count while standing. Turns need speed.").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
         }
     }
 
     private func hint(_ c: PhoneCheck) -> String? {
-        if !c.barometer { return "Ohne Barometer erkennt die App keine Abfahrt. Einstellungen → Datenschutz → Bewegung und Fitness → Mo's einschalten." }
-        guard let a = c.accuracy else { return "Ohne Standort erkennt die App keine Abfahrt. Einstellungen → Datenschutz → Ortungsdienste → Mo's." }
-        if a >= 50 { return "Der Standort ist zu ungenau. Drinnen ist das normal. Draußen hilft „Genauer Standort“ in den Einstellungen." }
+        if !c.barometer { return "Without the barometer Alto cannot detect a descent. Turn Alto on in Settings, Privacy, Motion & Fitness." }
+        guard let a = c.accuracy else { return "Without location Alto cannot detect a descent. Turn Alto on in Settings, Privacy, Location Services." }
+        if a >= 50 { return "The location is too inaccurate. That is normal indoors. Outside, turn on Precise Location in Settings." }
         return nil
     }
 

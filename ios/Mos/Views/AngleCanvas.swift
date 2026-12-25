@@ -9,9 +9,14 @@ struct AngleCanvas: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
-            Text("Kantenwinkel · links / rechts").font(.headline)
+            HStack(spacing:16) {
+                Caps("Edge angle",size:12,color:MosColor.text)
+                Spacer()
+                Label("Left",systemImage:"line.diagonal").foregroundStyle(MosColor.deepTeal)
+                Label("Right",systemImage:"ellipsis").foregroundStyle(MosColor.navy)
+            }.font(MosFont.of(12))
             Canvas(opaque:true, colorMode:.nonLinear, rendersAsynchronously:true) { context,size in
-                context.fill(Path(CGRect(origin:.zero,size:size)),with:.color(.black))
+                context.fill(Path(CGRect(origin:.zero,size:size)),with:.color(MosColor.tile))
                 let span=rangeT.upperBound-rangeT.lowerBound
                 guard span.isFinite, span>0, size.width>0, size.height>0 else { return }
                 func draw(_ snapshot:AnglePlot.Snapshot, _ style:StrokeStyle, _ color:Color) {
@@ -33,27 +38,27 @@ struct AngleCanvas: View {
                         context.stroke(path,with:.color(color),style:style)
                     }
                 }
-                draw(left,StrokeStyle(lineWidth:2),Color(red:0.54,green:0.85,blue:1))
-                draw(right,StrokeStyle(lineWidth:2,dash:[5,4]),.white)
+                draw(left,StrokeStyle(lineWidth:2),MosColor.deepTeal)
+                draw(right,StrokeStyle(lineWidth:2,dash:[5,4]),MosColor.navy)
             }
             .frame(height:136)
-            .clipShape(RoundedRectangle(cornerRadius:12))
+            .clipShape(RoundedRectangle(cornerRadius:22))
             .accessibilityHidden(true)
-            Text(summary).font(.footnote).foregroundStyle(.white)
+            Text(summary).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             if left.status != .ready || right.status != .ready {
-                Text("Mindestens eine Spur ist nicht vollständig darstellbar.").font(.footnote)
+                Text("At least one line has gaps.").font(.footnote)
             }
         }
-        .foregroundStyle(.white)
-        .padding(14)
-        .background(.black, in:RoundedRectangle(cornerRadius:18))
+        .foregroundStyle(MosColor.text)
+        .padding(22)
+        .instrumentCard()
     }
 
     @ViewBuilder func controlChrome<Content:View>(_ control:Content) -> some View {
         if #available(iOS 26.0,*), !reduceTransparency {
             control.padding(10).glassEffect(.regular,in:Capsule())
         } else {
-            control.padding(10).background(Color(white:0.15),in:Capsule())
+            control.padding(10).background(MosColor.card,in:Capsule())
         }
     }
 }

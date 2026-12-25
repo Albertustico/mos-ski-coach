@@ -1,0 +1,791 @@
+import MosCoachCore
+import MosFusion
+import MosStore
+import SwiftData
+import SwiftUI
+
+/// Decoded turns, track and style segments of one run. Everything shown on the detail screens comes from here.
+struct RunAnalysis {
+    var rows: [TurnMetrics] = []
+    var track: [TrackPoint] = []
+    var segments: [SkillSegment] = []
+    /// False for phone recordings and runs with a data gap. Those get no technique score.
+    var technique = false
+
+    @MainActor private static var cache: [PersistentIdentifier: RunAnalysis] = [:]
+    @MainActor private static var order: [PersistentIdentifier] = []
+
+    @MainActor static func of(_ run: Run) -> RunAnalysis {
+        let id = run.persistentModelID
+        if let known = cache[id] { return known }
+        let summary = run.summary
+        let decoder = JSONDecoder()
+        var a = RunAnalysis()
+        a.rows = run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
+        a.track = run.track
+        a.technique = summary.rated
+        if a.technique { a.segments = SkillSegment.split(a.rows) }
+        cache[id] = a
+        order.append(id)
+        if order.count > 40 { cache[order.removeFirst()] = nil }
+        return a
+    }
+
+    func turns(_ segment: Int?) -> [TurnMetrics] {
+        guard let segment, segments.indices.contains(segment) else { return rows }
+        return Array(rows[segments[segment].turnRange])
+    }
+
+    func track(_ segment: Int?) -> [TrackPoint] {
+        let part = turns(segment)
+        guard segment != nil, let a = part.first?.start, let b = part.last?.end else { return track }
+        return track.filter { $0.t >= a && $0.t <= b }
+    }
+
+    /// Turns that belong to no segment, for example because the style changed too often.
+    var leftover: Int { rows.count - segments.reduce(0) { $0 + $1.turnRange.count } }
+
+    static func drop(_ part: [TrackPoint]) -> Double? {
+        let heights = part.compactMap(\.shownAltitude)
+        guard heights.count > 1, let a = heights.first, let b = heights.last else { return nil }
+        return max(0, a - b)
+    }
+    static func top(_ part: [TrackPoint]) -> Double? { part.compactMap(\.shownSpeed).max() }
+    /// Turns per minute.
+    static func tempo(_ part: [TurnMetrics]) -> Double? {
+        let seconds = part.map(\.duration).filter { $0.isFinite && $0 > 0 }
+        guard !seconds.isEmpty else { return nil }
+        return 60 * Double(seconds.count) / seconds.reduce(0, +)
+    }
+}
+
+extension RunSummary {
+    /// Technique and score may be shown and compared: measured with both boots and without a data gap.
+    var rated: Bool { measured && hasGap != true }
+}
+
+extension TrackPoint {
+    /// 0 stands for an altitude that was not recorded.
+    var shownAltitude: Double? { alt.isFinite && alt != 0 ? alt : nil }
+    var shownSpeed: Double? { speed.isFinite && speed >= 0 ? speed : nil }
+}
+
+enum Route: Hashable {
+    case profile
+    case day(Date)
+    case run(PersistentIdentifier)
+    case segment(PersistentIdentifier, Int)
+    case metrics(PersistentIdentifier, Int?)
+    case metric(PersistentIdentifier, Int?, Metric)
+}
+
+/// Resolves a route to its screen and handles a run that has been deleted meanwhile.
+struct RouteScreen: View {
+    let route: Route
+    @Query(sort: \Run.start) private var runs: [Run]
+    private func run(_ id: PersistentIdentifier) -> Run? { runs.first { $0.persistentModelID == id } }
+
+    var body: some View {
+        switch route {
+        case .profile: ProfileView(runs: runs)
+        case .day(let date): DayView(date: date, runs: runs.filter { Calendar.current.isDate($0.start, inSameDayAs: date) })
+        case .run(let id): found(id) { RunDetailView(run: $0) }
+        case .segment(let id, let i): found(id) { SegmentView(run: $0, index: i) }
+        case .metrics(let id, let i): found(id) { MetricsView(run: $0, segment: i) }
+        case .metric(let id, let i, let m): found(id) { MetricView(run: $0, segment: i, metric: m) }
+        }
+    }
+
+    @ViewBuilder private func found<Content: View>(_ id: PersistentIdentifier, @ViewBuilder _ content: (Run) -> Content) -> some View {
+        if let run = run(id) { content(run) } else {
+            Text("This run has been deleted.").frame(maxWidth: .infinity, maxHeight: .infinity).background(MosColor.tile)
+        }
+    }
+}
+
+// MARK: Day
+
+/// Map on top, below it every run of the day with its segments and the way up in between.
+struct DayView: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("lightMap") private var light = true
+    let date: Date
+    let runs: [Run]
+    private struct Spot: Equatable { var run: PersistentIdentifier; var segment: Int? }
+    @State private var spot: Spot?
+
+    private var current: Run? { runs.first { $0.persistentModelID == spot?.run } ?? runs.first }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            map.frame(height: 270)
+            ScrollView {
+                VStack(spacing: 14) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(Show.day(date)).font(MosFont.of(18, .medium))
+                        Spacer()
+                        Text("\(runs.count) \(runs.count == 1 ? "run" : "runs")").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                    }
+                    .padding(.horizontal, 6)
+                    if runs.isEmpty { Text("No runs on this day.").foregroundStyle(MosColor.secondary) }
+                    ForEach(Array(runs.enumerated()), id: \.element.persistentModelID) { i, run in
+                        if i > 0, let climb = climb(from: runs[i - 1], to: run) { ascent(climb) }
+                        card(run)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 16)
+                .frame(maxWidth: 620).frame(maxWidth: .infinity)
+            }
+            .background(MosColor.card)
+        }
+        .ignoresSafeArea(edges: .top)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .foregroundStyle(MosColor.text)
+    }
+
+    @ViewBuilder private var map: some View {
+        if let run = current {
+            let a = RunAnalysis.of(run)
+            MosMapView(track: a.track, fitTrack: true, styleVersion: model.maps.version)
+                .dayStyle(light).colour(a.technique ? .edge : .speed)
+                .pins(pins(a, spot?.run == run.persistentModelID ? spot?.segment : nil))
+                .id(run.persistentModelID)
+                .overlay(alignment: .bottomLeading) { MapCredit() }
+        } else {
+            MosMapView(styleVersion: model.maps.version).dayStyle(light)
+        }
+    }
+
+    private func pins(_ a: RunAnalysis, _ segment: Int?) -> [MapPin] {
+        guard let segment else { return [] }
+        let part = a.turns(segment)
+        guard !part.isEmpty, let place = part[part.count / 2].position(on: a.track) else { return [] }
+        return [MapPin(id: "segment", title: "Segment", lat: place.0, lon: place.1, color: 0x3BE6CD, symbol: "figure.skiing.downhill")]
+    }
+
+    /// Height gained between two runs. The app does not know the name of the lift.
+    private func climb(from a: Run, to b: Run) -> Double? {
+        guard let low = RunAnalysis.of(a).track.last?.shownAltitude, let high = RunAnalysis.of(b).track.first?.shownAltitude,
+              high - low >= 30 else { return nil }
+        return high - low
+    }
+
+    private func ascent(_ metres: Double) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "cablecar").font(.system(size: 17))
+            Caps("Way up", color: MosColor.text)
+            Spacer()
+            Text("\(Show.grouped(metres)) m").font(MosFont.of(14, .medium)).monospacedDigit()
+        }
+        .padding(.horizontal, 22).frame(minHeight: 60)
+        .background(MosColor.tile, in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func card(_ run: Run) -> some View {
+        let a = RunAnalysis.of(run)
+        let id = run.persistentModelID
+        return VStack(alignment: .leading, spacing: 11) {
+            NavigationLink(value: Route.run(id)) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Caps(run.summary.phone?.manual == true ? "Recording (\(Show.clock(run.start)))" : "Run \(run.number) (\(Show.clock(run.start)))",
+                             size: 12, color: MosColor.text)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                    }
+                    Text("\(run.turnCount) turns · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))")
+                        .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                }
+                .padding(.horizontal, 8).contentShape(Rectangle())
+            }
+            ForEach(a.segments.indices, id: \.self) { i in pill(id, a, i) }
+            if !a.technique {
+                note(run.summary.phone != nil ? "Recorded with the iPhone only" : run.summary.hasGap == true ? "Not scored, sensor data has a gap" : "No reliable boot measurement")
+            } else if a.segments.isEmpty || a.leftover > 0 {
+                note("3 turns in one style required")
+            }
+        }
+        .padding(.horizontal, 13).padding(.vertical, 18)
+        .background(MosColor.tile, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+    }
+
+    private func pill(_ id: PersistentIdentifier, _ a: RunAnalysis, _ i: Int) -> some View {
+        let on = spot == Spot(run: id, segment: i)
+        let segment = a.segments[i]
+        return HStack(spacing: 10) {
+            Button {
+                withAnimation(.spring(duration: 0.3)) { spot = Spot(run: id, segment: i) }
+            } label: {
+                HStack {
+                    if on { Capsule().fill(MosColor.teal).frame(width: 3, height: 26) }
+                    ScoreText(score: segment.iq, size: 19)
+                    Spacer()
+                    DisciplineChip(discipline: segment.discipline)
+                }.contentShape(Rectangle())
+            }
+            .accessibilityHint("Shows the segment on the map")
+            NavigationLink(value: Route.segment(id, i)) {
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).frame(width: 30, height: 60).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Open segment")
+        }
+        .padding(.leading, 20).padding(.trailing, 8).frame(minHeight: 62)
+        .background(MosColor.card, in: Capsule())
+        .sensoryFeedback(.selection, trigger: on)
+    }
+
+    private func note(_ text: String) -> some View {
+        HStack {
+            ScoreText(score: nil, size: 19)
+            Spacer()
+            Text(text).font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+        }
+        .padding(.horizontal, 20).frame(minHeight: 62)
+        .background(MosColor.card, in: Capsule())
+    }
+}
+
+/// Short licence line. The full text of all sources is under More, Map sources.
+struct MapCredit: View {
+    var body: some View {
+        Text("© OpenStreetMap · OpenSkiMap · Protomaps · Mapterhorn")
+            .font(.system(size: 8)).foregroundStyle(MosColor.text)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .background(MosColor.card.opacity(0.75), in: Capsule())
+            .padding(6).allowsHitTesting(false)
+    }
+}
+
+// MARK: Segment
+
+struct SegmentView: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("lightMap") private var light = true
+    let run: Run
+    let index: Int
+
+    var body: some View {
+        let a = RunAnalysis.of(run)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                MosMapView(track: a.track(index), fitTrack: true, styleVersion: model.maps.version)
+                    .dayStyle(light).frame(height: 290)
+                    .overlay(alignment: .bottomLeading) { MapCredit() }
+                if a.segments.indices.contains(index) { content(a, a.segments[index]) }
+                else { Text("This segment is no longer available.").padding() }
+            }
+            .padding(.bottom, 24)
+        }
+        .background(MosColor.tile)
+        .ignoresSafeArea(edges: .top)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .foregroundStyle(MosColor.text)
+    }
+
+    @ViewBuilder private func content(_ a: RunAnalysis, _ segment: SkillSegment) -> some View {
+        let rows = a.turns(index), id = run.persistentModelID
+        let begin = run.start.addingTimeInterval((rows.first?.start ?? run.summary.start) - run.summary.start)
+        VStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Segment").font(MosFont.of(17, .medium))
+                HStack {
+                    Text("Run \(run.number)")
+                    Spacer()
+                    Text("\(Show.shortDay(begin)), \(Show.clock(begin))")
+                }.font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }.padding(.horizontal, 4)
+            heading("\(rows.count) scored turns", MosColor.teal)
+            SegmentPill(segment: segment)
+            HStack(spacing: 13) {
+                pitch(rows).frame(maxWidth: 118)
+                surface(rows)
+            }.fixedSize(horizontal: false, vertical: true)
+            highlights(segment, id)
+            HStack(alignment: .top) {
+                figure("metronome", "Tempo", RunAnalysis.tempo(rows).map { Show.int($0) + " tpm" })
+                figure("angle", "Edge angle", Metric.angle.meanValue(rows).map { Show.int($0) + "°" })
+                figure("arrow.down.to.line", "Peak G", rows.filter { $0.reliable == true }.map(\.gPeak).max().map { Show.decimal($0) + " g" })
+            }.padding(.vertical, 20).instrumentCard()
+            heading("Entire segment", MosColor.grey)
+            stats(rows, a.track(index))
+        }
+        .padding(.horizontal, 14).frame(maxWidth: 620).frame(maxWidth: .infinity)
+    }
+
+    private func heading(_ text: String, _ color: Color) -> some View {
+        HStack(spacing: 9) {
+            Circle().fill(color).frame(width: 9, height: 9)
+            Caps(text, size: 12, color: MosColor.text)
+        }.padding(.top, 8).padding(.leading, 6)
+    }
+
+    private func pitch(_ rows: [TurnMetrics]) -> some View {
+        let values = rows.compactMap { $0.prediction?.grade }.filter(\.isFinite)
+        let mean = values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+        return VStack(alignment: .leading, spacing: 14) {
+            Caps("Pitch", size: 10)
+            HStack(spacing: 8) {
+                SlopeSketch(degrees: mean ?? 0).stroke(MosColor.text, style: StrokeStyle(lineWidth: 1.3, lineJoin: .round))
+                    .frame(width: 32, height: 20).opacity(mean == nil ? 0.3 : 1)
+                Text(mean.map { Show.int($0) + "°" } ?? "--").font(MosFont.of(15, .medium))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(18).instrumentCard()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func surface(_ rows: [TurnMetrics]) -> some View {
+        let named = rows.compactMap(\.prediction).filter { $0.terrainLabel != nil }
+        let groups = Dictionary(grouping: named, by: { $0.terrainLabel ?? "" })
+        let best = groups.max { $0.value.count < $1.value.count }
+        let sure = best.map { group in group.value.compactMap(\.surfaceConfidence).reduce(0, +) / max(1, group.value.count) }
+        return VStack(alignment: .leading, spacing: 14) {
+            Caps("Snow surface", size: 10)
+            HStack(spacing: 8) {
+                Image(systemName: "gauge.with.needle").font(.system(size: 20)).foregroundStyle(MosColor.deepTeal)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(best?.key ?? "--").font(MosFont.of(15, .medium))
+                    Text(sure.map { "Estimate · \($0) %" } ?? "Not detected").font(MosFont.of(10)).foregroundStyle(MosColor.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(18).instrumentCard()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func highlights(_ segment: SkillSegment, _ id: PersistentIdentifier) -> some View {
+        let known = segment.discipline.skills.filter { segment.metrics[$0] != nil }
+        let trained = model.discipline == segment.discipline ? model.skill : nil
+        let weakest = known.min { $0.level(segment.metrics[$0] ?? 0) < $1.level(segment.metrics[$1] ?? 0) }
+        let strongest = known.max { $0.level(segment.metrics[$0] ?? 0) < $1.level(segment.metrics[$1] ?? 0) }
+        var shown = [SkiSkill]()
+        for s in [trained, strongest, weakest].compactMap({ $0 }) where known.contains(s) && !shown.contains(s) { shown.append(s) }
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Caps("Skill highlights", size: 10)
+                Spacer()
+                NavigationLink(value: Route.metrics(id, index)) {
+                    Text("All metrics").font(MosFont.of(13, .medium)).underline().foregroundStyle(MosColor.iceBlue).frame(minHeight: 30)
+                }
+            }
+            ForEach(shown, id: \.self) { skill in
+                NavigationLink(value: Route.metric(id, index, skill.chart)) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Caps("Skill \((segment.discipline.skills.firstIndex(of: skill) ?? 0) + 1)", size: 10)
+                            Text(skill.rawValue).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
+                            if skill == trained {
+                                tag("scope", "Skill you are training")
+                            } else if skill == strongest {
+                                tag("star", "Strongest skill here")
+                            } else {
+                                tag("arrow.up.forward", "Most room to improve")
+                            }
+                        }
+                        Spacer()
+                        LevelBadge(level: segment.metrics[skill].map(skill.level), width: 40)
+                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+                    }.contentShape(Rectangle())
+                }
+            }
+            if shown.isEmpty { Text("No skill could be scored in this segment.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary) }
+        }
+        .padding(20).instrumentCard()
+    }
+
+    private func tag(_ symbol: String, _ text: String) -> some View {
+        Label(text, systemImage: symbol).font(MosFont.of(11)).foregroundStyle(Color(hex: 0x4B2A66))
+            .padding(.horizontal, 9).frame(height: 23).background(Color(hex: 0xE9D9F5), in: Capsule())
+    }
+
+    private func figure(_ symbol: String, _ title: String, _ value: String?) -> some View {
+        VStack(spacing: 7) {
+            Image(systemName: symbol).font(.system(size: 23, weight: .light)).foregroundStyle(MosColor.deepTeal).frame(height: 30)
+            Caps(title, size: 9)
+            Text(value ?? "--").font(MosFont.of(14, .medium)).monospacedDigit()
+        }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+    }
+
+    private func stats(_ rows: [TurnMetrics], _ part: [TrackPoint]) -> some View {
+        let seconds = (rows.last?.end ?? 0) - (rows.first?.start ?? 0)
+        return HStack {
+            Stat(title: "Time", value: rows.isEmpty ? "--" : Show.time(seconds))
+            Stat(title: "Turns", value: String(rows.count))
+            Stat(title: "Vertical", value: RunAnalysis.drop(part).map { Show.grouped($0) + " m" } ?? "--")
+            Stat(title: "Top speed", value: RunAnalysis.top(part).map { Show.speed($0) } ?? "--")
+        }.padding(20).instrumentCard()
+    }
+}
+
+extension SkiSkill {
+    /// The per-turn chart that is closest to what the skill measures.
+    var chart: Metric {
+        switch self {
+        case .parallel, .control: return .parallel
+        case .balance: return .centered
+        case .absorption: return .stability
+        case .grip: return .early
+        case .dynamic, .angle, .force: return .angle
+        case .linking: return .rhythm
+        }
+    }
+}
+
+struct SegmentPill: View {
+    var segment: SkillSegment
+    var body: some View {
+        HStack {
+            ScoreText(score: segment.iq, size: 20)
+            Spacer()
+            DisciplineChip(discipline: segment.discipline)
+        }
+        .padding(.horizontal, 21).frame(minHeight: 68)
+        .background(MosColor.card, in: Capsule())
+    }
+}
+
+/// Triangle with the real pitch, drawn at least ten degrees steep so it stays visible.
+struct SlopeSketch: Shape {
+    var degrees: Double
+    func path(in rect: CGRect) -> Path {
+        let angle = min(38, max(10, abs(degrees))) * .pi / 180
+        let h = min(rect.height, rect.width * tan(angle))
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.maxY - h))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+// MARK: Metrics
+
+struct MetricsView: View {
+    let run: Run
+    var segment: Int?
+    static let fields: [Metric] = [.parallel, .early, .similarity, .angle, .shape, .rhythm, .transition, .centered, .stability, .pressure, .separation, .sync, .rotation]
+
+    var body: some View {
+        let a = RunAnalysis.of(run)
+        let rows = a.turns(segment).filter { $0.reliable == true }
+        ScrollView {
+            VStack(spacing: 14) {
+                if let segment, a.segments.indices.contains(segment) {
+                    SegmentPill(segment: a.segments[segment])
+                } else {
+                    HStack {
+                        ScoreText(score: a.technique ? run.summary.quality?.iq : nil, size: 20)
+                        Spacer()
+                        Caps("Entire run")
+                    }.padding(.horizontal, 21).frame(minHeight: 68).background(MosColor.card, in: Capsule())
+                }
+                Text("All metrics").font(MosFont.of(15, .medium)).frame(minHeight: 56)
+                VStack(spacing: 0) {
+                    line(.duration, title: "Turn tempo", value: RunAnalysis.tempo(rows).map { Show.int($0) + " tpm" })
+                    ForEach(Self.fields, id: \.self) { field in
+                        Rectangle().fill(MosColor.line).frame(height: 1)
+                        let value = field.meanValue(rows)
+                        line(field, title: field.label, value: value.map { field.text($0) }, share: field.unit == "%" ? value : nil)
+                    }
+                    if a.technique, let release = releaseEstimate(turns: rows, samples: a.track(segment)) {
+                        Rectangle().fill(MosColor.line).frame(height: 1)
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Caps("Weight release, estimate", size: 11)
+                                Spacer(minLength: 8)
+                                Text(Show.int(release) + "%").font(MosFont.of(15, .medium)).monospacedDigit()
+                            }
+                            Text("How much the boot acceleration drops before the next turn. Not a pressure reading.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+                        }.padding(.vertical, 16).accessibilityElement(children: .combine)
+                    }
+                }.padding(.horizontal, 22).instrumentCard()
+                Text("All values are estimated from the motion of your boots. Turns without reliable data are left out.")
+                    .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).padding(.horizontal, 10)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }
+        .background(MosColor.tile).foregroundStyle(MosColor.text)
+        .navigationTitle(segment == nil ? "Run Details" : "Segment Details").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func line(_ field: Metric, title: String, value: String?, share: Double? = nil) -> some View {
+        NavigationLink(value: Route.metric(run.persistentModelID, segment, field)) {
+            HStack(spacing: 18) {
+                VStack(spacing: 11) {
+                    HStack {
+                        Caps(title, size: 11)
+                        Spacer(minLength: 8)
+                        Text(value ?? "--").font(MosFont.of(15, .medium)).monospacedDigit()
+                    }
+                    if let share {
+                        GeometryReader { geo in
+                            Capsule().fill(MosColor.tile)
+                            Capsule().fill(MosColor.navy).frame(width: max(8, geo.size.width * min(1, max(0, share / 100))))
+                        }.frame(height: 8)
+                    }
+                }
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).opacity(value == nil ? 0.2 : 1)
+            }
+            .frame(minHeight: share == nil ? 64 : 80).contentShape(Rectangle())
+        }
+        .disabled(value == nil)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(value ?? "not measured")")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+struct MetricView: View {
+    let run: Run
+    var segment: Int?
+    @State var metric: Metric
+    @State private var pick: Int?
+
+    var body: some View {
+        let a = RunAnalysis.of(run)
+        let scored = a.turns(segment)
+        ScrollView {
+            VStack(spacing: 13) {
+                selector(scored)
+                VStack(alignment: .leading, spacing: 11) {
+                    Caps("Definition", color: MosColor.text)
+                    Text(metric.definition).font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
+                VStack(alignment: .leading, spacing: 6) {
+                    Caps("Turn-by-turn analysis", color: MosColor.text)
+                    TurnBars(rows: a.rows, scored: scoredRange(a), metric: metric, pick: $pick)
+                }.padding(21).instrumentCard()
+                VStack(alignment: .leading, spacing: 14) {
+                    Caps("Average turn path", color: MosColor.text)
+                    AverageTurnPath(rows: scored.filter { $0.reliable == true }, points: a.track)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }
+        .background(MosColor.tile).foregroundStyle(MosColor.text)
+        .navigationTitle("Metric Details").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: metric) { _, _ in pick = nil }
+        #if DEBUG
+        .onAppear { if UserDefaults.standard.string(forKey: "review") != nil { pick = a.rows.indices.last.map { $0 / 2 } } }
+        #endif
+    }
+
+    private func scoredRange(_ a: RunAnalysis) -> Range<Int> {
+        guard let segment, a.segments.indices.contains(segment) else { return a.rows.indices }
+        return a.segments[segment].turnRange
+    }
+
+    private func selector(_ rows: [TurnMetrics]) -> some View {
+        Menu {
+            Picker("Metric", selection: $metric) {
+                ForEach([Metric.duration] + MetricsView.fields, id: \.self) { m in
+                    if m == metric || m.meanValue(rows) != nil { Text(m.label).tag(m) }
+                }
+            }
+        } label: {
+            HStack {
+                Text("\(metric.label) (\(metric.text(metric.meanValue(rows))))").font(MosFont.of(14, .medium))
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 14))
+            }.padding(.horizontal, 21).frame(minHeight: 58).background(MosColor.card, in: Capsule())
+        }
+    }
+}
+
+/// Bars of all turns of the run. Tap or drag to read one turn.
+struct TurnBars: View {
+    let rows: [TurnMetrics]
+    let scored: Range<Int>
+    let metric: Metric
+    @Binding var pick: Int?
+    private let plotHeight: CGFloat = 150
+    private let top: CGFloat = 78
+    private let axis: CGFloat = 34
+
+    private var values: [Double?] {
+        rows.map { row in metric.reading(row).flatMap { $0.isFinite ? $0 : nil } }
+    }
+
+    /// Percent always runs to 100, everything else to the next round number.
+    static func limit(_ highest: Double, percent: Bool) -> Double {
+        if percent { return 100 }
+        guard highest > 0 else { return 1 }
+        let base = pow(10, floor(log10(highest)))
+        return ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].first { $0 * base >= highest } ?? 10) * base
+    }
+
+    var body: some View {
+        let shown = values
+        let limit = Self.limit(shown.compactMap { $0 }.max() ?? 0, percent: metric.unit == "%")
+        VStack(spacing: 14) {
+            if shown.compactMap({ $0 }).isEmpty {
+                Text("No turn has a reliable value for this metric.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                GeometryReader { geo in
+                    let room = geo.size.width - axis
+                    let step = max(13, room / CGFloat(max(1, shown.count)))
+                    ZStack(alignment: .topLeading) {
+                        grid(limit, width: geo.size.width)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            bars(shown, limit: limit, step: step, room: room)
+                        }
+                        .scrollDisabled(step * CGFloat(shown.count) <= room + 1)
+                        .frame(width: room).offset(x: axis)
+                    }
+                }.frame(height: top + plotHeight + 22)
+                HStack(spacing: 18) {
+                    key(MosColor.teal, "\(ScoreName.title) turns")
+                    if scored.count < rows.count { key(MosColor.grey, "Other turns") }
+                }.frame(maxWidth: .infinity)
+            }
+        }
+        .animation(.spring(duration: 0.4), value: metric)
+        .sensoryFeedback(.selection, trigger: pick)
+    }
+
+    private func key(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 6) { Circle().fill(color).frame(width: 7, height: 7); Text(text).font(MosFont.of(12)).foregroundStyle(MosColor.secondary) }
+    }
+
+    private func grid(_ limit: Double, width: CGFloat) -> some View {
+        ForEach(0...5, id: \.self) { i in
+            let value = limit * Double(i) / 5
+            let y = top + plotHeight * (1 - CGFloat(i) / 5)
+            Text(limit >= 10 ? Show.int(value) : String(format: limit >= 1 ? "%.1f" : "%.2f", value))
+                .font(MosFont.of(10, .medium)).monospacedDigit().foregroundStyle(MosColor.secondary)
+                .frame(width: axis - 8, alignment: .trailing).offset(y: y - 6)
+            Rectangle().fill(MosColor.line).frame(width: width - axis, height: 1).offset(x: axis, y: y)
+        }
+    }
+
+    private func bars(_ shown: [Double?], limit: Double, step: CGFloat, room: CGFloat) -> some View {
+        let total = max(room, step * CGFloat(shown.count))
+        return ZStack(alignment: .topLeading) {
+            ForEach(shown.indices, id: \.self) { i in
+                let h = max(2, plotHeight * CGFloat(min(1, max(0, (shown[i] ?? 0) / limit))))
+                UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
+                    .fill(shown[i] == nil ? MosColor.line : scored.contains(i) ? MosColor.teal : MosColor.grey)
+                    .opacity(pick == nil || pick == i ? 1 : 0.55)
+                    .frame(width: min(10, step * 0.45), height: h)
+                    .offset(x: step * (CGFloat(i) + 0.5) - min(10, step * 0.45) / 2, y: top + plotHeight - h)
+            }
+            if let pick, shown.indices.contains(pick) {
+                bubble(pick, shown[pick], x: step * (CGFloat(pick) + 0.5), total: total,
+                       barTop: top + plotHeight * (1 - CGFloat(min(1, max(0, (shown[pick] ?? 0) / limit)))))
+            }
+        }
+        .frame(width: total, height: top + plotHeight + 22, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .onTapGesture { point in select(point.x, step, shown.count) }
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { drag in
+            guard step * CGFloat(shown.count) <= room + 1, abs(drag.translation.width) > abs(drag.translation.height) else { return }
+            select(drag.location.x, step, shown.count)
+        })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(metric.label) for \(shown.count) turns")
+        .accessibilityValue(pick.map { "Turn \($0 + 1), \(metric.text(shown[$0]))" } ?? "No turn selected")
+        .accessibilityAdjustableAction { direction in
+            let next = (pick ?? -1) + (direction == .increment ? 1 : -1)
+            if shown.indices.contains(next) { pick = next }
+        }
+    }
+
+    private func select(_ x: CGFloat, _ step: CGFloat, _ count: Int) {
+        let i = min(count - 1, max(0, Int(x / step)))
+        withAnimation(.spring(duration: 0.25)) { pick = i }
+    }
+
+    private func bubble(_ i: Int, _ value: Double?, x: CGFloat, total: CGFloat, barTop: CGFloat) -> some View {
+        let width: CGFloat = 104
+        return ZStack(alignment: .topLeading) {
+            Path { p in p.move(to: CGPoint(x: x, y: 52)); p.addLine(to: CGPoint(x: x, y: max(54, barTop - 2))) }
+                .stroke(MosColor.navy, style: StrokeStyle(lineWidth: 1.4, dash: [2, 2.5]))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(value == nil ? "Not scored" : metric.text(value)).font(MosFont.of(value == nil ? 13 : 16, .medium)).monospacedDigit()
+                Text("\(rows[i].isRight ? "Right" : "Left") turn \(i + 1)").font(MosFont.of(11))
+            }
+            .foregroundStyle(.white).frame(width: width, height: 50)
+            .background(MosColor.navy, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .offset(x: min(max(0, x - width / 2), max(0, total - width)))
+        }.allowsHitTesting(false)
+    }
+}
+
+/// Mean edge angle over a left and a right turn, integrated to a path. Darker means more edge.
+struct AverageTurnPath: View {
+    let rows: [TurnMetrics]
+    let points: [TrackPoint]
+    private static let bins = 20
+
+    private func means(_ right: Bool) -> [Double?] {
+        var sums = [Double](repeating: 0, count: Self.bins), counts = [Int](repeating: 0, count: Self.bins)
+        var i = 0
+        for t in rows where t.isRight == right && t.duration > 0 {
+            while i < points.count && points[i].t < t.start { i += 1 }
+            while i < points.count && points[i].t < t.end {
+                let p = points[i]
+                let bin = min(Self.bins - 1, Int(Double(Self.bins) * (p.t - t.start) / t.duration))
+                if let edge = right ? p.edges().left : p.edges().right { sums[bin] += edge; counts[bin] += 1 }
+                i += 1
+            }
+        }
+        return sums.indices.map { counts[$0] == 0 ? nil : sums[$0] / Double(counts[$0]) }
+    }
+
+    private static func shade(_ angle: Double) -> Color {
+        let f = min(1, max(0, angle / 45))
+        // sand for flat skis, light blue, then nearly black
+        let stops: [(Double, Double, Double)] = [(0.93, 0.86, 0.70), (0.55, 0.80, 0.90), (0.09, 0.12, 0.18)]
+        let k = f * 2, j = min(1, Int(k)), u = k - Double(j)
+        let a = stops[j], b = stops[j + 1]
+        return Color(red: a.0 + (b.0 - a.0) * u, green: a.1 + (b.1 - a.1) * u, blue: a.2 + (b.2 - a.2) * u)
+    }
+
+    var body: some View {
+        let left = means(false), right = means(true)
+        let all = left + right
+        if left.contains(where: { $0 != nil }) && right.contains(where: { $0 != nil }) {
+            VStack(spacing: 16) {
+                Canvas { context, size in
+                    let side = all.map { sin(($0 ?? 0) * .pi / 180) }
+                    let widest = max(0.5, side.prefix(Self.bins).reduce(0, +), side.suffix(Self.bins).reduce(0, +))
+                    let scale = Double(size.width) * 0.32 / widest
+                    var x = 0.0, y = 0.0, line = [CGPoint.zero]
+                    let dy = Double(size.height) / Double(all.count)
+                    for i in all.indices {
+                        let u = (Double(i % Self.bins) + 0.5) / Double(Self.bins)
+                        x += scale * side[i] * cos(u * .pi) * (i < Self.bins ? 1 : -1)
+                        y += dy
+                        line.append(CGPoint(x: x, y: y))
+                    }
+                    let lo = line.map(\.x).min() ?? 0, hi = line.map(\.x).max() ?? 0
+                    let shift = Double(size.width) / 2 - Double(lo + hi) / 2
+                    for i in all.indices {
+                        guard let angle = all[i] else { continue }
+                        let a = line[i], b = line[i + 1]
+                        for ski in [-9.0, 9.0] {
+                            var path = Path()
+                            path.move(to: CGPoint(x: Double(a.x) + shift + ski, y: Double(a.y)))
+                            path.addLine(to: CGPoint(x: Double(b.x) + shift + ski, y: Double(b.y) + 0.6))
+                            context.stroke(path, with: .color(Self.shade(angle)), style: StrokeStyle(lineWidth: 8))
+                        }
+                    }
+                }.frame(height: 240).accessibilityHidden(true)
+                HStack(spacing: 8) {
+                    Text("Flat")
+                    LinearGradient(colors: [Self.shade(0), Self.shade(22), Self.shade(45)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 90, height: 6).clipShape(Capsule())
+                    Text("45° edge")
+                }.font(MosFont.of(11)).foregroundStyle(MosColor.secondary).frame(maxWidth: .infinity)
+                Text("Shape estimated from edge angles, not a measured track.").font(MosFont.of(11)).foregroundStyle(MosColor.secondary)
+            }
+        } else {
+            Text("Needs scored left and right turns.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+        }
+    }
+}

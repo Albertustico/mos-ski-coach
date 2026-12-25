@@ -178,8 +178,8 @@ final class PhoneTests: XCTestCase {
         // what was learned with the boot sensors stays as it is
         XCTAssertEqual(c.memory, memory)
 
-        XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: memory).contains("nicht messen"))
-        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: memory).contains("20 Schwünge"))
+        XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: memory).contains("can't measure"))
+        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: memory).contains("20 turns"))
     }
 
     func testOldRunsCanStillBeRead() throws {
