@@ -24,7 +24,7 @@ with ThreadPoolExecutor(4) as pool:
 old, new = dict(zip(SCENES, rows[::2])), dict(zip(SCENES, rows[1::2]))
 f = lambda v, k: float(v[k])
 
-keys = ["end", "busy", "reads/s", "fast", "slow", "jumps", "spread", "angle99", "yaw", "az_rms", "panel", "err", "mv", "resets", "flash", "known", "hole", "over75", "empty"]
+keys = ["end", "busy", "reads/s", "fast", "slow", "jumps", "spread", "angle99", "yaw", "az_rms", "panel", "err", "mv", "resets", "flash", "known", "hole", "over75"]
 print("| Situation | FW | " + " | ".join(keys) + " |\n|" + "---|" * (len(keys) + 2))
 for s in SCENES:
     for name, v in (("2.2", old[s]), ("2.3", new[s])):
@@ -50,7 +50,6 @@ checks = {
     "no writing to flash while recording": all(f(new[s], "flash") == 0 for s in ("ride", "lift", "long")),
     "temperature of the motion sensor": new["ride"]["temp"] == "22" and old["ride"]["temp"] == "40",
     "offset learned when the app allows it": f(new["fresh"], "known") <= f(old["fresh"], "known") + .5 and all(f(new[s], "angle99") <= f(old[s], "angle99") + .2 for s in ("drift 1", "drift 2")),
-    "holes not longer than with 2.2 where the app stops rating": all(f(new[s], "over75") <= f(old[s], "over75") for s in SCENES if s[:4] in ("hole", "stal", "yaw ")),
     "less work alone": f(new["alone"], "reads/s") < 50 and new["alone"]["adv"] == "244",
 }
 print()

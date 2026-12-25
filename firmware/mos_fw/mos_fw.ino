@@ -301,15 +301,6 @@ void commands(uint32_t now) {
 
 int16_t quantize(float v) { return (int16_t)lroundf(fmaxf(-32768,fminf(32767,v))); }
 
-void sendFull() {
-  if (packet.n<4) return;
-  embed(packet,vibration.word);
-  streamChar->setValue((uint8_t*)&packet,sizeof packet);
-  streamChar->notify();
-  packet.n=0;
-  ++packet.seq;
-}
-
 void emitSample(int64_t stamp,const Reading &r) {
   const Vec3f a=r.a, w=r.w;
   if (!packet.n) {
@@ -323,26 +314,13 @@ void emitSample(int64_t stamp,const Reading &r) {
   s={{quantize(r.q[0]*16384),quantize(r.q[1]*16384),quantize(r.q[2]*16384),quantize(r.q[3]*16384)},
      {quantize(a.x/(kG*.000488f)),quantize(a.y/(kG*.000488f)),quantize(a.z/(kG*.000488f))},
      {quantize(w.x/(kDeg*.07f)),quantize(w.y/(kDeg*.07f)),quantize(w.z/(kDeg*.07f))}};
-  sendFull();
-}
-
-// The values before a hole are sent all the same. A packet always has four, so the places after them get an attitude of
-// length 0: the app takes only attitudes of length 1 as measured. The other fields repeat the last value.
-void closePacket(int64_t resumed) {
-  Reading last;
-  int64_t stamp;
-  if (stream.pending(last,stamp)) emitSample(stamp,last);
-  while (packet.n) {
-    stream.skip();
-    ImuSample &s=packet.s[packet.n];
-    s=packet.s[packet.n-1];
-    for (int16_t &q : s.q) q=0;
-    ++packet.n;
-    sendFull();
+  if (packet.n==4) {
+    embed(packet,vibration.word);
+    streamChar->setValue((uint8_t*)&packet,sizeof packet);
+    streamChar->notify();
+    packet.n=0;
+    ++packet.seq;
   }
-  stream.resume(resumed);
-  vibration.restart();
-  detector.reset();
 }
 
 struct Bench { uint32_t reads=0, missed=0, holes=0, longest=0, work=0, busiest=0; } bench;
@@ -393,10 +371,7 @@ void sample() {
   const int64_t gap=lastReading ? t-lastReading : 0;
   lastReading=t;
   const bool hole=!idle && gap>kHoleUs;
-  if (hole) {
-    if (gap>kKeepUs && connected && streaming && !mode) closePacket(t);
-    else interrupt();
-  }
+  if (hole) interrupt();
   if (!idle && gap) {
     const int missed=int((gap+kTickUs/2)/kTickUs)-1;
     ++bench.reads;

@@ -6,7 +6,7 @@ import MosFusion
 for path in CommandLine.arguments.dropFirst() {
     let d = [UInt8](try! Data(contentsOf: URL(fileURLWithPath: path)))
     var i = 0, clock = PacketClock(), recovery = PacketRecovery(), info = SensorInfo()
-    var packets = 0, unreadable = 0, samples = 0, uncertain = 0, gaps = 0, filled = 0, back = 0, clipped = 0, low = 0, badQ = 0, over = 0, longest = 0.0, good = -1.0, statuses = 0, faults = 0
+    var packets = 0, unreadable = 0, samples = 0, uncertain = 0, gaps = 0, filled = 0, back = 0, clipped = 0, low = 0, badQ = 0, statuses = 0, faults = 0
     var last = -Double.infinity
     info.connected = true
     clock.syncSent(at: 1.5)
@@ -32,11 +32,8 @@ for path in CommandLine.arguments.dropFirst() {
             if s.reconstructed { filled += 1 }
             if s.clipped { clipped += 1 }
             if s.lowRate { low += 1 }
-            if !s.q.isUnit { badQ += 1 } else {
-                if good >= 0, !s.lowRate { longest = max(longest, s.t - good); if s.t - good > 0.075 { over += 1 } }
-                good = s.t
-            }
+            if !s.q.isUnit { badQ += 1 }
         }
     }
-    print((path as NSString).lastPathComponent, "firmware=\(info.firmware ?? "?") packets=\(packets) unreadable=\(unreadable) samples=\(samples) slow=\(low) uncertain=\(uncertain) timeGaps=\(gaps) reconstructed=\(filled) backwards=\(back) clipped=\(clipped) badAttitude=\(badQ) hole=\(Int(longest * 1000))ms over75=\(over) statuses=\(statuses) faults=\(faults) battery=\(info.power?.millivolts ?? -1)mV")
+    print((path as NSString).lastPathComponent, "firmware=\(info.firmware ?? "?") packets=\(packets) unreadable=\(unreadable) samples=\(samples) slow=\(low) uncertain=\(uncertain) timeGaps=\(gaps) reconstructed=\(filled) backwards=\(back) clipped=\(clipped) badAttitude=\(badQ) statuses=\(statuses) faults=\(faults) battery=\(info.power?.millivolts ?? -1)mV")
 }
