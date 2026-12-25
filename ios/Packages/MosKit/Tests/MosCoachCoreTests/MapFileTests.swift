@@ -134,23 +134,27 @@ final class MapFileTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: d) as? [String: Any])
     }
 
-    func testPistesKeepTheirColourWithoutAnOwnTrack() throws {
-        for id in PisteFade.layers {
-            XCTAssertEqual(PisteFade.opacity(layer: id, daylight: true, ownTrack: false), 1)
-            XCTAssertEqual(PisteFade.opacity(layer: id, daylight: false, ownTrack: true), 1)
-        }
-        // the style itself fades nothing, and has the layers that are faded later
+    func testPistesArePaleAndThinOnTheDayMapUnlessAskedForInFull() throws {
         let u = URL(fileURLWithPath: "/m/x.pmtiles")
-        let layers = try XCTUnwrap(try style(.init(base: u, austria: u, ski: u, contours: u), daylight: true)["layers"] as? [[String: Any]])
-        for id in ["runs", "runs_halo"] {
-            let paint = try XCTUnwrap(layers.first { $0["id"] as? String == id }?["paint"] as? [String: Any])
-            XCTAssertNil(paint["line-opacity"])
+        let files = StyleBuilder.Files(base: u, austria: u, ski: u, contours: u)
+        func paint(_ id: String, daylight: Bool, full: Bool) throws -> [String: Any] {
+            let data = try StyleBuilder.build(template: try template, files: files, glyphs: "asset://g", daylight: daylight, fullPistes: full)
+            let style = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let layers = try XCTUnwrap(style["layers"] as? [[String: Any]])
+            return try XCTUnwrap(layers.first { $0["id"] as? String == id }?["paint"] as? [String: Any])
         }
-    }
-
-    func testPistesStandBackUnderAnOwnTrack() {
-        XCTAssertEqual(PisteFade.opacity(layer: "runs", daylight: true, ownTrack: true), 0.4)
-        XCTAssertEqual(PisteFade.opacity(layer: "runs_halo", daylight: true, ownTrack: true), 0.6)
+        /// Width at zoom 13, the stops are zoom and width in turn.
+        func width(_ paint: [String: Any]) throws -> Double {
+            try XCTUnwrap((paint["line-width"] as? [Any])?[6] as? NSNumber).doubleValue
+        }
+        for id in ["runs", "runs_halo"] {
+            let pale = try paint(id, daylight: true, full: false), full = try paint(id, daylight: true, full: true)
+            XCTAssertNotNil(pale["line-opacity"])
+            XCTAssertNil(full["line-opacity"])
+            XCTAssertNil(try paint(id, daylight: false, full: false)["line-opacity"])
+            XCTAssertLessThan(try width(pale), try width(full), id)
+        }
+        XCTAssertEqual(try paint("runs", daylight: true, full: false)["line-opacity"] as? Double, 0.4)
     }
 
     /// The map drops a line shorter than its tolerance, and a track is made of one short line per GPS step:

@@ -23,7 +23,12 @@ public enum StyleBuilder {
                               "#2A3646": "#E5E9EC", "#3C4B60": "#CEDCE4", "#232B36": "#D9D5C9",
                               "#1B222C": "#EAE5E1", "#FFFFFF": "#384657", "#090B0E": "#FEFEFE", "#AAB7C5": "#677888"]
 
-    public static func build(template: Data, files: Files, glyphs: String, daylight: Bool = false) throws -> Data {
+    private static let paleSki: [String: (opacity: Double, widths: [(zoom: Int, width: Double)])] = [
+        "runs": (0.4, [(8, 0.5), (13, 1.6), (16, 3.5)]),
+        "runs_halo": (0.6, [(8, 0.9), (13, 2.8), (16, 5.5)]),
+    ]
+
+    public static func build(template: Data, files: Files, glyphs: String, daylight: Bool = false, fullPistes: Bool = false) throws -> Data {
         var text = String(decoding: template, as: UTF8.self)
         if daylight { for (from, to) in day { text = text.replacingOccurrences(of: from, with: to) } }
         text = text.replacingOccurrences(of: "{{GLYPHS}}", with: glyphs)
@@ -53,6 +58,17 @@ public enum StyleBuilder {
             var paint = layers[i]["paint"] as? [String: Any] ?? [:]
             paint["line-color"] = TrackScale.expression(daylight: daylight)
             layers[i]["paint"] = paint
+        }
+        // On the white map the pistes are pale, thin background, as in the reference. Where they are what one looks at
+        // (resorts and pistes) they keep their full colour, which tells the difficulty.
+        if daylight && !fullPistes {
+            for i in layers.indices {
+                guard let id = layers[i]["id"] as? String, let pale = paleSki[id] else { continue }
+                var paint = layers[i]["paint"] as? [String: Any] ?? [:]
+                paint["line-opacity"] = pale.opacity
+                paint["line-width"] = ["interpolate", ["linear"], ["zoom"]] + pale.widths.flatMap { [$0.zoom, $0.width] as [Any] }
+                layers[i]["paint"] = paint
+            }
         }
         style["sources"] = sources
         style["layers"] = layers

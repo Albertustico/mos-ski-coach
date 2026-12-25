@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Map with floating controls. Ready state and recording share the same layout.
 struct SkiScreen: View {
-    enum Start { case none, modes, coaching, metrics, sensors, cockpit }
+    enum Start { case none, modes, focus, coaching, metrics, sensors, cockpit }
     private enum Sheet: String, Identifiable {
         case modes, focus, metric, cockpit, programs, layers, studio
         var id: String { rawValue }
@@ -38,6 +38,7 @@ struct SkiScreen: View {
             .onAppear {
                 switch start {
                 case .modes: sheet = .modes
+                case .focus: sheet = .focus
                 case .coaching: section = .coaching
                 case .metrics: sheet = .metric
                 case .sensors: model.asksForSource = true

@@ -288,7 +288,7 @@ struct PisteMapView: View {
 
     var body: some View {
         let directory = data.directory
-        return MosMapView(styleVersion: model.maps.version).dayStyle(true).highlight(directory.shape(of: entry.id))
+        return MosMapView(styleVersion: model.maps.version).dayStyle(true).fullPistes().highlight(directory.shape(of: entry.id))
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .bottom) {
                 VStack(spacing: 6) {

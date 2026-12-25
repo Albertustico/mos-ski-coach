@@ -1378,6 +1378,21 @@ final class AppModel {
         active = true
     }
 
+    /// Made-up tips of today for a review screen, in the journal of the debug build only.
+    func reviewTips() {
+        for (text, style) in [("Match the edging of both boots through the turn.", Discipline.short),
+                              ("Start the next turn earlier and let the edges build.", .carving),
+                              ("Finish the turn across the slope before you change edges.", .carving)] {
+            tipLog.begin(Tip(text: text, time: Date(), discipline: style), advice: true)
+        }
+    }
+
+    /// The card of the last run as after STOP, from a stored review run.
+    func reviewRecap(from run: Run?) {
+        guard let summary = run?.summary else { return }
+        lastRun = (LastRunScore(run: run?.number ?? 1, summary: summary), summary, nil)
+    }
+
     /// Screenshots of the simulator workflow: a calculated run that ends by itself.
     private func playDemo(still: Bool, seconds: Double) {
         ski.playDemo(still: still)

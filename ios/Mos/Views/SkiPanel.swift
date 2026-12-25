@@ -425,7 +425,7 @@ struct MetricPicker: View {
                     Spacer()
                     Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 17, weight: .medium)).frame(width: 48, height: 48) }.accessibilityLabel("Close")
                 }
-            }.padding(.horizontal, 8).padding(.vertical, 6)
+            }.padding(.horizontal, 8).padding(.vertical, 6).background(MosColor.card)
             ScrollView {
                 VStack(alignment: .leading, spacing: 13) {
                     if model.mode == .active {
@@ -445,15 +445,13 @@ struct MetricPicker: View {
                             })
                         }
                     } else {
-                        if let metric = recommended {
-                            Text("I'll choose").font(MosFont.of(17, .bold)).padding(.leading, 6)
-                            group("", [Option(id: "Recommended", text: "\(metric.label): your lowest level in \(model.discipline.rawValue).", on: false) {
+                        Text("I'll choose").font(MosFont.of(17, .bold)).padding(.leading, 6)
+                        // one card, as in the reference; without a measured lowest level there is nothing to recommend
+                        group("", (recommended.map { metric in [Option(id: "Recommended", text: "\(metric.label): your lowest level in \(model.discipline.rawValue).", on: false) {
                                 model.monitorIQ = false
                                 model.targetStyle = .monitor
                                 model.metric = metric
-                            }])
-                        }
-                        group("", [option(ScoreName.title, "Hear the score of each turn.", model.monitorIQ) { model.monitorIQ = true }])
+                            }] } ?? []) + [option(ScoreName.title, "Hear the score of each turn.", model.monitorIQ) { model.monitorIQ = true }])
                         ForEach([2, 1, 0, 3], id: \.self) { i in group(Metric.pillars[i], Metric.groups[i].map(single)) }
                         group("Boots", [single(.sync), single(.rotation)])
                     }
@@ -474,7 +472,7 @@ struct MetricPicker: View {
     }
     private func group(_ title: String, _ items: [Option]) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            if !title.isEmpty { Text(title).font(MosFont.of(17, .bold)).padding(.leading, 6).padding(.top, 8) }
+            if !title.isEmpty { Caps(title, size: 11).padding(.leading, 6).padding(.top, 8) }
             VStack(spacing: 0) {
                 ForEach(items) { item in
                     Button { item.action(); dismiss() } label: {

@@ -363,7 +363,7 @@ struct CommunityTab: View {
                     Button(action: openMap) {
                         VStack(alignment: .leading, spacing: 15) {
                             head("Resorts")
-                            MosMapView(styleVersion: model.maps.version).dayStyle(true).frame(height: 160)
+                            MosMapView(styleVersion: model.maps.version).dayStyle(true).fullPistes().frame(height: 160)
                                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)).allowsHitTesting(false)
                                 .overlay(alignment: .bottomLeading) { MapCredit() }
                             Text("SkiWelt Wilder Kaiser – Brixental").font(MosFont.of(15, .medium))

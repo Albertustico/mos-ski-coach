@@ -122,8 +122,11 @@ struct VideoView: View {
             for _ in 0..<100 where clock == nil { try? await Task.sleep(for: .milliseconds(100)) }
             // The test film shows no skiing. Its start is set to a turn so that the line has values to draw.
             guard clock != nil, turns.count > 8 else { return }
-            anchors = [VideoSync.Anchor(video: 1, track: turns[4].start),
-                       VideoSync.Anchor(video: 1 + turns[8].start - turns[4].start, track: turns[8].start)]
+            var from = turns[4].start, to = turns[8].start
+            // 88 shows all scored turns, from the start of the first to the end of the last, so that their score stands beside the video
+            if UserDefaults.standard.string(forKey: "review") == "88", case .scored(let range) = ScoreExplanation(run.summary, turns: turns).scope,
+               range.upperBound <= turns.count, !range.isEmpty { (from, to) = (turns[range.lowerBound].start, turns[range.upperBound - 1].end) }
+            anchors = [VideoSync.Anchor(video: 1, track: from), VideoSync.Anchor(video: 1 + to - from, track: to)]
             runConfirmed = true
             full = true
         }

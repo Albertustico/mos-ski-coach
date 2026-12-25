@@ -160,7 +160,8 @@ import SwiftData
 
     /// Short test film with a moving mark for the video studio. nil outside of its picture.
     static func clip() async -> URL? {
-        guard ["24", "64"].contains(UserDefaults.standard.string(forKey: "review") ?? "") else { return nil }
+        let review = UserDefaults.standard.string(forKey: "review") ?? ""
+        guard ["24", "64", "88"].contains(review) else { return nil }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("review_clip.mp4")
         try? FileManager.default.removeItem(at: url)
         let width = 360, height = 640
@@ -172,7 +173,8 @@ import SwiftData
         writer.add(input)
         guard writer.startWriting() else { return nil }
         writer.startSession(atSourceTime: .zero)
-        for i in 0..<240 {
+        // 88 needs a film that is long enough for the 8 scored turns
+        for i in 0..<(review == "88" ? 900 : 240) {
             while !input.isReadyForMoreMediaData {
                 guard writer.status == .writing else { return nil }
                 try? await Task.sleep(for: .milliseconds(5))
