@@ -94,7 +94,7 @@ struct TrackRelief: View {
             part.move(to: path[i - 1])
             part.addLine(to: path[i])
             if let section, section.contains(a.t), section.contains(b.t) {
-                context.stroke(part, with: .color(Color(hex: 0xFFB020)), style: StrokeStyle(lineWidth: 11, lineCap: .round))
+                context.stroke(part, with: .color(Color(hex: 0x3BE6CD)), style: StrokeStyle(lineWidth: 11, lineCap: .round))
             }
             // grey where the value was not measured
             let color = Color(hex: TrackScale.colour(speed ? b.knownSpeed.map { $0 * 3.6 } : b.strongestEdge(), daylight: true))

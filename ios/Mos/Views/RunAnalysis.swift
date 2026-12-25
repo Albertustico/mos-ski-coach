@@ -62,6 +62,12 @@ struct RunAnalysis {
         segment == nil || turns(segment).isEmpty ? track : RunParts.track(track, during: turns(segment))
     }
 
+    /// From the first to the last turn of a segment, nil for the whole run.
+    func time(_ segment: Int?) -> ClosedRange<Double>? {
+        guard segment != nil, let first = turns(segment).first, let last = turns(segment).last, first.start <= last.end else { return nil }
+        return first.start...last.end
+    }
+
     func range(_ segment: Int?) -> Range<Int> {
         guard let segment, segments.indices.contains(segment) else { return rows.indices }
         return segments[segment].turnRange
@@ -307,6 +313,8 @@ struct DayView: View {
             MosMapView(track: a.track, fitTrack: true, styleVersion: model.maps.version)
                 .dayStyle(light).colour(edge ? .edge : .speed)
                 .pins(pins(a, chosen?.run == id ? chosen?.segment : nil))
+                // the chosen segment stands out on the track, as in the reference
+                .section(a.time(chosen?.run == id ? chosen?.segment : nil))
                 .onSelection { pin in if let i = Int(pin) { push(.segment(id, i)) } }
                 .onTap { lat, lon, reach in
                     guard let turn = a.turn(lat, lon, within: reach) else { return }
