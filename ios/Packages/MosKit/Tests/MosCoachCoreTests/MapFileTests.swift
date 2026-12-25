@@ -134,15 +134,23 @@ final class MapFileTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: d) as? [String: Any])
     }
 
-    func testPistesStandBackOnTheDayMapOnly() throws {
-        let u = URL(fileURLWithPath: "/m/x.pmtiles")
-        for daylight in [true, false] {
-            let s = try style(.init(base: u, austria: nil, ski: u, contours: u), daylight: daylight)
-            let layers = try XCTUnwrap(s["layers"] as? [[String: Any]])
-            let paint = try XCTUnwrap(layers.first { $0["id"] as? String == "runs" }?["paint"] as? [String: Any])
-            XCTAssertEqual(paint["line-opacity"] as? Double, daylight ? 0.4 : nil)
-            XCTAssertNil((layers.first { $0["id"] as? String == "track" }?["paint"] as? [String: Any])?["line-opacity"])
+    func testPistesKeepTheirColourWithoutAnOwnTrack() throws {
+        for id in PisteFade.layers {
+            XCTAssertEqual(PisteFade.opacity(layer: id, daylight: true, ownTrack: false), 1)
+            XCTAssertEqual(PisteFade.opacity(layer: id, daylight: false, ownTrack: true), 1)
         }
+        // the style itself fades nothing, and has the layers that are faded later
+        let u = URL(fileURLWithPath: "/m/x.pmtiles")
+        let layers = try XCTUnwrap(try style(.init(base: u, austria: u, ski: u, contours: u), daylight: true)["layers"] as? [[String: Any]])
+        for id in ["runs", "runs_halo"] {
+            let paint = try XCTUnwrap(layers.first { $0["id"] as? String == id }?["paint"] as? [String: Any])
+            XCTAssertNil(paint["line-opacity"])
+        }
+    }
+
+    func testPistesStandBackUnderAnOwnTrack() {
+        XCTAssertEqual(PisteFade.opacity(layer: "runs", daylight: true, ownTrack: true), 0.4)
+        XCTAssertEqual(PisteFade.opacity(layer: "runs_halo", daylight: true, ownTrack: true), 0.6)
     }
 
     func testStyleUsesOnlyLocalFiles() throws {

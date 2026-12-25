@@ -340,7 +340,8 @@ private struct CalibrationNotice: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         // a doubt about the mounting and missing data have their own notices
-        let lines = model.live.mountDoubt || model.live.stale ? [] : CalibrationHint.lines(model.live.calibration)
+        let lines = model.live.mountDoubt || model.live.stale ? [] : CalibrationHint.lines(model.live.calibration,
+            connected: Set(model.sensors.filter { $0.value.connected }.keys))
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(lines, id: \.self) { Text($0).font(MosFont.of(13, .medium)) }
