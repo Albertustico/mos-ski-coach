@@ -307,7 +307,8 @@ jobs:
             # ascending order, because 49 to 54 delete the review data and 55 creates it again
             for i in $numbers; do
               case "$i" in
-                6|9|13|17|19|23|24|29|3[0-6]|47|48|55|57|58|60|63|6[4-8]|71) rest=12 ;;   # maps, 3D and calculated recordings
+                6|9|13|17|19|23|24|29|3[0-6]|47|48|55|57|58|60|63|6[4-8]|71|8[3-5]) rest=12 ;;   # maps, 3D and calculated recordings
+                88) rest=30 ;;   # writes a film of 30 s first
                 *) rest=4 ;;
               esac
               view "$i" "build/$name$i.png" "$rest"
@@ -373,7 +374,7 @@ jobs:
           xcrun simctl privacy "$SMALL" grant motion com.mos.skicoach || applesimutils --byId "$SMALL" --bundle com.mos.skicoach --setPermissions motion=YES || true
           xcrun simctl location "$SMALL" set 47.4905,12.1905
           # start, ski, modes, home, coaching, lesson, segment, metrics, metric, run, timeline, report, training, cockpit, video, recap
-          bash build/capture.sh "$SMALL" small "0 5 6 10 11 12 13 16 17 19 23 28 57 58 64 65"
+          bash build/capture.sh "$SMALL" small "0 5 6 10 11 12 13 16 17 18 19 23 28 57 58 64 65 82 83"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
         with:
