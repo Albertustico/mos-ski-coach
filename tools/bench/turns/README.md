@@ -35,6 +35,10 @@ python3 faults.py --compare <ordner> <ergebnis> [<ergebnis einer anderen Fassung
 ```
 Ein verlorener Schwung ist kein Fehler, ein gewerteter falscher schon. Darum zählt hier, was von den gewerteten Schwüngen abweicht: `edge` gegen den bekannten Winkel (5, 50, 95 %), `iq to twin` gegen dieselbe Fahrt ohne Störung, `rated extra` gewertet, wo niemand geschwungen hat, `scores` je Lauf (`g`: unvollständig, -1: kein Score). Die Störungen sind ausgedacht. Wie oft sie vorkommen und wie stark sie sind, zeigt nur echte Hardware. Die Erlaubnis zum Lernen des Nullpunkts folgt in den Fahrten einer angenommenen Regel der App, es ist kein geschlossener Kreis.
 
+## Andere Sensoren
+
+`rates.py` schickt dieselben Fahrten durch gedachte Sensoren mit anderer Rate (innen und gesendet getrennt), anderem Messbereich, Rauschen, Zeitversatz und gebündelten Paketen, und vergleicht jede Funktion mit einem Sensor wie dem M5. Einen Ordner je Sensor schreiben, `TurnBenchTests` für jeden einmal laufen lassen (`ALTO_BENCH=<ordner>/<sensor>`, `ALTO_BENCH_OUT=<ergebnis>/<sensor>`, `ALTO_BENCH_GENEROUS=1`), dann `--compare`. Die Zeile `m5` ist der heutige Sensor mit anderem Messzeitpunkt: So groß ist der Zufall. `--boots` und `--ski` nehmen statt der erfundenen Fahrten die Aufnahmen, die auch `convert_real.py` nutzt. Kein Sensor daraus wurde gemessen.
+
 ## Mit einem Film prüfen
 Für den ersten echten Test auf Schnee (`NATIVE_ABNAHME.md` 5.6). Eine zweite Person filmt vom sicheren Rand, ausgewertet wird später zu Hause. **Film, Export und Marken gehören nicht in dieses Repository.**
 
