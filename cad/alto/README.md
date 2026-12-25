@@ -1,5 +1,7 @@
 # ALTO-Sensorpaar · Entwurf 3
 
+**Ruht seit 25.12.2026:** Moritz gibt die M5StickC PLUS2 zurück. Das Gehäuse wird vorerst nicht gebraucht und bleibt als Entwurf liegen, falls Teile davon zu einem anderen Sensor passen. Offene Punkte der Dichtprüfung: [PROBEDRUCK.md](PROBEDRUCK.md).
+
 **Stand 23.12.2026:** Moritz hat die vertiefte ALTO-Gravur und die Fuge von 0,4 mm als Entwurf freigegeben. Keine Bestellung, keine Freigabe zur Produktion. Passform, USB, Taste, Dichtung und Clip müssen zuerst [an den realen Sensoren geprüft](#offene-prüfungen-an-den-realen-sensoren) werden. Bis dahin gilt weiter der Satz in [../README.md](../README.md).
 
 ![Sensorpaar](ansichten/paar.png)
