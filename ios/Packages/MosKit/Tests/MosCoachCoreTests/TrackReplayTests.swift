@@ -28,6 +28,16 @@ final class TrackReplayTests: XCTestCase {
         XCTAssertNil(r.position(at: .nan))
     }
 
+    func testOnlyUsableGPSMarksAPlace() throws {
+        for (accuracy, marks) in [(6.0, true), (20.0, true), (35.0, false)] {
+            var rows = track(3)
+            for i in rows.indices { rows[i].accuracy = accuracy }
+            XCTAssertEqual(try XCTUnwrap(TrackReplay(rows).position(at: 101.5)).marksPlace, marks)
+        }
+        // older tracks without accuracy keep their places
+        XCTAssertTrue(try XCTUnwrap(TrackReplay(track(3)).position(at: 101.5)).marksPlace)
+    }
+
     /// The reported spread has to contain every path that fits the recorded speed.
     func testSpreadContainsEveryPossiblePath() throws {
         var rows = track(1, speed: 10)
