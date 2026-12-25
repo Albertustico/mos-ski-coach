@@ -21,7 +21,7 @@ concurrency:
 jobs:
   ios:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 270
+    timeout-minutes: 350
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     defaults:
@@ -335,7 +335,7 @@ jobs:
           retention-days: 14
       - name: Tap through the app on the iPhone
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
-        timeout-minutes: 45
+        timeout-minutes: 75
         run: |
           set -o pipefail
           pkill -f build/capture.sh || true    # a series over its time limit goes on and would restart the app under the tests
@@ -364,10 +364,14 @@ jobs:
             SMALL=$(xcrun simctl create "$NAME" com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini "$RUNTIME")
           }
           echo "Small iPhone: $NAME" | tee -a build/device.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "SMALL=$SMALL" >> "$GITHUB_ENV"
+          # the tests need the keyboard on the screen, without the introduction that lies over it the first time
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$SMALL"
           xcrun simctl bootstatus "$SMALL" -b
           xcrun simctl status_bar "$SMALL" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 \
             --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+          xcrun simctl spawn "$SMALL" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
           xcrun simctl install "$SMALL" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
           xcrun simctl privacy "$SMALL" grant location-always com.mos.skicoach
           xcrun simctl privacy "$SMALL" grant motion com.mos.skicoach || applesimutils --byId "$SMALL" --bundle com.mos.skicoach --setPermissions motion=YES || true
@@ -381,6 +385,26 @@ jobs:
           path: |
             ios/build/small*.png
             ios/build/device.txt
+          if-no-files-found: ignore
+          retention-days: 14
+      # reach, size and names of the controls, the open keyboard, and the app without the location permission
+      - name: Tap through the app on the small iPhone
+        if: ${{ !cancelled() && env.SMALL != '' }}
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          pkill -f build/capture.sh || true
+          xcrun simctl privacy "$SMALL" revoke location com.mos.skicoach    # one run for all, because its start alone took 23 minutes
+          xcodebuild -project Mos.xcodeproj -scheme Visual -configuration Debug -destination "id=$SMALL" -parallel-testing-enabled NO \
+            -only-testing:MotionTests/SmallPhoneTests -only-testing:MotionTests/DeniedLocationTests -derivedDataPath build/dd -resultBundlePath build/small.xcresult \
+            test-without-building 2>&1 | tee build/small.log | grep --line-buffered -E "Test Case|error:|TEST EXECUTE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && env.SMALL != '' }}
+        with:
+          name: logs-taps-small
+          path: |
+            ios/build/small.log
+            ios/build/small.xcresult
           if-no-files-found: ignore
           retention-days: 14
 
