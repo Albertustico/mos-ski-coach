@@ -69,10 +69,15 @@ extension MosStore {
         }
     }
 
+    public func missing(_ t: DataTransfer) throws -> [RunMark] {
+        let here = try context.fetch(FetchDescriptor<Run>()).map(\.mark)
+        return t.runs.filter { r in !here.contains { TransferRun.same($0, r) } }
+    }
+
     /// How many runs of the file are missing here, and whether this iPhone has none of its own. Then the settings of the file replace those here.
     public func compare(_ t: DataTransfer) throws -> (new: Int, replacing: Bool) {
         let here = try context.fetch(FetchDescriptor<Run>()).map(\.mark)
-        return (t.runs.filter { r in !here.contains { TransferRun.same($0, r) } }.count, here.allSatisfy { h in t.runs.contains { TransferRun.same($0, h) } })
+        return (try missing(t).count, here.allSatisfy { h in t.runs.contains { TransferRun.same($0, h) } })
     }
 
     /// Adds what is missing. A run that is already here keeps every value it has. Interrupted, it goes on when the same file is chosen again.
@@ -81,7 +86,7 @@ extension MosStore {
         var taken = Taken(), fresh = [Run](), done = 0
         let replacing = try compare(t).replacing
         var known = try context.fetch(FetchDescriptor<Run>()).map { (mark: $0.mark, run: $0) }
-        var open = [String: Session](), book = SkiDayBook()
+        var open = [String: Session]()
         func save() throws {
             do { try context.save() } catch {
                 context.rollback()
@@ -115,12 +120,13 @@ extension MosStore {
                 if done % 5 == 0 { progress(done); await Task.yield() }     // a season takes a while, and the app has to stay usable
             }
             try save()
+            var book = SkiDayBook()         // only now, the rider may have written something in the meantime
             do {
                 for (note, s) in equipment where book.note(recording: s.start).isEmpty { try book.set(note, recording: s.start) }
                 for (note, run) in notes where book.segmentNote(of: run.mark, range: note.range) == nil { try book.set(note, of: run.mark) }
             } catch { taken.problems.append("The notes could not be added.") }
         }
-        if let data = t.notes { do { try book.add(data) } catch { taken.problems.append("The notes could not be added.") } }
+        if let data = t.notes { var book = SkiDayBook(); do { try book.add(data) } catch { taken.problems.append("The notes could not be added.") } }
         let failed = try await Task.detached { try t.addFiles() }.value
         if failed > 0 { taken.problems.append("\(failed) \(failed == 1 ? "photo or imported track" : "photos or imported tracks") could not be added.") }
         if let data = t.coach, let theirs = try? JSONDecoder().decode(CoachMemory.self, from: data) {

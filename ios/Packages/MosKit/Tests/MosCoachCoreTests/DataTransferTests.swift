@@ -126,6 +126,32 @@ final class DataTransferTests: XCTestCase {
         XCTAssertEqual(StoredRun.timeZone(runs[0].summary), "Europe/Vienna")
     }
 
+    /// Journals from before runs had an ID: a new one at every reading would make another run of it each time.
+    func testARunWithoutIDStaysTheSameRun() throws {
+        let url = try journal { j in try j.begin(epoch: day, phone: false); try j.flush(run: finished(0), epoch: day, id: nil, end: true) }
+        let a = try DataTransfer([url]).runs, b = try DataTransfer([url]).runs
+        XCTAssertEqual(a.count, 1)
+        XCTAssertNil(a[0].id)
+        XCTAssertTrue(TransferRun.same(a[0], b[0]))
+        XCTAssertEqual(try DataTransfer([url, url]).runs.count, 1)
+    }
+
+    /// The best values of a transfer that has stopped are not lost.
+    func testRunsWaitUntilTheyAreCounted() throws {
+        let suite = "TransferCredit", d = try XCTUnwrap(UserDefaults(suiteName: suite))
+        d.removePersistentDomain(forName: suite)
+        defer { d.removePersistentDomain(forName: suite) }
+        let a = run(0).mark, b = run(600).mark
+        TransferCredit(d).add([])
+        XCTAssertFalse(TransferCredit(d).isWaiting)
+        TransferCredit(d).add([a])
+        TransferCredit(d).add([a, b])          // the next try
+        XCTAssertTrue([a, b].allSatisfy(TransferCredit(d).contains))
+        XCTAssertFalse(TransferCredit(d).contains(run(1200).mark), "a run of this iPhone is not counted again")
+        TransferCredit(d).done()
+        XCTAssertFalse(TransferCredit(d).isWaiting)
+    }
+
     func testADamagedJournalIsRefusedAndNotTouched() throws {
         let whole = try Data(contentsOf: journal { j in
             try j.begin(epoch: day, phone: false)

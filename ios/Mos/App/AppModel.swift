@@ -582,10 +582,10 @@ final class AppModel {
             return true
         } catch { return false }
     }
-    /// Tries again what has failed, for example when the phone was not unlocked yet at the start of the app. Never during a recording,
-    /// and it never starts one.
+    /// Tries again what has failed, for example when the phone was not unlocked yet at the start of the app. Never during a recording
+    /// or a transfer, and it never starts one.
     @discardableResult private func repairStorage() -> Bool {
-        guard !active, !isClosing else { return false }
+        guard !active, !isClosing, !isTransferring else { return false }
         guard !storage.isSound else { return true }
         defer { if storage.isSound { asksToSecure = nil } }
         let temporary = store.isTemporary
@@ -594,6 +594,7 @@ final class AppModel {
             storeOpened += 1
             readMemory()
             loadProfile()
+            creditTransfer()
         } else if ok { learnSavedRuns(); keepProfile() }
         return ok
     }
@@ -1209,6 +1210,7 @@ final class AppModel {
         ski.onGPS = { [weak self] ok in self?.gpsOK = ok }
         ski.onSkew = { [weak self] value in self?.skew = value }
         loadProfile()
+        creditTransfer()
         ski.onBootTurn = { [weak self] turn in self?.evaluate(turn) }
         ski.onTurnsWithdrawn = { [weak self] time in self?.withdraw(from:time) }
         ski.onPing = { [weak self] _ in
@@ -1482,7 +1484,7 @@ final class AppModel {
     /// The rider says whether a descent without recognised turns was a ski run, nil takes the answer back.
     /// false: not saved, nothing has changed.
     @discardableResult func setConfirmed(_ confirmed: Bool?, for run: Run) -> Bool {
-        guard store.setConfirmed(confirmed, for: run) else { return false }
+        guard !isTransferring, store.setConfirmed(confirmed, for: run) else { return false }
         updateCrew()
         updateAwards()
         return true
@@ -1632,8 +1634,9 @@ final class AppModel {
             readMemory()
             updateCrew(); updateAwards()
         }
+        TransferCredit().add(try store.missing(transfer))
         let taken = try await store.take(transfer,progress:progress)
-        for run in taken.added { if let id = run.mark.id { credit(run.summary,id:id) } }
+        creditTransfer()
         if taken.completed > 0 { relearn() }
         settingsWait = taken.restart
         var said = [taken.added.isEmpty ? "All runs were already here." : "\(taken.added.count) \(taken.added.count == 1 ? "run" : "runs") added."]
@@ -1643,12 +1646,19 @@ final class AppModel {
 
     /// Best values and marks for a run that has reached the database only now. Silent: it was skied earlier. The chosen style of that
     /// time is not known, so only what the turns show counts.
+    /// Only once all answers are here: a rejected run is no best value. After a transfer that has stopped at the next one, or at the next start.
+    private func creditTransfer() {
+        let waiting = TransferCredit()
+        guard waiting.isWaiting, !store.isTemporary, let runs = savedRuns else { return }
+        for (run,mark) in runs.map({ ($0,$0.mark) }).sorted(by:{ $0.1.start < $1.1.start }) where waiting.contains(mark) { credit(run.summary,id:mark.id) }
+        waiting.done()
+    }
     private func credit(_ entry: RunJournal.Entry) { if let id = entry.id { credit(entry.run.summary,id:id) } }
-    private func credit(_ s: RunSummary, id: UUID) {
+    private func credit(_ s: RunSummary, id: UUID?) {
         guard !isDemo, s.phone == nil, s.countsInTotals, let iq = s.altoIQ else { return }
         if let context = ScoreContext(s,conditions:nil) { _ = bests.record(iq,context) }
         UserDefaults.standard.set(try? PropertyListEncoder().encode(bests),forKey:"runBests.v1")
-        if let evidence = ScoreEvidence(s,id:id) {
+        if let id, let evidence = ScoreEvidence(s,id:id) {
             milestones.record(evidence,silent:true)
             UserDefaults.standard.set(try? PropertyListEncoder().encode(milestones),forKey:"milestones.v1")
         }

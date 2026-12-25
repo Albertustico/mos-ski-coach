@@ -45,6 +45,25 @@ public struct TransferRun: Codable, Sendable {
     }
 }
 
+/// Runs of a transfer whose best values and marks are still to be counted. Written down before the first one is saved, because a transfer
+/// can stop or be ended at any time, and the next one finds its runs already here.
+public struct TransferCredit {
+    static let key = "transferCredit"
+    private let defaults: UserDefaults
+    public init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    private var waiting: [RunMark] { defaults.data(forKey: Self.key).flatMap { try? PropertyListDecoder().decode([RunMark].self, from: $0) } ?? [] }
+    public var isWaiting: Bool { defaults.object(forKey: Self.key) != nil }
+
+    public func add(_ runs: [RunMark]) {
+        let old = waiting, all = old + runs.filter { r in !old.contains { TransferRun.same($0, r) } }
+        guard !all.isEmpty else { return }
+        defaults.set(try? PropertyListEncoder().encode(all), forKey: Self.key)
+    }
+    public func contains(_ run: RunMark) -> Bool { waiting.contains { TransferRun.same($0, run) } }
+    public func done() { defaults.removeObject(forKey: Self.key) }
+}
+
 extension StoredRun {
     /// The old iPhone read runs without a zone with its own one. It goes along, otherwise their days could move.
     public static func placed(_ summary: Data, zone: String) -> Data {
@@ -191,7 +210,8 @@ public struct DataTransfer: Sendable {
                     let m = e.mark, begun = first[r.recording] ?? m.start, n = (numbers[r.recording] ?? 0) + 1
                     first[r.recording] = begun; numbers[r.recording] = n
                     return (TransferRun(session: "journal \(r.recording)", sessionStart: begun, sessionEnd: nil, number: n, start: m.start, end: m.end, summary: e.run.summary,
-                                        stored: StoredRun.data(e.run.summary, id: e.id ?? UUID(), zone: e.zone), track: StoredRun.data(e.run.track), turns: e.run.turns.map(TransferRun.Turn.init)), Said())
+                                        // a new ID at every reading would make another run of it each time
+                                        stored: StoredRun.data(e.run.summary, id: e.id, zone: e.zone), track: StoredRun.data(e.run.track), turns: e.run.turns.map(TransferRun.Turn.init)), Said())
                 }
                 return nil
             }
