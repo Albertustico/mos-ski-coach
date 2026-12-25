@@ -35,7 +35,7 @@ struct ReportView: View {
             checks
             // the current value, because a failed save adds the reason while the sheet is open
             if let failure = (model.report ?? report).failure { Text(failure).font(MosFont.of(14)).foregroundStyle(MosColor.warning) }
-            if report.runs == 0 && report.whole != nil {
+            if report.isOpen {
                 Button("Save anyway") { model.saveWhole() }.buttonStyle(BigButtonStyle(filled: true))
                 Button("Discard", role: .destructive) { model.report = nil }.buttonStyle(BigButtonStyle())
             } else {
@@ -46,7 +46,7 @@ struct ReportView: View {
         .background(MosColor.background)
         .foregroundStyle(MosColor.text)
         .sheet(item: $day) { RouteSheetView(route: $0.route) }
-        .interactiveDismissDisabled(report.runs == 0 && report.whole != nil)
+        .interactiveDismissDisabled(report.isOpen)
     }
 
     private var checks: some View {
