@@ -6,10 +6,14 @@ public struct WhatsNew: Equatable, Sendable {
     public let lines: [String]
 
     public static let entries = [
-        WhatsNew(number: 2, title: "Turn details", lines: [
+        WhatsNew(number: 3, title: "Turn details", lines: [
             "Snowplow turns have their own line under Turn types. It is a suspicion from your boots and gets no score.",
             "Edge build: how much of your highest boot angle you keep through the middle of a turn.",
             "Boot turn angle and distance for each turn. All three are estimates without a goal or a part in your score."
+        ]),
+        WhatsNew(number: 2, title: "A coach in German", lines: [
+            "Choose a German iOS voice under Coach voices, and the coach speaks and listens in German. The studio recordings stay English.",
+            "A chosen iOS voice also uses your first name at the end of the day, and it needs no private recordings."
         ]),
         WhatsNew(number: 1, title: "Maps and history", lines: [
             "Where you skied: all recorded tracks on one map.",
