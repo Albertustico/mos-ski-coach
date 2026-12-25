@@ -118,8 +118,13 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var drift: Bool?
     /// Only for display, nil for turns saved before it existed, for rejected ones and with little edge.
     public var edgingSmoothness: EdgingSmoothness?
+    /// See `TurnShape`. Only for display, nil like `edgingSmoothness`.
+    public var heldEdge: Double?        // %
+    public var bootTurn: Double?        // deg
     public init() {}
     public var end: Double { start + duration }
+    /// Everything that is only shown and goes with the rating of the turn.
+    mutating func withdrawEstimates() { edgingSmoothness = nil; heldEdge = nil; bootTurn = nil }
 }
 
 public enum TurnAnalyzer {
@@ -148,7 +153,10 @@ public enum TurnAnalyzer {
         for i in 1..<outside.count { travel += abs(outside[i] - outside[i-1]) }
         let smoothTravel = 2 * top - outside[0] - outside[outside.count-1]
         m.edgeReversal = max(0, travel - smoothTravel)
-        m.edgingSmoothness = EdgingSmoothness.evaluate(s.map { toward * (right ? $0.left.roll : $0.right.roll) })
+        let tilt = s.map { toward * (right ? $0.left.roll : $0.right.roll) }
+        m.edgingSmoothness = EdgingSmoothness.evaluate(tilt)
+        m.heldEdge = TurnShape.heldEdge(tilt, at: rel.map { $0 / T })
+        m.bootTurn = TurnShape.bootTurn(s)
         let apex = outside.firstIndex(of: top) ?? 0
         m.edgeDifference = outside[apex] - inside[apex]
 

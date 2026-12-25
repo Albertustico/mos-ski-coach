@@ -19,6 +19,9 @@ extension TurnFigure {
         case .surface: return "Snow surface"
         case .lean: return "Lean (estimate)"
         case .smoothness: return "Edging smoothness (estimate)"
+        case .heldEdge: return "Edge build (estimate)"
+        case .bootTurn: return "Boot turn angle (estimate)"
+        case .distance: return "Distance per turn (estimate)"
         }
     }
     var definition: String {
@@ -33,6 +36,9 @@ extension TurnFigure {
         case .surface: return "Snow type estimated from vibration. The bar is the value of the model from 0 to 100. It is not the chance of being right."
         case .lean: return "Lean of your body, estimated from speed and turning. Measured with the iPhone in your pocket, not an edge angle."
         case .smoothness: return "How evenly your outside boot tilts in and out during the turn. Extra corrections lower it. An estimate of Alto that has no part in any score. A high value does not prove that there were no corrections."
+        case .heldEdge: return "Typical tilt of your outside boot through the middle of the turn, as a share of its highest tilt in that turn. About 85 % is one even rise and fall, less means later or shorter edging. More edge angle does not raise it. An estimate of Alto, not the Edge Build of other apps and not the angle of the ski on the snow. It has no part in any score."
+        case .bootTurn: return "How far your boots turned from one edge change to the next. It does not show how far the skis pointed across the slope, and a skidded turn can have the same angle as a carved one. It has no part in any score."
+        case .distance: return "How many metres you skied during the turn, from the GPS speed at its end. A speed that is wrong by 0.5 m/s changes a turn of 2 seconds by 1 m. It is not the radius or the width of your track and has no part in any score."
         }
     }
     var missing: String {
@@ -44,7 +50,9 @@ extension TurnFigure {
         case .pitch: return "The pitch could not be estimated. That needs boot sensors and a known descent."
         case .surface: return "No snow type could be told apart in these turns."
         case .lean: return "The lean is unknown because the speed was not measured."
-        case .smoothness: return "Not measured. It needs turns with enough edge angle and is missing in runs recorded before Alto stored it."
+        case .bootTurn: return "Not measured. It needs reliable turns and is missing in runs recorded before Alto stored it."
+        case .distance: return "Not measured. It needs reliable turns and a known GPS speed."
+        case .smoothness, .heldEdge: return "Not measured. It needs turns with enough edge angle and is missing in runs recorded before Alto stored it."
         }
     }
     func text(_ v: Double) -> String {
@@ -53,16 +61,17 @@ extension TurnFigure {
         case .skill(let s): return s.text(v)
         case .tempo: return Show.int(v) + " tpm"
         case .peakG: return Show.decimal(v) + " g"
-        case .pitch, .lean: return Show.int(v) + "°"
+        case .pitch, .lean, .bootTurn: return Show.int(v) + "°"
+        case .distance: return Show.int(v) + " m"
         case .surface: return Show.int(v)
-        case .release, .smoothness: return Show.int(v) + " %"
+        case .release, .smoothness, .heldEdge: return Show.int(v) + " %"
         }
     }
     func series(_ rows: [TurnMetrics], _ track: [TrackPoint]) -> TurnSeries {
         var top: Double?
         switch self {
         case .iq: top = 160
-        case .pillar, .surface, .release, .smoothness: top = 100
+        case .pillar, .surface, .release, .smoothness, .heldEdge: top = 100
         case .skill(let s): top = s.unit == "%" ? 100 : nil
         default: break
         }

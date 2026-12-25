@@ -4,7 +4,7 @@ import MosMapCore
 
 /// Values per turn that are not one of the coaching metrics.
 public enum TurnFigure: Hashable, Sendable {
-    case iq, pillar(Int), skill(SkiSkill), tempo, release, peakG, pitch, surface, lean, smoothness
+    case iq, pillar(Int), skill(SkiSkill), tempo, release, peakG, pitch, surface, lean, smoothness, heldEdge, bootTurn, distance
 
     /// The track is only needed for the weight release.
     public func reading(_ m: TurnMetrics, _ track: [TrackPoint] = []) -> Double? {
@@ -20,6 +20,9 @@ public enum TurnFigure: Hashable, Sendable {
         case .surface: value = m.reliable != true || m.prediction?.terrainLabel == nil ? nil : m.prediction?.surfaceConfidence.map(Double.init)
         case .lean: value = m.inclination
         case .smoothness: value = m.reliable == true ? m.edgingSmoothness?.value : nil
+        case .heldEdge: value = m.reliable == true ? m.heldEdge : nil
+        case .bootTurn: value = m.reliable == true ? m.bootTurn : nil
+        case .distance: value = m.distance
         }
         return value.flatMap { $0.isFinite ? $0 : nil }
     }

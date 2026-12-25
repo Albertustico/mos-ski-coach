@@ -34,6 +34,7 @@ final class TechniqueLayoutTests: XCTestCase {
             let items = TechniqueLayout.groups(for: kind).flatMap(\.items)
             XCTAssertFalse(items.contains(.metric(.angle)))
             XCTAssertFalse(items.contains(.metric(.early)))
+            XCTAssertFalse(items.contains(.heldEdge))
         }
     }
 
@@ -45,6 +46,11 @@ final class TechniqueLayoutTests: XCTestCase {
         good.gPeak = 1.5
         XCTAssertEqual(TechniqueLayout.Item.peakG.value([bad, good]), 1.5)
         XCTAssertNil(TechniqueLayout.Item.smoothness.value([good]))
+        XCTAssertNil(TechniqueLayout.Item.heldEdge.value([good]))
+        good.heldEdge = 80; bad.heldEdge = 20; bad.bootTurn = 90; bad.speed = 10; bad.duration = 2
+        XCTAssertEqual(TechniqueLayout.Item.heldEdge.value([bad, good]), 80)
+        XCTAssertEqual(TechniqueLayout.Item.heldEdge.role, .shownOnly)
+        for figure in [TurnFigure.heldEdge, .bootTurn, .distance] { XCTAssertNil(figure.reading(bad)) }
     }
 
     func testKindOfMostTurns() {

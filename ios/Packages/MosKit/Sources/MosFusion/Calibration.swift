@@ -47,6 +47,8 @@ public struct BodySample: Sendable {
     var load: Vec3?
     /// `linY` with the vibration, which tells something about the snow. Set by `BootSmoother`.
     var shakeY = 0.0
+    /// Turn rate as measured. Only for adding it up: `yawRate` comes a tenth of a second later than the angles.
+    var yawMeasured: Double?
     public init(roll: Double = 0, pitch: Double = 0, yawRate: Double = 0, linX: Double = 0, g: Double = 1) {
         self.roll = roll; self.pitch = pitch; self.yawRate = yawRate; self.linX = linX; self.g = g
     }
@@ -61,6 +63,7 @@ struct BootSmoother: Sendable {
 
     mutating func apply(_ b: inout BodySample, dt: Double, hertz: Double) {
         b.shakeY = b.linY
+        b.yawMeasured = b.yawRate
         let load = b.load ?? Vec3(0, 0, b.g)
         var x = [b.yawRate, b.linX, b.linY, load.x, load.y, load.z]
         if passes.isEmpty { passes = [x, x] }

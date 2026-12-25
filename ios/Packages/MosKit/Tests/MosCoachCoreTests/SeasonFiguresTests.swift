@@ -101,10 +101,19 @@ final class SeasonFiguresTests: XCTestCase {
         rows[0].reliable = false
         rows[1].prediction = nil
         let types = TurnTypes(rows, total: 9)
-        XCTAssertEqual(types.shares.map(\.kind), [.short, .long])
+        XCTAssertEqual(types.shares.map(\.kind), [.style(.short), .style(.long)])
         XCTAssertEqual(types.shares.map(\.count), [2, 2])
         XCTAssertEqual(types.shares[0].tempo, 60)
         XCTAssertEqual(types.unknown, 5)
+        // a suspected snowplow has its own line, whatever style the model saw, and turns from before the edges decided have none
+        rows[2].wedge = true; rows[2].bootTurn = 60
+        rows[3].wedge = true
+        let wedge = TurnTypes(rows, total: 9)
+        XCTAssertEqual(wedge.shares.map(\.kind), [.style(.short), .style(.long), .snowplow])
+        XCTAssertEqual(wedge.shares.map(\.count), [1, 2, 1])
+        XCTAssertEqual(wedge.unknown, 5)
+        rows[2].reliable = false
+        XCTAssertNil(TurnTypes.kind(rows[2]))
         let empty = TurnTypes([])
         XCTAssertTrue(empty.shares.isEmpty); XCTAssertEqual(empty.total, 0); XCTAssertEqual(empty.unknown, 0)
     }

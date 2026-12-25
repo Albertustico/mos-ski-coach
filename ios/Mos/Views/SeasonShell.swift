@@ -329,7 +329,7 @@ struct RootView: View {
         case 64: reviewVideo = reviewRun(nil)
         case 65: path = [.recap(SeasonIndex.year(of: Date()))]
         case 66: path = [.trend(SeasonIndex.year(of: Date()), .figure(.iq))]
-        case 67: path = [.kind(.season(SeasonIndex.year(of: Date())), .long)]
+        case 67: path = [.kind(.season(SeasonIndex.year(of: Date())), .style(.long))]
         case 68: reviewMotion = reviewRun(.long)
         case 69: reviewSheet = .dayNote
         case 70: tab = .coaching; lesson = SkillRoute(card: PathSkill(.absorption, .moguls)) // teaching cards at the end

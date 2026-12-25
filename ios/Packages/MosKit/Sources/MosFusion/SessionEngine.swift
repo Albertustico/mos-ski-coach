@@ -631,7 +631,7 @@ public final class SessionEngine {
             m.reliable = mounted && sound && (0.4...cfg.maxTurn).contains(m.duration) && follows
                 && !rows.contains { $0.left.quality == .doubtful || $0.right.quality == .doubtful }
             m.quality = m.reliable == true ? quality : nil
-            if m.reliable != true { m.edgingSmoothness = nil; m.prediction = nil }
+            if m.reliable != true { m.withdrawEstimates(); m.prediction = nil }
             if !sound || !corrected.isEmpty || (mounted && !follows), linkTrusted(live.t), live.state == .run { faulty.insert(m.start) }
             // only now, so that a rejected turn neither changes the model nor is shown
             if m.reliable == true, let features, rows.allSatisfy({ [$0.left, $0.right].allSatisfy { $0.quality == .measured && !$0.clipped } }) {
@@ -711,7 +711,7 @@ public final class SessionEngine {
     private func distrustTurns() {
         forgetMountDoubt()
         for i in turns.indices where turns[i].reliable == true {
-            turns[i].reliable = false; turns[i].quality = nil; turns[i].prediction = nil; turns[i].edgingSmoothness = nil
+            turns[i].reliable = false; turns[i].quality = nil; turns[i].prediction = nil; turns[i].withdrawEstimates()
             faulty.insert(turns[i].start)
         }
         for i in buffer.indices { buffer[i].left.quality = .doubtful }

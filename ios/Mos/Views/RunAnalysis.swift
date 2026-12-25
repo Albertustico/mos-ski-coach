@@ -102,7 +102,7 @@ enum Route: Hashable {
     case trace(PersistentIdentifier, Int?, TraceKind)
     case style(Discipline)
     case season(Int, SeasonValue)
-    case kind(Period, TurnStyle)
+    case kind(Period, TurnKind)
     case trend(Int, TrendValue)
     case recap(Int)
 }
@@ -756,6 +756,11 @@ struct MetricsView: View {
                         let smooth = EdgingSmoothness.of(rows)?.value
                         rule
                         line(.figure(id, segment, .smoothness), title: "Edging smoothness, estimate", value: smooth.map { Show.int($0) + "%" }, share: smooth)
+                        ForEach([TurnFigure.heldEdge, .bootTurn, .distance], id: \.self) { figure in
+                            let value = mean(figure, rows)
+                            rule
+                            line(.figure(id, segment, figure), title: figure.title, value: value.map(figure.text), share: figure == .heldEdge ? value : nil)
+                        }
                     }.padding(.leading, 27).padding(.trailing, 18).instrumentCard()
                     Text("All values are estimated from the motion of your boots. Open a value marked -- to see why it is missing. Turns without reliable data are left out.")
                         .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).padding(.horizontal, 10)

@@ -14,7 +14,7 @@ public enum TechniqueLayout {
     }
 
     public enum Item: Hashable, Sendable {
-        case metric(Metric), smoothness, peakG
+        case metric(Metric), smoothness, peakG, heldEdge
         case notMeasured(name: String, reason: String)
 
         /// Mean of the turns that have the value, nil if none has.
@@ -24,6 +24,7 @@ public enum TechniqueLayout {
             case .metric(let m): return m.meanValue(rows)
             case .smoothness: values = rows.compactMap { $0.reliable == true ? $0.edgingSmoothness?.value : nil }
             case .peakG: values = rows.compactMap { $0.reliable == true ? $0.gPeak : nil }
+            case .heldEdge: values = rows.compactMap { TurnFigure.heldEdge.reading($0) }
             case .notMeasured: return nil
             }
             let finite = values.filter(\.isFinite)
@@ -58,11 +59,11 @@ public enum TechniqueLayout {
         switch discipline ?? .carving {
         case .carving:
             control = [.metric(.parallel), .metric(.similarity), .metric(.sync), .metric(.shape), .smoothness, unweighting]
-            intensity = [.metric(.angle), .metric(.early), .peakG]
+            intensity = [.metric(.angle), .metric(.early), .heldEdge, .peakG]
             line = [inclination, finish]
         case .parallel:
             control = [.metric(.parallel), .metric(.similarity), .metric(.shape), .metric(.rotation), .metric(.centered), unweighting]
-            intensity = [.metric(.angle), .metric(.early), .metric(.transition)]
+            intensity = [.metric(.angle), .metric(.early), .heldEdge, .metric(.transition)]
             line = [inclination, finish]
         case .short:
             control = [.metric(.parallel), .metric(.similarity), .metric(.rhythm), .metric(.rotation), unweighting]

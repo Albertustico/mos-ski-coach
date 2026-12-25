@@ -130,7 +130,7 @@ public extension TechniqueLayout.Item {
     var role: ScoreRole {
         switch self {
         case .metric(let metric): return metric.role
-        case .smoothness: return .shownOnly
+        case .smoothness, .heldEdge: return .shownOnly
         case .peakG: return .related(part: 1)   // the load before the fall line, not the peak
         case .notMeasured: return .notMeasured
         }

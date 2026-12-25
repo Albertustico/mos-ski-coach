@@ -76,6 +76,9 @@ struct IQDetail: View {
                 }
                 Text(m.isRight ? "Right turn, peak angles" : "Left turn, peak angles")
                     .foregroundStyle(MosColor.secondary)
+                if m.suspectsSnowplow == true {
+                    Text("Snowplow suspected: both boots stood mostly on their inside edges. It gets no \(ScoreName.title).").font(.footnote).foregroundStyle(MosColor.secondary)
+                }
             }
             if let quality {
                 Card {
@@ -239,6 +242,7 @@ struct IQDetail: View {
                 }
             }
         case .smoothness: figureItem(item, .smoothness, explained)
+        case .heldEdge: figureItem(item, .heldEdge, explained)
         case .peakG: figureItem(item, .peakG, explained)
         case .notMeasured(let name, let why):
             VStack(alignment: .leading, spacing: 2) {

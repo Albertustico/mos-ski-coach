@@ -70,7 +70,7 @@ enum SkiTime {
 enum TrendValue: Hashable {
     case metric(Metric), figure(TurnFigure)
 
-    @MainActor static let all: [TrendValue] = [.figure(.iq)] + Metric.pillars.indices.map { .figure(.pillar($0)) } + [.figure(.tempo), .figure(.peakG), .figure(.smoothness)]
+    @MainActor static let all: [TrendValue] = [.figure(.iq)] + Metric.pillars.indices.map { .figure(.pillar($0)) } + [.figure(.tempo), .figure(.peakG), .figure(.smoothness), .figure(.heldEdge), .figure(.bootTurn)]
         + MetricsView.fields.map { .metric($0) }
 
     var title: String {
@@ -103,7 +103,7 @@ enum TrendValue: Hashable {
         let high = values.max() ?? 1
         switch self {
         case .figure(.iq): return min(80, ((values.min() ?? 80) / 20).rounded(.down) * 20)...160
-        case .figure(.pillar), .figure(.smoothness): return 0...100
+        case .figure(.pillar), .figure(.smoothness), .figure(.heldEdge): return 0...100
         case .metric(let m) where m.unit == "%": return 0...100
         default: return 0...ChartScale.limit(high)
         }
@@ -233,6 +233,9 @@ struct TurnTypesCard: View {
                     }.frame(minHeight: 58).contentShape(Rectangle())
                 }.accessibilityElement(children: .combine).accessibilityHint("Opens the runs with these turns")
             }
+            if types.shares.contains(where: { $0.kind == .snowplow }) {
+                Text("Snowplow means that both boots stood mostly on their inside edges. It gets no \(ScoreName.title).").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+            }
             if types.unknown > 0, !types.shares.isEmpty {
                 Text("\(Show.turnText(types.unknown)) without a reliable type").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             }
@@ -264,7 +267,7 @@ struct DaySummary: View {
 /// Runs that contain one turn type.
 struct KindView: View {
     let period: Period
-    let kind: TurnStyle
+    let kind: TurnKind
     let runs: [Run]
     @State private var rows: [Row]?
     private struct Row: Identifiable { let run: Run; let count: Int; let total: Int; var id: PersistentIdentifier { run.persistentModelID } }

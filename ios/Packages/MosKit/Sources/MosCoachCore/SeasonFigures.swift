@@ -73,27 +73,42 @@ public extension RunSummary {
     }
 }
 
+/// A turn type of the overview. The snowplow is only a suspicion, so it is no `TurnStyle`: it gets no score, no level and no best value.
+public enum TurnKind: Hashable, Sendable {
+    case style(TurnStyle), snowplow
+    static let all = TurnStyle.allCases.map(TurnKind.style) + [.snowplow]
+    public var title: String {
+        switch self {
+        case .style(let style): return style.title
+        case .snowplow: return "Snowplow, suspected"
+        }
+    }
+}
+
 /// Share of each turn type. Only reliable turns have one, all others are counted as unknown.
 public struct TurnTypes: Sendable {
     public struct Share: Identifiable, Equatable, Sendable {
-        public let kind: TurnStyle
+        public let kind: TurnKind
         public let count: Int
         /// Turns per minute.
         public let tempo: Double?
-        public var id: TurnStyle { kind }
+        public var id: TurnKind { kind }
     }
     public let shares: [Share]
     public let total: Int
     public var unknown: Int { total - shares.reduce(0) { $0 + $1.count } }
 
     /// A turn between two styles has none.
-    public static func kind(_ turn: TurnMetrics) -> TurnStyle? { turn.reliable == true ? turn.prediction?.style : nil }
+    public static func kind(_ turn: TurnMetrics) -> TurnKind? {
+        guard turn.reliable == true else { return nil }
+        return turn.suspectsSnowplow == true ? .snowplow : turn.prediction?.style.map(TurnKind.style)
+    }
 
     /// `total` also counts turns of runs without technique, whose rows are not in `rows`.
     public init(_ rows: [TurnMetrics], total: Int? = nil) {
         self.total = max(total ?? 0, rows.count)
         let groups = Dictionary(grouping: rows.filter { Self.kind($0) != nil }) { Self.kind($0) }
-        shares = TurnStyle.allCases.compactMap { kind in
+        shares = TurnKind.all.compactMap { kind in
             guard let turns = groups[kind], !turns.isEmpty else { return nil }
             return Share(kind: kind, count: turns.count, tempo: TurnAverages.tempo(turns.map(\.duration)))
         }

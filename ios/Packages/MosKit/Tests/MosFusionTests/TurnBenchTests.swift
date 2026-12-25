@@ -19,6 +19,8 @@ final class TurnBenchTests: XCTestCase {
     private static func values(_ m: TurnMetrics) -> [String: Double] {
         var v = ["parallel": m.parallelism, "similar": m.edgeSimilarity, "jerk": m.lateralJerk ?? -1, "lean": m.lean, "g": m.gPeak,
                  "rotation": m.rotationDPS ?? -1, "wedge": m.wedge == true ? 1 : 0, "drift": m.drift == true ? 1 : 0, "aFrame": m.aFrame ? 1 : 0]
+        if let b = m.bootTurn { v["bootTurn"] = b }
+        if let h = m.heldEdge { v["heldEdge"] = h }
         if let p = m.prediction { v["band"] = p.highBand }
         if let q = m.quality { v["balance"] = q.balance; v["edging"] = q.edging; v["rotary"] = q.rotary; v["rhythm"] = q.rhythm; v["iq"] = Double(q.iq) }
         return v

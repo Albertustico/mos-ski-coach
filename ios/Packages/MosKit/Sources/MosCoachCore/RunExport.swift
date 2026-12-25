@@ -202,7 +202,7 @@ extension TurnMetrics {
                       "rollRate", "aFrame", "lean", "backseat", "forwardMove"] { o[k] = .null }
         }
         o["forwardMove"] = .null
-        if reliable == false { o["gPeak"] = .null; o["gIntegral"] = .null; o["edgingSmoothness"] = .null }
+        if reliable == false { o["gPeak"] = .null; o["gIntegral"] = .null; o["edgingSmoothness"] = .null; o["heldEdge"] = .null; o["bootTurn"] = .null }
         if speed <= 0 { o["speed"] = .null }        // nobody turns while standing still
         return o
     }

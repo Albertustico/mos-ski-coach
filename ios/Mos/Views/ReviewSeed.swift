@@ -256,6 +256,7 @@ import SwiftData
                 m.wedge = false; m.drift = false
                 m.reliable = i != style.turns - 1
                 if edge >= 15 { m.edgingSmoothness = EdgingSmoothness(value: 82 + 6 * wave + random.next(6), confidence: edge >= 30 ? .medium : .low) }
+                m.heldEdge = 78 + 5 * wave + random.next(6); m.bootTurn = m.rotationDPS.map { $0 * duration }
                 m.prediction = prediction(style, grade: style.grade + random.next(2))
                 let base = style.score + form + 5 * wave
                 m.quality = quality(balance: base + random.next(5), edging: base - 6 + random.next(6), rotary: base + 4 + random.next(5), rhythm: base + 2 + random.next(6))
