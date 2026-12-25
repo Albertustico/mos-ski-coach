@@ -16,21 +16,21 @@
    "url": "{{CONTOURS_PMTILES}}"
   },
   "track": {
-   "type": "geojson",
+   "type": "geojson", "tolerance": 0,
    "data": {
     "type": "FeatureCollection",
     "features": []
    }
   },
   "track_open": {
-   "type": "geojson",
+   "type": "geojson", "tolerance": 0,
    "data": {
     "type": "FeatureCollection",
     "features": []
    }
   },
   "section": {
-   "type": "geojson",
+   "type": "geojson", "tolerance": 0,
    "data": {
     "type": "FeatureCollection",
     "features": []
