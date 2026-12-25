@@ -1729,9 +1729,9 @@ final class AppModel {
 
     func isMe(_ e: CrewEntry) -> Bool { e.id == userID }
     var crewRanking: CrewRanking { crewRanking(rough: false, in: .all) }
-    func crewRanking(rough: Bool, in period: CrewPeriod) -> CrewRanking {
+    func crewRanking(rough: Bool, in period: CrewPeriod, only: [CrewEntry]? = nil) -> CrewRanking {
         let now = Date()
-        return CrewRanking(crew, me: userID, score: { $0.score(rough: rough, in: period, now: now) }, group: rough ? \.mogulsGroup : \.msiGroup)
+        return CrewRanking(only ?? crew, me: userID, score: { $0.score(rough: rough, in: period, now: now) }, group: rough ? \.mogulsGroup : \.msiGroup)
     }
 
     /// Every call is a new snapshot, a file that was shared is never written again. nil while there is no own entry.

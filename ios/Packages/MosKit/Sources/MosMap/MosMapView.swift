@@ -93,6 +93,7 @@ public struct MosMapView: UIViewRepresentable {
     }
     var center: CLLocationCoordinate2D?
     var highlight: [[PisteDirectory.Place]] = []
+    private var history = false
     var cursor: ReplayPosition?
     var section: ClosedRange<Double>?
     var tap: ((Double, Double, Double) -> Void)?
@@ -113,6 +114,8 @@ public struct MosMapView: UIViewRepresentable {
 
     /// Draws these lines on top and moves the map so that all of them are visible.
     public func highlight(_ lines: [[PisteDirectory.Place]]) -> MosMapView { var v = self; v.highlight = lines; return v }
+    /// Many tracks at once, thin and see-through instead of the marked piste, so that ground skied often gets darker.
+    public func history(_ lines: [[PisteDirectory.Place]]) -> MosMapView { var v = self; v.highlight = lines; v.history = true; return v }
 
     /// Position of the replay. The disc around it shows how far the skier can have been away from it.
     public func cursor(_ p: ReplayPosition?) -> MosMapView { var v = self; v.cursor = p; return v }
@@ -182,6 +185,7 @@ public struct MosMapView: UIViewRepresentable {
         c.show(pins, on: v)
         c.track = track
         c.draw(on: v)
+        c.history = history
         c.show(highlight: highlight, on: v)
         c.show(cursor: cursor, section: section, on: v)
     }
@@ -215,6 +219,7 @@ public struct MosMapView: UIViewRepresentable {
 
         private var highlight: [[PisteDirectory.Place]] = []
         private var highlighted = false
+        var history = false
         private var centred = false
 
         func show(highlight lines: [[PisteDirectory.Place]], on v: MLNMapView) {
@@ -244,8 +249,8 @@ public struct MosMapView: UIViewRepresentable {
                 let source = MLNShapeSource(identifier: "highlight", shape: shape, options: nil)
                 style.addSource(source)
                 // a wide soft band under a solid line, so that the difficulty colour is not needed to find it
-                for (id, width, colour, opacity) in [("highlight_glow", 16.0, UIColor.systemYellow, 0.55),
-                                                     ("highlight_line", 5.0, UIColor.systemOrange, 1.0)] {
+                let marked = [("highlight_glow", 16.0, UIColor.systemYellow, 0.55), ("highlight_line", 5.0, UIColor.systemOrange, 1.0)]
+                for (id, width, colour, opacity) in history ? [("history_line", 4.0, UIColor.systemBlue, 0.35)] : marked {
                     let layer = MLNLineStyleLayer(identifier: id, source: source)
                     layer.lineWidth = NSExpression(forConstantValue: width)
                     layer.lineColor = NSExpression(forConstantValue: colour)

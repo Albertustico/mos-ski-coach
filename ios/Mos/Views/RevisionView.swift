@@ -123,6 +123,14 @@ struct RevisionView: View {
             }
             Text("Export files").font(MosFont.of(20,.semibold))
             links(urls)
+            if urls.contains(where: { $0.pathExtension == "gpx" }), let upload = URL(string: "https://www.strava.com/upload/select") {
+                Card {
+                    Text("Strava").font(MosFont.of(18, .semibold))
+                    Text("Save the GPX file to Files, then choose it on Strava's upload page. Alto is not connected to Strava and sends nothing by itself.")
+                        .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                    Link("Open Strava upload page", destination: upload).font(MosFont.of(15, .medium)).frame(minHeight: 44)
+                }
+            }
             if !error.isEmpty { Text(error).foregroundStyle(MosColor.warning) }
         }
         .onAppear { load() }
