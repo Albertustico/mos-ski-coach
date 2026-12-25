@@ -9,6 +9,9 @@ final class StoredRunTests: XCTestCase {
         TrackPoint(t: 1, lat: 47.4, lon: 12.2, speed: speed, alt: alt, edgeLeft: edge, edgeRight: edge, g: 1.1)
     }
 
+    /// `s` seconds and some metres on.
+    private func later(_ p: TrackPoint, _ s: Double) -> TrackPoint { var q = p; q.t += s; q.lat -= s * 1e-4; return q }
+
     private func csv(_ e: RunExport) throws -> [[String]] {
         String(decoding: try e.data("csv"), as: UTF8.self).split(separator: "\n").map {
             $0.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
@@ -220,8 +223,60 @@ final class StoredRunTests: XCTestCase {
         XCTAssertEqual(read, o)
         let undone = try XCTUnwrap(StoredRun.summary(yes, confirmed: nil))
         XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: undone), o)
-        XCTAssertNil(StoredRun.summary(Data([1, 2]), confirmed: true))
-        XCTAssertNil(StoredRun.summary(Data("{}".utf8), confirmed: true))
+    }
+
+    /// A summary that cannot be read counts only after a clear answer, and the answer is kept with the old bytes.
+    func testDamagedSummaryNeverTurnsAnAnswerAround() throws {
+        var columns = RunSummary()
+        columns.turnCount = 4; columns.maxEdge = 40; columns.distance = 600; columns.descent = 110; columns.msi = 110
+        XCTAssertTrue(columns.countsInTotals)
+        func broken(_ change: (inout JSONValue) -> Void) throws -> Data {
+            var o = try JSONValue(columns)
+            o["turnCount"] = .string("?")
+            change(&o)
+            return try JSONEncoder().encode(o)
+        }
+        let no = StoredRun.remains(try broken { $0["confirmed"] = .bool(false) }, columns: columns)
+        XCTAssertFalse(no.countsInTotals); XCTAssertFalse(no.needsConfirmation)
+        let yes = StoredRun.remains(try broken { $0["confirmed"] = .bool(true) }, columns: RunSummary())
+        XCTAssertTrue(yes.countsInTotals)
+        let phone = StoredRun.remains(try broken { $0["phone"] = .object(["manual": .string("?")]) }, columns: columns)
+        XCTAssertNotNil(phone.phone); XCTAssertFalse(phone.countsInTotals); XCTAssertFalse(phone.measured)
+        XCTAssertNil(StoredRun.remains(try broken { $0["phone"] = .null }, columns: columns).phone)
+
+        let half = try JSONEncoder().encode(columns).dropLast(20)
+        for data in [Data(), Data([1, 2]), Data("[]".utf8), Data(half), try broken { _ in }] {
+            XCTAssertNil(StoredRun.summary(data))
+            let open = StoredRun.remains(data, columns: columns)
+            XCTAssertEqual(open.damaged, true)
+            XCTAssertTrue(open.needsConfirmation); XCTAssertFalse(open.countsInTotals)
+            XCTAssertNil(open.altoIQ); XCTAssertFalse(open.rated); XCTAssertEqual(open.descent, 110)
+            XCTAssertEqual(try open.known()["status"], .string("unconfirmed"))
+            var stored = data
+            for answer in [true, false, nil, true] {
+                stored = try XCTUnwrap(StoredRun.summary(stored, confirmed: answer))
+                XCTAssertNil(StoredRun.summary(stored), "still damaged")
+                let s = StoredRun.remains(stored, columns: columns)
+                XCTAssertEqual(s.confirmed, answer); XCTAssertEqual(s.countsInTotals, answer == true)
+                XCTAssertNil(s.altoIQ)
+                let o = try JSONDecoder().decode(JSONValue.self, from: stored)
+                if case .string(let old)? = o["damaged"] { XCTAssertEqual(Data(base64Encoded: old), data) } else { XCTAssertEqual(o["turnCount"], .string("?")) }
+            }
+        }
+    }
+
+    func testAProfileThatCannotBeReadIsNoEmptyOne() throws {
+        var m = CoachMemory(); m.runsTotal = 11
+        let data = try XCTUnwrap(StoredMemory.data(m)), other = try XCTUnwrap(StoredMemory.data(CoachMemory()))
+        for (rows, expected, save) in [([], .absent, true), ([Data()], .absent, true), ([data], .usable(m), true), ([data, data], .usable(m), true),
+                                       ([Data([1])], .undecodable, false), ([data, other], .ambiguous, false), (nil, .inaccessible, false)] as [([Data]?, StoredMemory, Bool)] {
+            let found = StoredMemory(rows)
+            XCTAssertEqual(found, expected)
+            XCTAssertEqual(found.maySave, save); XCTAssertEqual(found.problem == nil, save)
+            XCTAssertEqual(found.memory.runsTotal, expected == .usable(m) ? 11 : 0)
+        }
+        m.targets.rollRate.value = .nan
+        XCTAssertNil(StoredMemory.data(m), "the old bytes stay")
     }
 
     func testExportMarksDescentsThatDoNotCount() throws {
@@ -257,7 +312,7 @@ final class StoredRunTests: XCTestCase {
     func testUnknownPointsAreEmptyInCSVAndGPX() throws {
         var s = RunSummary()
         s.hasGap = true; s.maxEdge = 45
-        let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: [point(edge: 0, speed: -1, alt: 0), point(edge: 31)], turns: [])
+        let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: [point(edge: 0, speed: -1, alt: 0), later(point(edge: 31), 1)], turns: [])
         let rows = try csv(e)
         XCTAssertEqual(rows[1].count, rows[0].count)
         XCTAssertEqual(Array(rows[1][4...7]), ["", "", "", ""])
@@ -292,7 +347,7 @@ final class StoredRunTests: XCTestCase {
         s.maxEdge = 45; s.turnCount = 1; s.distance = 300; s.topSpeed = -1; s.descent = 0
         var m = TurnMetrics()
         m.duration = 2; m.maxEdge = 40; m.reliable = true       // turning at speed 0 means that no speed was known
-        let track = [point(edge: 30, speed: -1, alt: 0), point(edge: 30, speed: .nan, alt: .nan), point(edge: 30, speed: 0, alt: -3)]
+        let track = [point(edge: 30, speed: -1, alt: 0), later(point(edge: 30, speed: .nan, alt: .nan), 1), later(point(edge: 30, speed: 0, alt: -3), 2)]
         let e = RunExport(start: Date(timeIntervalSince1970: 0), summary: s, track: track, turns: [m])
         XCTAssertEqual(try csv(e)[1...3].map { Array($0[4...5]) }, [["", ""], ["", ""], ["-3.0", "0.0"]])
         let gpx = String(decoding: try e.data("gpx"), as: UTF8.self)

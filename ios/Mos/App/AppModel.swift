@@ -53,10 +53,17 @@ final class AppModel {
         }
     }
     /// What is wrong, the storage first. It stays until it works again; everything else can only change the lines after it.
-    var problem: String? { storageProblem ?? deviceProblem ?? notice }
+    var problem: String? { storageProblem ?? deviceProblem ?? notice ?? coachProblem }
     /// Why START does not record, or what of a running recording is not saved.
     var storageProblem: String? { storage.message(recording: active) }
     private var storage = StorageGate()
+    /// The coach's targets cannot be read or were not saved. It never stands in the way of a recording.
+    private var coachProblem: String?
+    private func readMemory() {
+        memory = store.memory()
+        coachProblem = store.isTemporary ? nil : store.storedMemory.problem      // without the database `storageProblem` says it
+        focus = memory.plan.focus
+    }
     /// Location and motion sensors.
     private var deviceProblem: String?
     /// What has happened to earlier recordings.
@@ -173,6 +180,11 @@ final class AppModel {
     }
     /// Silence for every mode at an unknown or high speed and on difficult snow.
     private func voicePhase(_ l: LiveState) -> VoicePhase { VoicePhase(l, turn: latestTurn) }
+    /// nil if the database does not answer. That is something else than no runs: what was made from them before stays then.
+    private var savedRuns: [Run]? { try? store.context.fetch(FetchDescriptor<Run>()) }
+    /// The own crew entry or the trophies are older than the runs. Tried again when the app comes to the front.
+    @ObservationIgnored private var crewWaits = false
+    @ObservationIgnored private var awardsWait = false
     private var history: [RunSummary] {
         let request = FetchDescriptor<Run>()
         return ((try? store.context.fetch(request)) ?? []).sorted { $0.start > $1.start }.map(\.summary)
@@ -539,6 +551,7 @@ final class AppModel {
                 await Task.yield()          // a season takes a while, and the app has to stay usable
             }
             store.restored()
+            updateCrew()
             notice = "The run database was damaged. \(count) \(count == 1 ? "run was" : "runs were") restored from the journal. The damaged file is kept."
         } catch { notice = "The run database was damaged. Restoring the runs from the journal did not finish and goes on at the next start." }
     }
@@ -577,8 +590,7 @@ final class AppModel {
         let ok = storage.repair(reopen:{ store.reopen() },recover:{ recover() })
         if temporary && !store.isTemporary {
             storeOpened += 1
-            memory = store.memory()
-            focus = memory.plan.focus
+            readMemory()
             loadProfile()
         } else if ok { learnSavedRuns(); keepProfile() }
         return ok
@@ -995,12 +1007,33 @@ final class AppModel {
 
     func resetLearning() {
         agent.reset(now:Date())
+        // targets that can be read stay, as before
+        if store.storedMemory == .inaccessible { readMemory() }
+        if [.undecodable, .ambiguous].contains(store.storedMemory), store.resetMemory() { readMemory() }
         // the profile of an older version is not needed any more
         UserDefaults.standard.removeObject(forKey:Self.oldProfileKey)
         keepProfile()
     }
+    /// What later runs are compared with because of this run. Read it before the run is deleted.
+    func comparisons(with run: Run) -> (summary: RunSummary, baselines: [String]) {
+        let s = run.summary
+        guard let iq = s.altoIQ, s.baselineIQ == iq, let version = s.scoreVersion else { return (s,[]) }
+        // it was the first of its kind. In which mode it was skied is not stored
+        let turns = run.turns.sorted { $0.start < $1.start }.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }
+        let contexts = [false,true].compactMap { RunReference(turns,restart:$0)?.context }
+        return (s,contexts.flatMap { c in SkiMode.allCases.map { "base."+version+"."+$0.rawValue+"."+c } }
+            .filter { UserDefaults.standard.object(forKey:$0) as? Int == iq })
+    }
+    /// After that run was deleted: the next run of the kind begins a new baseline. Trophies that were earned stay.
+    func release(_ held: (summary: RunSummary, baselines: [String])) {
+        held.baselines.forEach(UserDefaults.standard.removeObject)
+        guard held.summary.altoIQ != nil, let runs = savedRuns else { return }
+        bests.release(held.summary,remaining:runs.map(\.summary))
+        UserDefaults.standard.set(try? PropertyListEncoder().encode(bests),forKey:"runBests.v1")
+    }
     /// After a run was deleted: what was learned from it goes too.
     func relearn() {
+        guard savedRuns != nil else { return }      // forgetting without learning again would lose everything
         agent.forget()
         learnSavedRuns()
         keepProfile()
@@ -1016,7 +1049,8 @@ final class AppModel {
             agent = AdaptiveCoachAgent(profile:(try? RiderProfile.decode(data)) ?? RiderProfile(since:Date()))
         } else {
             let old = d.data(forKey:Self.oldProfileKey)
-            let saved = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.phone == nil }.map(\.mark)
+            guard let runs = savedRuns else { return }           // the old profile stays for the next start
+            let saved = runs.filter { $0.summary.phone == nil }.map(\.mark)
             agent = AdaptiveCoachAgent(profile:.successor(oldRuns:old.map { RiderProfile.oldRuns($0) ?? 0 },saved:saved,now:Date()))
         }
         guard !store.isTemporary else { return }        // made without the saved runs, it must not replace anything
@@ -1026,7 +1060,7 @@ final class AppModel {
     /// Saved runs the profile does not know yet, for example after a crash or a recovery.
     private func learnSavedRuns() {
         guard !store.isTemporary else { return }
-        let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).map { ($0,$0.mark) }.sorted { $0.1.start < $1.1.start }
+        let runs = (savedRuns ?? []).map { ($0,$0.mark) }.sorted { $0.1.start < $1.1.start }
         let pending = agent.profile.learned.pending(runs.map(\.1))
         guard !pending.isEmpty else { return }
         for (run,mark) in runs where pending.contains(mark) {
@@ -1107,6 +1141,7 @@ final class AppModel {
         memory = CoachMemory()
         d.set(userID.uuidString, forKey: "userID")
         memory = store.memory()
+        coachProblem = store.isTemporary ? nil : store.storedMemory.problem
         focus = memory.plan.focus
         crew = d.data(forKey: "crew").flatMap { try? CrewEntry.decode($0) } ?? []
         voice.muted = muted
@@ -1185,7 +1220,12 @@ final class AppModel {
         ski.sensors.activate()
         for name in [UIApplication.protectedDataDidBecomeAvailableNotification, UIApplication.didBecomeActiveNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { _ = self?.repairStorage() }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.repairStorage()
+                    if self.crewWaits { self.updateCrew() }
+                    if self.awardsWait { self.updateAwards() }
+                }
             }
         }
     }
@@ -1266,6 +1306,7 @@ final class AppModel {
         // in the pocket the screen has to switch off, otherwise the leg presses buttons
         UIApplication.shared.isIdleTimerDisabled = false
         if useRemote { voice.enableRemoteCommands() }
+        if store.storedMemory == .inaccessible { readMemory() }
         ski.start(memory: memory, phone: recordsWithPhone, journal: begun.journal)
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "skiDemo") { playDemo(still: false, seconds: 50) }
@@ -1439,7 +1480,7 @@ final class AppModel {
     @discardableResult func setConfirmed(_ confirmed: Bool?, for run: Run) -> Bool {
         guard store.setConfirmed(confirmed, for: run) else { return false }
         updateCrew()
-        rebuildAwards((try? store.context.fetch(FetchDescriptor<Run>())) ?? [])
+        updateAwards()
         return true
     }
 
@@ -1592,11 +1633,12 @@ final class AppModel {
         }
         // the coach only remembers what is on disk. A run that is recovered later is learned then
         memory = r.memory
-        store.save(memory:r.memory)
+        let kept = store.save(memory:r.memory)
+        coachProblem = kept ? nil : store.storedMemory.problem ?? "The coach could not save what it learned from the last run. The run itself is saved. Check the free storage."
         lastRun = (LastRunScore(run:counter.number,summary:run.summary),run.summary,practised.text)
         let silent = curtain.silences
         // counts the trophies of this run now, so that none of them is reported after the session
-        if silent { rebuildAwards((try? store.context.fetch(FetchDescriptor<Run>())) ?? []) }
+        if silent { updateAwards() }
         agent.learn(run.turns,of:run.summary,mark:mark,afternoon:Calendar.current.component(.hour,from:mark.start) >= 13)
         keepProfile()
         if let reference {
@@ -1669,8 +1711,10 @@ final class AppModel {
     // MARK: crew
 
     func updateCrew() {
-        guard !store.isTemporary else { return }        // without the runs the own entry would lose its values
-        let runs = ((try? store.context.fetch(FetchDescriptor<Run>())) ?? []).filter { $0.summary.countsInTotals }.sorted { $0.start < $1.start }
+        guard !store.isTemporary, !store.isRebuilt else { return }        // without all runs the own entry would lose its values
+        guard let saved = savedRuns else { crewWaits = true; return }
+        crewWaits = false
+        let runs = saved.filter { $0.summary.countsInTotals }.sorted { $0.start < $1.start }
         let all = runs.map(\.summary), onRough = runs.filter(\.rough).map(\.summary)
         let best = all.comparableScores.max() ?? 0
         let edge = runs.filter { $0.turnCount >= 8 && $0.summary.rated }.map(\.medianEdge).max() ?? 0
@@ -1719,7 +1763,12 @@ final class AppModel {
 
 extension AppModel {
     private func answer(_ intent:Ask) {
-        let runs = ((try? store.context.fetch(FetchDescriptor<Run>(sortBy:[SortDescriptor(\Run.start,order:.reverse)]))) ?? []).filter { $0.summary.countsInTotals }
+        let saved = savedRuns
+        switch intent {
+        case .edging, .beat, .musicOff, .streak: break
+        default: if saved == nil { announce("I can't read your runs right now."); return }
+        }
+        let runs = (saved ?? []).filter { $0.summary.countsInTotals }.sorted { $0.start > $1.start }
         let cal = Calendar.current
         let today = runs.filter { cal.isDateInToday($0.shownStart) }
         let vertical = Int(today.reduce(0.0){ $0+$1.descent })
@@ -1765,7 +1814,12 @@ extension AppModel {
         announce(reply)
     }
 
+    private func updateAwards() {
+        guard let runs = savedRuns else { awardsWait = true; return }
+        rebuildAwards(runs)
+    }
     func rebuildAwards(_ runs:[Run]) {
+        awardsWait = false
         let cal = Calendar.current
         var days = [Date:Double]()
         var rated = [RunSummary](), even = 0, chain = 0

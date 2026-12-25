@@ -16,6 +16,21 @@ public struct RunExport: Codable {
     /// How far the stored track can be relied on, so that an empty one is not taken for a run without GPS. nil in older files.
     public var trackStatus: StoredTrack.Status?
 
+    /// The runs of a joined file, in order of time. Each keeps its own answer whether it counts and whether the boots measured it.
+    public private(set) var joinedRuns: [JoinedRun]?
+
+    public struct JoinedRun: Codable, Equatable {
+        /// Seconds on the clock of `track` and `turns`.
+        public var from: Double
+        public var status: String
+        public var measured: Bool, hasGap: Bool
+        init(_ s: RunSummary) { from = s.start; status = s.status; measured = s.measured; hasGap = s.hasGap == true }
+    }
+    /// The run a row belongs to.
+    private func source(at t: Double) -> JoinedRun {
+        joinedRuns?.last { $0.from <= t } ?? joinedRuns?.first ?? JoinedRun(summary)
+    }
+
     public struct Scope: Codable, Equatable {
         public enum Kind: String, Codable { case section, part, joined }
         public var kind: Kind
@@ -64,6 +79,7 @@ public struct RunExport: Codable {
         scope = try c.decodeIfPresent(Scope.self, forKey: .scope)
         riderNotes = try c.decodeIfPresent([SegmentNote].self, forKey: .riderNotes)
         trackStatus = try c.decodeIfPresent(StoredTrack.Status.self, forKey: .trackStatus)
+        joinedRuns = try c.decodeIfPresent([JoinedRun].self, forKey: .joinedRuns)
     }
     public func split(at index: Int) -> [Self] {
         guard index > 0 && index < track.count else { return [self] }
@@ -78,6 +94,9 @@ public struct RunExport: Codable {
         var copy = self
         copy.track += next.track
         copy.turns += next.turns
+        // the parts of one run are still that run
+        let runs = (joinedRuns ?? [JoinedRun(summary)]) + (next.joinedRuns ?? [JoinedRun(next.summary)])
+        copy.joinedRuns = runs.dropFirst().allSatisfy { $0 == runs[0] } ? nil : runs
         let notes = (riderNotes ?? []) + (next.riderNotes ?? [])
         copy.riderNotes = notes.isEmpty ? nil : notes
         copy.trackStatus = StoredTrack.Status.joined(trackStatus, next.trackStatus)
@@ -91,33 +110,37 @@ public struct RunExport: Codable {
         func date(_ t: Double) -> String { dates.string(from:start.addingTimeInterval(t-summary.start)) }
         switch format {
         case "gpx":
-            // one segment per stretch that was really recorded: no line over an unknown position, a gap or a GPS jump.
+            // Only the positions that were measured, each once and with its own time. The rows between two fixes repeat the last one.
+            // One segment per stretch that was really recorded: no line over an unknown position, a gap or a GPS jump.
             // Which step between two fixes is a jump is the same rule as in the replay.
-            let fixes = TrackReplay(track).fixes
-            var jumps = Set(zip(fixes, fixes.dropFirst()).filter { !TrackReplay.connected($0, $1) }.map { $1.fixTime ?? $1.t })
+            // XML numbers have no exponent, which Swift writes near the equator and the Greenwich meridian.
+            func number(_ v: Double) -> String { let s = "\(v)"; return s.contains("e") ? String(format: "%.9f", v) : s }
+            var unknown = track.filter { !$0.hasPosition && $0.t.isFinite }.map(\.t).sorted()[...]
             var segments = [[String]](), last: TrackPoint?
-            for p in track {
-                guard p.hasPosition, p.t.isFinite else { last = nil; continue }
-                let jumped = jumps.remove(p.fixTime ?? p.t) != nil
-                if let a = last, !jumped, p.t >= a.t, p.t - a.t < TrackReplay.maxGap {} else { segments.append([]) }
+            for p in TrackReplay(track).fixes {
+                unknown = unknown.drop { $0 <= last?.t ?? -.infinity }
+                let hole = unknown.first.map { $0 < p.t } ?? false
+                if let a = last, !hole, TrackReplay.connected(a, p) {} else { segments.append([]) }
                 segments[segments.count - 1].append(
-                    "<trkpt lat=\"\(p.lat)\" lon=\"\(p.lon)\">\(p.knownAltitude.map { "<ele>\($0)</ele>" } ?? "")<time>\(date(p.t))</time></trkpt>")
+                    "<trkpt lat=\"\(number(p.lat))\" lon=\"\(number(p.lon))\">\(p.knownAltitude.map { "<ele>\(number($0))</ele>" } ?? "")<time>\(date(p.t))</time></trkpt>")
                 last = p
             }
             let body = segments.map { "<trkseg>\($0.joined(separator:"\n"))</trkseg>" }.joined()
-            return Data("<gpx version=\"1.1\" creator=\"Alto\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk>\(summary.countsInTotals ? "" : "<desc>\(summary.status)</desc>")\(body)</trk></gpx>".utf8)
+            let states = (joinedRuns ?? [JoinedRun(summary)]).map(\.status)
+            let about = states.allSatisfy { $0 == "counted" } ? "" : "<desc>\(states.joined(separator: ", "))</desc>"
+            return Data("<gpx version=\"1.1\" creator=\"Alto\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk>\(about)\(body)</trk></gpx>".utf8)
         case "csv":
             var csv = "utc,type,latitude,longitude,alt_m,speed_m_s,left_deg,right_deg,g,duration_s,roll_rms_deg,sync_ms,valid,gps_accuracy_m,gps_fix_utc,run_status\n"
             for p in track {
-                let edges = p.knownEdges(summary)
+                let run = source(at: p.t), edges = p.knownEdges(run)
                 let cells = [p.hasPosition ? p.lat : nil, p.hasPosition ? p.lon : nil, p.knownAltitude, p.knownSpeed,
                              edges.left, edges.right, p.knownG]
-                csv += "\(date(p.t)),gps,\(cells.map(cell).joined(separator:",")),,,,,\(cell(p.accuracy)),\(p.fixTime.map(date) ?? ""),\(summary.status)\n"
+                csv += "\(date(p.t)),gps,\(cells.map(cell).joined(separator:",")),,,,,\(cell(p.accuracy)),\(p.fixTime.map(date) ?? ""),\(run.status)\n"
             }
             for t in turns {
                 let rms = t.syncRMS.map { String($0) } ?? ""
                 let lag = t.syncMS.map { String($0) } ?? ""
-                csv += "\(date(t.start)),turn,,,,,,,,\(t.duration),\(rms),\(lag),\(t.reliable.map(String.init) ?? "unknown"),,,\(summary.status)\n"
+                csv += "\(date(t.start)),turn,,,,,,,,\(t.duration),\(rms),\(lag),\(t.reliable.map(String.init) ?? "unknown"),,,\(source(at: t.start).status)\n"
             }
             return Data(csv.utf8)
         default:
@@ -133,10 +156,10 @@ public struct RunExport: Codable {
 /// must not show these as measurements: they become empty cells in CSV and null in JSON.
 extension TrackPoint {
     var knownAltitude: Double? { alt.isFinite && alt != 0 ? alt : nil }
-    func knownEdges(_ s: RunSummary) -> (left: Double?, right: Double?) {
+    func knownEdges(_ s: RunExport.JoinedRun) -> (left: Double?, right: Double?) {
         // Without a reliable turn no angle of the run counts. A boot is never at exactly 0 degrees, except where nothing was measured.
         guard s.measured, edgeLeft != 0 || edgeRight != 0 else { return (nil, nil) }
-        func known(_ v: Double) -> Double? { v.isFinite && (v != 0 || s.hasGap != true) ? v : nil }
+        func known(_ v: Double) -> Double? { v.isFinite && (v != 0 || !s.hasGap) ? v : nil }
         return (known(edgeLeft), known(edgeRight))
     }
 }
@@ -189,11 +212,11 @@ extension RunExport {
     func known() throws -> JSONValue {
         let points = try track.map { p -> JSONValue in
             var o = try JSONValue(p)
-            let edges = p.knownEdges(summary)
+            let run = source(at: p.t), edges = p.knownEdges(run)
             if edges.left == nil { o["edgeLeft"] = .null }
             if edges.right == nil { o["edgeRight"] = .null }
             if p.knownG == nil { o["g"] = .null }
-            if p.boots != nil, !summary.measured { o["boots"] = .null }      // as for the edge angles
+            if p.boots != nil, !run.measured { o["boots"] = .null }      // as for the edge angles
             if p.knownSpeed == nil { o["speed"] = .null }
             if p.knownAltitude == nil { o["alt"] = .null }
             if !p.hasPosition { o["lat"] = .null; o["lon"] = .null }
@@ -203,6 +226,7 @@ extension RunExport {
                                       "summary": try summary.known(), "track": .array(points),
                                       "turns": .array(try turns.map { try $0.known() })]
         if let scope { o["scope"] = try JSONValue(scope) }
+        if let joinedRuns { o["joinedRuns"] = try JSONValue(joinedRuns) }
         if let trackStatus { o["trackStatus"] = .string(trackStatus.rawValue) }
         if let riderNotes { o["riderNotes"] = try JSONValue(riderNotes) }
         return .object(o)

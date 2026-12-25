@@ -242,7 +242,10 @@ struct SettingsView: View {
         defer { working = false }
         error = ""
         var failure = ""
-        do { try await Task.detached { try RunJournal().deleteRawData() }.value } catch { failure = error.localizedDescription }
+        do {
+            let kept = try await Task.detached { try RunJournal().deleteRawData() }.value
+            if kept > 0 { failure = "\(kept) older \(kept == 1 ? "record" : "records") could not be read and may hold turns, so \(kept == 1 ? "it was" : "they were") kept. Everything else is deleted." }
+        } catch { failure = error.localizedDescription }
         await measure()
         if !failure.isEmpty { error = failure }
     }

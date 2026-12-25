@@ -65,6 +65,7 @@ public extension RunSummary {
     /// Why there is no technique and no score. nil if there is.
     var unratedReason: String? {
         if rated { return nil }
+        if damaged == true { return "The saved summary of this run is damaged, so it gets no technique values and no score." }
         if phone != nil { return "Recorded with the iPhone only. Technique needs both boot sensors." }
         if turnCount == 0 { return "No turns were detected, so no technique was measured." }
         if hasGap == true { return "Part of this run was not measured reliably, so it gets no technique values and no score." }

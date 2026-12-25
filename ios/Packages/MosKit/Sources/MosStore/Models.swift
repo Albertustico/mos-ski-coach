@@ -51,13 +51,11 @@ public final class Run {
 
     public var summary: RunSummary {
         if let s = StoredRun.summary(summaryData) { return s }
-        // the columns are what is left of a damaged summary
         var s = RunSummary()
         s.msi = msi; s.turnCount = turnCount; s.medianEdge = medianEdge; s.maxEdge = maxEdge
         s.topSpeed = topSpeed; s.distance = distance; s.descent = descent; s.rough = rough
         s.end = end.timeIntervalSince(start)
-        s.hasGap = true
-        return s
+        return StoredRun.remains(summaryData, columns: s)
     }
     /// Without points it says why: no GPS is something else than a damaged track.
     public var storedTrack: StoredTrack { StoredTrack(trackData) }
@@ -105,11 +103,8 @@ public final class TurnRecord {
 @Model
 public final class CoachProfile {
     public var memoryData: Data
-    public init(_ m: CoachMemory) { memoryData = (try? JSONEncoder().encode(m)) ?? Data() }
-    public var memory: CoachMemory {
-        get { (try? JSONDecoder().decode(CoachMemory.self, from: memoryData)) ?? CoachMemory() }
-        set { memoryData = (try? JSONEncoder().encode(newValue)) ?? Data() }
-    }
+    /// See `StoredMemory`.
+    public init(_ data: Data) { memoryData = data }
 }
 
 @Model
@@ -190,17 +185,39 @@ public final class MosStore {
         try? context.save()
     }
 
+    private var profiles: [CoachProfile]? { try? context.fetch(FetchDescriptor<CoachProfile>()) }
+    /// What the last `memory()` has found. What began with defaults, because nothing could be read, must not replace anything.
+    public private(set) var storedMemory = StoredMemory.inaccessible
     public func memory() -> CoachMemory {
-        (try? context.fetch(FetchDescriptor<CoachProfile>()))?.first?.memory ?? CoachMemory()
+        storedMemory = StoredMemory(profiles?.map(\.memoryData))
+        return storedMemory.memory
     }
 
-    public func save(memory: CoachMemory) {
-        if let p = (try? context.fetch(FetchDescriptor<CoachProfile>()))?.first {
-            p.memory = memory
-        } else {
-            context.insert(CoachProfile(memory))
+    /// false: nothing was saved, and what was there before still is.
+    @discardableResult public func save(memory: CoachMemory) -> Bool {
+        guard !isTemporary, storedMemory.maySave, let data = StoredMemory.data(memory),
+              let old = profiles, StoredMemory(old.map(\.memoryData)).maySave else { return false }
+        return replace(old, with: data, memory)
+    }
+
+    /// The rider has reset the learning profile: the one way to give up a profile that cannot be read.
+    @discardableResult public func resetMemory() -> Bool {
+        let fresh = CoachMemory()
+        guard !isTemporary, let data = StoredMemory.data(fresh), let old = profiles else { return false }
+        return replace(old, with: data, fresh)
+    }
+
+    private func replace(_ old: [CoachProfile], with data: Data, _ memory: CoachMemory) -> Bool {
+        let before = old.map(\.memoryData), added = old.isEmpty ? CoachProfile(data) : nil
+        for p in old { p.memoryData = data }
+        if let added { context.insert(added) }
+        do { try context.save() } catch {
+            for (p, d) in zip(old, before) { p.memoryData = d }
+            if let added { context.delete(added) }
+            return false
         }
-        try? context.save()
+        storedMemory = .usable(memory)
+        return true
     }
 
     /// nil if the session did not reach the disk.

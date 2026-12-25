@@ -544,6 +544,17 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertEqual(after.runs, before.runs + 1)     // the one that was cut off has a record of its own since the end mark
     }
 
+    /// It may hold a turn, so it stays, and the caller learns about it.
+    func testAnUnreadableMixedRecordIsKeptAndReported() throws {
+        let j = try RunJournal(url)
+        try record(j, from: 0, close: false)
+        execute("INSERT INTO log(kind,payload) VALUES('data',CAST('damaged packet' AS BLOB))", on: url)
+        try j.flush(end: true)
+        XCTAssertEqual(try j.deleteRawData(), 1)
+        XCTAssertEqual(try j.deleteRawData(), 1)
+        XCTAssertEqual(try j.rawDataSize(), 14, "only this record is left")
+    }
+
     /// The app can be ended at any byte of the deletion.
     func testInterruptedDeletionLosesNoRun() throws {
         let j = try RunJournal(url)

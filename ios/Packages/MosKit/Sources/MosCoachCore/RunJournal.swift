@@ -273,18 +273,20 @@ public final class RunJournal {
     /// It can be interrupted at any time and called again. Only for a tap of the user, not during a recording and not on the main thread.
     /// If this throws, nothing but raw data is gone, and `rawDataSize()` tells what is left. A copy that could not be deleted
     /// is reported after the raw data itself is gone.
-    public func deleteRawData(copies files: ExportFiles = .shared) throws {
+    /// Returns how many old records had to stay because nobody can read them: they may hold turns, and perhaps raw data.
+    @discardableResult public func deleteRawData(copies files: ExportFiles = .shared) throws -> Int {
         Self.copies.lock()
         defer { Self.copies.unlock() }
-        try removeRawRecords()
+        let kept = try removeRawRecords()
         // hands the space back to the system
         try sql("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
         try files.removeAll([.journal])
+        return kept
     }
 
     /// Small transactions: each one is either complete or did not happen.
-    func removeRawRecords(batch: Int = 200) throws {
-        var ids = [Int64]()
+    @discardableResult func removeRawRecords(batch: Int = 200) throws -> Int {
+        var ids = [Int64](), unread = 0
         try query("SELECT id FROM log WHERE \(Self.closedRaw) ORDER BY id") { ids.append(sqlite3_column_int64($0, 0)) }
         let decoder = PropertyListDecoder()
         for start in stride(from: 0, to: ids.count, by: batch) {
@@ -296,7 +298,7 @@ public final class RunJournal {
                     var kept = [Row]()
                     if kind == "data" {
                         // what cannot be read may hold a turn, so it stays
-                        guard let rows = try? decoder.decode([Row].self, from: payload(id)) else { continue }
+                        guard let rows = try? decoder.decode([Row].self, from: payload(id)) else { unread += 1; continue }
                         kept = rows.filter { $0.point != nil || $0.turn != nil || $0.withdrawn != nil }.map { Row(point: $0.point, turn: $0.turn, withdrawn: $0.withdrawn) }
                     }
                     if kept.isEmpty { try sql("DELETE FROM log WHERE id=\(id)") } else { try replace(id, encoder.encode(kept)) }
@@ -304,6 +306,7 @@ public final class RunJournal {
                 try sql("COMMIT")
             } catch { try? sql("ROLLBACK"); throw error }
         }
+        return unread
     }
 
     private func replace(_ id: Int64, _ data: Data) throws {
