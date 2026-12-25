@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 @testable import MosMapCore
 
 final class MapPackTests: XCTestCase {
@@ -20,14 +23,18 @@ final class MapPackTests: XCTestCase {
             try Data(text.utf8).write(to: url)
             urls.append(url)
         }
-        let hash = String(repeating: "0", count: 64)
-        #if canImport(CryptoKit)
-        throw XCTSkip("the hashes here are placeholders, run on Linux")
-        #else
-        let pack = MapPack(revision: revision, files: names.map { .init(name: $0, size: size ?? text.utf8.count, sha256: hash) })
+        let pack = MapPack(revision: revision, files: names.map { .init(name: $0, size: size ?? text.utf8.count, sha256: hash(text)) })
         let manifest = folder.appendingPathComponent(MapPack.manifest)
         try JSONEncoder().encode(pack).write(to: manifest)
         return urls + [manifest]
+    }
+
+    /// Without CryptoKit only the form of the hash is looked at.
+    private func hash(_ text: String) -> String {
+        #if canImport(CryptoKit)
+        return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        #else
+        return String(repeating: "0", count: 64)
         #endif
     }
 
@@ -41,9 +48,40 @@ final class MapPackTests: XCTestCase {
         XCTAssertEqual(try active(), "one")
         try MapPack.install(files("a2", "two"), in: maps) { _ in }
         XCTAssertEqual(try active(), "two")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: maps.appendingPathComponent("pack").path).count, 2)   // one folder and the pointer
+        XCTAssertEqual(try entries(), 3)       // the new folder, the one before it and the pointer
+        try MapPack.install(files("a3", "three"), in: maps) { _ in }
+        XCTAssertEqual(try entries(), 3)
         MapPack.deactivate(in: maps)
         XCTAssertNil(try active())
+    }
+
+    private func entries() throws -> Int {
+        try FileManager.default.contentsOfDirectory(atPath: maps.appendingPathComponent("pack").path).count
+    }
+
+    /// Folders that nothing points to: after a switch back, or left by an app that was closed during an install.
+    func testInstallRemovesAbandonedFolders() throws {
+        try MapPack.install(files("a1", "one"), in: maps) { _ in }
+        MapPack.deactivate(in: maps)
+        try FileManager.default.createDirectory(at: maps.appendingPathComponent("pack/a0-half"), withIntermediateDirectories: true)
+        try MapPack.install(files("a2", "two"), in: maps) { _ in }
+        XCTAssertEqual(try entries(), 2)
+        XCTAssertEqual(try active(), "two")
+    }
+
+    func testChangedContentOfTheSameSizeIsRejected() throws {
+        #if canImport(CryptoKit)
+        try MapPack.install(files("a1", "one"), in: maps) { _ in }
+        let damaged = try files("a2", "two")
+        let tiles = try XCTUnwrap(damaged.first { $0.lastPathComponent == "ski_at.pmtiles" })
+        try Data("tw0".utf8).write(to: tiles)
+        XCTAssertThrowsError(try MapPack.install(damaged, in: maps) { _ in }) {
+            XCTAssertEqual($0 as? MapPack.Problem, .damaged("ski_at.pmtiles"))
+        }
+        XCTAssertEqual(try active(), "one")
+        #else
+        throw XCTSkip("the hashes are only compared where CryptoKit exists")
+        #endif
     }
 
     func testAnyFailureKeepsTheOldPack() throws {
