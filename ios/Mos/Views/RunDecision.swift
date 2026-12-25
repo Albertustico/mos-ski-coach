@@ -29,11 +29,13 @@ struct RunDecision: View {
     @State private var failed = false
 
     var body: some View {
-        let answer = run.summary.confirmed
+        let answer = run.summary.confirmed, damaged = run.summary.damaged == true
         VStack(alignment: .leading, spacing: 13) {
             Label(title(answer), systemImage: answer == nil ? "questionmark.circle" : answer == true ? "checkmark.circle" : "minus.circle")
                 .font(MosFont.of(15, .medium))
-            Text(answer == nil
+            Text(answer == nil && damaged
+                 ? "The saved summary of this run is damaged, and an earlier answer may be lost. It stays out of totals, records and trophies until you decide. What was recorded is kept."
+                 : answer == nil
                  ? "No turns were detected, so this may have been a gondola or a bus. It stays out of totals, records and trophies until you decide."
                  : "You can change this at any time, or tap your answer again to take it back. The recording is kept either way.")
                 .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)

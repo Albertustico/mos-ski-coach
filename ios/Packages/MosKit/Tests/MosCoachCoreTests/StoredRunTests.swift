@@ -220,8 +220,60 @@ final class StoredRunTests: XCTestCase {
         XCTAssertEqual(read, o)
         let undone = try XCTUnwrap(StoredRun.summary(yes, confirmed: nil))
         XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: undone), o)
-        XCTAssertNil(StoredRun.summary(Data([1, 2]), confirmed: true))
-        XCTAssertNil(StoredRun.summary(Data("{}".utf8), confirmed: true))
+    }
+
+    /// A summary that cannot be read counts only after a clear answer, and the answer is kept with the old bytes.
+    func testDamagedSummaryNeverTurnsAnAnswerAround() throws {
+        var columns = RunSummary()
+        columns.turnCount = 4; columns.maxEdge = 40; columns.distance = 600; columns.descent = 110; columns.msi = 110
+        XCTAssertTrue(columns.countsInTotals)
+        func broken(_ change: (inout JSONValue) -> Void) throws -> Data {
+            var o = try JSONValue(columns)
+            o["turnCount"] = .string("?")
+            change(&o)
+            return try JSONEncoder().encode(o)
+        }
+        let no = StoredRun.remains(try broken { $0["confirmed"] = .bool(false) }, columns: columns)
+        XCTAssertFalse(no.countsInTotals); XCTAssertFalse(no.needsConfirmation)
+        let yes = StoredRun.remains(try broken { $0["confirmed"] = .bool(true) }, columns: RunSummary())
+        XCTAssertTrue(yes.countsInTotals)
+        let phone = StoredRun.remains(try broken { $0["phone"] = .object(["manual": .string("?")]) }, columns: columns)
+        XCTAssertNotNil(phone.phone); XCTAssertFalse(phone.countsInTotals); XCTAssertFalse(phone.measured)
+        XCTAssertNil(StoredRun.remains(try broken { $0["phone"] = .null }, columns: columns).phone)
+
+        let half = try JSONEncoder().encode(columns).dropLast(20)
+        for data in [Data(), Data([1, 2]), Data("[]".utf8), Data(half), try broken { _ in }] {
+            XCTAssertNil(StoredRun.summary(data))
+            let open = StoredRun.remains(data, columns: columns)
+            XCTAssertEqual(open.damaged, true)
+            XCTAssertTrue(open.needsConfirmation); XCTAssertFalse(open.countsInTotals)
+            XCTAssertNil(open.altoIQ); XCTAssertFalse(open.rated); XCTAssertEqual(open.descent, 110)
+            XCTAssertEqual(try open.known()["status"], .string("unconfirmed"))
+            var stored = data
+            for answer in [true, false, nil, true] {
+                stored = try XCTUnwrap(StoredRun.summary(stored, confirmed: answer))
+                XCTAssertNil(StoredRun.summary(stored), "still damaged")
+                let s = StoredRun.remains(stored, columns: columns)
+                XCTAssertEqual(s.confirmed, answer); XCTAssertEqual(s.countsInTotals, answer == true)
+                XCTAssertNil(s.altoIQ)
+                let o = try JSONDecoder().decode(JSONValue.self, from: stored)
+                if case .string(let old)? = o["damaged"] { XCTAssertEqual(Data(base64Encoded: old), data) } else { XCTAssertEqual(o["turnCount"], .string("?")) }
+            }
+        }
+    }
+
+    func testAProfileThatCannotBeReadIsNoEmptyOne() throws {
+        var m = CoachMemory(); m.runsTotal = 11
+        let data = try XCTUnwrap(StoredMemory.data(m)), other = try XCTUnwrap(StoredMemory.data(CoachMemory()))
+        for (rows, expected, save) in [([], .absent, true), ([Data()], .absent, true), ([data], .usable(m), true), ([data, data], .usable(m), true),
+                                       ([Data([1])], .undecodable, false), ([data, other], .ambiguous, false), (nil, .inaccessible, false)] as [([Data]?, StoredMemory, Bool)] {
+            let found = StoredMemory(rows)
+            XCTAssertEqual(found, expected)
+            XCTAssertEqual(found.maySave, save); XCTAssertEqual(found.problem == nil, save)
+            XCTAssertEqual(found.memory.runsTotal, expected == .usable(m) ? 11 : 0)
+        }
+        m.targets.rollRate.value = .nan
+        XCTAssertNil(StoredMemory.data(m), "the old bytes stay")
     }
 
     func testExportMarksDescentsThatDoNotCount() throws {

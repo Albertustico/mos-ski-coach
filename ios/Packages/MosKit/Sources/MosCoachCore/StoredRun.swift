@@ -20,12 +20,28 @@ public enum StoredRun {
     }
 
     /// Stored summary with the rider's answer whether this was a ski run, nil takes the answer back. Every other value stays as it is,
-    /// also one that this version does not know. nil if the summary is damaged.
+    /// also one that this version does not know. A damaged summary keeps its bytes too: what is no JSON any more goes along as a whole.
     public static func summary(_ data: Data, confirmed: Bool?) -> Data? {
-        guard (try? JSONDecoder().decode(RunSummary.self, from: data)) != nil,
-              var o = try? JSONDecoder().decode(JSONValue.self, from: data) else { return nil }
+        var o = JSONValue.object(["damaged": .string(data.base64EncodedString())])
+        if let read = try? JSONDecoder().decode(JSONValue.self, from: data), case .object = read { o = read }
         o["confirmed"] = confirmed.map { .bool($0) }
         return try? JSONEncoder().encode(o)
+    }
+
+    /// What is left of a summary that cannot be read: `columns`, which the database holds a second time, and from the bytes only what says
+    /// whether the run counts and how it was recorded.
+    public static func remains(_ data: Data, columns: RunSummary) -> RunSummary {
+        var s = columns
+        s.hasGap = true
+        s.damaged = true
+        guard let o = try? JSONDecoder().decode(JSONValue.self, from: data) else { return s }
+        if case .bool(let answer)? = o["confirmed"] { s.confirmed = answer }
+        if case .bool(let cut)? = o["interrupted"] { s.interrupted = cut }
+        if let phone = o["phone"], phone != .null {
+            // even if its values are lost: the boots measured nothing in this run
+            s.phone = (try? JSONEncoder().encode(phone)).flatMap { try? JSONDecoder().decode(PhoneSummary.self, from: $0) } ?? PhoneSummary()
+        }
+        return s
     }
 
     /// Reads a value in which numbers can be null.
