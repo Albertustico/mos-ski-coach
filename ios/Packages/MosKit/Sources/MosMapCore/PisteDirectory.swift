@@ -174,6 +174,7 @@ public struct PisteDirectory: Sendable {
 
     public struct Place: Equatable, Sendable {
         public var lat, lon: Double
+        public init(lat: Double, lon: Double) { self.lat = lat; self.lon = lon }
     }
 
     /// The lines of one piste or lift, to draw on the map.

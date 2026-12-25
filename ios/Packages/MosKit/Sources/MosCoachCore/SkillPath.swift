@@ -153,6 +153,8 @@ public extension Discipline {
                       "Drill without a level. The app does not know which line is safe.")]
         }
     }
+    /// The documented cards of the style and then the own skills that have no counterpart there.
+    var cards: [PathSkill] { path + extras }
     /// Own skills that have no counterpart in the documented path. Their levels stay available.
     var extras: [PathSkill] {
         let shown = Set(path.compactMap(\.skill))
