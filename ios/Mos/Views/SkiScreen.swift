@@ -269,12 +269,16 @@ struct SkiScreen: View {
                         Button { stop = true } label: { Label("STOP", systemImage: "stop.circle") }.buttonStyle(MainPillStyle(outlined: true)).tint(MosColor.recording)
                     }
                 } else {
+                    // why START waits: the last day is being saved, or a recording still needs "Save anyway" or "Discard"
+                    if let waits = model.startWaits {
+                        Text(waits).font(MosFont.of(13)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
+                    }
                     Button { begin() } label: {
                         HStack(spacing: 10) {
                             Circle().fill(.white.opacity(0.45)).frame(width: 17, height: 17).padding(3).overlay(Circle().stroke(.white, lineWidth: 1.5))
-                            Text(RawDataCleaner.shared.working ? "DELETING RAW DATA" : "START")
+                            Text(RawDataCleaner.shared.working ? "DELETING RAW DATA" : model.isSaving ? "SAVING" : "START")
                         }
-                    }.buttonStyle(MainPillStyle()).disabled(RawDataCleaner.shared.working).opacity(RawDataCleaner.shared.working ? 0.5 : 1)
+                    }.buttonStyle(MainPillStyle()).disabled(startBlocked).opacity(startBlocked ? 0.5 : 1)
                 }
             }.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
         }
@@ -285,8 +289,10 @@ struct SkiScreen: View {
         .overlay(alignment: .topLeading) { MapCredit().offset(y: -26).opacity(tall ? 0 : 1) }
     }
 
+    private var startBlocked: Bool { RawDataCleaner.shared.working || model.startWaits != nil }
+
     private func begin() {
-        guard !RawDataCleaner.shared.working else { return }
+        guard !startBlocked else { return }
         withAnimation(.spring(duration: 0.35)) { model.toggleSession() }
     }
 
@@ -367,7 +373,7 @@ struct SensorsMissing: View {
                 Text("\(SensorPair.connected(model)) of 2 found. Without both sensors there is no \(ScoreName.title) and no technique value.")
                     .font(MosFont.of(14)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
                 Button("CONNECT SENSORS") { close(); connect() }.buttonStyle(MainPillStyle())
-                Button("RECORD WITH THE IPHONE") { model.recordOnceWithPhone() }.buttonStyle(MainPillStyle(outlined: true)).disabled(RawDataCleaner.shared.working)
+                Button("RECORD WITH THE IPHONE") { model.recordOnceWithPhone() }.buttonStyle(MainPillStyle(outlined: true)).disabled(RawDataCleaner.shared.working || model.startWaits != nil)
                 Text("The iPhone then measures this recording only. Next time Alto uses the boot sensors again.")
                     .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
                 Button(action: close) {

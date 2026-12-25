@@ -274,14 +274,17 @@ struct SkiView: View {
 
     private func startButton(compact: Bool) -> some View {
         Button {
-            if model.active { confirmStop = true } else if !RawDataCleaner.shared.working { model.toggleSession() }
+            if model.active { confirmStop = true } else if !RawDataCleaner.shared.working, model.startWaits == nil { model.toggleSession() }
         } label: {
-            Text(model.active ? "STOP" : RawDataCleaner.shared.working ? "WAIT" : "START")
+            Text(model.active ? "STOP" : model.isSaving ? "SAVING" : RawDataCleaner.shared.working || model.startWaits != nil ? "WAIT" : "START")
                 .font(MosFont.of(26, .bold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: compact ? .infinity : 120, minHeight: compact ? 76 : 120)
                 .background(model.active ? MosColor.recording : MosColor.iceBlue, in: RoundedRectangle(cornerRadius: compact ? 28 : 60, style: .continuous))
+                .opacity(!model.active && model.startWaits != nil ? 0.5 : 1)
         }
+        .disabled(!model.active && model.startWaits != nil)
+        .accessibilityHint(model.active ? "" : model.startWaits ?? "")
     }
 }
 
