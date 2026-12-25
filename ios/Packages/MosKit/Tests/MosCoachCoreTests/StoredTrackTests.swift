@@ -16,18 +16,33 @@ final class StoredTrackTests: XCTestCase {
 
     func testALostOrChangedRowIsSeen() {
         for (kind, row) in [(1, 32), (2, 40), (3, 55)] {
-            let points = track(100, kind: kind), data = StoredTrack.data(points)
-            XCTAssertEqual(data[13], UInt8(kind))
+            let points = track(100, kind: kind), raw = TrackCodec.encode(points), data = StoredTrack.data(points)
+            // Apple devices compress the codec data. There a changed or added byte may leave the points as they were.
+            let compressed = data.dropFirst(13).starts(with: Data("bvx".utf8))
+            XCTAssertEqual(raw.first, UInt8(kind))
+            if !compressed { XCTAssertEqual(data.dropFirst(13), raw) }
+            func check(_ d: Data, _ note: String) {
+                let stored = StoredTrack(d)
+                if compressed, case .verified(let same) = stored { return XCTAssertEqual(TrackCodec.encode(same), raw, note) }
+                XCTAssertEqual(stored.status, .damaged, note)
+                XCTAssertNil(StoredRun.track(d), note)
+            }
             guard case .verified(let back) = StoredTrack(data) else { return XCTFail("\(kind)") }
             XCTAssertEqual(back.count, 100)
             // no shorter piece passes, also not one that ends with a row
-            for n in 1..<data.count { XCTAssertEqual(StoredTrack(data.prefix(n)).status, .damaged, "\(kind) \(n)") }
-            XCTAssertEqual(StoredTrack(data + data.suffix(row)).status, .damaged)
-            for at in stride(from: 1, to: data.count, by: 7) {
+            for n in 1..<data.count { check(data.prefix(n), "\(kind) \(n)") }
+            check(data + data.suffix(row), "\(kind) longer")
+            // the head of 100 points with the points of 99, whole or compressed
+            XCTAssertEqual(StoredTrack(data.prefix(13) + StoredTrack.data(Array(points.dropLast())).dropFirst(13)).status, .damaged)
+            for at in 1..<13 {
                 var bad = data
                 bad[at] ^= 4
-                XCTAssertEqual(StoredTrack(bad).status, .damaged, "\(kind) \(at)")
-                XCTAssertNil(StoredRun.track(bad))
+                XCTAssertEqual(StoredTrack(bad).status, .damaged, "\(kind) head \(at)")
+            }
+            for at in stride(from: 13, to: data.count, by: 7) {
+                var bad = data
+                bad[at] ^= 4
+                check(bad, "\(kind) \(at)")
             }
         }
     }
