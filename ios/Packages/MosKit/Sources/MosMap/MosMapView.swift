@@ -384,8 +384,13 @@ public struct MosMapView: UIViewRepresentable {
             }
             // somebody who stands still has a track without size
             sw.latitude -= 0.0005; sw.longitude -= 0.0005; ne.latitude += 0.0005; ne.longitude += 0.0005
+            // some maps reach under the status bar, the track must not end behind the Dynamic Island
+            let window = v.window
+            let covered = MapFit.extraTop(windowInset: Double(window?.safeAreaInsets.top ?? 0),
+                                          mapTop: Double(window.map { v.convert(v.bounds, to: $0).minY } ?? 0),
+                                          viewInset: Double(v.safeAreaInsets.top), applied: Double(v.contentInset.top))
             v.setVisibleCoordinateBounds(MLNCoordinateBounds(sw: sw, ne: ne),
-                                         edgePadding: UIEdgeInsets(top: 40, left: 40, bottom: 40, right: 40),
+                                         edgePadding: UIEdgeInsets(top: 40 + CGFloat(covered), left: 40, bottom: 40, right: 40),
                                          animated: false, completionHandler: nil)
         }
     }
