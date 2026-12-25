@@ -58,7 +58,7 @@ public enum GPXImport {
         var segments = [[ImportedTrack.Point]]()
         var name = "", date: Date?
         private var open = [ImportedTrack.Point]()
-        private var count = 0, path = [String](), text = ""
+        private var count = 0, dated = false, path = [String](), text = ""
 
         /// A stretch of one point is no line.
         func close() {
@@ -89,7 +89,8 @@ public enum GPXImport {
             path.removeLast()
             let parent = path.last
             if element == "name", name.isEmpty, parent == "trk" || parent == "rte" || parent == "metadata" { name = text }
-            if element == "time", date == nil, parent == "trkpt" || parent == "rtept" {
+            if element == "time", !dated, parent == "trkpt" || parent == "rtept" {
+                dated = true        // a file with unreadable times would otherwise try all of them
                 let stamp = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let plain = ISO8601DateFormatter(), fraction = ISO8601DateFormatter()
                 fraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
