@@ -133,7 +133,7 @@ final class FlowTests: XCTestCase {
     }
 
     /// At home only the leg moves. That is no descent, and nothing may be saved without asking.
-    /// The demo saves its recording 12 s after the report if nobody discards it. XCTest runs the tests by name, so this one
+    /// The demo saves its recording some time after the report if nobody discards it. XCTest runs the tests by name, so this one
     /// comes after those that need an empty history: a recording left behind here must not fail them as well.
     @MainActor func testStandingAtHomeIsNoRun() throws {
         launch("-skiStill", "YES")
