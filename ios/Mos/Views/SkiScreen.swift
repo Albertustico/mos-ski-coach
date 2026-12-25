@@ -252,6 +252,7 @@ struct SkiScreen: View {
                     if model.active && model.mode != .track { quickControls }
                     if let recap = model.recap { LastRunCard(recap: recap) }
                     if model.active && !model.usesPhone { DoubtNotice() }
+                    if model.active && !model.paused && !model.usesPhone { CalibrationNotice() }
                     if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem ?? (model.active ? model.batteryNotice : nil)) {
                         Text(problem).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -334,6 +335,19 @@ private struct FocusModeButton: View {
 private struct DoubtNotice: View {
     @Environment(AppModel.self) private var model
     var body: some View { if model.live.mountDoubt { MountDoubt() } }
+}
+private struct CalibrationNotice: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        // a doubt about the mounting and missing data have their own notices
+        let lines = model.live.mountDoubt || model.live.stale ? [] : CalibrationHint.lines(model.live.calibration)
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(lines, id: \.self) { Text($0).font(MosFont.of(13, .medium)) }
+                Text("Turns are scored once both boots are calibrated.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+        }
+    }
 }
 
 /// The last run at a stop, on the lift and after STOP: score, why it changed, and what to do next. It goes when the next run begins.
