@@ -585,6 +585,11 @@
   "{n} percent": "{n} Prozent",
   "{n} degrees per second": "{n} Grad pro Sekunde",
   "Tip both boots a little more all the way to the middle of the turn.": "Kipp beide Schuhe bis zur Mitte des Schwungs nach und nach etwas mehr.",
-  "Make left and right turns the same length.": "Fahr Links- und Rechtsschwünge gleich lang."
+  "Make left and right turns the same length.": "Fahr Links- und Rechtsschwünge gleich lang.",
+  "New best for {name}, up {n} point.": "Neuer Bestwert, {name}: {n} Punkt mehr.",
+  "{n} point to your best for {name}.": "Noch {n} Punkt bis zu deinem Bestwert, {name}.",
+  "Your left turns had {n} degrees of edge, your right turns {m}.": "Deine Linksschwünge hatten {n} Grad Kantwinkel, deine Rechtsschwünge {m}.",
+  "If the slope was even, make both sides feel the same.": "War der Hang gleichmäßig, dann lass sich beide Seiten gleich anfühlen.",
+  "On an even slope, finish both turns the same way.": "Fahr auf gleichmäßigem Hang beide Schwünge gleich zu Ende."
  }
 }

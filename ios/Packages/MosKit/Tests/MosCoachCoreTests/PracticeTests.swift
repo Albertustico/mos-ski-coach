@@ -426,6 +426,53 @@ final class PracticeTests: XCTestCase {
         XCTAssertNil(timed([95, 96, 94, 92], uneven, prior: again).variant, "the run before had something to correct")
     }
 
+    /// Good areas say nothing about one side that is skied differently.
+    func testTwoSidesThatDifferAreNamed() {
+        func run(_ left: Double, _ right: Double, _ scores: [Double] = [95, 90, 95, 92], rights: Int = 10, prior: LiftReview? = nil) -> LiftReview {
+            var r = review(150, scores, nil)
+            let turns = (0..<20).map { i -> TurnMetrics in
+                var m = TurnMetrics(); m.isRight = i % 2 == 0 && i/2 < rights; m.maxEdge = m.isRight ? right : left; m.duration = 1.4; return m
+            }
+            r.analyze(turns, prior: prior)
+            return r
+        }
+        let r = run(29, 48)
+        XCTAssertEqual(r.advice, "Your left turns had 29 degrees of edge, your right turns 48. If the slope was even, make both sides feel the same.")
+        XCTAssertNil(r.drill)
+        XCTAssertEqual(r.tasks(in: .flow), [], "no recording says that nothing has to change")
+        XCTAssertEqual(run(29, 48, prior: r).advice, "Your left turns had 29 degrees of edge, your right turns 48. On an even slope, finish both turns the same way.")
+        for alike in [run(40, 48), run(8, 12), run(29, 48, rights: 3)] {
+            XCTAssertNil(alike.sides)
+            XCTAssertEqual(alike.advice, "All four areas were good. Ski the next run the same way.")
+        }
+        XCTAssertEqual(run(29, 48, [50, 90, 95, 92]).focus, .balance, "an area that is not good comes first")
+        XCTAssertFalse(run(29, 48, [50, 90, 95, 92]).advice!.contains("left turns"))
+        XCTAssertNil(run(40, 48, prior: r).variant, "the run before had another theme")
+    }
+
+    func testAPointNeedsNoReason() {
+        func text(_ iq: Int, _ now: [Double]) -> LiftReview {
+            var r = LiftReview(iq: iq, previous: 120, left: nil, right: nil, scores: now)
+            r.previousScores = [80, 80, 80, 80]
+            r.context = ScoreContext(version: AltoScore.currentVersion, discipline: .carving, conditions: "", contract: ScoreContract.standard.id)
+            return r
+        }
+        XCTAssertEqual(text(121, [82, 80, 80, 80]).change, "1 point up.")
+        XCTAssertEqual(text(120, [90, 70, 80, 80]).change, "Unchanged. Balance added 5 points. Edging cost 5 points.")
+        XCTAssertEqual(text(118, [80, 80, 80, 73]).change, "2 points down. Rhythm cost 2 points.")
+        let why = LiftReview.answer("Why was it lower?", review: text(119, [78, 80, 80, 80]), temperatures: [])
+        XCTAssertTrue(why?.contains("1 point down. Balance cost 1 point.") == true, "asked for, it is said: \(why ?? "-")")
+    }
+
+    func testOnePointIsSingular() {
+        var r = LiftReview(iq: 121, previous: nil, left: nil, right: nil, scores: [80, 80, 80, 80])
+        r.context = ScoreContext(version: AltoScore.currentVersion, discipline: .carving, conditions: "", contract: ScoreContract.standard.id)
+        r.recordBefore = 122
+        XCTAssertEqual(r.recordLines().last, "1 point to your best for carving.")
+        r.recordBefore = 120
+        XCTAssertEqual(r.recordLines().last, "New best for carving, up 1 point.")
+    }
+
     /// 40 of the 100 parts of rhythm are the time of the edge change. Long turns take longer there, and nobody is asked to hurry.
     func testEvenTurnsAreNotAskedForRhythm() {
         let long = timed([95, 96, 94, 70], Array(repeating: 2.4, count: 20))

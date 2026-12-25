@@ -9,6 +9,7 @@ public struct WhatsNew: Equatable, Sendable {
         WhatsNew(number: 4, title: "Less repetition from the coach", lines: [
             "After a run the voice no longer repeats your strongest area if it is the same as before. The screen still shows it.",
             "The same advice twice in a row now comes in other words.",
+            "If your left and right turns were clearly different, the coach says so after a good run.",
             "With the studio voice, the first review of a session begins with your first name."
         ]),
         WhatsNew(number: 3, title: "Turn details", lines: [

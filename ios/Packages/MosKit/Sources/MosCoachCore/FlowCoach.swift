@@ -176,6 +176,8 @@ public struct LiftReview: Codable, Sendable {
     public var edgeGap: Bool?
     /// The turns took about the same time. nil: not measured, or saved by an older version.
     public var evenTiming: Bool?
+    /// Median edge angle of the outside boot in left and in right turns, only if the two sides are clearly apart. nil: alike or not known.
+    public var sides: [Double]?
     /// The area the rider chose, otherwise that of the run before. It stays the focus if another one is hardly lower.
     public var usual: SkillAxis?
     /// Which wording of the advice is due, see `SkillAxis.advices`. nil: the first one.
@@ -191,9 +193,10 @@ public struct LiftReview: Codable, Sendable {
         if valid.count >= 6 {
             lateSwitch = lag.count*2 >= valid.count && (OfflineCoach.median(lag) ?? 0) > 140
             evenTiming = Self.isEven(durations)
+            sides = Self.unlike(valid)
         }
         // the same theme as last time: say it another way
-        variant = prior.flatMap { $0.focus == focus && (focus != nil || $0.theme == .keep && theme == .keep) ? ($0.variant ?? 0) + 1 : nil }
+        variant = prior.flatMap { $0.focus == focus && (focus != nil || theme != nil && $0.theme == theme) ? ($0.variant ?? 0) + 1 : nil }
         guard valid.count >= 6 else { return }
         let same = prior.flatMap { p in context.flatMap { $0.comparable(to: p.context) ? p : nil } }
         previous = same?.iq
@@ -227,6 +230,13 @@ public struct LiftReview: Codable, Sendable {
         guard let period = OfflineCoach.median(durations), period > 0 else { return nil }
         return durations.reduce(0) { $0 + abs($1-period) }/Double(durations.count)/period
     }
+    /// A quarter and 8 degrees apart, from four turns to each side. The limits are assumptions, not checked on snow.
+    static func unlike(_ turns: [TurnMetrics]) -> [Double]? {
+        let left = turns.filter { !$0.isRight }.map(\.maxEdge), right = turns.filter(\.isRight).map(\.maxEdge)
+        guard min(left.count, right.count) >= 4, let l = OfflineCoach.median(left), let r = OfflineCoach.median(right),
+              abs(l-r) >= 8, min(l, r) <= 0.75*max(l, r) else { return nil }
+        return [l, r]
+    }
     static func isEven(_ durations: [Double]) -> Bool? { spread(durations).map { $0 < 0.08 } }
     /// The one area to work on: the lowest score. If all are good, only skis that change their edges one after the other are left.
     /// If the turns are even, a low rhythm comes from the time of the edge change alone. Long turns take longer there, and nobody
@@ -237,10 +247,10 @@ public struct LiftReview: Codable, Sendable {
         return score(low) < Self.good ? low : lateSwitch == true ? .rotary : nil
     }
     /// What the words, the recording, the exercise and the idea for the next run are about. One run gets one theme.
-    enum Theme: Equatable { case area(SkillAxis), switching, edgeGap, keep }
+    enum Theme: Equatable { case area(SkillAxis), switching, edgeGap, sides, keep }
     var theme: Theme? {
         guard !scores.isEmpty else { return nil }
-        guard let focus else { return .keep }
+        guard let focus else { return sides == nil ? .keep : .sides }
         guard focus == .rotary else { return .area(focus) }
         return lateSwitch == true ? .switching : edgeGap == true ? .edgeGap : .area(focus)
     }
@@ -258,10 +268,16 @@ public struct LiftReview: Codable, Sendable {
     /// `headline` nil: focus mode. `unmeasured`: stands in for the evidence if there is none.
     func words(_ headline: String?, unmeasured: String?) -> [String] {
         guard let high = scores.indices.max(by:{scores[$0] < scores[$1]}) else { return [] }
-        let tip = focus.map { "\(evidence ?? unmeasured ?? "") \($0.advice(variant ?? 0))" }
+        let tip = focus == nil && sides?.count == 2 ? sidesTip(sides!) : focus.map { "\(evidence ?? unmeasured ?? "") \($0.advice(variant ?? 0))" }
             ?? (scores.allSatisfy { $0 >= Self.good } ? "All four areas were good." : "Your turns were even and the other areas were good.")
                 + ((variant ?? 0) % 2 == 1 ? " Nothing to change." : " Ski the next run the same way.")
         return [headline, "Your strongest area was \(SkillAxis.allCases[high].rawValue).", tip, drill.map(Self.offer)].compactMap { $0 }
+    }
+    /// The areas are good, but one side is skied differently. Both sides are named, none of them as the better one: a slope that
+    /// falls to one side has the same effect.
+    private func sidesTip(_ s: [Double]) -> String {
+        "Your left turns had \(Int(s[0].rounded())) degrees of edge, your right turns \(Int(s[1].rounded())). "
+            + ((variant ?? 0) % 2 == 1 ? "On an even slope, finish both turns the same way." : "If the slope was even, make both sides feel the same.")
     }
     /// The strongest area is the same as in the comparable run before. The voice then leaves it out, the screen still shows it.
     public var strengthRepeats: Bool {
@@ -275,21 +291,30 @@ public struct LiftReview: Codable, Sendable {
     public var change: String? {
         guard let previous else { return nil }
         let trend = iq == previous ? "Unchanged." : "\(points(abs(iq-previous))) \(iq > previous ? "up" : "down")."
-        return [trend, reason].compactMap { $0 }.joined(separator:" ")
+        return [trend, isNotable ? reason : nil].compactMap { $0 }.joined(separator:" ")
     }
-    private func points(_ n: Int) -> String { "\(n) point\(n == 1 ? "" : "s")" }
+    /// A point more or less needs no reason, unless two areas moved against each other.
+    private var isNotable: Bool {
+        guard let previous else { return false }
+        return abs(iq-previous) >= 2 || worth?.contains { abs($0) >= 2 } == true
+    }
+    /// What each area gave or took since the last comparable run, in points of the score. nil: the weights are not known.
+    private var worth: [Double]? {
+        guard let old = previousScores, old.count == 4, scores.count == 4, let contract = ScoreContract.named(context?.contract) else { return nil }
+        return (0..<4).map { 1.6*(scores[$0]-old[$0])*contract.weights[$0] }
+    }
+    func points(_ n: Int) -> String { "\(n) point\(n == 1 ? "" : "s")" }
     /// Why the score changed since the last comparable run: what the areas gave and took by the weights of the score.
     /// nil: there is no such run. Without known weights only the area that changed most, which is no cause.
     public var reason: String? {
         guard let previous, let old = previousScores, old.count == 4, scores.count == 4 else { return nil }
         let changes = (0..<4).map { scores[$0]-old[$0] }
         func name(_ i: Int) -> String { SkillAxis.allCases[i].rawValue }
-        guard let contract = ScoreContract.named(context?.contract) else {
+        guard let worth else {
             let sign = Double((iq-previous).signum())
             guard let i = changes.indices.max(by:{sign*changes[$0] < sign*changes[$1]}), sign*changes[i] > 0 else { return nil }
             return "The biggest measured change was \(name(i)), from \(Int(old[i].rounded())) to \(Int(scores[i].rounded()))."
         }
-        let worth = zip(changes, contract.weights).map { 1.6*$0*$1 }
         guard let up = worth.indices.max(by:{worth[$0] < worth[$1]}), let down = worth.indices.min(by:{worth[$0] < worth[$1]}) else { return nil }
         let gain = Int(worth[up].rounded()), loss = -Int(worth[down].rounded())
         if gain < 1 && loss < 1 { return previous == iq ? nil : "No area changed by more than a point." }
@@ -315,7 +340,7 @@ public struct LiftReview: Codable, Sendable {
         if has("warum","why","lower","niedrig") {
             if hidingScore { return ScoreCurtain.answer }
             if review.previous == nil { return review.parts[0] + " There is no comparable earlier run." }
-            return ([review.parts[0]] + review.parts(in: mode).dropFirst(2)).joined(separator:" ")
+            return ([review.parts[0]] + (review.isNotable ? [] : [review.reason].compactMap { $0 }) + review.parts(in: mode).dropFirst(2)).joined(separator:" ")
         }
         let parts = review.parts(in: mode, hidingScore: hidingScore)
         if has("train","next","näch") { return parts.dropFirst(hidingScore ? 1 : 2).joined(separator:" ") }
@@ -338,6 +363,7 @@ public struct LiftBuilder {
         switch review.theme {
         case nil: return nil
         case .switching: return .nextSwitch
+        case .sides: return nil     // no recording speaks about one side only
         case .keep: return .nextKeep
         case .area(.balance): return .nextBalance
         case .area(.edging): return .nextEdging

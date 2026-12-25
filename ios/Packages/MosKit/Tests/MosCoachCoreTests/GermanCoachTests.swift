@@ -45,6 +45,14 @@ final class GermanCoachTests: XCTestCase {
     }
 
     func testTheReviewOfARunHasGermanWords() {
+        for variant in 0..<2 {
+            var r = LiftReview(iq: 121, previous: nil, left: nil, right: nil, scores: [90, 91, 92, 93])
+            r.sides = [28.6, 48]; r.variant = variant
+            for part in r.parts { check(part) }
+            r.context = ScoreContext(version: AltoScore.currentVersion, discipline: .carving, conditions: "", contract: nil)
+            for before in [120, 122] { r.recordBefore = before; r.recordLines().forEach { check($0) } }
+        }
+        XCTAssertEqual(german.say("Your left turns had 29 degrees of edge, your right turns 48."), "Deine Linksschwünge hatten 29 Grad Kantwinkel, deine Rechtsschwünge 48.")
         for scores in [[60.0, 90, 90, 90], [90, 60, 90, 90], [90, 90, 60, 90], [90, 90, 90, 60], [90, 91, 92, 93]] {
             for (iq, previous) in [(100, nil), (100, 100), (101, 100), (99, 100), (120, 100), (90, 100)] as [(Int, Int?)] {
                 for variant in 0..<4 {
