@@ -243,7 +243,8 @@ struct RootView: View {
     /// Screens for the simulator views in .github/workflows/ios.yml. Number 9 and up use made-up runs that exist only in debug builds.
     /// 0 to 21 main screens, 22 to 48 more screens and incomplete data, 49 to 54 without any run again,
     /// 55 and 56 the 3D motion with and without usable data, 57 to 63 a staged recording with boot sensors,
-    /// 64 the full screen video, 65 to 67 season views, 68 the 3D motion of a run saved without the pose of the boots, 69 the day note.
+    /// 64 the full screen video, 65 to 67 season views, 68 the 3D motion of a run saved without the pose of the boots, 69 the day note,
+    /// 70 the lesson of a moguls card.
     private func review() {
         let d = UserDefaults.standard
         if d.bool(forKey: "checkMotion") {
@@ -252,7 +253,7 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...69).contains(id) else { return }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...70).contains(id) else { return }
         if (49...54).contains(id) { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
         if id >= 22 { model.mode = .flow }
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }

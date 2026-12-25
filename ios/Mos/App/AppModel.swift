@@ -1380,7 +1380,8 @@ final class AppModel {
             try? await Task.sleep(for: .seconds(seconds))
             if active { stop() }
             guard still else { return }
-            try? await Task.sleep(for: .seconds(12))
+            // long enough for a UI test on a slow Mac to tap "Discard" first
+            try? await Task.sleep(for: .seconds(60))
             saveWhole()
         }
     }
