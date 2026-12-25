@@ -384,9 +384,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      # the pictures so far, if the run was stopped before the uploads above
+      # the pictures so far, if the run was stopped before the uploads above or the motion test failed
       - uses: actions/upload-artifact@v4
-        if: cancelled()
+        if: cancelled() || steps.motion.outputs.ready != 'yes'
         with:
           name: simulator
           path: |
