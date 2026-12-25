@@ -1,4 +1,4 @@
-# Everything that needs a Mac in one job, because a free Mac is hard to get: core tests, IPA and simulator views.
+# Everything that needs a Mac in one job, because a free Mac is hard to get: IPA, core tests and simulator views.
 # A failed step does not stop the independent ones, and logs, results and finished pictures are always kept.
 name: iOS
 on:
@@ -40,31 +40,103 @@ jobs:
           xcode-version: latest-stable
       - name: Prepare
         id: prepare
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN: 2.49.1
         run: |
+          set -o pipefail
           mkdir -p build
-          { sw_vers; uname -m; xcodebuild -version; swift --version; } 2>&1 | tee build/tools.txt
-          brew install xcodegen
+          {
+            git rev-parse HEAD; sw_vers; uname -m; sysctl hw.ncpu hw.memsize vm.swapusage; df -h /
+            xcodebuild -version; swift --version
+          } 2>&1 | tee build/tools.txt
+          # the finished program of the XcodeGen project for both kinds of Mac: on Intel, Homebrew would compile it for a long time
+          release=repos/yonaskolb/XcodeGen/releases/tags/$XCODEGEN
+          digest=$(gh api "$release" --jq '.assets[] | select(.name == "xcodegen.zip") | .digest')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN/xcodegen.zip"
+          echo "${digest#sha256:}  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c - | tee -a build/tools.txt
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          tool=$RUNNER_TEMP/xcodegen/bin/xcodegen
+          lipo -archs "$tool" | tee -a build/tools.txt
+          "$tool" --version | tee -a build/tools.txt | grep -F "$XCODEGEN"
+          echo "$digest" >> build/tools.txt
+          dirname "$tool" >> "$GITHUB_PATH"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-prepare
+          path: ios/build/*.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
-      - name: Core tests
-        id: tests
-        timeout-minutes: 30
-        run: |
-          set -o pipefail
-          swift test --package-path Packages/MosKit --filter "MosFusionTests|MosCoachCoreTests" 2>&1 | tee build/core-tests.log
-
-      # the app
-      - name: Archive without signing
-        id: archive
+      # the app: compiled file by file in the background, so that a hanging compiler is named and stopped (ci/watch_build.py)
+      # and the logs are uploaded while the build runs. They survive when GitHub loses the Mac.
+      - name: Start the iPhone build
+        id: start
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        timeout-minutes: 45
         run: |
-          set -o pipefail
-          xcodegen generate
-          xcodebuild -project Mos.xcodeproj -scheme Mos -sdk iphoneos -configuration Release \
+          xcodegen generate --spec device.yml
+          python3 -I ci/watch_build.py start build/xcodebuild.log \
+            xcodebuild -project Mos.xcodeproj -scheme Mos -sdk iphoneos -configuration Release \
             -archivePath build/Mos.xcarchive -resultBundlePath build/archive.xcresult \
             -IDEBuildingContinueBuildingAfterErrors=YES \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive 2>&1 \
-            | tee build/xcodebuild.log
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 1 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 2 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 3 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 4 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 5 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 6 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 7 }
+      - uses: ./ios/ci/wait
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 12
+        with: { part: 8 }
+      - name: Archive without signing
+        id: archive
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          python3 -I ci/watch_build.py result 1 || { tail -40 build/xcodebuild.log; exit 1; }
+          grep 'ARCHIVE SUCCEEDED' build/xcodebuild.log
+      - name: Find the phase in which the compiler hangs
+        if: ${{ !cancelled() && steps.archive.outcome == 'failure' }}
+        timeout-minutes: 20
+        run: python3 -I ci/watch_build.py explain
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.archive.outcome == 'failure' }}
+        with:
+          name: logs-iphone-build-result
+          path: |
+            ios/build/*.log
+            ios/build/*.txt
+            ios/build/hang
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Set the map download address
         id: address
         if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
@@ -73,6 +145,8 @@ jobs:
           BASE="https://github.com/${{ github.repository }}/releases/download/maps-v1/"
           /usr/libexec/PlistBuddy -c "Set :MosMapDownloadBase $BASE" "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :MosMapDownloadBase" "$APP/Info.plist"
+          # which commit is in this app
+          /usr/libexec/PlistBuddy -c "Add :AltoCommit string $GITHUB_SHA" "$APP/Info.plist"
       - name: Check that the offline data is in the app
         id: content
         if: ${{ !cancelled() && steps.address.outcome == 'success' }}
@@ -106,6 +180,21 @@ jobs:
           name: Mos.ipa
           path: ios/Mos.ipa
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Core tests
+        id: tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          swift test --package-path Packages/MosKit --filter "MosFusionTests|MosCoachCoreTests" 2>&1 | tee build/core-tests.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-core-tests
+          path: ios/build/core-tests.log
+          if-no-files-found: ignore
           retention-days: 14
 
       # The debug build also runs after a failed archive: it compiles the review views and names errors file by file.
@@ -250,6 +339,7 @@ jobs:
             ios/build/*.log
             ios/build/*.txt
             ios/build/*.xcresult
+            ios/build/hang
             ios/build/crashes
           if-no-files-found: ignore
           retention-days: 14

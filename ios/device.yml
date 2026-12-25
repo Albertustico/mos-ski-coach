@@ -1,0 +1,11 @@
+# The iPhone build in .github/workflows/ios.yml. The app is the same as in project.yml.
+# Release compiles the app file by file with the same -O, so a compiler that hangs can be named by its file.
+include:
+  - project.yml
+targets:
+  Mos:
+    settings:
+      configs:
+        Release:
+          SWIFT_COMPILATION_MODE: singlefile
+          SWIFT_ENABLE_BATCH_MODE: "NO"

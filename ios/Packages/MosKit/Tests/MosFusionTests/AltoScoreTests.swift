@@ -22,6 +22,14 @@ final class AltoScoreTests: XCTestCase {
         }
     }
     private func same(_ n: Int, _ level: Double) -> [Double] { Array(repeating: level, count: n) }
+    /// Forty different levels. In typed steps, because Xcode gives up on type-checking the sum as a single expression.
+    private func unevenLevels() -> [Double] {
+        (0..<40).map { (i: Int) -> Double in
+            let wave: Double = 30 * sin(Double(i) * 0.7)
+            let step = Double(i % 5)
+            return 50 + wave + step
+        }
+    }
 
     // MARK: selection
 
@@ -46,7 +54,7 @@ final class AltoScoreTests: XCTestCase {
         XCTAssertEqual(s.start, 120)
         XCTAssertEqual(s.end, 128)
         // inside one long row too, by comparison with every window
-        let levels = (0..<40).map { 50 + 30 * sin(Double($0) * 0.7) + Double($0 % 5) }
+        let levels = unevenLevels()
         let all = (0...32).map { TurnQuality.window(row(levels)[$0..<($0 + 8)])!.iq }
         XCTAssertEqual(AltoScore.best(row(levels))?.value, all.max())
         XCTAssertEqual(AltoScore.best(row(levels))?.firstTurn, all.firstIndex(of: all.max()!))
@@ -127,7 +135,7 @@ final class AltoScoreTests: XCTestCase {
     }
 
     func testTheMedianIsTheMiddleOfTheSameWindows() throws {
-        let levels = (0..<40).map { 50 + 30 * sin(Double($0) * 0.7) + Double($0 % 5) }
+        let levels = unevenLevels()
         let turns = row(levels)
         let all = (0...32).map { TurnQuality.window(turns[$0..<($0 + 8)])!.iq }.sorted()
         XCTAssertEqual(AltoScore.windows(turns).map(\.value).sorted(), all)

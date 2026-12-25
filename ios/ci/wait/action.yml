@@ -1,0 +1,26 @@
+name: Wait for the iPhone build
+description: Waits for a part of the build and uploads the logs so far, so they survive the loss of the Mac.
+inputs:
+  part:
+    description: Number of the part, for the name of the artifact
+    required: true
+  minutes:
+    description: Longest wait
+    default: "7"
+runs:
+  using: composite
+  steps:
+    - id: wait
+      shell: bash
+      working-directory: ios
+      run: python3 -I ci/watch_build.py wait ${{ inputs.minutes }}
+    - uses: actions/upload-artifact@v4
+      if: steps.wait.outputs.news == 'yes'
+      with:
+        name: logs-iphone-build-${{ inputs.part }}
+        path: |
+          ios/build/*.log
+          ios/build/*.txt
+          ios/build/hang
+        if-no-files-found: ignore
+        retention-days: 14
