@@ -1,0 +1,60 @@
+{
+  "mark_mm": [
+    12.5,
+    11.6
+  ],
+  "engraving_depth_mm": 0.8,
+  "ridge_mm": 0.842,
+  "plates": {
+    "front_plate_left_alto": {
+      "size_mm": [
+        37.499,
+        71.499,
+        8.6
+      ],
+      "volume_mm3": 7103.5,
+      "volume_before_mm3": 6039.1,
+      "min_wall_under_engraving_mm": 2.2,
+      "old_material_removed_outside_engraving_mm3": 0.0,
+      "sha256": "9c122c5a3569ba7635eb108365bfb8f7b8c6875d6cf98339e71905a1137f2884"
+    },
+    "front_plate_right_alto": {
+      "size_mm": [
+        37.499,
+        71.499,
+        8.6
+      ],
+      "volume_mm3": 7100.1,
+      "volume_before_mm3": 6038.5,
+      "min_wall_under_engraving_mm": 2.2,
+      "old_material_removed_outside_engraving_mm3": 0.0,
+      "sha256": "cfc856f4e94b5639a094940872dabc975f32e03225beb72b1d6c6a53e2bc9507"
+    }
+  },
+  "body_shell_alto": {
+    "size_mm": [
+      38.55,
+      73.0,
+      31.25
+    ],
+    "volume_mm3": 30552.1,
+    "volume_before_mm3": 30874.4,
+    "min_wall_cavity_to_rear_edge_mm": 4.499,
+    "seam_gap_mm": 0.4,
+    "sha256": "c36b647bc0cdf8cde8a4d484aecb0a04dc24b46e3a76fbf8a984af0ef1b4c2fc"
+  },
+  "validate_cad": {
+    "passed": 71,
+    "failed": [
+      "0.55 mm MAL",
+      "0.55 mm MAL"
+    ]
+  },
+  "unchanged_parts_sha256": {
+    "hinged_clip": "5abd55b790d1aff2bee3c780e1de7eccdd6647d56adc8adb7a6c98c23e1e3cde",
+    "usb_flap": "f038a0881e3c8100976564246bb201b1a7d27bbc21ed1c0645aa629c2dac1fc7",
+    "light_pipe": "882e306c151d26f0b0cc882b73138b72809687430cf1e39733927ac4ff2cedef",
+    "metal_latch": "c260f6a00453a36028889c90d9f032dcde43090c52b83a1284d2ab85a51d2430"
+  },
+  "errors": []
+}
