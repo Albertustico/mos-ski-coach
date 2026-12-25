@@ -67,6 +67,8 @@ struct RootView: View {
     @State private var path = [Route]()
     @State private var more = NavigationPath()
     @State private var lesson: SkillRoute?
+    /// Counted up to start the community tab at its first screen again.
+    @State private var communityRound = 0
     @State private var index = SeasonIndex()
     @State private var showRider = false
     @State private var skiStart = SkiScreen.Start.none
@@ -90,7 +92,7 @@ struct RootView: View {
                     skiStart = .none
                     if let page { more = NavigationPath([page]); tab = .more } else { tab = .home }
                 }
-            case .community: CommunityTab { tab = .ski }.scoreCurtain(.tab)
+            case .community: CommunityTab { tab = .ski }.scoreCurtain(.tab).id(communityRound)
             case .more: MoreTab(runs: runs, path: $more) { tab = .ski }
             }
             if tab != .ski { dock }
@@ -201,6 +203,7 @@ struct RootView: View {
     private func choose(_ item: MainTab) {
         if tab == item {
             path = []; more = NavigationPath(); lesson = nil
+            if item == .community { communityRound += 1 }
         } else { tab = item }
     }
 
