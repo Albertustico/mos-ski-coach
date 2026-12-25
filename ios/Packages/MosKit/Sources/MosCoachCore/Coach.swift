@@ -82,6 +82,17 @@ public struct Coach: Sendable {
         return Cue(id[focus]!)
     }
 
+    /// The profile as it was before each turn of the open run.
+    private var beforeTurn = [(end: Double, profile: SkierProfile)]()
+    /// The turns with `end >= from` were none. Nothing is said about it.
+    public mutating func withdraw(from: Double) {
+        recent.removeAll { $0.end >= from }
+        streak = 0; pendingAFrame = nil
+        guard let first = beforeTurn.firstIndex(where: { $0.end >= from }) else { return }
+        memory.profile = beforeTurn[first].profile
+        beforeTurn.removeSubrange(first...)
+    }
+
     /// A turn ended, which is the moment of the edge change.
     public mutating func turn(_ m: TurnMetrics, t: Double, motion: MotionAnalyzer? = nil) -> Cue? {
         guard m.reliable != false else {        // no feedback on doubtful data, and no evidence from before it
@@ -93,6 +104,7 @@ public struct Coach: Sendable {
         recent.append(m)
         if recent.count > 6 { recent.removeFirst() }
         if usesPhone { return phoneTurn(m, t: t) }
+        beforeTurn.append((m.end, memory.profile))
         memory.profile.add(m)
         streak = memory.targets.edgeInZone(m) ? streak + 1 : 0
 
@@ -200,6 +212,7 @@ public struct Coach: Sendable {
     /// Run finished: summary plus at most two explanations, then the targets adapt.
     public mutating func runFinished(_ run: FinishedRun, battery: [Side: Int] = [:]) -> [Cue] {
         let turns = run.measuredTurns, s = run.summary
+        beforeTurn = []
         if s.countsInTotals { runNumber += 1 }
         if usesPhone { return phoneRunFinished(s) }
         if s.countsInTotals { memory.runsTotal += 1 }
