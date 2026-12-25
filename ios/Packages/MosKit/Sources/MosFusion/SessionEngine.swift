@@ -130,9 +130,10 @@ public final class SessionEngine {
     /// Starts of the turns of this run that were rejected for a reason of their own, which says nothing about the sensors: a short fault in
     /// their samples, a mounting that was replaced, or a turn in the same direction just before.
     private var faulty = Set<Double>()
+    private var lastAgainst: Double?    // start of the last turn, if the boots turned against it
     private var lastPair: Double?
     private var gaps: [(from: Double, to: Double)] = []     // of the boots, in the current run
-    private var bootDifference: [Bool: [(whole: Double, flat: Double, peak: Double)]] = [:]     // left minus right roll, by turn direction
+    private var bootDifference: [Bool: [(whole: Double, flat: Double, peak: Double, start: Double)]] = [:]     // left minus right roll, by turn direction
     private var pairer = SamplePairer()
     /// From when on the mounting of a side counts, and whether an unconfirmed one was there before. Samples wait here for the other boot
     /// and come four at a time, so without it some from before the calibration would be measured with it.
@@ -255,14 +256,15 @@ public final class SessionEngine {
         if let t = received.last?.t { advance(t) }
         let speed = live.knownSpeed, accelerating = startedFromStop && speed != nil
         let descending = abs(now - altitudeTime) > 5 || lift.climbRate < cfg.runSink
+        let sinking = abs(now - altitudeTime) <= 5 && lift.climbRate < cfg.blindSink
         for s in samples {
             let e: Calibrator.Event?, m: MountCalibration?
             let stored = (side == .left ? calLeft.mount : calRight.mount) != nil
             if side == .left {
-                e = calLeft.process(s, speed: speed, accelerating: accelerating, descending: descending)
+                e = calLeft.process(s, speed: speed, accelerating: accelerating, descending: descending, sinking: sinking)
                 m = calLeft.mount
             } else {
-                e = calRight.process(s, speed: speed, accelerating: accelerating, descending: descending)
+                e = calRight.process(s, speed: speed, accelerating: accelerating, descending: descending, sinking: sinking)
                 m = calRight.mount
             }
             if e == .calibrated, let m {
@@ -275,7 +277,8 @@ public final class SessionEngine {
         }
         updateCalibrationText()
         // Never while the rider moves by himself: a long slow bend looks like an offset. Without a speed only before the first run.
-        let still = live.state == .lift || speed.map { $0 < 1.5 } ?? (live.state != .run && [calLeft, calRight].contains { $0.phase == .stand || !$0.isConfirmed })
+        // Nor while he turns on the spot: two sensors do not have the same offset, so what both boots show is a real turn.
+        let still = !turnsOnTheSpot && (live.state == .lift || speed.map { $0 < 1.5 } ?? (live.state != .run && [calLeft, calRight].contains { $0.phase == .stand || !$0.isConfirmed }))
         if !usesPhone, still != generous { generous = still; events.append(.generousOffset(still)) }
         // the clock also runs here, because without GPS and barometer nothing else calls `tick`
         if !usesPhone, let t = received.last?.t, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
@@ -295,6 +298,12 @@ public final class SessionEngine {
             events += process(t: t, bl, br, measured: !l.reconstructed && !r.reconstructed)
         }
         return events
+    }
+
+    /// Both boots turn the same way, faster than what the sensor takes for its offset without the permission.
+    private var turnsOnTheSpot: Bool {
+        guard let l = calLeft.turning, let r = calRight.turning else { return false }
+        return l * r > 0 && min(abs(l), abs(r)) > cfg.stillGyro
     }
 
     /// What a frozen sensor repeated is treated like packets that never came: a hole, with everything that follows from one.
@@ -600,7 +609,7 @@ public final class SessionEngine {
         let slippedLeft = left == .slipped, slippedRight = right == .slipped
         let corrected = (left == .corrected ? [Side.left] : []) + (right == .corrected ? [Side.right] : [])
         if !corrected.isEmpty { distrustTurns() }
-        if !usesPhone, sound { checkMounting(inTurn.filter { $0.t >= span.start && $0.t <= span.end }, right: m.isRight) }
+        if !usesPhone, sound { checkMounting(inTurn.filter { $0.t >= span.start && $0.t <= span.end }, right: m.isRight, start: m.start) }
         let mounted = corrected.isEmpty && !slippedLeft && !slippedRight && !calLeft.slipSuspected && !calRight.slipSuspected && !live.mountDoubt
         if !usesPhone, var quality = m.quality {
             let rows = inTurn.filter { $0.t >= span.start && $0.t <= span.end }
@@ -628,11 +637,15 @@ public final class SessionEngine {
             quality.allow(for: m.prediction)
             // Two turns in the same direction: what was between them was no turn, or this is the second half of one. Nobody knows.
             let follows = turns.last?.isRight != m.isRight
-            m.reliable = mounted && sound && (0.4...cfg.maxTurn).contains(m.duration) && follows
+            // One such turn is a leg that did something else, two in a row are not.
+            let against = turnsAgainst(m, rows), skied = !(against && lastAgainst != nil)
+            if !skied, let first = lastAgainst { distrust([first]).forEach { faulty.insert($0) } }
+            lastAgainst = against ? m.start : nil
+            m.reliable = mounted && sound && skied && (0.4...cfg.maxTurn).contains(m.duration) && follows
                 && !rows.contains { $0.left.quality == .doubtful || $0.right.quality == .doubtful }
             m.quality = m.reliable == true ? quality : nil
             if m.reliable != true { m.withdrawEstimates(); m.prediction = nil }
-            if !sound || !corrected.isEmpty || (mounted && !follows), linkTrusted(live.t), live.state == .run { faulty.insert(m.start) }
+            if !sound || !corrected.isEmpty || (mounted && !(follows && skied)), linkTrusted(live.t), live.state == .run { faulty.insert(m.start) }
             // only now, so that a rejected turn neither changes the model nor is shown
             if m.reliable == true, let features, rows.allSatisfy({ [$0.left, $0.right].allSatisfy { $0.quality == .measured && !$0.clipped } }) {
                 classifier.learn(features)
@@ -688,33 +701,53 @@ public final class SessionEngine {
         return length > cfg.plainTurn ? abs(arc) >= cfg.longTurnRate * length : abs(arc) >= cfg.leastArc || edge >= cfg.clearEdge
     }
 
+    /// The boots lean to one side and turn to the other. Who skis forwards leans into the turn. Skiing backwards or a mounting the wrong
+    /// way round looks like this, and then left and right would be mixed up.
+    private func turnsAgainst(_ m: TurnMetrics, _ rows: [PairedSample]) -> Bool {
+        var arc = 0.0
+        for (a, b) in zip(rows, rows.dropFirst()) { arc += ((b.left.yawMeasured ?? 0) + (b.right.yawMeasured ?? 0)) / 2 * (b.t - a.t) }
+        return (m.isRight ? arc : -arc) > cfg.leastArc
+    }
+
     /// A crooked sensor shows the same difference between the boots all the time. An A-frame does as well while the edges hold, because
     /// the outside ski always tips more, but it is gone when the skis pass through flat. Only the snowplough keeps it there too: then
     /// both boots stand on their inside edges, and nobody tips them much in it.
     /// Two sensors that are crooked in the same way cannot be told from a skier who prefers one side.
-    private func checkMounting(_ rows: [PairedSample], right: Bool) {
+    private func checkMounting(_ rows: [PairedSample], right: Bool, start: Double) {
         let peak = rows.map { abs($0.meanRoll) }.max() ?? 0
         let flat = rows.filter { abs($0.meanRoll) < 0.25 * peak }
         guard !flat.isEmpty else { return }
         func difference(_ rows: [PairedSample]) -> Double { mean(rows.map { $0.left.roll - $0.right.roll }) }
-        bootDifference[right, default: []].append((difference(rows), difference(flat), peak))
+        bootDifference[right, default: []].append((difference(rows), difference(flat), peak, start))
         if bootDifference[right]!.count > 5 { bootDifference[right]!.removeFirst() }
         guard let a = bootDifference[true], let b = bootDifference[false],
               min(a.count, b.count) >= cfg.mountDoubtTurns else { return }
         let whole = (median(a.map(\.whole)) + median(b.map(\.whole))) / 2, flatly = (median(a.map(\.flat)) + median(b.map(\.flat))) / 2
         let wedge = flatly > 0 && median((a + b).map(\.peak)) < cfg.wedgeEdge
+        let before = live.mountDoubt
         live.mountDoubt = min(abs(whole), abs(flatly)) > cfg.mountDoubtAngle && whole * flatly > 0 && !wedge
+        guard live.mountDoubt, !before else { return }
+        // the turns that showed it were measured with the same crooked sensor
+        let shown = (a + b).filter { min(abs($0.whole), abs($0.flat)) > cfg.mountDoubtAngle && $0.whole * whole > 0 && $0.flat * whole > 0 }
+        distrust(Set(shown.map(\.start)))
     }
 
     /// The mounting from the first turns was wrong and has just been replaced. What was measured with it stays in the record without
     /// a rating, and it says nothing against the turns to come. The open turn began with the old angles.
     private func distrustTurns() {
         forgetMountDoubt()
-        for i in turns.indices where turns[i].reliable == true {
-            turns[i].reliable = false; turns[i].quality = nil; turns[i].prediction = nil; turns[i].withdrawEstimates()
-            faulty.insert(turns[i].start)
-        }
+        distrust(Set(turns.map(\.start))).forEach { faulty.insert($0) }
         for i in buffer.indices { buffer[i].left.quality = .doubtful }
+    }
+
+    /// Takes the rating from turns that are part of the run already. Returns the ones that had one.
+    @discardableResult
+    private func distrust(_ starts: Set<Double>) -> [Double] {
+        turns.indices.compactMap { i in
+            guard starts.contains(turns[i].start), turns[i].reliable == true else { return nil }
+            turns[i].reliable = false; turns[i].quality = nil; turns[i].prediction = nil; turns[i].withdrawEstimates()
+            return turns[i].start
+        }
     }
 
     private func forgetMountDoubt() {
@@ -844,7 +877,7 @@ public final class SessionEngine {
     private func finishRun(at t: Double, _ events: inout [Event]) {
         defer {
             missingData = false; gaps = []; stops = []; pausedAt = nil; pauseGate = PauseGate(); excludedUntil = -.infinity
-            turns = []; jumps = []; track = []; faulty = []
+            turns = []; jumps = []; track = []; faulty = []; lastAgainst = nil
             run = RunSummary()
             live.turns = 0
             live.score = nil; live.scoreTurns = 0

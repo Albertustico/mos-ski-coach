@@ -17,6 +17,7 @@ Echte und simulierte Fahrten bleiben getrennt. Beide laufen durch die unverände
 ## Benutzen
 ```
 python3 simulate.py <ordner>                       # --smooth: dieselben Fahrten ohne Erschütterung
+python3 faults.py <ordner> [--seed N]              # Störungen und seltene Fahrweisen, siehe unten
 python3 convert_real.py phone|boots|ski <quelle> <ordner>
 cd ios/Packages/MosKit
 ALTO_BENCH=<ordner> ALTO_BENCH_OUT=<ergebnis> swift test -c release -Xswiftc -enable-testing --filter TurnBenchTests
@@ -26,6 +27,13 @@ python3 score.py <ordner> <ergebnis> [<ergebnis einer anderen Fassung>]
 - `ALTO_BENCH_GENEROUS=1` nimmt die Pakete, bei denen die App den Sensoren im Stand die großzügige Grenze erlaubt hat (Kommando 0x08).
 - `ALTO_BENCH_PISTE=1` gibt der App eine Karte mit der Falllinie der simulierten Fahrten. Seit `best8.7` darf sich dadurch kein Winkel und kein Score ändern.
 - `--holdout` (bei boots `score.py --held-back`) gibt die zurückgehaltenen Fahrten: andere Tage, andere Zufallszahlen, steilerer Hang. Sie sind nur für die letzte Prüfung einer fertigen Änderung da. Wer nach dem Ansehen weiter ändert, braucht neue.
+
+## Störungen und Fehlklassifikationen
+`faults.py` erzeugt 59 Fälle zu je drei Fahrten: Datenverlust auf einer oder beiden Seiten (einzeln, kurz, in Blöcken), Neustart, aufgestauter Funk, fehlendes GPS, wandernder Nullpunkt, gestörte oder schiefe Kalibrierung, verrutschte Sensoren, weitere Fahrweisen und Bewegungen, die keine Schwünge sind. Danach:
+```
+python3 faults.py --compare <ordner> <ergebnis> [<ergebnis einer anderen Fassung>]
+```
+Ein verlorener Schwung ist kein Fehler, ein gewerteter falscher schon. Darum zählt hier, was von den gewerteten Schwüngen abweicht: `edge` gegen den bekannten Winkel (5, 50, 95 %), `iq to twin` gegen dieselbe Fahrt ohne Störung, `rated extra` gewertet, wo niemand geschwungen hat, `scores` je Lauf (`g`: unvollständig, -1: kein Score). Die Störungen sind ausgedacht. Wie oft sie vorkommen und wie stark sie sind, zeigt nur echte Hardware. Die Erlaubnis zum Lernen des Nullpunkts folgt in den Fahrten einer angenommenen Regel der App, es ist kein geschlossener Kreis.
 
 ## Mit einem Film prüfen
 Für den ersten echten Test auf Schnee (`NATIVE_ABNAHME.md` 5.6). Eine zweite Person filmt vom sicheren Rand, ausgewertet wird später zu Hause. **Film, Export und Marken gehören nicht in dieses Repository.**

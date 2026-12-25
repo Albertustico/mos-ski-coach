@@ -184,6 +184,55 @@ final class SnowTests: XCTestCase {
         XCTAssertLessThan(said.last?.0 ?? 99, 8.5)
     }
 
+    /// Without GPS the height shows that somebody skis. Swinging legs on a level way or on the lift still teach nothing.
+    func testTheWayDownWithoutGPSCalibratesToo() {
+        func calibrated(_ sink: Double?) -> (sides: Int, turns: Int) {
+            let e = SessionEngine(), boot = Boot()
+            var sides = 0, turns = 0
+            for i in 0..<(60 * 104) {
+                let t = Double(i) / 104
+                var events = Side.allCases.flatMap { e.sensor([boot.sample(t)], side: $0) }
+                if i % 104 == 0, let sink { events += e.barometer(altitude: 2000 - sink * max(0, t - 6), t: t) }
+                for x in events {
+                    if case .calibrated = x { sides += 1 }
+                    if case .turn = x { turns += 1 }
+                }
+            }
+            return (sides, turns)
+        }
+        let down = calibrated(3)
+        XCTAssertEqual(down.sides, 2)
+        XCTAssertGreaterThan(down.turns, 15)
+        for no in [calibrated(0), calibrated(-2), calibrated(nil)] { XCTAssertEqual(no.sides, 0) }
+    }
+
+    /// Whoever turns on the spot for seconds must not teach it either. Two boots that sway against each other are standing.
+    func testTurningOnTheSpotIsNoOffset() {
+        func allowed(_ rate: Double, _ other: Double) -> Bool? {
+            let e = SessionEngine(), boot = Boot(stand: 99)
+            var last: Bool?
+            for i in 0..<(16 * 104) {
+                let t = Double(i) / 104
+                if i % 104 == 0 { _ = e.location(LocationFix(t: t, lat: 47, lon: 12, speed: 0, course: 180, accuracy: 4)) }
+                for (n, side) in Side.allCases.enumerated() {
+                    var s = boot.sample(t)
+                    if t > 10 {
+                        let r = (n == 0 ? rate : other) * rad, a = r * (t - 10)
+                        s.gyro = s.gyro + s.q.matrix.transposed * Vec3(0, 0, r)
+                        s.q = Quat(matrix: Mat3(Vec3(cos(a), -sin(a), 0), Vec3(sin(a), cos(a), 0), Vec3(0, 0, 1)) * s.q.matrix)
+                    }
+                    for case .generousOffset(let on) in e.sensor([s], side: side) { last = on }
+                }
+            }
+            return last
+        }
+        XCTAssertEqual(allowed(0, 0), true)
+        XCTAssertEqual(allowed(8, 8), false)
+        XCTAssertEqual(allowed(-5, -6), false)
+        XCTAssertEqual(allowed(8, -8), true)
+        XCTAssertEqual(allowed(8, 0), true)
+    }
+
     // MARK: turns
 
     /// Turns straight into the engine, with the mounting known. `change` gets the time, the number of the turn and both boots.
@@ -210,6 +259,39 @@ final class SnowTests: XCTestCase {
         let frame = ride(12) { _, _, a, b in let more = 13.5 * min(1, abs(a.roll) / 30) / 2; a.roll += more; b.roll -= more }
         XCTAssertFalse(frame.engine.live.mountDoubt)
         XCTAssertGreaterThan(frame.turns.filter { $0.reliable == true }.count, 9)
+    }
+
+    /// Backwards the boots lean to one side and turn to the other. One such turn may be a leg, two in a row are not rated.
+    func testTurnsBackwardsAreNotRated() {
+        func rated(_ backwards: ClosedRange<Int>) -> [Bool] {
+            ride(12) { _, n, a, b in if backwards.contains(n) { a.yawRate = -a.yawRate; b.yawRate = a.yawRate } }.turns.map { $0.reliable == true }
+        }
+        let plain = rated(99...99)
+        XCTAssertGreaterThan(plain.filter { $0 }.count, 9)
+        XCTAssertEqual(rated(5...5), plain)
+        XCTAssertLessThanOrEqual(rated(0...11).filter { $0 }.count, 1)
+    }
+
+    /// The turns that showed it were measured with the same crooked sensor.
+    func testACrookedSensorTakesTheRatingFromTheTurnsThatShowIt() throws {
+        let crooked = SessionEngine()
+        var run: FinishedRun?, live: [Bool] = []
+        for i in 0..<(40 * 104) {
+            let t = Double(i) / 104
+            if i % 104 == 0 {
+                _ = crooked.barometer(altitude: 2000 - 3 * t, t: t)
+                _ = crooked.location(LocationFix(t: t, lat: 47 - t * 9e-5, lon: 12, speed: 10, course: 180, accuracy: 4))
+            }
+            let wave = sin(.pi * t / 1.2)
+            let a = BodySample(roll: 40 * wave + 12, yawRate: -90 * wave, g: 1.3), b = BodySample(roll: 40 * wave, yawRate: -90 * wave, g: 1.3)
+            for case .turn(let m) in crooked.process(t: t, a, b) { live.append(m.reliable == true) }
+        }
+        for case .runFinished(let r) in crooked.finish() { run = r }
+        XCTAssertTrue(crooked.live.mountDoubt || run != nil)
+        XCTAssertTrue(live.contains(true))              // nobody could know at first
+        let turns = try XCTUnwrap(run).turns
+        XCTAssertGreaterThan(turns.count, 15)
+        XCTAssertTrue(turns.allSatisfy { $0.reliable != true && $0.quality == nil })
     }
 
     func testASnowploughIsNoCrookedSensor() {

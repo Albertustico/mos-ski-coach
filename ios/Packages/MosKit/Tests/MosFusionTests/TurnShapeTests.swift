@@ -41,8 +41,8 @@ final class TurnShapeTests: XCTestCase {
         var turns: [TurnMetrics] = []
         for i in 0..<4000 {
             let t = Double(i) / 100, wave = sin(.pi * t)
-            // the boots turn 45 degrees to each side of the fall line, so 90 from change to change
-            let yaw = 45 * .pi * wave + (i.isMultiple(of: 2) ? shake : -shake)
+            // the boots turn 45 degrees to each side of the fall line, so 90 from change to change. Positive is to the left.
+            let yaw = -45 * .pi * wave + (i.isMultiple(of: 2) ? shake : -shake)
             let l = BodySample(roll: wedge ? 8 * wave + 11 : 40 * wave, yawRate: yaw)
             let r = BodySample(roll: wedge ? 8 * wave - 11 : 40 * wave, yawRate: yaw)
             for side in Side.allCases { e.health.add([SensorSample(t: t, q: Quat(), acc: Vec3(0, 0, 9.81), gyro: Vec3())], side: side, arrival: t + 0.02) }
