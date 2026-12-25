@@ -46,7 +46,7 @@ struct CoachingTab: View {
                             Button { lesson = SkillRoute(card: item) } label: { card(i, item, report) }
                                 .accessibilityHint(item.leveled ? model.levelNote(item, report) : item.basis)
                         }
-                        Text(report.included == 0 ? "Ski three turns in a row in this style to get your first levels."
+                        Text(report.included == 0 ? report.emptyNote
                              : "Based on your best \(report.included) of the last 50 segments. Estimated from boot motion.")
                             .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center).padding(.horizontal, 20)
                     }.padding(.top, 4).padding(.bottom, 20).frame(maxWidth: 650).frame(maxWidth: .infinity)
@@ -195,7 +195,7 @@ struct CoachingTab: View {
                     VStack(alignment: .leading, spacing: 18) {
                         Caps("Best segments, \(discipline.rawValue)", size: 12, color: MosColor.text)
                         if report.leaders.isEmpty {
-                            Text("Record a segment with three turns in a row in this style.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                            Text(report.emptyNote).font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
                             Button("OPEN SKI") { leaders = false; openSki() }.buttonStyle(MainPillStyle(outlined: true))
                         }
                         SegmentBars(entries: top)

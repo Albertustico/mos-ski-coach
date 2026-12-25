@@ -42,6 +42,10 @@ public struct SpeechGate: Sendable {
     public func held(_ now: Double) -> Bool {
         holds.contains { $0.key != .interruption || now - $0.value < Self.interruptionLimit }
     }
+    /// The own music waits for as long as one of its reasons is there. Another one that ends does not start it.
+    public var stopsMusic: Bool { holds[.interruption] != nil || holds[.headphones] != nil }
+    /// The audio session needed another attempt. false: by now the active announcement is out of date.
+    public func stillFresh(_ now: Double) -> Bool { active.map { $0.expires >= now } ?? false }
     /// Tones without an announcement: the reward, the edge ping and the beat.
     public func allowsTone(_ now: Double) -> Bool { !held(now) && !stale(now) && phase != .uncertain }
     /// The phase rests on measurements, and they stopped coming.

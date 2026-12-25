@@ -89,7 +89,11 @@ public final class SessionEngine {
     public enum Event {
         case edgeChange(t: Double)
         case apex(Double)
+        /// Finished, but not final before `runFinished`: see `withdrawn`.
         case turn(TurnMetrics)
+        /// Every turn already reported with `end >= from` was none: what followed was a fall, a stop or the way to the lift. Whoever has
+        /// counted it takes it back. Only sent if there is such a turn.
+        case withdrawn(from: Double)
         case state(SkiState, previous: SkiState)
         case runFinished(FinishedRun)
         case jump(Jump)
@@ -404,7 +408,7 @@ public final class SessionEngine {
     public func finish() -> [Event] {
         var events: [Event] = []
         if let span = segmenter.finish() { events += closeTurn(span) }
-        events += finishRun(at: max(run.start, turns.last?.end ?? 0, min(lastMotion, max(live.t, now))))
+        finishRun(at: max(run.start, turns.last?.end ?? 0, min(lastMotion, max(live.t, now))), &events)
         return events
     }
 
@@ -523,7 +527,7 @@ public final class SessionEngine {
             excludedUntil = pauseGate.until
             if let cutoff {
                     let before = turns.count
-                    turns.removeAll { $0.end >= cutoff }
+                    withdraw(from: cutoff, &events)
                     if turns.count != before {
                         live.turnsTotal = max(0,live.turnsTotal-(before-turns.count))
                         live.turns = turns.count
@@ -760,7 +764,11 @@ public final class SessionEngine {
         let over = new == .pause && old == .run && quietEnd != nil
         if over { pausedAt = nil } else if new == .pause, !usesPhone, run.start > 0 {
             if pausedAt == nil { pausedAt = t }
-            if let pausedAt, t-pausedAt >= 30 { return finishRun(at:pausedAt) }
+            if let pausedAt, t-pausedAt >= 30 {
+                var events: [Event] = []
+                finishRun(at: pausedAt, &events)
+                return events
+            }
         } else { pausedAt = nil }
         guard new != old else { return [] }
         cancelSideCheck()
@@ -772,8 +780,8 @@ public final class SessionEngine {
         live.state = new
         live.t = max(live.t, t)
         var events: [Event] = []
-        if new == .lift { events += finishRun(at: t) }
-        if over, let quietEnd { events += finishRun(at: max(run.start, quietEnd)) }
+        if new == .lift { finishRun(at: t, &events) }
+        if over, let quietEnd { finishRun(at: max(run.start, quietEnd), &events) }
         if new == .run, run.start == 0 {
             run.start = t
             topBefore = live.topSpeed
@@ -823,7 +831,17 @@ public final class SessionEngine {
         return t - level >= cfg.levelSeconds ? min(max(sink.t, lastMove), level) : nil
     }
 
-    private func finishRun(at t: Double) -> [Event] {
+    /// Takes the turns with `end >= from` out of the run. One of `events`, which nobody has seen yet, just disappears.
+    private func withdraw(from: Double, _ events: inout [Event]) {
+        let count = turns.count
+        turns.removeAll { $0.end >= from }
+        guard turns.count != count else { return }
+        let sent = events.count
+        events.removeAll { if case .turn(let m) = $0 { return m.end >= from } else { return false } }
+        if count - turns.count > sent - events.count { events.append(.withdrawn(from: from)) }
+    }
+
+    private func finishRun(at t: Double, _ events: inout [Event]) {
         defer {
             missingData = false; gaps = []; stops = []; pausedAt = nil; pauseGate = PauseGate(); excludedUntil = -.infinity
             turns = []; jumps = []; track = []; faulty = []
@@ -844,7 +862,7 @@ public final class SessionEngine {
             // the way to the lift and its first half minute do not belong to the run
             let before = turns.count
             end = min(t, lowest.t + 2)
-            turns.removeAll { $0.end > end }
+            withdraw(from: end.nextUp, &events)
             track.removeAll { $0.t > end }
             live.turnsTotal -= before - turns.count
             live.distance -= run.distance - lowest.distance
@@ -852,12 +870,12 @@ public final class SessionEngine {
         }
         if !usesPhone {
             let count = turns.count
-            turns.removeAll { $0.end > end }
+            withdraw(from: end.nextUp, &events)
             live.turnsTotal -= count - turns.count
             jumps.removeAll { $0.t > end }
             track.removeAll { $0.t > end }
         }
-        guard run.start > 0, !turns.isEmpty || run.descent >= cfg.minDescent else { return [] }
+        guard run.start > 0, !turns.isEmpty || run.descent >= cfg.minDescent else { return }
         var s = usesPhone ? RunSummary.phone(turns: turns, config: cfg) : RunSummary(turns: turns, config: cfg)
         if !usesPhone, gaps.contains(where: { unexplained($0.from, min($0.to, end)) > cfg.bootGap })
             || unexplained(max(lastPair ?? 0, run.start), end) > cfg.bootGap { missingData = true }
@@ -876,7 +894,7 @@ public final class SessionEngine {
         s.topSpeed = run.topSpeed
         s.distance = run.distance
         s.descent = run.descent
-        return [.runFinished(FinishedRun(summary: s, turns: turns, jumps: jumps, track: track))]
+        events.append(.runFinished(FinishedRun(summary: s, turns: turns, jumps: jumps, track: track)))
     }
 
     /// Whether the rated turns can stand for the run. A turn with a short fault in its own samples is left out by itself and says

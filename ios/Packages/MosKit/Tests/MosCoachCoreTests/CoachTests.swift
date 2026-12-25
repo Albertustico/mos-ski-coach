@@ -296,4 +296,19 @@ final class CoachTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(CoachMemory.self, from: JSONEncoder().encode(m)), m)
         XCTAssertEqual(m.profile.short.count, 1)
     }
+
+    func testAWithdrawnTurnLeavesNothingInTheProfile() {
+        func turn(_ i: Int) -> TurnMetrics {
+            var m = TurnMetrics()
+            m.start = Double(i) * 1.5; m.duration = 1.4; m.isRight = i % 2 == 0; m.maxEdge = 40 + Double(i); m.maxEdgeInside = 35; m.reliable = true
+            return m
+        }
+        var coach = Coach(), kept = Coach()
+        for i in 0..<8 { _ = coach.turn(turn(i), t: turn(i).end); if i < 6 { _ = kept.turn(turn(i), t: turn(i).end) } }
+        XCTAssertNotEqual(coach.memory, kept.memory)
+        coach.withdraw(from: turn(6).end)
+        XCTAssertEqual(coach.memory, kept.memory)
+        coach.withdraw(from: 1000)
+        XCTAssertEqual(coach.memory, kept.memory)
+    }
 }

@@ -43,6 +43,7 @@ public final class MosVoice: NSObject {
         heard = false
         onSpokenEnd?(complete)
     }
+    public var onHeadphonesLost: (() -> Void)?
     public var onMarker: (() -> Void)?
     public var onMode: (() -> Void)?
     public func media(title: String, mode: String) {
@@ -320,7 +321,8 @@ public final class MosVoice: NSObject {
         do {
             // no .allowBluetooth: it would switch AirPods to the poor call quality
             try mix.duck(speech: speech)
-            mix.blocked = false             // the gate would not have let anything through
+            gate.release(.interruption)     // the session is ours again, also if iOS never told the end of a call
+            mix.blocked = gate.stopsMusic
             playNextCue()
         } catch {
             guard attempt < 3 else {        // a phone call has the audio: drop everything instead of talking later
@@ -330,6 +332,7 @@ public final class MosVoice: NSObject {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(300))
                 guard let self, self.generation == g else { return }
+                guard self.gate.stillFresh(self.now) else { self.perform(self.gate.cancel()); return }
                 self.activate(attempt: attempt + 1, generation: g, speech: speech)
             }
         }
@@ -490,7 +493,7 @@ public final class MosVoice: NSObject {
             if speaking { release() }
         } else {
             gate.release(.interruption)
-            mix.blocked = waitsForHeadphones
+            mix.blocked = gate.stopsMusic
             if !speaking { mix.restore() }
         }
     }
@@ -502,6 +505,7 @@ public final class MosVoice: NSObject {
             endBeat()
             mix.blocked = true
             perform(gate.hold(.headphones, now: now))
+            onHeadphonesLost?()
             if speaking { release() }
         } else if waitsForHeadphones && here {
             headphonesBack()
@@ -512,7 +516,7 @@ public final class MosVoice: NSObject {
         guard waitsForHeadphones else { return }
         waitsForHeadphones = false
         gate.release(.headphones)
-        mix.blocked = false
+        mix.blocked = gate.stopsMusic       // a call may still go on
         if !speaking { mix.restore() }
     }
 

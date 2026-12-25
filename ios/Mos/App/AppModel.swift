@@ -158,6 +158,7 @@ final class AppModel {
     @ObservationIgnored private var runHadGap = false
     /// The sensors may have moved during this run. Then nothing is missing, but the turns are not rated.
     @ObservationIgnored private var runHadDoubt = false
+    private static let results: Set<VoiceEvent> = [.levelUp,.drillHits5,.drillHits10,.drillHits15]
     @ObservationIgnored private var afterRun: [VoiceEvent] = []       // events of the descent that are announced at the next stop
     /// How long the hints of the descent take with the chosen iOS voice.
     var ridePaceNote: String? { _ = sentences; return voice.ridePaceNote }
@@ -718,6 +719,45 @@ final class AppModel {
         react(.after(streak:number,sounds:rewardSounds,speech:streakSpeech))
     }
 
+    /// What the turns of the running run have changed for good.
+    private struct Counted {
+        let card: PathSkill?, training: SkillTraining, windows: SkillWindows, window: LevelWindow, windowKey: String
+        let levels: SkillLevels, trainingDays: TrainingDays, badges: SeasonBadges, practised: PracticeRun
+        let evenBest: Int, symBest: Int, longest: Int, consistent: Int
+    }
+    @ObservationIgnored private var counted = TurnMarks<Counted>()
+
+    /// The engine has taken back all turns that ended at `time` or later. Whatever they had earned goes with them.
+    /// `latestTurn` stays: its snow may still be a reason for silence.
+    private func withdraw(from time: Double) {
+        let gone = counted.withdraw(from:time)
+        guard let first = gone.first else { return }
+        streak.interrupt(); flowCoach.interrupt(); focusTarget.restart(); evenChain = 0
+        if !challenge.isOver { challenge = Consistency(); countdown = -1 }
+        if let before = gone.first(where: { $0.practised.sameChoice(as:practised) }) { practised = before.practised }
+        if let before = gone.first(where: { $0.card == card }) {
+            if before.training.level != training.level { lastCue = "" }
+            training = before.training
+        }
+        windows = first.windows; levels = first.levels; trainingDays = first.trainingDays; badges = first.badges
+        evenBest = first.evenBest; symBest = first.symBest; longest = first.longest; bestConsistency = first.consistent
+        // each exercise as it was before its first turn that is gone
+        let d = UserDefaults.standard, keep = keepsResults
+        for before in gone.reversed() {
+            if keep { d.set(try? PropertyListEncoder().encode(before.window),forKey:before.windowKey) }
+            if before.windowKey == windowKey { window = before.window }
+        }
+        afterRun.removeAll { Self.results.contains($0) }
+        guard keep else { return }
+        d.set(try? PropertyListEncoder().encode(windows),forKey:"skillTraining.v1")
+        d.set(levels.saved,forKey:"skillLevels.v1")
+        d.set(try? PropertyListEncoder().encode(levels.records),forKey:"skillLevelRecords.v1")
+        d.set(try? PropertyListEncoder().encode(trainingDays),forKey:"trainingDays.v1")
+        saveBadges()
+        d.set(evenBest,forKey:"evenChain"); d.set(symBest,forKey:"symBest")
+        d.set(longest,forKey:"longest"); d.set(bestConsistency,forKey:"consistent30")
+    }
+
     /// Levels, best values and badges come from turns that are kept, and never from test data.
     private var keepsResults: Bool { storage.keepsTurns && !isDemo }
     private func trained(earned: Int?) {
@@ -737,6 +777,8 @@ final class AppModel {
         }
         // level, target and streak count a turn once, also if it is delivered twice
         guard turnOrder.admit(m) else { return }
+        counted.keep(Counted(card:card,training:training,windows:windows,window:window,windowKey:windowKey,levels:levels,trainingDays:trainingDays,
+                             badges:badges,practised:practised,evenBest:evenBest,symBest:symBest,longest:longest,consistent:bestConsistency),before:m.end)
         let missing = latestTurn.map { m.start - $0.end > AltoScore.maxPause } ?? false      // a turn before this one was not measured
         latestTurn = m
         voice.follow(RideMoment(live, turn: latestTurn))       // the snow of this turn already counts for what is said about it
@@ -919,7 +961,9 @@ final class AppModel {
         }
         if milestones.pending != nil, mode != .track, !assistant.listening, !voice.speaking, !liftOnly || l.state == .lift,
            let mark = milestones.announce(in:phase) { announce(mark.spoken) }
-        if mode != .track, !assistant.listening, !voice.speaking, !afterRun.isEmpty { voice.play(afterRun.removeFirst()) }
+        // with "Chairlift only" a result waits for the chair as well, only the state of the recording does not
+        if mode != .track, !assistant.listening, !voice.speaking,
+           let next = afterRun.firstIndex(where: { !liftOnly || l.state == .lift || !Self.results.contains($0) }) { voice.play(afterRun.remove(at:next)) }
     }
 
     /// Says how the last run was, by the choices under "When you stop". `since`: start of its recording.
@@ -1073,6 +1117,8 @@ final class AppModel {
             self.offer.begin(text,drill:self.review?.drill)
             self.remember(text,advice:advice)
         }
+        // no tone and no question over the speaker because the headphones are gone
+        voice.onHeadphonesLost = { [weak self] in self?.assistant.finish(cancel:true) }
         voice.onSpokenEnd = { [weak self] complete in self?.offer.end(completed:complete); self?.tipLog.end(completed:complete); self?.sentences += 1 }
         voice.onMarker = { [weak self] in self?.markRun() }
         voice.onMode = { [weak self] in self?.nextMode() }
@@ -1087,7 +1133,7 @@ final class AppModel {
             } }
         ski.onLive = { [weak self] l, p in self?.show(l, p) }
         ski.onSay = { [weak self] cues in self?.say(cues) }
-        ski.onRun = { [weak self] r in self?.save(r) }
+        ski.onRun = { [weak self] r in self?.counted.clear(); self?.save(r) }
         ski.onFocus = { [weak self] f in self?.focus = f }
         ski.onProblem = { [weak self] p in self?.deviceProblem = p }
         ski.onJournal = { [weak self] ok in if ok { self?.storage.solved(.journal) } else { self?.storage.report(.journal) } }
@@ -1126,6 +1172,7 @@ final class AppModel {
         ski.onSkew = { [weak self] value in self?.skew = value }
         loadProfile()
         ski.onBootTurn = { [weak self] turn in self?.evaluate(turn) }
+        ski.onTurnsWithdrawn = { [weak self] time in self?.withdraw(from:time) }
         ski.onPing = { [weak self] _ in
             guard let self, self.ping, self.active, self.mode == .pro, self.liveAudio, !self.assistant.listening else { return }
             self.voice.markApex()
@@ -1188,7 +1235,7 @@ final class AppModel {
         voice.enter(.uncertain)         // START is no proof of a standstill, the first measurement decides
         stoppedPhase = .uncertain
         rideCoach = RideCoach(); afterRun = []
-        turnOrder = TurnOrder(); lastRun = nil
+        turnOrder = TurnOrder(); counted.clear(); lastRun = nil
         streak.newClock(); context = TrainingContext(); counter = RunCounter(); milestones.expire()
         if mode != .track {
             let hour = Calendar.current.component(.hour,from: Date())
@@ -1466,7 +1513,7 @@ final class AppModel {
         }
         if assistant.armed && (pendingBrief != nil || voice.speaking) { assistant.finish(cancel:true) }
         feedback(l)
-        let eligible = wakeEnabled && !muted && mode != .track && !voice.speaking && pendingBrief == nil &&
+        let eligible = wakeEnabled && !muted && !voice.waitsForHeadphones && mode != .track && !voice.speaking && pendingBrief == nil &&
             l.knownSpeed != nil && Wake.allowed(speed:l.knownSpeed,lift:l.state == .lift,wind:false)
         assistant.update(eligible) { [weak self] in self?.handlePhrase($0) }
         if !l.stale { rolls.append(l.roll) }
