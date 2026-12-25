@@ -64,6 +64,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var selected = CoachingFocus.automatic
     private var sensitivity = 1.0, offset = 0.0
     var onBootTurn: (@MainActor (TurnMetrics) -> Void)?
+    /// The turns told before with `end >= value`, on the clock of the turns, were none. Comes before `onRun` of their run.
+    var onTurnsWithdrawn: (@MainActor (Double) -> Void)?
     var onPing: (@MainActor (Double) -> Void)?
 
     func configure(_ choice: CoachingFocus, sensitivity: Double, offset: Double) {
@@ -383,6 +385,10 @@ final class SkiSession: NSObject, @unchecked Sendable {
                     main { $0.onBootTurn?(m) }
                 }
                 if engine?.live.state == .run, let cue = coach.turn(m, t: t, motion: engine?.live.motion) { say([cue]) }
+            case .withdrawn(let from):
+                persist { try $0.append(.init(withdrawn: from)) }
+                coach.withdraw(from: from)
+                if engine?.usesPhone == false { main { $0.onTurnsWithdrawn?(from) } }
             case .jump:
                 break       // an estimate that was never checked with real jumps: it is stored, but nobody is praised for it
             case .generousOffset(let on):

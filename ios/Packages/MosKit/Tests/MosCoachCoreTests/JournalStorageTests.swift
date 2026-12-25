@@ -333,6 +333,22 @@ final class JournalStorageTests: XCTestCase {
     }
 
     /// If the record of a finished run is damaged, its turns are still there one by one.
+    func testAWithdrawnTurnDoesNotComeBack() throws {
+        let url = folder.appendingPathComponent("withdrawn.sqlite")
+        do {
+            let j = try RunJournal(url)
+            try j.begin(epoch: Date(timeIntervalSince1970: 0), phone: false)
+            for i in 0..<6 { try j.append(.init(turn: turn(i))) }
+            try j.flush()
+            try j.append(.init(withdrawn: turn(4).end))
+            try j.append(.init(turn: turn(9)))
+            try j.flush()
+        }
+        let turns = try XCTUnwrap(RunJournal(url).recover().first).run.turns
+        XCTAssertEqual(turns.map(\.start), [0, 1, 2, 3, 9].map { turn($0).start })
+        XCTAssertEqual(try JSONDecoder().decode(RunJournal.Row.self, from: Data("{}".utf8)).withdrawn, nil)
+    }
+
     func testDamagedRunIsRebuiltFromItsTurns() throws {
         let j = try RunJournal(url)
         try j.begin(epoch: day, phone: false)

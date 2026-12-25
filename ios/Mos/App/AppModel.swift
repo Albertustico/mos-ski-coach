@@ -78,9 +78,21 @@ final class AppModel {
         var secured = false
         /// Set when "Save anyway" did not reach the disk. The report and its recording stay.
         var failure: String?
+        /// Nothing was saved, and the rider still has to say whether the recording is kept.
+        var isOpen: Bool { runs == 0 && whole != nil }
     }
     var report: Report?
-    @ObservationIgnored private var ended: (PhoneCheck, FinishedRun?)?
+    /// From the end of the engine until the report is on the screen.
+    private var ended: (PhoneCheck, FinishedRun?)?
+    /// From STOP until the last run is saved and the report of the recording is there. START does nothing meanwhile, and nothing starts
+    /// by itself afterwards.
+    var isSaving: Bool { isClosing || ended != nil }
+    /// Why START has to wait, for Siri and the screens. nil: it does not wait for the last recording.
+    var startWaits: String? {
+        if active { return nil }
+        if isSaving { return "The last ski day is still being saved. Try START again in a moment." }
+        return report?.isOpen == true ? "Your last recording has no descent. Choose in Alto whether to keep it, then tap START again." : nil
+    }
     private var source: SourceChoice
     /// What the user has chosen for the next session.
     var prefersPhone: Bool { source.preferred == .iPhone }
@@ -1182,9 +1194,8 @@ final class AppModel {
 
     /// Whatever is recorded after "Delete all Alto data" would be deleted at the next start.
     func toggleSession() {
-        guard !isClosing else { return }
         if active { stop(); return }
-        guard !DataErasure().isRequested else { return }
+        guard startWaits == nil, !DataErasure().isRequested else { return }
         switch source.start(connected: connectedSensors) {
         case .record(let source): start(source)
         case .ask: asksForSource = true
@@ -1193,7 +1204,7 @@ final class AppModel {
     /// The rider's answer to `asksForSource`. Only this session uses the iPhone, the choice for the next one stays.
     func recordOnceWithPhone() {
         asksForSource = false
-        guard !active, !isClosing, !DataErasure().isRequested else { return }
+        guard !active, startWaits == nil, !DataErasure().isRequested else { return }
         start(.iPhone)
     }
 
@@ -1201,7 +1212,7 @@ final class AppModel {
     func recordSecured() {
         guard let chosen = asksToSecure else { return }
         asksToSecure = nil
-        guard !active, !isClosing, !DataErasure().isRequested else { return }
+        guard !active, startWaits == nil, !DataErasure().isRequested else { return }
         start(chosen,secured:true)
     }
     /// The running recording goes into the journal only.
@@ -1363,7 +1374,7 @@ final class AppModel {
     }
     @ObservationIgnored private var closing: Session?
     /// Between STOP and the last run. Nothing may start or read the journal.
-    @ObservationIgnored private var isClosing = false
+    private var isClosing = false
     /// Runs of the recording that are only in the journal.
     @ObservationIgnored private var securedRuns = [RunSummary]()
     private func finishSecured() {
@@ -1392,11 +1403,10 @@ final class AppModel {
     }
     private func showReport(start: Date, totals: (Int, Int, Double, Double), secured: Bool) {
         guard let (check, whole) = ended else { return }
-        ended = nil
         Task {
             // the STOP dialog has to be gone before the next sheet can appear
             try? await Task.sleep(for: .milliseconds(700))
-            guard !active else { return }
+            ended = nil
             report = Report(start: start, runs: totals.0, turns: totals.1, descent: totals.2, topSpeed: totals.3, check: check, whole: whole, secured: secured)
         }
     }
