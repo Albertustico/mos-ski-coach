@@ -835,6 +835,7 @@ struct MetricView: View {
     var body: some View {
         let a = RunAnalysis.of(run)
         let scored = a.turns(segment)
+        ScrollViewReader { reader in
         ScrollView {
             VStack(spacing: 13) {
                 selector(scored)
@@ -862,7 +863,7 @@ struct MetricView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Caps("Average turn path", size: 12, color: MosColor.text)
                     AverageTurnPath(rows: scored.filter { $0.reliable == true }, points: a.track)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard().id("path")
                 MotionCard(run: run, turn: pick)
                 TrendLink(date: run.shownStart, value: .metric(metric))
             }
@@ -873,7 +874,13 @@ struct MetricView: View {
         .onChange(of: metric) { _, _ in pick = nil }
         #if DEBUG
         .onAppear { if pick == nil, UserDefaults.standard.string(forKey: "review") != nil { pick = a.rows.indices.last.map { $0 / 2 } } }
+        .task {
+            guard UserDefaults.standard.string(forKey: "review") == "87" else { return }
+            try? await Task.sleep(for: .seconds(1))
+            reader.scrollTo("path", anchor: .center)
+        }
         #endif
+        }
     }
 
     private func selector(_ rows: [TurnMetrics]) -> some View {

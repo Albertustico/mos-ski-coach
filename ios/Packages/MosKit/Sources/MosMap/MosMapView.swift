@@ -25,7 +25,7 @@ public enum MapStyleLoader {
         return url
     }
 
-    public static func styleURL(bundle: Bundle = .main, daylight: Bool = false) -> URL? {
+    public static func styleURL(bundle: Bundle = .main, daylight: Bool = false, fullPistes: Bool = false) -> URL? {
         guard let resources = bundle.resourceURL,
               let template = bundle.url(forResource: "mos_style", withExtension: "json"),
               let data = try? Data(contentsOf: template) else { return nil }
@@ -36,9 +36,9 @@ public enum MapStyleLoader {
             contours: file("contours_at.pmtiles", bundled: "contours_skiwelt.pmtiles", bundle: bundle))
         // file:// instead of asset://, so that map files and fonts are loaded in the same way
         let glyphs = resources.absoluteURL.absoluteString + (resources.absoluteString.hasSuffix("/") ? "" : "/") + "Glyphs"
-        guard let style = try? StyleBuilder.build(template: data, files: files, glyphs: glyphs, daylight: daylight) else { return nil }
+        guard let style = try? StyleBuilder.build(template: data, files: files, glyphs: glyphs, daylight: daylight, fullPistes: fullPistes) else { return nil }
         let out = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mos_style_\(daylight ? "day" : "night")_\(files.austria == nil ? "sw" : "at").json")
+            .appendingPathComponent("mos_style_\(daylight ? "day" : "night")_\(files.austria == nil ? "sw" : "at")\(fullPistes ? "_full" : "").json")
         do { try style.write(to: out, options: .atomic) } catch { return nil }
         return out
     }
@@ -82,8 +82,11 @@ public struct MosMapView: UIViewRepresentable {
     var follow: Bool
     var fitTrack: Bool
     private var daylight = false
+    /// The pistes in their full colour, for the maps whose subject they are.
+    public func fullPistes() -> MosMapView { var v = self; v.showsFullPistes = true; return v }
     public func dayStyle(_ enabled:Bool) -> MosMapView { var v = self; v.daylight = enabled; return v }
     var styleVersion: Int
+    private var showsFullPistes = false
     var pins: [MapPin] = []
     var colour = TrackColour.edge
     var onPress: ((Double, Double) -> Void)?
@@ -127,7 +130,7 @@ public struct MosMapView: UIViewRepresentable {
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
     public func makeUIView(context: Context) -> MLNMapView {
-        let style = MapStyleLoader.styleURL(daylight:daylight)
+        let style = MapStyleLoader.styleURL(daylight:daylight, fullPistes:showsFullPistes)
         let v = MLNMapView(frame: .zero, styleURL: style ?? MapStyleLoader.emptyStyle())
         if style == nil {
             let note = UILabel()
@@ -161,7 +164,7 @@ public struct MosMapView: UIViewRepresentable {
         if c.styleVersion != styleVersion {
             c.styleVersion = styleVersion
             // a style that cannot be built leaves the last good one in place
-            if let style = MapStyleLoader.styleURL(daylight:daylight) {
+            if let style = MapStyleLoader.styleURL(daylight:daylight, fullPistes:showsFullPistes) {
                 v.styleURL = style
                 v.viewWithTag(Self.noteTag)?.removeFromSuperview()
             }
@@ -187,8 +190,6 @@ public struct MosMapView: UIViewRepresentable {
         c.draw(on: v)
         c.history = history
         c.show(highlight: highlight, on: v)
-        // the lines of `history` are the rider's own as well
-        c.fade(daylight: daylight, ownTrack: !track.isEmpty || (history && !highlight.isEmpty), on: v)
         c.show(cursor: cursor, section: section, on: v)
     }
 
@@ -218,20 +219,6 @@ public struct MosMapView: UIViewRepresentable {
         private var shown: [MapPin] = []
 
         func redraw() { drawn = false }
-
-        private var pale = (daylight: false, ownTrack: false)
-        /// What the loaded style already shows, nil: nothing set yet.
-        private var faded: Bool?
-
-        func fade(daylight: Bool, ownTrack: Bool, on v: MLNMapView) {
-            pale = (daylight, ownTrack)
-            guard let style = v.style, faded != (daylight && ownTrack) else { return }
-            faded = daylight && ownTrack
-            for id in PisteFade.layers {
-                guard let layer = style.layer(withIdentifier: id) as? MLNLineStyleLayer else { continue }
-                layer.lineOpacity = NSExpression(forConstantValue: PisteFade.opacity(layer: id, daylight: daylight, ownTrack: ownTrack))
-            }
-        }
 
         private var highlight: [[PisteDirectory.Place]] = []
         private var highlighted = false
@@ -366,8 +353,6 @@ public struct MosMapView: UIViewRepresentable {
             draw(on: mapView)
             highlighted = false
             show(highlight: highlight, on: mapView)
-            faded = nil
-            fade(daylight: pale.daylight, ownTrack: pale.ownTrack, on: mapView)
             show(cursor: cursor, section: section, on: mapView)
         }
 

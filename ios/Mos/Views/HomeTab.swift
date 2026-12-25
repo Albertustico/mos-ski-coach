@@ -144,7 +144,7 @@ struct HomeTab: View {
             VStack(alignment: .leading, spacing: 4) {
                 Caps(Show.shortDay(day.id), size: 11)
                 Text(day.runs.counted.isEmpty ? day.runs.countText : "\(day.runs.countText) · \(Show.height(day.runs.counted.reduce(0.0) { $0 + $1.descent }))")
-                    .font(MosFont.of(15, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    .font(MosFont.of(15, .medium)).lineLimit(2).minimumScaleFactor(0.8)
             }
             Spacer(minLength: 4)
             ScoreText(score: index.best(on: day.id), size: 19, label: "Segment")

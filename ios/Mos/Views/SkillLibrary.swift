@@ -66,6 +66,7 @@ struct CoachingTab: View {
             discipline = lesson?.card.discipline ?? model.discipline
             #if DEBUG
             if UserDefaults.standard.string(forKey: "review") == "42" { leaders = true }
+            if let style = ["78": Discipline.parallel, "79": .short, "80": .moguls][UserDefaults.standard.string(forKey: "review") ?? ""] { discipline = style }
             #endif
         }
     }
@@ -235,6 +236,7 @@ struct SkillLesson: View {
     private var average: Double? { report.average(card) }
     var body: some View {
         let plan = LessonPlan(card, levels: model.levels, report: report)
+        ScrollViewReader { reader in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -273,7 +275,7 @@ struct SkillLesson: View {
                     }
                     LessonStory(card: card)
                     VStack(spacing: 10) {
-                        if card.leveled { goals(plan.trainLevel) }
+                        if card.leveled { goals(plan.trainLevel).id("goals") }
                         // a chosen mute stays
                         Button {
                             model.train(card, level: plan.trainLevel)
@@ -302,6 +304,15 @@ struct SkillLesson: View {
         .pageTitle(card.discipline.rawValue)
         .sheet(item: Binding(get: { drill.map(DrillPick.init) }, set: { drill = $0?.exercise })) { DrillDetail(exercise: $0.exercise, narrow: card.skill == .linking) }
         .sheet(item: Binding(get: { lesson.map(CardPick.init) }, set: { lesson = $0?.card })) { TeachingSheet(card: $0.card) }
+        #if DEBUG
+        .task {
+            guard let review = UserDefaults.standard.string(forKey: "review"), ["81", "82"].contains(review) else { return }
+            targets = review == "82"
+            try? await Task.sleep(for: .seconds(1))
+            reader.scrollTo("goals", anchor: .center)
+        }
+        #endif
+        }
     }
 
     private func goals(_ next: Int) -> some View {
