@@ -55,8 +55,8 @@ final class ResourceTests: XCTestCase {
         XCTAssertTrue(builder.build(review,runID:"1",stopped:false,enabled:true).isEmpty)
         XCTAssertTrue(builder.build(review,runID:"1",stopped:true,enabled:false).isEmpty)
         let cues = builder.build(review,runID:"1",stopped:true,enabled:true)
-        XCTAssertEqual(cues.count,3,"the exercise is said by `tasks`")
-        XCTAssertEqual(cues[2].id,"sum_037")
+        XCTAssertEqual(cues.count,2,"the exercise is said by `tasks`, and rhythm was the strongest area before")
+        XCTAssertEqual(cues[1].id,"sum_037")
         XCTAssertTrue(builder.build(review,runID:"1",stopped:true,enabled:true).isEmpty)
         XCTAssertTrue(LiftReview.answer("Warum niedriger?",review:review,temperatures:[])!.contains("rotary, from 78 to 55"))
     }

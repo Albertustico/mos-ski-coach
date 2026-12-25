@@ -57,7 +57,7 @@
 {"id": "next.edging", "clips": ["sum_046", "sum_044", "sum_054"], "phases": ["lift", "stopped"], "priority": "tip", "cooldown": 300, "fallback": "silence"},
 {"id": "next.rotary", "clips": ["sum_056", "sum_048", "sum_050"], "phases": ["lift", "stopped"], "priority": "tip", "cooldown": 300, "fallback": "silence"},
 {"id": "next.rhythm", "clips": ["sum_049"], "phases": ["lift", "stopped"], "priority": "tip", "cooldown": 300, "fallback": "silence"},
-{"id": "next.keep", "clips": ["sum_060"], "phases": ["lift", "stopped"], "priority": "tip", "cooldown": 300, "fallback": "silence"},
+{"id": "next.keep", "clips": ["sum_060"], "phases": ["lift", "stopped"], "priority": "tip", "cooldown": 5400, "fallback": "silence"},
 {"id": "next.drill", "clips": ["sum_053"], "phases": ["lift", "stopped"], "priority": "tip", "cooldown": 1800, "fallback": "silence"},
 {"id": "next.withoutBeat", "clips": ["sum_051"], "phases": ["lift", "stopped"], "priority": "tip", "cooldown": 1800, "fallback": "silence"},
 {"id": "data.tooFewTurns", "clips": ["sum_014"], "phases": ["lift", "stopped"], "priority": "system", "cooldown": 300, "fallback": "speech"},

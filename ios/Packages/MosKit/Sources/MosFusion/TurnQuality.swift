@@ -109,6 +109,7 @@ public struct TurnQuality: Codable, Equatable, Sendable {
         m.lateralJerk = jerk
         m.wedge = m.maxEdge < 30 && Self.standsOnInsideEdges(rows, m, by: config.aFrameDiff)
         if m.wedge == true { m.aFrame = false }     // the boots differ because of the snowplough, not because of the knees
+        m.apartAtChange = Self.changesOnInsideEdges(rows, m, by: config.aFrameDiff)
         m.drift = jerk > 24 || spread > 12
         let center = mean(mid), tail = exit.isEmpty ? center : mean(exit)
         m.backseat = m.backseat || tail < config.backseatAngle
@@ -138,6 +139,17 @@ public struct TurnQuality: Codable, Equatable, Sendable {
             return outside > 0 && inside < 0 && outside - inside > least
         }
         return 2*apart.count > middle.count
+    }
+
+    /// Both boots tipped to the inside at both ends of the turn, where knees that fall in do not show yet. In a snowplough with more edge
+    /// the inside boot comes over in between, which looks like an A-frame. A small error of the mounting looks the same, so this names nothing.
+    private static func changesOnInsideEdges(_ rows: [PairedSample], _ m: TurnMetrics, by least: Double) -> Bool {
+        [0.0...0.1, 0.9...1.0].allSatisfy { end in
+            let part = rows.filter { end.contains(($0.t - m.start)/m.duration) }
+            guard !part.isEmpty else { return false }
+            let left = mean(part.map(\.left.roll)), right = mean(part.map(\.right.roll))
+            return left > 0 && right < 0 && left - right > least
+        }
     }
 
     /// Acceleration to the side without the part that belongs to the turn itself, m/s^2. The load to the inside grows and fades in every

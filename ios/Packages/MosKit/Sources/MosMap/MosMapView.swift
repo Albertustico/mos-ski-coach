@@ -187,6 +187,8 @@ public struct MosMapView: UIViewRepresentable {
         c.draw(on: v)
         c.history = history
         c.show(highlight: highlight, on: v)
+        // the lines of `history` are the rider's own as well
+        c.fade(daylight: daylight, ownTrack: !track.isEmpty || (history && !highlight.isEmpty), on: v)
         c.show(cursor: cursor, section: section, on: v)
     }
 
@@ -216,6 +218,20 @@ public struct MosMapView: UIViewRepresentable {
         private var shown: [MapPin] = []
 
         func redraw() { drawn = false }
+
+        private var pale = (daylight: false, ownTrack: false)
+        /// What the loaded style already shows, nil: nothing set yet.
+        private var faded: Bool?
+
+        func fade(daylight: Bool, ownTrack: Bool, on v: MLNMapView) {
+            pale = (daylight, ownTrack)
+            guard let style = v.style, faded != (daylight && ownTrack) else { return }
+            faded = daylight && ownTrack
+            for id in PisteFade.layers {
+                guard let layer = style.layer(withIdentifier: id) as? MLNLineStyleLayer else { continue }
+                layer.lineOpacity = NSExpression(forConstantValue: PisteFade.opacity(layer: id, daylight: daylight, ownTrack: ownTrack))
+            }
+        }
 
         private var highlight: [[PisteDirectory.Place]] = []
         private var highlighted = false
@@ -322,13 +338,13 @@ public struct MosMapView: UIViewRepresentable {
             let v = MLNAnnotationView(annotation: annotation, reuseIdentifier: nil)
             let fill = UIColor(red: CGFloat(p.color >> 16 & 0xFF) / 255, green: CGFloat(p.color >> 8 & 0xFF) / 255, blue: CGFloat(p.color & 0xFF) / 255, alpha: 1)
             if p.small {
-                // 28 points to touch, 10 points to see
+                // 28 points to touch, 8 points to see: the dots must not hide the track under them
                 v.frame = CGRect(x: 0, y: 0, width: 28, height: 28)
-                let dot = UIView(frame: v.bounds.insetBy(dx: 9, dy: 9))
+                let dot = UIView(frame: v.bounds.insetBy(dx: 10, dy: 10))
                 dot.backgroundColor = fill
-                dot.layer.cornerRadius = 5
-                dot.layer.borderWidth = 1
-                dot.layer.borderColor = UIColor.black.cgColor
+                dot.layer.cornerRadius = 4
+                dot.layer.borderWidth = 1.5
+                dot.layer.borderColor = UIColor.white.cgColor
                 v.addSubview(dot)
                 return v
             }
@@ -350,6 +366,8 @@ public struct MosMapView: UIViewRepresentable {
             draw(on: mapView)
             highlighted = false
             show(highlight: highlight, on: mapView)
+            faded = nil
+            fade(daylight: pale.daylight, ownTrack: pale.ownTrack, on: mapView)
             show(cursor: cursor, section: section, on: mapView)
         }
 
@@ -384,8 +402,13 @@ public struct MosMapView: UIViewRepresentable {
             }
             // somebody who stands still has a track without size
             sw.latitude -= 0.0005; sw.longitude -= 0.0005; ne.latitude += 0.0005; ne.longitude += 0.0005
+            // some maps reach under the status bar, the track must not end behind the Dynamic Island
+            let window = v.window
+            let covered = MapFit.extraTop(windowInset: Double(window?.safeAreaInsets.top ?? 0),
+                                          mapTop: Double(window.map { v.convert(v.bounds, to: $0).minY } ?? 0),
+                                          viewInset: Double(v.safeAreaInsets.top), applied: Double(v.contentInset.top))
             v.setVisibleCoordinateBounds(MLNCoordinateBounds(sw: sw, ne: ne),
-                                         edgePadding: UIEdgeInsets(top: 40, left: 40, bottom: 40, right: 40),
+                                         edgePadding: UIEdgeInsets(top: 40 + CGFloat(covered), left: 40, bottom: 40, right: 40),
                                          animated: false, completionHandler: nil)
         }
     }

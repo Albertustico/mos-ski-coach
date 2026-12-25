@@ -16,6 +16,7 @@ public enum SpokenText {
             return first + ", " + text      // German nouns keep their capital letter
         }
         if text.contains(", mate") { return text.replacingOccurrences(of: "mate", with: first) }
+        if text.hasPrefix(ScoreName.title) { return first + ", " + text }
         return first + ", " + text.prefix(1).lowercased() + text.dropFirst()
     }
 }

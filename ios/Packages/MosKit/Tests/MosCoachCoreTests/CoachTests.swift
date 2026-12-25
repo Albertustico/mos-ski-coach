@@ -100,7 +100,7 @@ final class CoachTests: XCTestCase {
         XCTAssertEqual(numbers?[2], 11)
 
         // a few good turns, or a run with a gap, do not decide focus, targets or findings
-        let wedge: (inout TurnMetrics) -> Void = { $0.parallelism = 40; $0.maxEdge = 12 }
+        let wedge: (inout TurnMetrics) -> Void = { $0.parallelism = 40; $0.maxEdge = 12; $0.reliable = true; $0.wedge = true; $0.bootTurn = 60 }
         let few = run((0..<12).map { i in turn(i) { wedge(&$0); $0.reliable = i < 3 } })
         var gap = run((0..<12).map { turn($0, wedge) })
         XCTAssertFalse(c.findings(gap).isEmpty)
@@ -230,8 +230,33 @@ final class CoachTests: XCTestCase {
         XCTAssertFalse(c.runFinished(run(turns), battery: [.left: 9]).contains(Cue("battery", side: .left)))
 
         var w = Coach()
-        let wedge = (0..<12).map { i in turn(i) { $0.maxEdge = 15; $0.parallelism = 55 } }
+        let wedge = (0..<12).map { i in turn(i) { $0.maxEdge = 15; $0.parallelism = 55; $0.reliable = true; $0.bootTurn = 60; $0.wedge = i % 2 == 0 } }
         XCTAssertTrue(w.runFinished(run(wedge)).contains(Cue("wedge")))
+        // boots that turn at a different rate are no wedge, and too few turns are no habit
+        for share in [100, 4] {
+            let other = (0..<12).map { i in turn(i) { $0.maxEdge = 15; $0.parallelism = 55; $0.reliable = true; $0.bootTurn = 60; $0.wedge = i % share == 1 } }
+            XCTAssertFalse(Coach().findings(run(other)).contains(Cue("wedge")))
+        }
+    }
+
+    /// "Both skis on the same edge" would take the brake from somebody in a wedge, so it needs an A-frame that is sure to be one.
+    func testNobodyWhoMayBeInAWedgeIsToldToLeaveIt() {
+        let frame: (inout TurnMetrics) -> Void = { $0.aFrame = true; $0.edgeDifference = 14; $0.edgeSimilarity = 30; $0.parallelism = 50 }
+        let unclear: (inout TurnMetrics) -> Void = { frame(&$0); $0.apartAtChange = true }
+        XCTAssertTrue(Coach().findings(run((0..<12).map { turn($0, frame) })).contains { $0.id == "aframe" })
+        XCTAssertFalse(Coach().findings(run((0..<12).map { turn($0, unclear) })).contains { $0.id == "aframe" })
+        var c = coach(frame)
+        XCTAssertEqual(c.focus, .parallel)
+        XCTAssertFalse(play(&c, from: 1, count: 60, unclear).contains { $0.1.id == "aframe_run" })
+        XCTAssertNil(c.roll(0, t: 61)); XCTAssertNil(c.roll(0, t: 62))
+        // a clear one first, then the wedge: what was planned is dropped
+        var d = coach(frame)
+        _ = play(&d, from: 1, count: 21, frame)
+        XCTAssertNil(d.roll(1, t: 21)); XCTAssertNil(d.roll(1, apart: 20, t: 22)); XCTAssertNil(d.roll(1, apart: 20, t: 23))
+        var e = d
+        _ = e.turn(turn(22, unclear), t: 23)
+        XCTAssertNil(e.roll(1, t: 24)); XCTAssertNil(e.roll(1, t: 25))
+        XCTAssertNil(d.roll(1, t: 24)); XCTAssertEqual(d.roll(1, t: 25)?.id, "aframe_run")
     }
 
     func testTargets() {

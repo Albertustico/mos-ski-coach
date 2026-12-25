@@ -56,6 +56,15 @@ public final class MosVoice: NSObject {
 
     /// The greeting says it, but only if an iOS voice speaks everything: a second voice in a recording sounds wrong.
     public var riderName = ""
+    /// With the recordings the first review of a session says it: its numbers are read by an iOS voice anyway.
+    private var nameDue = false
+    private var addressed: String?
+    /// The announcement that is about to be said begins the review of a run.
+    public func address(_ cue: Cue?) {
+        guard nameDue, !muted, selectedVoice == nil, let text = cue?.spoken else { return }
+        nameDue = false
+        addressed = text
+    }
 
     private let folder: URL
     private var gate = SpeechGate()
@@ -73,6 +82,7 @@ public final class MosVoice: NSObject {
     private var history = RecentCueHistory()
     public func newSession() {
         history = RecentCueHistory()
+        nameDue = true; addressed = nil
         headphonesBack()
     }
     public func contextual(_ themes:[String])->Cue? {
@@ -403,6 +413,10 @@ public final class MosVoice: NSObject {
             // no recording: a number or a target. Rather nothing than a sentence that takes too long
             guard let fits = RideSpeech.line(fallback, clip: cue.spoken == nil ? cue.id : nil, voice: voiceKey, pace: pace) else { playNextCue(); return }
             fallback = fits
+        } else if cue.spoken != nil, cue.spoken == addressed {
+            addressed = nil
+            speakFallback(fallback, as: SpokenText.greet(fallback, name: riderName))
+            return
         }
         speakFallback(fallback)
     }
@@ -446,21 +460,21 @@ public final class MosVoice: NSObject {
     public static var language: SpokenLanguage { savedChoice.language }
     private var speaksGerman: Bool { Self.language == .german }
 
-    /// `german`: what a German voice says for it. Without it the text is English, and no German voice reads that.
-    private func speakFallback(_ text: String, as german: String? = nil) {
+    /// `other`: what the voice says for it, German or with the name. Without it the text is English, and no German voice reads that.
+    private func speakFallback(_ text: String, as other: String? = nil) {
         guard !text.isEmpty else {
             playNextCue()
             return
         }
         generation += 1
-        let u = AVSpeechUtterance(string: SpokenText.prepare(german ?? text))
-        u.voice = (german == nil && speaksGerman ? nil : selectedVoice) ?? AVSpeechSynthesisVoice(language: "en-US")
+        let u = AVSpeechUtterance(string: SpokenText.prepare(other ?? text))
+        u.voice = (other == nil && speaksGerman ? nil : selectedVoice) ?? AVSpeechSynthesisVoice(language: "en-US")
         currentSpeech = u
         speechBegan = now
         synthesizer.speak(u)
         history.played(text); sentenceBegins(text)
         // the measured pace may be wrong, so the limit of the descent also holds for the clock
-        watch(generation, seconds: gate.phase == .ride ? RideSpeech.longest : 6 + Double((german ?? text).count) / 6)
+        watch(generation, seconds: gate.phase == .ride ? RideSpeech.longest : 6 + Double((other ?? text).count) / 6)
     }
 
     private static let paceKey = "voicePace.v1"

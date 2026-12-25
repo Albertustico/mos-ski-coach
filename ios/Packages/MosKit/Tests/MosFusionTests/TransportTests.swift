@@ -39,6 +39,33 @@ final class TransportTests: XCTestCase {
         XCTAssertNotNil(c.body(s))
     }
 
+    /// Two good rows are not enough: of all whole-numbered middle rows only the one that completes the rotation may pass, on every way
+    /// a mounting can come in (N177). The base is turned, so that the factory default is not among them.
+    func testTheMiddleRowIsCheckedOnEveryWayIn() throws {
+        let day = Date(timeIntervalSince1970: 1_798_000_000), base = sound.rBS
+        let s = SensorSample(t: 1, q: Quat(), acc: Vec3(0, 0, 9.81), gyro: Vec3())
+        var passed: [[Int]] = []
+        for a in -3...3 { for b in -3...3 { for c in -3...3 {
+            let row = base.r0 * Double(a) + base.r1 * Double(b) + base.r2 * Double(c)
+            let m = MountCalibration(rBS: Mat3(base.r0, row, base.r2), theta0: 0)
+            var k = Calibrator()
+            k.restore(m)
+            let record = MountRecord(side: .left, sensor: "A", firmware: "2.2", revision: 0, confirmed: day, mount: m)
+            let stored = try JSONDecoder().decode(MountRecord.self, from: JSONEncoder().encode(record))
+            let ways = [MosProtocol.decodeCalibration(MosProtocol.encode(m)) != nil, k.body(s) != nil,
+                        stored.refusal(side: .left, sensor: "A", firmware: "2.2", revision: 0, now: day) == nil]
+            XCTAssertEqual(Set(ways).count, 1, "\(a) \(b) \(c)")
+            if ways[0] { passed.append([a, b, c]) }
+        } } }
+        XCTAssertEqual(passed, [[0, 1, 0]])
+        // real mountings survive the rounding to Float
+        for i in 0..<1000 {
+            let u = Double(i), x = Vec3(sin(u), cos(1.7 * u), sin(2.3 * u + 1)), z = Vec3(cos(0.9 * u), sin(1.3 * u + 2), 1.2)
+            guard x.cross(z).norm > 0.05 else { continue }
+            XCTAssertNotNil(MosProtocol.decodeCalibration(MosProtocol.encode(MountCalibration(rBS: MountCalibration.matrix(x: x, z: z), theta0: 0))), "\(i)")
+        }
+    }
+
     // MARK: clock
 
     private func packet(_ k: Int, at t: Double, seq: Int? = nil) -> MosProtocol.ImuPacket {
