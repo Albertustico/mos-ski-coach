@@ -12,8 +12,9 @@ public enum RideSafety {
     }
 
     static func difficultSnow(_ turn: TurnMetrics?) -> Bool {
-        guard let p = turn?.prediction, (p.surfaceConfidence ?? 0) >= 55 else { return false }
-        return p.surface == .ice || p.chopped == true
+        guard let p = turn?.prediction else { return false }
+        // uneven snow is measured on its own. How well the vibration fits a type of snow says nothing about it
+        return p.chopped == true || p.surface == .ice && (p.surfaceConfidence ?? 0) >= 55
     }
 
     static func known(_ speed: Double?) -> Double? {

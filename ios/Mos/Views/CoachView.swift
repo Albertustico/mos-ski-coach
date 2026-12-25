@@ -82,7 +82,7 @@ struct CoachView: View {
             Task { messages.append(Message(mine: false, text: await PisteRuns.answer(piste, q, runs: input))) }
             return
         }
-        let today = runs.filter { Calendar.current.isDateInToday($0.shownStart) }.map(\.summary).filter(\.countsInTotals)
+        let today = runs.filter { Calendar.current.isDateInToday($0.shownStart) }.map(\.summary)       // the answer itself leaves out what does not count
         messages.append(Message(mine: false, text: CoachChat.answer(q, runs: today, memory: model.memory, hidingScore: model.hidesScores)))
     }
 }
