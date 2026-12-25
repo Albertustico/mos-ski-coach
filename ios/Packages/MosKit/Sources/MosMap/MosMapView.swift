@@ -18,7 +18,7 @@ public enum MapStyleLoader {
 
     /// Map file by name: the imported or downloaded one if it is intact, otherwise the one in the app. nil if none can be read.
     public static func file(_ name: String, bundled: String? = nil, bundle: Bundle = .main) -> URL? {
-        let own = downloads.appendingPathComponent(name)
+        let own = MapPack.file(name == "ski_alps.pmtiles" ? "ski_at.pmtiles" : name, in: downloads) ?? downloads.appendingPathComponent(name)
         if (try? PMTilesFile(contentsOf: own)) != nil { return own }
         guard let bundled, let url = bundle.resourceURL?.appendingPathComponent("Maps").appendingPathComponent(bundled),
               (try? PMTilesFile(contentsOf: url)) != nil else { return nil }
@@ -29,11 +29,14 @@ public enum MapStyleLoader {
         guard let resources = bundle.resourceURL,
               let template = bundle.url(forResource: "mos_style", withExtension: "json"),
               let data = try? Data(contentsOf: template) else { return nil }
-        let files = StyleBuilder.Files(
+        var files = StyleBuilder.Files(
             base: file("skiwelt_base.pmtiles", bundled: "skiwelt_base.pmtiles", bundle: bundle),
             austria: file("at_base.pmtiles"),
             ski: file("ski_alps.pmtiles", bundled: "ski_at.pmtiles", bundle: bundle),
             contours: file("contours_at.pmtiles", bundled: "contours_skiwelt.pmtiles", bundle: bundle))
+        if files.contours?.lastPathComponent == "contours_at.pmtiles" {
+            files.detailContours = bundle.resourceURL?.appendingPathComponent("Maps/contours_skiwelt.pmtiles")
+        }
         // file:// instead of asset://, so that map files and fonts are loaded in the same way
         let glyphs = resources.absoluteURL.absoluteString + (resources.absoluteString.hasSuffix("/") ? "" : "/") + "Glyphs"
         guard let style = try? StyleBuilder.build(template: data, files: files, glyphs: glyphs, daylight: daylight, fullPistes: fullPistes) else { return nil }

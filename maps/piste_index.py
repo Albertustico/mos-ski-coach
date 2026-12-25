@@ -23,6 +23,8 @@ ZOOM, EXTENT = 14, 4096
 LAT0 = 47.5
 KX, KY = 111_195 * math.cos(math.radians(LAT0)), 111_195  # metres per degree
 NEAR = 300  # metres: pistes and lifts closer than this belong to one network
+SAME = 500  # metres: equal name and number farther apart than this are two different pistes
+TWIN = 20_000  # metres: the same area name this close is one place
 
 
 def read(path):
@@ -129,6 +131,33 @@ def assign(segments, areas):
     return result
 
 
+def clusters(lines):
+    """Group number per line: lines closer than SAME are one, however many links lie between."""
+    root = list(range(len(lines)))
+
+    def find(k):
+        while root[k] != k:
+            root[k] = root[root[k]]
+            k = root[k]
+        return k
+
+    for a, b in zip(*shapely.STRtree(lines).query(lines, predicate="dwithin", distance=SAME)):
+        root[find(a)] = find(b)
+    return [find(k) for k in range(len(lines))]
+
+
+def directory(areas, used):
+    """Every documented area, also one that no line is assigned to. Returns them and the new index of each used one."""
+    listed, moved = [], {}
+    for a in sorted(range(len(areas)), key=lambda a: (a not in used, areas[a][0], a)):
+        name, _, point = areas[a]
+        if a not in used and any(name == n and point.distance(p) < TWIN for n, p in listed):
+            continue
+        moved[a] = len(listed)
+        listed.append((name, point))
+    return [{"n": n, "lon": round(p.x / KX, 5), "lat": round(p.y / KY, 5)} for n, p in listed], moved
+
+
 def degrees(line):
     out = []
     for x, y in line.simplify(3).coords:
@@ -147,21 +176,25 @@ def build(source, target):
             groups[key] += [(info, line) for line in lines_of(g)]
     segments = [line for key in groups for _, line in groups[key]]
     owner = iter(assign(segments, areas))
-    out, used = {"pistes": [], "lifts": []}, {}
+    assigned = []
     for key, items in groups.items():
-        same = defaultdict(list)
         for info, line in items:
-            a = next(owner)
-            same[(a, *info)].append(line)
-        for (a, name, ref, kind), lines in sorted(same.items()):
-            merged = linemerge(lines) if len(lines) > 1 else lines[0]
-            entry = {"n": name, "r": ref, "k": kind, "a": used.setdefault(a, len(used)) if a >= 0 else -1,
-                     "p": [degrees(part) for part in parts(merged)]}
-            out[key].append(entry)
-    listed = [None] * len(used)
-    for a, i in used.items():
-        name, _, point = areas[a]
-        listed[i] = {"n": name, "lon": round(point.x / KX, 5), "lat": round(point.y / KY, 5)}
+            assigned.append((key, next(owner), info, line))
+    listed, moved = directory(areas, {a for _, a, _, _ in assigned if a >= 0})
+    named = defaultdict(list)
+    for key, a, (name, ref, kind), line in assigned:
+        named[key, a, name, ref].append((kind, line))
+    out, group = {"pistes": [], "lifts": []}, 0
+    for (key, a, name, ref), members in sorted(named.items()):
+        same = defaultdict(lambda: defaultdict(list))
+        for (kind, line), cluster in zip(members, clusters([line for _, line in members])):
+            same[cluster][kind].append(line)
+        for cluster in sorted(same, key=lambda c: min(line.bounds for lines in same[c].values() for line in lines)):
+            for kind, lines in sorted(same[cluster].items()):
+                merged = linemerge(lines) if len(lines) > 1 else lines[0]
+                out[key].append({"n": name, "r": ref, "k": kind, "a": moved[a] if a >= 0 else -1, "g": group,
+                                 "p": [degrees(part) for part in parts(merged)]})
+            group += 1
     out = {"areas": listed, **out}
     target.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"{target.name}: {target.stat().st_size / 1e6:.2f} MB, {len(listed)} areas, "

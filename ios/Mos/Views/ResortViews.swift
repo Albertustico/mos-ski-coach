@@ -27,7 +27,7 @@ struct ResortData: Sendable {
 
     static func directory() async -> PisteDirectory? {
         await Task.detached(priority: .userInitiated) {
-            (Bundle.main.resourceURL?.appendingPathComponent("Maps/ski_index_at.json")).flatMap { try? Data(contentsOf: $0) }.flatMap { try? PisteDirectory(json: $0) }
+            (MapPack.file("ski_index_at.json", in: MapStyleLoader.downloads) ?? Bundle.main.resourceURL?.appendingPathComponent("Maps/ski_index_at.json")).flatMap { try? Data(contentsOf: $0) }.flatMap { try? PisteDirectory(json: $0) }
         }.value
     }
 
@@ -208,7 +208,7 @@ struct ResortsView: View {
         }
         Caps("All resorts").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
         ForEach(directory.areas.indices.sorted { directory.areas[$0].name.localizedStandardCompare(directory.areas[$1].name) == .orderedAscending }, id: \.self) { area in
-            link(data, area).instrumentCard(26)
+            link(data, area, directory.pisteCount(area: area) == 0 ? "No named pistes assigned" : "").instrumentCard(26)
         }
     }
 
@@ -265,7 +265,7 @@ struct AreaView: View {
                     Text("Lifts").tag(true)
                 }.pickerStyle(.segmented)
                 if entries.isEmpty {
-                    Text(lifts ? "The map data names no lifts here." : "The map data names no pistes here.")
+                    Text(lifts ? "No lift can be clearly assigned to this area." : "No named piste can be clearly assigned to this area. Search finds pistes by name.")
                         .font(MosFont.of(13)).foregroundStyle(MosColor.secondary).padding(.top, 8)
                 }
                 ForEach(entries) { entry in

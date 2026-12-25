@@ -202,6 +202,17 @@ final class MapFileTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(at["layers"] as? [[String: Any]]).contains { $0["source"] as? String == "base_at" })
     }
 
+    func testSkiWeltContoursStayUnderAnImportedAustriaFile() throws {
+        let u = URL(fileURLWithPath: "/a.pmtiles"), sw = URL(fileURLWithPath: "/sw.pmtiles")
+        func ids(_ f: StyleBuilder.Files) throws -> [String] {
+            (try style(f)["layers"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }.filter { $0.hasPrefix("contour") }
+        }
+        let alone = try ids(.init(base: u, austria: nil, ski: u, contours: u))
+        let both = try ids(.init(base: u, austria: nil, ski: u, contours: u, detailContours: sw))
+        XCTAssertFalse(alone.isEmpty)
+        XCTAssertEqual(Set(both), Set(alone + alone.map { $0 + "_sw" }))
+    }
+
     func testUnknownValuesHaveTheirOwnColour() throws {
         for daylight in [true, false] {
             XCTAssertEqual(TrackScale.colour(nil, daylight: daylight), TrackScale.unknown)

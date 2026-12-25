@@ -32,6 +32,7 @@ public struct PisteDirectory: Sendable {
 
     public let areas: [Area]
     public let entries: [Entry]
+    private let pisteCounts: [Int]
     /// What `search` compares with, in the order of `entries`: folding 14000 names takes too long for every letter that is typed.
     private let folded: [(ref: String, text: String)]
 
@@ -50,6 +51,8 @@ public struct PisteDirectory: Sendable {
         struct Line: Decodable {
             var n, r, k: String
             var a: Int
+            /// One number per piste or lift in the sense of the map: parts that lie together. Missing in older files.
+            var g: Int?
             var p: [[Double]]
         }
         var areas: [Area]
@@ -65,7 +68,7 @@ public struct PisteDirectory: Sendable {
             for line in lines {
                 let area = areas.indices.contains(line.a) ? line.a : nil
                 // Without an area, equal numbers in different valleys must not become one.
-                let key = area.map { "\(isLift)|\($0)|\(line.r)|\(line.n)" }
+                let key = line.g.map { "\(isLift)|\($0)" } ?? area.map { "\(isLift)|\($0)|\(line.r)|\(line.n)" }
                 let id: Int
                 if let key, let old = known[key] {
                     id = old
@@ -91,6 +94,9 @@ public struct PisteDirectory: Sendable {
             }
         }
         entries = list
+        var counts = [Int](repeating: 0, count: file.areas.count)
+        for e in list where !e.isLift && e.isNamed { if let a = e.area { counts[a] += 1 } }
+        pisteCounts = counts
         folded = list.map { e in
             (Self.fold(e.ref), Self.fold("\(e.ref) \(e.name) \(e.area.map { file.areas[$0].name } ?? "")"))
         }
@@ -336,5 +342,5 @@ public struct PisteDirectory: Sendable {
     }
 
     /// Named pistes of an area, the number to compare `Progress.ridden` with.
-    public func pisteCount(area: Int) -> Int { entries.filter { $0.area == area && !$0.isLift && $0.isNamed }.count }
+    public func pisteCount(area: Int) -> Int { pisteCounts.indices.contains(area) ? pisteCounts[area] : 0 }
 }
