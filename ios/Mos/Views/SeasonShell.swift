@@ -244,7 +244,9 @@ struct RootView: View {
     /// 0 to 21 main screens, 22 to 48 more screens and incomplete data, 49 to 54 without any run again,
     /// 55 and 56 the 3D motion with and without usable data, 57 to 63 a staged recording with boot sensors,
     /// 64 the full screen video, 65 to 67 season views, 68 the 3D motion of a run saved without the pose of the boots, 69 the day note,
-    /// 70 the lesson of a moguls card.
+    /// 70 the lesson of a moguls card,
+    /// 71 the map of everything skied, 72 what is new, 73 a friend group, 74 the run list with a bookmark,
+    /// 75 to 77 edge build, boot turn angle and distance per turn.
     private func review() {
         let d = UserDefaults.standard
         if d.bool(forKey: "checkMotion") {
@@ -253,7 +255,7 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...70).contains(id) else { return }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...77).contains(id) else { return }
         if (49...54).contains(id) { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
         if id >= 22 { model.mode = .flow }
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
@@ -334,6 +336,15 @@ struct RootView: View {
         case 68: reviewMotion = reviewRun(.long)
         case 69: reviewSheet = .dayNote
         case 70: tab = .coaching; lesson = SkillRoute(card: PathSkill(.absorption, .moguls)) // teaching cards at the end
+        case 71: tab = .more; more = NavigationPath([MorePage.skied])
+        case 72: tab = .more; more = NavigationPath([MorePage.whatsNew])
+        case 73: ReviewSeed.addFriends(model); ReviewSeed.addGroup(model); reviewSheet = .friends
+        case 74:
+            if let run = reviewRun(nil) { ReviewSeed.bookmark(run) }
+            tab = .more; more = NavigationPath([MorePage.history])
+        case 75: open { [.figure($0.persistentModelID, 0, .heldEdge)] }
+        case 76: open { [.figure($0.persistentModelID, 0, .bootTurn)] }
+        case 77: open { [.figure($0.persistentModelID, 0, .distance)] }
         default: break
         }
     }

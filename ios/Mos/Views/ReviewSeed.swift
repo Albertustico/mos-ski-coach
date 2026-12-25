@@ -132,6 +132,20 @@ import SwiftData
         if let checked = try? model.readCrew(url) { model.addFriends(checked) }
     }
 
+    /// A group with two of the friends, for the screen with groups.
+    static func addGroup(_ model: AppModel) {
+        var groups = CrewGroups()
+        guard let id = groups.add("Weekend") else { return }
+        for friend in model.crew.filter({ !model.isMe($0) }).prefix(2) { groups.toggle(friend.id, in: id) }
+        UserDefaults.standard.set(try? JSONEncoder().encode(groups), forKey: "crewGroups")
+    }
+
+    static func bookmark(_ run: Run) {
+        var marks = RunBookmarks()
+        marks.toggle(run.mark)
+        UserDefaults.standard.set(try? JSONEncoder().encode(marks), forKey: "runBookmarks")
+    }
+
     /// Report after STOP, with a saved descent or with a recording that contains none.
     static func report(saved: Bool) -> AppModel.Report {
         var check = PhoneCheck()

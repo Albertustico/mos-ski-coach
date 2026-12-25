@@ -75,7 +75,12 @@ struct CrewView: View {
             if let message { Text(message).font(MosFont.of(15)).foregroundStyle(MosColor.secondary) }
         }
         .padding(.top, 16).background(MosColor.background).presentationDragIndicator(.visible)
-        .onAppear { refresh() }
+        .onAppear {
+            refresh()
+            #if DEBUG
+            if UserDefaults.standard.string(forKey: "review") == "73" { group = groups.groups.first?.id }
+            #endif
+        }
         .alert("New group", isPresented: $naming) {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) {}
