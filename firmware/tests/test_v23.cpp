@@ -1,5 +1,6 @@
 // What firmware 2.3 adds, without hardware. g++ -std=c++17 -O2 -Wall -Wextra -I../mos_fw test_v23.cpp -o test_v23
 #undef NDEBUG
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -64,6 +65,22 @@ int main() {
       if (s.add(i * kTickUs, x, false, out, stamp) && out.railed) { ++railed; assert(out.a.x == 16 * kG); }
     }
     assert(railed == 1);
+  }
+  // A hole at every place of the grid: nothing measured gets lost before it, the grid goes on behind it, and never backwards.
+  for (int start = 400; start < 440; start++) for (int hole : {9, 12, 20, 24, 28, 40}) {
+    SampleGrid s;
+    Reading out;
+    int64_t stamp, first = -1, before = 0;
+    int n = 0;
+    for (int i = 0; i < start; i++) if (s.add(i * kTickUs, at(float(i)), false, out, stamp)) { if (!n++) first = stamp; n %= 4; if (n == 1) first = stamp; before = stamp; }
+    const int64_t last = int64_t(start - 1) * kTickUs, back = last + int64_t(hole) * kTickUs;
+    if (s.pending(out, stamp)) { assert(fabs(out.a.x * kTickUs - double(stamp)) <= kTickUs / 2 + 1); if (!n) first = stamp; n = n % 4 + 1; before = stamp; }
+    assert(last - before < 9616 - kTickUs / 2 + 1);
+    while (n % 4) { s.skip(); ++n; }
+    s.resume(back);
+    int64_t next = -1;
+    for (int i = 0; i < 40 && next < 0; i++) if (s.add(back + i * kTickUs, at(float(start - 1 + hole + i)), false, out, stamp)) { next = stamp; assert(fabs(out.a.x * kTickUs - double(stamp)) < 1300); }
+    assert(next >= back && next - first >= 38460 && next - before <= std::max<int64_t>(back - before, 38463 + kTickUs));
   }
   {  // Offsets from the flash memory.
     BiasModel good;

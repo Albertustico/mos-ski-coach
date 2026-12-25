@@ -1,6 +1,7 @@
 // Time base of the readings and the four readings behind every transmitted value. No Arduino, tested on the host.
 #pragma once
 #include <stdint.h>
+#include <stdlib.h>
 #include "mahony.h"
 
 namespace mos {
@@ -8,6 +9,7 @@ namespace mos {
 constexpr int32_t kTickUs = 2500;        // planned distance of two readings while connected
 constexpr int32_t kIdleTickUs = 40000;   // while nobody is connected
 constexpr int32_t kHoleUs = 7600;        // more than two readings missing: no packet may reach across
+constexpr int32_t kKeepUs = 20000;       // beyond this the values before the hole are worth an incomplete packet
 constexpr int32_t kFusionUs = 10000;     // longest single step of the attitude filter
 constexpr int32_t kBridgeUs = 100000;    // beyond this the turn in between is unknown
 
@@ -26,6 +28,7 @@ class SampleGrid {
   // One reading, `t` in us. Returns true if a sample is due: `out` and `stamp` are set.
   bool add(int64_t t, const Reading& r, bool slow, Reading& out, int64_t& stamp) {
     ring_[head_] = r;
+    time_[head_] = t;
     head_ = (head_ + 1) % kDepth;
     if (count_ < kDepth) count_++;
     fresh_++;
@@ -40,8 +43,35 @@ class SampleGrid {
     // the middle of the last four readings is 3.75 ms old
     if (t - kDelayUs < next_ - kTickUs / 2) return false;
     out = average();
-    stamp = next_;
+    stamp = skip();
     fresh_ = 0;
+    return true;
+  }
+
+  // Readings stopped. A sample that only waited for its later readings is the nearest single one of them.
+  bool pending(Reading& out, int64_t& stamp) {
+    if (!running_ || slow_ || !count_ || next_ > time(0) + kTickUs / 2) return false;
+    int best = 0;
+    for (int i = 1; i < count_; i++) if (llabs(time(i) - next_) < llabs(time(best) - next_)) best = i;
+    out = at(best);
+    stamp = skip();
+    return true;
+  }
+  // The place of a sample that was not measured.
+  int64_t skip() {
+    const int64_t s = next_;
+    step();
+    return s;
+  }
+  // Readings are back since `t`. The next packet must not begin before the last one has ended.
+  void resume(int64_t t) {
+    // the mean of the first two readings lies near `t`, that of the first three one tick later
+    if (next_ < t + kTickUs) { next_ = next_ <= t ? t : t + kTickUs; rest_ = 0; }
+    count_ = fresh_ = 0;
+  }
+
+ private:
+  void step() {
     if (slow_) {
       next_ += 100000;
     } else {
@@ -49,10 +79,7 @@ class SampleGrid {
       rest_ += 5;
       if (rest_ >= 13) { rest_ -= 13; next_++; }
     }
-    return true;
   }
-
- private:
   static constexpr int kDepth = 4;
   static constexpr int32_t kDelayUs = 3 * kTickUs / 2;
 
@@ -80,7 +107,10 @@ class SampleGrid {
   }
   const Reading& at(int back) const { return ring_[(head_ + 2 * kDepth - 1 - back) % kDepth]; }
 
+  int64_t time(int back) const { return time_[(head_ + 2 * kDepth - 1 - back) % kDepth]; }
+
   Reading ring_[kDepth];
+  int64_t time_[kDepth] = {};
   int head_ = 0, count_ = 0, fresh_ = 0, rest_ = 0;
   int64_t next_ = 0;
   bool running_ = false, slow_ = false;

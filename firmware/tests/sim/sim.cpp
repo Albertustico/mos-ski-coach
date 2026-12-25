@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
 
   // What the app would read: the first time stamp and three more at the nominal distance.
   std::vector<double> label, angle, ax; int fast = 0, slow = 0, jumps = 0, inside = 0; double lastT = -1, worst = 0, longest = 0; long lastSeq = -1;
-  double known = NAN, hole = 0; int over = 0;               // offset known from, longest distance of two samples, how often above the limit of the app
+  double known = NAN, hole = 0, lastGood = -1; int over = 0, empty = 0;               // offset known from, longest distance of two samples, how often above the limit of the app
   double yawEnd = 0, yawStart = 1e9;
   for (auto& p : W.packets) {
 
@@ -101,11 +101,18 @@ int main(int argc, char** argv) {
     const double t = (double)(int32_t)(k.t_ms - 5000000u) / 1000, dt = low ? .1 : 1 / 104.0;
     if (lastSeq >= 0 && lastT >= 0) { double step = t - lastT - 4 * dt * (uint16_t)(k.seq - lastSeq); if (std::fabs(step) > .005) ++jumps; longest = std::max(longest, t - lastT); }
     if (std::isnan(known) && k.flags & FL_CALIB_OK) known = t;
-    if (lastT >= 0 && !low) { const double h = t - lastT - 3 * dt; hole = std::max(hole, h); over += h > .075; }
+    for (int i = 0; i < 4; i++) {                             // the app takes only attitudes of length 1
+      double n = 0; for (int16_t q : k.s[i].q) n += q / 16384. * (q / 16384.);
+      if (std::fabs(std::sqrt(n) - 1) >= .02) { ++empty; continue; }
+      const double s = t + i * dt;
+      if (lastGood >= 0 && !low) { hole = std::max(hole, s - lastGood); over += s - lastGood > .075; }
+      lastGood = s;
+    }
     lastSeq = k.seq; lastT = t;
     if (low || t < 6) continue;
     for (int i = 0; i < 4; i++) {
       const double s = t + i * dt; auto& m = k.s[i];
+      if (std::abs(m.q[0]) + std::abs(m.q[1]) + std::abs(m.q[2]) + std::abs(m.q[3]) < 5) continue;
       const double q0 = m.q[0] / 16384., q1 = m.q[1] / 16384., q3 = m.q[3] / 16384.;
       ax.push_back(m.a[2] * .488e-3);
       if (what == "drift" && s > 125) angle.push_back(std::fabs(2 * std::atan2(q1, q0) / D - r.deg * std::sin(2 * M_PI * r.hz * (s - 120))));
@@ -124,14 +131,14 @@ int main(int argc, char** argv) {
   auto p99 = [](std::vector<double>& v) { return v.empty() ? NAN : v[(size_t)(v.size() * .99)]; };
   const double span = (W.t - t0) * 1e-6;
   printf("%-8s %-16s mhz=%d busy=%.1f%% reads/s=%.1f fast=%d slow=%d jumps=%d gapmax=%.0fms label=%.2f+-%.2fms angle99=%.2f yaw=%.2f az_rms=%.3fg "
-         "panel=%.0f%% status=%zu adv=%d supervision=%d flash=%ld resets=%ld mv=%d..%d err=%d..%d bias=%d temp=%d known=%.1f hole=%.1f over75=%d\n",
+         "panel=%.0f%% status=%zu adv=%d supervision=%d flash=%ld resets=%ld mv=%d..%d err=%d..%d bias=%d temp=%d known=%.1f hole=%.1f over75=%d empty=%d\n",
          what.c_str(), ended.c_str(), W.mhz, 100 * W.busy / (span * 1e6), W.reads / span, fast, slow, jumps, longest * 1000, lab, p99(spread), p99(angle),
          yaw ? yawEnd - yawStart : NAN, std::sqrt(var), 100 * W.panelOn / (span * 1e6), W.statuses.size(), W.advInterval, W.timeoutMs, W.flashWrites, W.resets,
          [] { int m = 9999; for (auto& s : W.statuses) { StatusPacket p; memcpy(&p, s.data.data(), 9); m = std::min<int>(m, p.batt_mV); } return m; }(),
          [] { int m = 0; for (auto& s : W.statuses) { StatusPacket p; memcpy(&p, s.data.data(), 9); m = std::max<int>(m, p.batt_mV); } return m; }(),
          [] { int m = 255; for (auto& s : W.statuses) { StatusPacket p; memcpy(&p, s.data.data(), 9); m = std::min<int>(m, p.err); } return m; }(),
          [] { int m = 0; for (auto& s : W.statuses) { StatusPacket p; memcpy(&p, s.data.data(), 9); m = std::max<int>(m, p.err); } return m; }(), bias.valid() ? bias.count : -1,
-         [] { StatusPacket p{}; if (!W.statuses.empty()) memcpy(&p, W.statuses.back().data.data(), 9); return (int)p.temp_C; }(), known, hole * 1000, over);
+         [] { StatusPacket p{}; if (!W.statuses.empty()) memcpy(&p, W.statuses.back().data.data(), 9); return (int)p.temp_C; }(), known, hole * 1000, over, empty);
   if (getenv("LOG")) printf("%s", W.log.c_str());
   if (const char* f = getenv("DUMP")) {   // arrival in us, length, bytes; 0x80 in the length marks a status
     FILE* o = fopen(f, "wb");
