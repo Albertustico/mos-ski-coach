@@ -57,7 +57,9 @@ private final class MovieCapture: NSObject, AVCaptureFileOutputRecordingDelegate
     }
     func fileOutput(_ output:AVCaptureFileOutput,didFinishRecordingTo url:URL,from connections:[AVCaptureConnection],error:Error?) {
         let message = error?.localizedDescription
-        DispatchQueue.main.async { [weak self] in self?.finished?(message == nil ? url : nil,message) }
+        // an error can come with a complete file, for example when a limit ended the recording
+        let complete = error == nil || (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true
+        DispatchQueue.main.async { [weak self] in self?.finished?(complete ? url : nil,message) }
     }
 }
 
@@ -73,6 +75,11 @@ struct TelemetryCamera: View {
     @State private var scores: [Int?] = []
     @State private var ends: [Double] = []
     @State private var original: URL?
+    /// The finished film with the values. It stays until the next recording or until this screen is left.
+    @State private var film: KeptFile<URL>?
+    @State private var saved = false
+    /// Why the recording ended on its own, if the file is still good.
+    @State private var cutShort: String?
     @State private var started = Date()
     /// When the first picture was written. The button is pressed a moment earlier.
     @State private var firstPicture: Date?
@@ -99,11 +106,15 @@ struct TelemetryCamera: View {
                 }
                 Text(message.isEmpty ? "Live HUD · Video without sound" : message)
                     .padding(12).instrumentCard()
+                if let film, !saved, !processing {
+                    Button("Save again to Photos") { Task { await save(film) } }.buttonStyle(BigButtonStyle())
+                    ShareLink("Share video with HUD",item:film.url).buttonStyle(BigButtonStyle())
+                }
                 if let original { ShareLink("Save original",item:original).buttonStyle(BigButtonStyle()) }
                 Button(recording ? "Stop recording" : "Start video") {
                     if recording { finish() }
                     else {
-                        points=[]; scores=[]; ends=[]; message=""; original=nil; firstPicture=nil; recordedFrom=nil
+                        points=[]; scores=[]; ends=[]; message=""; original=nil; film=nil; saved=false; cutShort=nil; firstPicture=nil; recordedFrom=nil
                         started=Date(); recording=true; sample(); camera.start()
                     }
                 }.buttonStyle(BigButtonStyle(filled:true)).disabled(!ready || processing || !model.active)
@@ -120,10 +131,21 @@ struct TelemetryCamera: View {
                 recording=false
                 guard let url else { processing=false; message=error ?? "Recording failed"; return }
                 original=url
+                cutShort=error
                 Task { await burn(url) }
             }
             camera.began = { firstPicture=$0; recordedFrom=model.live.t }
             camera.prepare { ok in ready=ok; if !ok { message="Camera not available" } }
+        }
+        // a call, another app or a hot phone can take the camera away: then it is not ready, and nothing restarts by itself
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.wasInterruptedNotification, object: camera.session).receive(on: DispatchQueue.main)) { _ in
+            ready=false; message="Camera interrupted"
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.interruptionEndedNotification, object: camera.session).receive(on: DispatchQueue.main)) { _ in
+            ready=true; if message == "Camera interrupted" { message="" }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.runtimeErrorNotification, object: camera.session).receive(on: DispatchQueue.main)) { _ in
+            ready=false; message="Camera not available"
         }
         .onDisappear { camera.finished=nil; camera.began=nil; camera.stop(close:true) }
     }
@@ -156,9 +178,18 @@ struct TelemetryCamera: View {
             let result = try await VideoOverlay.render(video:url,sync:sync,data:hud) { p in
                 message="HUD · \(Int(p*100)) %"
             }
-            defer { try? FileManager.default.removeItem(at:result) }
-            try await VideoOverlay.saveToPhotos(result)
-            message="Video with HUD saved to Photos"
+            let kept = KeptFile(result,made:url)
+            film = kept
+            await save(kept)
         } catch { message=error.localizedDescription }
+    }
+    private func save(_ film: KeptFile<URL>) async {
+        do {
+            try await VideoOverlay.saveToPhotos(film.url)
+            saved = true
+            message = "Video with HUD saved to Photos" + (cutShort.map { ". The recording stopped early: \($0)" } ?? "")
+        } catch {
+            message = error.localizedDescription + " The video is ready: save or share it before you leave this screen."
+        }
     }
 }

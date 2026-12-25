@@ -59,7 +59,7 @@ struct TrackReplayView: View {
                 try? await Task.sleep(for: .milliseconds(50))
                 let now = ContinuousClock.now, d = last.duration(to: now).components
                 last = now
-                cursor = min(cursor + (Double(d.seconds) + Double(d.attoseconds) * 1e-18) * rate, section.upperBound)
+                cursor = min(max(cursor, section.lowerBound) + (Double(d.seconds) + Double(d.attoseconds) * 1e-18) * rate, section.upperBound)
                 if cursor >= section.upperBound { playing = false }
             }
         }

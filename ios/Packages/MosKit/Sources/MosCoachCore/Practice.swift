@@ -30,6 +30,8 @@ public struct PracticeRun: Equatable, Sendable {
     /// The rider has chosen something else, on the clock of the turns.
     public mutating func choose(at now: Double) { self = Self(); since = now }
     public mutating func newRun() { practice = nil; turns = 0; hits = 0 }
+    /// Nothing else was chosen between the two.
+    public func sameChoice(as other: PracticeRun) -> Bool { since == other.since }
     /// Whether the whole turn was skied after the choice.
     public func covers(_ turn: TurnMetrics) -> Bool { turn.start >= since }
     /// `hit` nil: the turn did not count.

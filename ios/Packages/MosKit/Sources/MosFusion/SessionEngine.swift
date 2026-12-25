@@ -134,13 +134,16 @@ public final class SessionEngine {
     private var gaps: [(from: Double, to: Double)] = []     // of the boots, in the current run
     private var bootDifference: [Bool: [(whole: Double, flat: Double, peak: Double)]] = [:]     // left minus right roll, by turn direction
     private var pairer = SamplePairer()
+    /// From when on the mounting of a side counts, and whether an unconfirmed one was there before. Samples wait here for the other boot
+    /// and come four at a time, so without it some from before the calibration would be measured with it.
+    private var mounted: [Side: (since: Double, stored: Bool)] = [:]
     private var freeze: FreezeDetector
     private var segmenter: TurnSegmenter
     private var jumper: JumpDetector
     private var lift: LiftDetector
     private var slope: SlopeEstimator
     private var slopeNow = SlopeEstimator.Result()
-    private var buffer: [PairedSample] = []
+    private(set) var buffer: [PairedSample] = []
     private var smoothLeft = BootSmoother(), smoothRight = BootSmoother()
     private var edgeTimes: [Double] = []
     private var rolls: [RollRow] = []
@@ -202,9 +205,34 @@ public final class SessionEngine {
     public func recalibrate() {
         live.motion = MotionAnalyzer()
         forgetMountDoubt()
+        cancelSideCheck()
+        mounted = [:]
         calLeft.restart()
         calRight.restart()
         updateCalibrationText()
+    }
+
+    // MARK: side check
+
+    private var sides = (ticket: 0, open: false, peaks: [Side: Double]())
+    public var checksSides: Bool { sides.open }
+
+    /// Watches which boot moves. Only while standing. The ticket belongs to this check alone; nil: not possible now.
+    public func beginSideCheck() -> Int? {
+        guard !usesPhone, !isPaused, live.state == .pause, !sides.open else { return nil }
+        sides = (sides.ticket + 1, true, [:])
+        return sides.ticket
+    }
+    /// The rider set off, paused, calibrated or lost a sensor: what was seen so far says nothing about the sides.
+    public func cancelSideCheck() { sides.open = false }
+    /// nil if this check was cancelled. Then nothing changes, neither a doubt nor its absence.
+    public func endSideCheck(_ ticket: Int) -> SideCheck? {
+        guard sides.open, sides.ticket == ticket else { return nil }
+        sides.open = false
+        guard let l = sides.peaks[.left], let r = sides.peaks[.right] else { return .unknown }      // a silent sensor did not stand still
+        let result = SideCheck.resolve(left: l, right: r)
+        if result != .unknown { wrongSide = result == .swapped }
+        return result
     }
 
     private var torso = [(Double,Double)]()
@@ -220,12 +248,16 @@ public final class SessionEngine {
         guard !isPaused else { return [] }
         let (samples, frozenFrom) = freeze.check(received, side: side)
         if let frozenFrom { forget(from: frozenFrom, side: side) }
+        if sides.open, let peak = samples.map(\.gyro.norm).max() { sides.peaks[side] = max(sides.peaks[side] ?? 0, peak) }
+        // the clock was set back: these samples are later than the calibration all the same
+        if let first = samples.first, let m = mounted[side], first.t < m.since { mounted[side]?.since = first.t }
         var events: [Event] = []
         if let t = received.last?.t { advance(t) }
         let speed = live.knownSpeed, accelerating = startedFromStop && speed != nil
         let descending = abs(now - altitudeTime) > 5 || lift.climbRate < cfg.runSink
         for s in samples {
             let e: Calibrator.Event?, m: MountCalibration?
+            let stored = (side == .left ? calLeft.mount : calRight.mount) != nil
             if side == .left {
                 e = calLeft.process(s, speed: speed, accelerating: accelerating, descending: descending)
                 m = calLeft.mount
@@ -234,6 +266,7 @@ public final class SessionEngine {
                 m = calRight.mount
             }
             if e == .calibrated, let m {
+                mounted[side] = (s.t, stored)
                 forgetMountDoubt()
                 events.append(.calibrated(side, m))
                 // The first turns of the day teach the mounting. Nothing was lost in them, the measurement begins here.
@@ -248,6 +281,9 @@ public final class SessionEngine {
         if !usesPhone, let t = received.last?.t, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
         for (l, r) in pairer.add(samples, side: side) {
             guard var bl = calLeft.body(l), var br = calRight.body(r) else { continue }
+            let early = [(Side.left, l.t), (.right, r.t)].compactMap { side, t in mounted[side].flatMap { t < $0.since ? $0.stored : nil } }
+            if early.contains(false) { continue }
+            if !early.isEmpty { bl.quality = .doubtful }
             bl.roll += edgeOffset
             br.roll += edgeOffset
             let t = (l.t + r.t) / 2
@@ -385,6 +421,7 @@ public final class SessionEngine {
         var events = finish()
         isPaused = true
         if samples > 0, skippedFrom == nil { skippedFrom = all.end }
+        cancelSideCheck()
         let old = live.state
         live.state = .pause
         live.knownSpeed = nil; live.speed = 0
@@ -401,7 +438,7 @@ public final class SessionEngine {
         live.motion = MotionAnalyzer()
         health = LinkHealth()
         apex = ApexDetector()
-        pairer = SamplePairer()
+        pairer = SamplePairer(); mounted = [:]
         freeze = FreezeDetector(config: cfg)
         segmenter = TurnSegmenter(config: cfg)
         jumper = JumpDetector(config: cfg)
@@ -694,7 +731,8 @@ public final class SessionEngine {
 
     private func tick(_ t: Double) -> [Event] {
         advance(t)
-        if !usesPhone, t - (lastPair ?? -.infinity) > 1 { live.stale = true }
+        if usesPhone, lastPair == nil { lastPair = t }       // the motion data have a second to begin
+        if t - (lastPair ?? -.infinity) > 1 { live.stale = true }
         guard let last = lastTick else { lastTick = t; return [] }
         guard t - last >= 1 else { return [] }
         lastTick = t
@@ -733,6 +771,7 @@ public final class SessionEngine {
             }
         } else { pausedAt = nil }
         guard new != old else { return [] }
+        cancelSideCheck()
         if new == .lift || (new == .run && run.start == 0) { live.motion = MotionAnalyzer() }
         apex = ApexDetector()
         jumper.reset()

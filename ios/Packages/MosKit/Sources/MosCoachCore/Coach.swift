@@ -354,11 +354,15 @@ public enum CoachChat {
         let q = question.lowercased()
         func has(_ w: String...) -> Bool { w.contains { q.contains($0) } }
         guard let last = runs.last else { return "No runs yet today. Go ski one and I'll take a look." }
-        if let p = last.phone, let a = phoneAnswer(q, last, p) { return a }
+        // the day is the sum of all runs, also if the iPhone alone recorded the last one
+        let isDay = has("today", "heute", " day", "tag ", "tag?") && !has("last run", "letzte")
+        let asksMore = isDay && runs.count > 1 || has("fokus", "focus")
+        if let p = last.phone, let a = phoneAnswer(q, last, p, onlyTechnique: asksMore) { return a }
         let t = memory.targets
         let focus = memory.plan.focus
         if has("fokus", "üben", "ueben", "tipp", "verbesser", "focus", "practice", "work on", "tip", "improve") {
             return "Your focus: \(focus.title). \(advice(focus))"
+                + (last.phone != nil && focus != .rhythm ? " I can only check that with both boot sensors." : "")
         }
         if !last.measured || last.hasGap == true, has("kante", "kantenwinkel", "aufkant", "edge", "edging", "rücklage", "ruecklage", "balance", "vorlage",
                                "backseat", "leaning back", "sitting back", "parallel", "pflug", "innenski", "wedge", "inside ski") {
@@ -384,7 +388,8 @@ public enum CoachChat {
         if hidingScore {
             text += " " + ScoreCurtain.answer
         } else if let best = scores.max(), let now = scores.last {
-            text += " Best \(ScoreName.title) \(best), most recent \(now)."
+            text += " Best \(ScoreName.title) \(best), "
+                + (last.altoIQ == nil ? "the last one with a score \(now). Your last run has none." : "most recent \(now).")
         } else {
             text += " I need more reliable turns for your \(ScoreName.title)."
         }
@@ -392,13 +397,14 @@ public enum CoachChat {
     }
 
     /// Questions about technique after a run with the phone only. nil: the general answers fit.
-    private static func phoneAnswer(_ q: String, _ s: RunSummary, _ p: PhoneSummary) -> String? {
+    private static func phoneAnswer(_ q: String, _ s: RunSummary, _ p: PhoneSummary, onlyTechnique: Bool) -> String? {
         func has(_ w: String...) -> Bool { w.contains { q.contains($0) } }
         if has("schnell", "geschwindigkeit", "tempo", "km", "fast", "speed") { return nil }
         if has("kante", "kantenwinkel", "aufkant", "rücklage", "ruecklage", "balance", "vorlage", "parallel", "pflug", "innenski",
                "edge", "edging", "backseat", "leaning back", "sitting back", "wedge", "inside ski") {
             return "I can't measure that with the iPhone in your pocket. I need the sensors on both boots for that."
         }
+        if onlyTechnique { return nil }
         var text = "Last run: \(turns([s])), \(vertical(s.measuredDescent.map { [$0] } ?? [], of: 1)), "
             + (s.measuredTopSpeed.map { "top speed \(i($0 * 3.6)) km/h." } ?? "top speed unknown.")
         if s.turnCount > 0, let lean = p.maxInclination { text += " Estimated lean up to \(i(lean)) degrees." }

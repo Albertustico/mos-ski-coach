@@ -234,6 +234,11 @@ public struct SkillReport: Sendable {
     public let included: Int
     /// Over the newest segments of this style, not the best ones. nil: a wedge was never looked for.
     public let wedge: (suspected: Int, checked: Int)?
+    /// Without a segment of this style among the last 50. Older ones of the season are not forgotten.
+    public var emptyNote: String {
+        best[discipline] == nil ? "No \(discipline.rawValue) segment this season yet. It takes three turns in a row in this style."
+            : "No \(discipline.rawValue) segment among your last 50. Your season best stays, and so does every level you earned."
+    }
     public init(newestFirst: [SkillSegment], discipline: Discipline) {
         self.discipline = discipline
         let window = newestFirst.prefix(50).comparable { $0 }

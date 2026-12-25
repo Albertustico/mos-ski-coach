@@ -31,7 +31,8 @@ private actor PoseReader {
         let request = VNDetectHumanBodyPoseRequest()
         let handler = VNImageRequestHandler(cgImage: frame.image,options: [:])
         guard (try? handler.perform([request])) != nil,
-              let pose = request.results?.max(by: { $0.confidence < $1.confidence }) else { return nil }
+              // with two people nothing says which one is the rider: no lines rather than lines that change the person
+              let people = request.results, people.count == 1, let pose = people.first else { return nil }
         let size = CGSize(width: CGFloat(frame.image.width),height: CGFloat(frame.image.height))
         func point(_ key: VNHumanBodyPoseObservation.JointName) -> CGPoint? {
             guard let p = try? pose.recognizedPoint(key), p.confidence >= 0.35 else { return nil }
@@ -143,7 +144,7 @@ private struct PosePane: View {
                         .font(MosFont.number(14)).foregroundStyle(MosColor.text)
                     Text("Estimated from the picture, not measured by the sensors").font(MosFont.of(11)).foregroundStyle(MosColor.secondary)
                 } else {
-                    Text("No reliable pose").font(MosFont.of(14))
+                    Text("No reliable pose. Lines need exactly one person in the picture.").font(MosFont.of(14))
                 }
             }
         }
