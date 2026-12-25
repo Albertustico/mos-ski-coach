@@ -24,12 +24,13 @@ public struct HUDData: Sendable {
 
 public enum VideoOverlay {
     public enum Failure: LocalizedError {
-        case noVideo, noOverlap, estimatedTimes, export(String), photos
+        case noVideo, noOverlap, estimatedTimes, format, export(String), photos
         public var errorDescription: String? {
             switch self {
             case .noVideo: return "This file contains no video."
             case .noOverlap: return "The video was not recorded during this run. Check the run and the matched turns."
             case .estimatedTimes: return "The picture times of this video could not be read, so no video with values is made."
+            case .format: return "This iPhone cannot make an MP4 from this video, so no video with values is made. The original is unchanged."
             case .export(let t): return "Export failed: \(t)"
             case .photos: return "Alto may not save to Photos. You can allow it in the iPhone settings."
             }
@@ -81,6 +82,10 @@ public enum VideoOverlay {
         let composition = AVMutableVideoComposition(propertiesOf: asset)
         // keeps the variable frame rate of the recording instead of an even one
         composition.sourceTrackIDForFrameTiming = source.trackID
+        // HDR recordings (HLG, Dolby Vision) become standard colour, in which the values drawn over them are made
+        composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
         let size = composition.renderSize
         let parent = CALayer(), videoLayer = CALayer()
         parent.frame = CGRect(origin: .zero, size: size)
@@ -92,12 +97,16 @@ public enum VideoOverlay {
         // H.264 1080p works on every device, HEVC is smaller
         let presets = [AVAssetExportPresetHEVC1920x1080, AVAssetExportPreset1920x1080]
         var session: AVAssetExportSession?
-        for p in presets where session == nil { session = AVAssetExportSession(asset: asset, presetName: p) }
-        guard let session else { throw Failure.export("this format is not supported") }
+        for p in presets where session == nil {
+            guard let candidate = AVAssetExportSession(asset: asset, presetName: p) else { continue }
+            candidate.videoComposition = composition
+            // a session that exists need not be able to write MP4 for this video and these pictures
+            if candidate.supportedFileTypes.contains(.mp4) { session = candidate }
+        }
+        guard let session else { throw Failure.format }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("mos_\(UUID().uuidString).mp4")
         session.outputURL = out
         session.outputFileType = .mp4
-        session.videoComposition = composition
         session.shouldOptimizeForNetworkUse = true
         let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
             Task { @MainActor in progress(Double(session.progress)) }
@@ -106,7 +115,11 @@ public enum VideoOverlay {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             session.exportAsynchronously { c.resume() }
         }
-        guard session.status == .completed else { throw Failure.export(session.error?.localizedDescription ?? "unknown reason") }
+        // no second try with another preset: a full phone or a cancelled export would fail the same way
+        guard session.status == .completed else {
+            try? FileManager.default.removeItem(at: out)
+            throw Failure.export(session.error?.localizedDescription ?? "unknown reason")
+        }
         progress(1)
         return out
     }

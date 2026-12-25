@@ -101,6 +101,10 @@ struct VideoView: View {
             Button("Create and save to Photos") { Task { await export() } }
                 .buttonStyle(BigButtonStyle())
                 .disabled(clock == nil || clock?.estimated == true || measured == nil || progress != nil)
+            if video != nil {
+                Text("The video with values has at most 1080p and standard colour, not HDR. Your original is not changed.")
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+            }
             Button("Close") { dismiss() }.buttonStyle(BigButtonStyle()).disabled(progress != nil)
         }
         .padding(.top, 16)
