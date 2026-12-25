@@ -39,12 +39,12 @@ StatusPacket statusData{MOS_SIDE,MOS_FW_MAJOR,MOS_FW_MINOR};
 CalibPacket mountData{{1,0,0,0,1,0,0,0,1},0};
 std::atomic<bool> connected(false), advertise(false);
 std::atomic<uint32_t> links(0);
-struct Request { uint8_t bytes[40]; size_t length; uint32_t at; };
+struct Request { uint8_t bytes[40]; size_t length; uint32_t at, link; };
 QueueHandle_t requests;
 esp_timer_handle_t ticker=nullptr;
 TaskHandle_t reader=nullptr;
 esp_bd_addr_t phone;
-bool streaming=false, healthy=false, idle=false, fastAdvertising=true, biasDirty=false;
+bool streaming=false, healthy=false, idle=false, fastAdvertising=true, biasDirty=false, mountKept=true;
 uint32_t offsetMs=0, nextStatus=0, blinkAt=0, savedAt=0, repairAt=0, linkedAt=0, alone=0, linkSeen=0, tunedLink=0;
 int64_t lastReading=0;
 int mode=0;
@@ -63,6 +63,7 @@ class Writes : public BLECharacteristicCallbacks {
     auto value=c->getValue();
     Request r{};
     r.at=millis();                      // the time sync counts from its arrival
+    r.link=links;
     r.length=value.length();
     if (!r.length || (c==mountChar ? r.length!=40 : r.length>5)) return;
     memcpy(r.bytes,value.c_str(),r.length);
@@ -211,9 +212,9 @@ void setup() {
 
 // Writing to the flash memory stops the processor for a moment. So not while recording.
 void saveBias(uint32_t now) {
-  if (prefs.putBytes("bias",&bias,sizeof bias)!=sizeof bias) statusData.err |= ERR_FLASH;
-  savedAt=now;
-  biasDirty=false;
+  biasDirty=prefs.putBytes("bias",&bias,sizeof bias)!=sizeof bias;
+  if (biasDirty) statusData.err |= ERR_FLASH;
+  savedAt=now;                          // also after a failure: the next attempt has to wait as long
 }
 
 // Too many readings are missing or the rate changes. Nothing may reach across: the next packet starts later, and the
@@ -263,11 +264,14 @@ void commands(uint32_t now) {
   Request r;
   while (xQueueReceive(requests,&r,0)) {
     if (r.length==40) {
-      if (!memcmp(&mountData,r.bytes,40)) continue;
+      if (mountKept && !memcmp(&mountData,r.bytes,40)) continue;
       memcpy(&mountData,r.bytes,40);
-      if (prefs.putBytes("mount",&mountData,40)!=40) statusData.err |= ERR_FLASH;
+      mountKept=prefs.putBytes("mount",&mountData,40)==40;
+      if (!mountKept) statusData.err |= ERR_FLASH;
       continue;
     }
+    // A command counts only for the connection it came with. The app sends everything again after a new one.
+    if (!connected || r.link!=links) continue;
     switch (r.bytes[0]) {
       case CMD_START: streaming=true; packet.n=0; stream.restart(); break;
       case CMD_STOP: streaming=false; packet.n=0; power.reset(now); break;

@@ -7,7 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 SCENES = ["ride", "stalls", "yaw 2500", "yaw 10000", "yaw 20000", "yaw 50000", "yaw 97500", "shake 90", "lift", "table", "alone",
           "gentle", "frozen", "deaf", "late", "adc", "badbias", "wrap32", "wrapms", "drop", "long",
-          "fresh", "drift 1", "drift 2", "hole 30000", "hole 50000", "hole 60000", "hole 70000"]
+          "fresh", "drift 1", "drift 2", "hole 30000", "hole 50000", "hole 60000", "hole 70000",
+          "timeout", "stale 1", "stale 6", "noflash 4"]
 
 
 def run(job):
@@ -24,7 +25,7 @@ with ThreadPoolExecutor(4) as pool:
 old, new = dict(zip(SCENES, rows[::2])), dict(zip(SCENES, rows[1::2]))
 f = lambda v, k: float(v[k])
 
-keys = ["end", "busy", "reads/s", "fast", "slow", "jumps", "spread", "angle99", "yaw", "az_rms", "panel", "err", "mv", "resets", "flash", "known", "hole", "over75"]
+keys = ["end", "busy", "reads/s", "fast", "slow", "jumps", "spread", "angle99", "yaw", "az_rms", "panel", "err", "mv", "resets", "flash", "known", "hole", "over75", "loop", "kept"]
 print("| Situation | FW | " + " | ".join(keys) + " |\n|" + "---|" * (len(keys) + 2))
 for s in SCENES:
     for name, v in (("2.2", old[s]), ("2.3", new[s])):
@@ -43,6 +44,9 @@ checks = {
     "gentle turns at the fast rate": f(new["gentle"], "slow") == 0,
     "frozen sensor is reported and comes back": new["frozen"]["err"] == "0..1" and f(new["frozen"], "resets") == 2 and f(new["frozen"], "fast") > 1500,
     "deaf sensor is reported and comes back": new["deaf"]["err"] == "0..1" and f(new["deaf"], "fast") > 1500,
+    "sensor that blocks the bus is reported and comes back": new["timeout"]["err"] == "0..1" and f(new["timeout"], "fast") > 1450 and f(new["timeout"], "loop") < 1000,
+    "no command outlives its connection": all(new[s]["end"] == "running" and f(new[s], "fast") + f(new[s], "slow") == 0 for s in ("stale 1", "stale 6")),
+    "a value that could not be stored is stored later": f(new["noflash 4"], "kept") == 2,
     "sensor that is late at the start is found": f(new["late"], "fast") > 1000,
     "failed battery reading does not lower the value": new["adc"]["mv"] == "3900..3900" and new["adc"]["err"] == "0..0",
     "damaged offset is thrown away": f(new["badbias"], "angle99") < 1,

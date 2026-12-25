@@ -54,6 +54,16 @@ int main(int argc, char** argv) {
   else if (what == "gentle") { seconds = 120; W.motion = [](double s) { double w = 30 * D * std::sin(2 * M_PI * s / 8); return Truth{{0, .08 * G9, G9}, {0, 0, w}}; }; }
   else if (what == "frozen") { W.frozen = [](double s) { return s > 20 && !(W.resets > 1); }; }
   else if (what == "deaf") { W.readFails = [](double s) { return s > 20 && !(W.resets > 1); }; }
+  else if (what == "timeout") { W.failUs = 50000; W.readFails = [](double s) { return s > 20 && !(W.resets > 1); }; }  // the default of Wire
+  else if (what == "stale") {                                 // a command that arrives together with the end of its connection
+    W.start = from; record = false; static const uint8_t command = atoi(argv[2]);
+    at(1, link); at(20, [] { send(2, {command}); unlink(); }); at(24, link); at(24.5, sync);
+  }
+  else if (what == "noflash") {                               // one short rest, the first attempt to store each value fails
+    W.start = from; record = false; seconds = 640; W.flashFails = 2;
+    W.motion = [&](double s) { return s > 2 && s < atof(argv[2]) ? still(s) : roll(r, s); };
+    static V mount(40, 1); at(1, link); at(20, [] { send(4, mount); }); at(25, [] { send(4, mount); });
+  }
   else if (what == "late") { W.imuPresent = false; at(10, [] { W.imuPresent = true; }); }
   else if (what == "adc") { static int n = 0; W.adc = [] { return ++n % 8 == 3 ? 0 : 1950; }; }
   else if (what == "wrap32") from = 4294967296LL - 30000000;       // micros() starts again
@@ -84,7 +94,8 @@ int main(int argc, char** argv) {
 
   std::string ended = "running";
   const auto t0 = W.t;
-  try { setup(); for (;;) { loop(); if (W.busy == 0) W.run(1, true); } }
+  int64_t turn = 0;                                         // longest turn of the loop, the watchdog allows 5 s
+  try { setup(); for (;;) { const int64_t b = W.t; loop(); turn = std::max(turn, W.t - b); if (W.busy == 0) W.run(1, true); } }
   catch (Finished&) {}
   catch (Slept& s) { ended = "asleep at " + std::to_string((int)((s.at - W.start) / 1000000)) + " s"; }
   catch (Restart&) { ended = "restarted"; }
@@ -124,14 +135,14 @@ int main(int argc, char** argv) {
   auto p99 = [](std::vector<double>& v) { return v.empty() ? NAN : v[(size_t)(v.size() * .99)]; };
   const double span = (W.t - t0) * 1e-6;
   printf("%-8s %-16s mhz=%d busy=%.1f%% reads/s=%.1f fast=%d slow=%d jumps=%d gapmax=%.0fms label=%.2f+-%.2fms angle99=%.2f yaw=%.2f az_rms=%.3fg "
-         "panel=%.0f%% status=%zu adv=%d supervision=%d flash=%ld resets=%ld mv=%d..%d err=%d..%d bias=%d temp=%d known=%.1f hole=%.1f over75=%d\n",
+         "panel=%.0f%% status=%zu adv=%d supervision=%d flash=%ld resets=%ld mv=%d..%d err=%d..%d bias=%d temp=%d known=%.1f hole=%.1f over75=%d loop=%.0fms kept=%zu\n",
          what.c_str(), ended.c_str(), W.mhz, 100 * W.busy / (span * 1e6), W.reads / span, fast, slow, jumps, longest * 1000, lab, p99(spread), p99(angle),
          yaw ? yawEnd - yawStart : NAN, std::sqrt(var), 100 * W.panelOn / (span * 1e6), W.statuses.size(), W.advInterval, W.timeoutMs, W.flashWrites, W.resets,
          [] { int m = 9999; for (auto& s : W.statuses) { StatusPacket p; memcpy(&p, s.data.data(), 9); m = std::min<int>(m, p.batt_mV); } return m; }(),
          [] { int m = 0; for (auto& s : W.statuses) { StatusPacket p; memcpy(&p, s.data.data(), 9); m = std::max<int>(m, p.batt_mV); } return m; }(),
          [] { int m = 255; for (auto& s : W.statuses) { StatusPacket p; memcpy(&p, s.data.data(), 9); m = std::min<int>(m, p.err); } return m; }(),
          [] { int m = 0; for (auto& s : W.statuses) { StatusPacket p; memcpy(&p, s.data.data(), 9); m = std::max<int>(m, p.err); } return m; }(), bias.valid() ? bias.count : -1,
-         [] { StatusPacket p{}; if (!W.statuses.empty()) memcpy(&p, W.statuses.back().data.data(), 9); return (int)p.temp_C; }(), known, hole * 1000, over);
+         [] { StatusPacket p{}; if (!W.statuses.empty()) memcpy(&p, W.statuses.back().data.data(), 9); return (int)p.temp_C; }(), known, hole * 1000, over, turn / 1000., W.flash.size());
   if (getenv("LOG")) printf("%s", W.log.c_str());
   if (const char* f = getenv("DUMP")) {   // arrival in us, length, bytes; 0x80 in the length marks a status
     FILE* o = fopen(f, "wb");

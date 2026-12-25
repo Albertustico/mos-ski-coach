@@ -33,6 +33,8 @@ struct World {
   std::function<double(double)> noise = [](double) { return 0.0; };
   std::function<bool(double)> readFails = [](double) { return false; };
   std::function<bool(double)> frozen = [](double) { return false; };
+  int64_t failUs = 0;                         // how long a failed reading keeps the bus waiting
+  int flashFails = 0;                         // so many writes to the flash fail
   std::function<int()> adc = [] { return 1950; };
   std::vector<std::pair<int64_t, int64_t>> stalls;   // time, length: the core is taken away
   std::vector<std::pair<int64_t, std::function<void()>>> events;
@@ -137,7 +139,7 @@ struct TwoWire {
   int endTransmission(bool = true) { W.work(10); W.run(70, false); return W.imuPresent ? 0 : 2; }
   size_t requestFrom(uint8_t, size_t want) {
     W.run(25 * (want + 1), false);  // 400 kHz, 9 clocks a byte, and gaps; the driver waits for an interrupt
-    if (!W.imuPresent || W.readFails(W.s())) return 0;
+    if (!W.imuPresent || W.readFails(W.s())) { W.run(W.failUs, false); return 0; }
     if (r == 0x75) { data[0] = 0x19; return want; }
     if (!W.frozen(W.s())) {
       Truth m = W.motion(W.s());
@@ -174,6 +176,7 @@ struct Preferences {
   size_t getBytes(const char* k, void* p, size_t n) { memcpy(p, W.flash[k].data(), n); return n; }
   size_t putBytes(const char* k, const void* p, size_t n) {
     ++W.flashWrites; W.run(20000, true);  // assumed: a page may have to be erased first
+    if (W.flashFails > 0) { --W.flashFails; return 0; }
     W.flash[k].assign((const uint8_t*)p, (const uint8_t*)p + n); return n;
   }
 };
