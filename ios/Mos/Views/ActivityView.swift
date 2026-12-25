@@ -175,7 +175,7 @@ struct RunDetailView: View {
             shown = a.track.count
             path = TrackReplay(a.track, rated: a.technique)
             turnPins = a.technique ? a.rows.indices.compactMap { i in
-                guard let point = a.rows[i].position(on: a.track) else { return nil }
+                guard let point = a.place(a.rows[i]) else { return nil }
                 return MapPin(id: String(i), title: "Turn \(i + 1)", lat: point.0, lon: point.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left", small: a.rows.count > 6)
             } : []
             if a.technique, let lo = a.track.first?.t, let hi = a.track.last?.t, hi > lo {
@@ -502,7 +502,9 @@ struct RunDetailView: View {
                     Button {
                         playing = false
                         let t = summary.start + date.timeIntervalSince(run.start)
-                        shown = min(a.track.count, 1 + (a.track.firstIndex { $0.t >= t } ?? a.track.count))
+                        // the replay says so where nothing was recorded at this moment
+                        shown = max(1, ReplayCursor.count(a.track, through: t))
+                        clock = t
                     } label: { RowLabel(title: Show.time(date.timeIntervalSince(run.start)), symbol: "flag", trailing: "arrow.up") }.disabled(a.track.isEmpty)
                 }
             }

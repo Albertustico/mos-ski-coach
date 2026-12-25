@@ -17,6 +17,13 @@ struct RunAnalysis {
     var median: AltoMedian?
     /// False for phone recordings and runs with a data gap. Those get no technique score.
     var technique = false
+    /// Positions from the GPS fixes. The rows of the track repeat the last fix, so they are no positions of their own.
+    var replay = TrackReplay([], rated: false)
+
+    /// Where the middle of a turn was. nil in a GPS gap: no pin is better than a pin at the wrong place.
+    func place(_ turn: TurnMetrics) -> (Double, Double)? {
+        replay.position(at: turn.start + turn.duration / 2).map { ($0.lat, $0.lon) }
+    }
 
     /// What the analysis was made from. A run that has changed is read again.
     private struct Revision: Equatable { let summary: Data; let turns: Int }
@@ -34,6 +41,7 @@ struct RunAnalysis {
         let stored = run.storedTrack
         (a.track, a.trackStatus) = (stored.points, stored.status)
         a.technique = summary.rated
+        a.replay = TrackReplay(a.track, rated: a.technique)
         if a.technique { a.segments = SkillSegment.split(a.rows, scoreVersion: summary.scoreVersion) } else {
             // a gap or a missing boot measurement makes every technique value of the run unusable, not only the turns next to it
             for i in a.rows.indices { a.rows[i].reliable = false }
@@ -69,7 +77,8 @@ struct RunAnalysis {
         let named = turns(segment).filter { $0.reliable == true }.compactMap(\.prediction).filter { $0.terrainLabel != nil }
         let groups = Dictionary(grouping: named, by: { $0.terrainLabel ?? "" })
         guard let best = groups.max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) }) else { return nil }
-        let sure = best.value.compactMap(\.surfaceConfidence)
+        // the value belongs to the snow class of a turn, not to "uneven", which is measured on its own
+        let sure = best.value.filter { $0.uneven != true }.compactMap(\.surfaceConfidence)
         return (best.key, sure.isEmpty ? nil : sure.reduce(0, +) / sure.count)
     }
 
@@ -258,7 +267,7 @@ struct DayView: View {
         let edge = !speed && whole.contains { RunAnalysis.of($0).technique }
         let pins: [MapPin] = list.enumerated().compactMap { n, entry in
             let a = RunAnalysis.of(entry.key.run), part = a.turns(entry.key.segment)
-            guard !part.isEmpty, let place = part[part.count / 2].position(on: a.track) else { return nil }
+            guard !part.isEmpty, let place = a.place(part[part.count / 2]) else { return nil }
             return MapPin(id: String(n), title: "Best \(entry.style.rawValue), segment score \(entry.score)",
                           lat: place.0, lon: place.1, color: 0x3BE6CD, symbol: "star.fill")
         }
@@ -320,7 +329,7 @@ struct DayView: View {
     private func pins(_ a: RunAnalysis, _ segment: Int?) -> [MapPin] {
         a.segments.indices.compactMap { i in
             let part = a.turns(i)
-            guard !part.isEmpty, let place = part[part.count / 2].position(on: a.track) else { return nil }
+            guard !part.isEmpty, let place = a.place(part[part.count / 2]) else { return nil }
             return MapPin(id: String(i), title: "Segment \(i + 1)", lat: place.0, lon: place.1, color: segment == i ? 0x3BE6CD : 0xB9CAD8, symbol: "figure.skiing.downhill")
         }
     }
@@ -504,7 +513,7 @@ struct SegmentView: View {
 
     private func pins(_ a: RunAnalysis) -> [MapPin] {
         a.range(index).compactMap { i in
-            a.rows[i].position(on: a.track).map {
+            a.place(a.rows[i]).map {
                 MapPin(id: String(i), title: "Turn \(i + 1)", lat: $0.0, lon: $0.1, symbol: a.rows[i].isRight ? "arrow.turn.up.right" : "arrow.turn.up.left",
                        small: a.range(index).count > 6)
             }

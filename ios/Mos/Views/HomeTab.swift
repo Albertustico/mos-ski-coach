@@ -271,11 +271,14 @@ struct ProfileView: View {
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
         .task(id: photo) {
             guard let photo else { return }
-            if let bytes = try? await photo.loadTransferable(type: Data.self), let image = UIImage(data: bytes) { save(image) }
+            let bytes = try? await photo.loadTransferable(type: Data.self)
+            // another choice, the camera or "remove" came meanwhile: this answer is old
+            guard !Task.isCancelled, self.photo == photo else { return }
+            if let bytes, let image = UIImage(data: bytes) { save(image) }
             else if !Task.isCancelled { problem = "The picture could not be loaded." }
         }
         .fullScreenCover(isPresented: $camera) {
-            PortraitCamera { image in if let image { save(image) }; camera = false }.ignoresSafeArea()
+            PortraitCamera { image in if let image { photo = nil; save(image) }; camera = false }.ignoresSafeArea()
         }
         .sheet(isPresented: $rider) { RiderWall(runs: runs) }
         .alert("Your name", isPresented: $naming) {
@@ -337,17 +340,25 @@ struct Radar: View {
         return CGPoint(x: c.x + r * CGFloat(cos(a)), y: c.y + r * CGFloat(sin(a)))
     }
     private static let limit = 200
-    /// Corners joined by edges that bend a little towards the middle.
+    private func corner(_ i: Int, _ r: CGFloat, _ c: CGPoint) -> CGPoint? {
+        best[order[i]].map { at(i, r * CGFloat(min(Self.limit, max(0, $0))) / CGFloat(Self.limit), c) }
+    }
+    /// Corners joined by edges that bend a little towards the middle. A style without a score has no corner: no area
+    /// leads to it, so that it does not look like a measured 0.
     private func net(_ r: CGFloat, _ c: CGPoint) -> Path {
-        let corners = order.indices.map { i in at(i, r * CGFloat(min(Self.limit, max(0, best[order[i]] ?? 0))) / CGFloat(Self.limit), c) }
+        let corners = order.indices.map { corner($0, r, c) }
+        let whole = corners.allSatisfy { $0 != nil }
         var p = Path()
-        p.move(to: corners[0])
         for i in corners.indices {
-            let a = corners[i], b = corners[(i + 1) % corners.count]
+            guard let a = corners[i], let b = corners[(i + 1) % corners.count] else { continue }
             let middle = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+            if !whole { p.move(to: c); p.addLine(to: a) } else if i == 0 { p.move(to: a) }
             p.addQuadCurve(to: b, control: CGPoint(x: middle.x + (c.x - middle.x) * 0.16, y: middle.y + (c.y - middle.y) * 0.16))
+            if !whole { p.closeSubpath() }
         }
-        p.closeSubpath()
+        if whole { p.closeSubpath() }
+        // a dot keeps a score visible whose neighbours are both unknown
+        else { for case let dot? in corners { p.addEllipse(in: CGRect(x: dot.x - 3, y: dot.y - 3, width: 6, height: 6)) } }
         return p
     }
     var body: some View {

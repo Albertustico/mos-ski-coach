@@ -1,3 +1,4 @@
+import MosMapCore
 import SwiftUI
 import UIKit
 
@@ -126,14 +127,15 @@ struct Screen<Content: View>: View {
 enum Show {
     private static let locale = Locale(identifier: "en_US")
     static func time(_ s: Double) -> String {
-        let n = max(Int(s), 0)
+        guard let whole = Whole.cut(s) else { return "--" }
+        let n = max(whole, 0)
         return n >= 3600 ? String(format: "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60) : String(format: "%02d:%02d", n / 60, n % 60)
     }
-    static func int(_ v: Double) -> String { v.isFinite ? String(Int(v.rounded())) : "--" }
-    static func grouped(_ v: Double) -> String { v.isFinite ? Int(v.rounded()).formatted(.number.locale(locale)) : "--" }
+    static func int(_ v: Double) -> String { Whole.rounded(v).map(String.init) ?? "--" }
+    static func grouped(_ v: Double) -> String { Whole.rounded(v)?.formatted(.number.locale(locale)) ?? "--" }
     static func decimal(_ v: Double) -> String { String(format: "%.1f", locale: locale, v) }
     static func km(_ m: Double) -> String { String(format: "%.1f km", locale: locale, m / 1000) }
-    static func speed(_ v: Double) -> String { v.isFinite && v >= 0 ? int(v * 3.6) + " km/h" : "--" }
+    static func speed(_ v: Double) -> String { v >= 0 ? Whole.rounded(v * 3.6).map { "\($0) km/h" } ?? "--" : "--" }
     // Totals start at 0 and stay there if nothing was measured, so 0 is not a result.
     static func topSpeed(_ v: Double) -> String { v > 0 ? speed(v) : "--" }
     static func turns(_ n: Int) -> String { n > 0 ? grouped(Double(n)) : "--" }
@@ -141,8 +143,8 @@ enum Show {
     static func height(_ v: Double) -> String { v.isFinite && v > 0 ? grouped(v) + " m" : "--" }
     /// "3 h 12 min"
     static func hours(_ s: Double) -> String {
-        guard s.isFinite, s > 0 else { return "--" }
-        let minutes = max(1, Int((s / 60).rounded()))
+        guard s > 0, let whole = Whole.rounded(s / 60) else { return "--" }
+        let minutes = max(1, whole)
         return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min"
     }
     static func distance(_ v: Double) -> String { v.isFinite && v > 0 ? km(v) : "--" }

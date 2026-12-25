@@ -44,6 +44,16 @@ public enum MapStyleLoader {
     }
 }
 
+extension MapStyleLoader {
+    /// An empty local style for the case that the offline style cannot be built. The map engine must never get nil,
+    /// because it then loads a style of its own from the internet. If even this cannot be written, the address leads nowhere.
+    static func emptyStyle() -> URL {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("mos_style_empty.json")
+        try? Data(#"{"version":8,"sources":{},"layers":[]}"#.utf8).write(to: out, options: .atomic)
+        return out
+    }
+}
+
 /// A place on the map. `color` is 0xRRGGBB, `symbol` an SF Symbol.
 public struct MapPin: Equatable, Sendable, Identifiable {
     public var id: String, title: String, lat: Double, lon: Double, color: UInt32, symbol: String
@@ -66,6 +76,7 @@ public struct MosMapView: UIViewRepresentable {
     public static let fullAttribution = attribution + "\n\nElevation: Austria terrain data © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich; Europe terrain data produced using Copernicus data and information funded by the European Union - EU-DEM layers; global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey."
     public static let skiwelt = CLLocationCoordinate2D(latitude: 47.475, longitude: 12.22)
 
+    private static let noteTag = 147
     var track: [TrackPoint]
     var tilted: Bool
     var follow: Bool
@@ -113,7 +124,17 @@ public struct MosMapView: UIViewRepresentable {
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
     public func makeUIView(context: Context) -> MLNMapView {
-        let v = MLNMapView(frame: .zero, styleURL: MapStyleLoader.styleURL(daylight:daylight))
+        let style = MapStyleLoader.styleURL(daylight:daylight)
+        let v = MLNMapView(frame: .zero, styleURL: style ?? MapStyleLoader.emptyStyle())
+        if style == nil {
+            let note = UILabel()
+            note.text = "Offline map unavailable"
+            note.font = .preferredFont(forTextStyle: .footnote)
+            note.tag = Self.noteTag
+            note.translatesAutoresizingMaskIntoConstraints = false
+            v.addSubview(note)
+            NSLayoutConstraint.activate([note.centerXAnchor.constraint(equalTo: v.centerXAnchor), note.centerYAnchor.constraint(equalTo: v.centerYAnchor)])
+        }
         v.delegate = context.coordinator
         v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         v.logoView.isHidden = true
@@ -136,7 +157,11 @@ public struct MosMapView: UIViewRepresentable {
         let c = context.coordinator
         if c.styleVersion != styleVersion {
             c.styleVersion = styleVersion
-            v.styleURL = MapStyleLoader.styleURL(daylight:daylight)
+            // a style that cannot be built leaves the last good one in place
+            if let style = MapStyleLoader.styleURL(daylight:daylight) {
+                v.styleURL = style
+                v.viewWithTag(Self.noteTag)?.removeFromSuperview()
+            }
         }
         if v.showsUserLocation != follow {
             v.showsUserLocation = follow
