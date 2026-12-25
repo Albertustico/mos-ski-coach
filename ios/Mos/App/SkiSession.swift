@@ -332,7 +332,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         engine.health.add(s,side:side,arrival:MosClock.now)
         handle(engine.sensor(s, side: side))
         let live = engine.live
-        if live.state == .run, !live.stale, let cue = coach.roll(live.roll, t: live.t) { say([cue]) }
+        if live.state == .run, !live.stale, let cue = coach.roll(live.roll, apart: live.signedLeft - live.signedRight, t: live.t) { say([cue]) }
         publish()
     }
 

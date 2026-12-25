@@ -65,6 +65,20 @@ final class QualityTests: XCTestCase {
         for t in [chatter,wedge,apart,frame] { XCTAssertLessThan(t.quality!.rotary,good.quality!.rotary) }
     }
 
+    /// With more edge the inside boot of a snowplough comes over, as in an A-frame. Only the edge change tells them apart, and the
+    /// score is the same either way.
+    func testASnowploughWithMoreEdgeIsNoClearAFrame() throws {
+        let steep = try turn { _,a,b in a.roll = a.roll*0.4 + 7; b.roll = b.roll*0.4 - 7 }
+        let frame = try turn { _,a,b in a.roll *= 0.5; b.roll *= 0.12 }
+        let stem = try turn { i,a,b in if i < 50 { a.roll = a.roll*0.4 + 7; b.roll = b.roll*0.4 - 7 } else { a.roll *= 0.5; b.roll *= 0.12 } }
+        XCTAssertTrue(steep.aFrame && steep.wedge == false && steep.apartAtChange == true && !steep.isClearAFrame)
+        for m in [frame, stem] { XCTAssertTrue(m.aFrame && m.apartAtChange == false && m.isClearAFrame) }
+        XCTAssertFalse(try turn().isClearAFrame)
+        var old = frame
+        old.apartAtChange = nil
+        XCTAssertTrue(old.isClearAFrame)
+    }
+
     func testRhythmAndWeights() throws {
         var m = try turn()
         XCTAssertEqual(try XCTUnwrap(m.transitionMS),160)
