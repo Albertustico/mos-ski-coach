@@ -168,7 +168,7 @@ struct BiasModel {
 // Finds still windows and feeds the bias model.
 class StillDetector {
  public:
-  bool relaxed = false;  // lift mode (command 0x08): wider limits for "still", but nothing is learned
+  bool relaxed = false;  // lift mode (command 0x08): the app allows learning with some movement, while the rider stands or sits
   bool force = false;    // command 0x04: accept any constant rate as bias
 
   // Returns true when a window completed and the model was updated.
@@ -176,7 +176,7 @@ class StillDetector {
     const bool rel = relaxed && !force;
     const float wLim = (rel ? 10.0f : 3.0f) * kDeg;
     const float aLim = (rel ? 0.10f : 0.03f) * kG;
-    const float need = 1.5f;
+    const float need = rel ? 3.0f : 1.5f;
     // Without a known bias the offset itself may exceed 3 deg/s. Then the rate is
     // compared with the running mean of the window instead.
     const bool unknown = force || m.count == 0;
@@ -191,11 +191,12 @@ class StillDetector {
     n_++;
     t_ += dt;
     if (t_ < need) return false;
-    if (rel) {  // a chair that turns slowly looks the same as an offset
-      clear();
-      return false;
+    Vec3f mean = sum_ * (1.0f / n_);
+    if (rel && m.count > 0) {  // a chair that turns slowly looks the same as an offset, so only a quarter counts
+      const Vec3f cur = m.at(temp);
+      mean = cur + (mean - cur) * 0.25f;
     }
-    m.add(temp, sum_ * (1.0f / n_));
+    m.add(temp, mean);
     force = false;
     clear();
     return true;

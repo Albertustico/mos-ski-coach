@@ -88,12 +88,12 @@ int main() {
       d.reset();
     }
     assert(!n && !b.count);
-    d.relaxed = true;
-    for (int i = 0; i < 4000; i++) n += d.update({8 * kDeg, 0, 0}, {0, 0, kG}, 20, .0025f, b);
-    assert(!n && !b.count && d.still());
+    d.relaxed = true;                                        // the app sends this while the rider stands or sits
+    for (int i = 0; i < 1300; i++) n += d.update({8 * kDeg, 0, 0}, {0, 0, kG}, 20, .0025f, b);
+    assert(n == 1 && b.count == 1 && fabsf(b.at(20).x / kDeg - 8) < .01f);
     d.reset(); d.force = true;                               // the rider asked for it
     for (int i = 0; i < 700; i++) n += d.update({5 * kDeg, 0, 0}, {0, 0, kG}, 20, .0025f, b);
-    assert(n == 1 && fabsf(b.at(20).x / kDeg - 5) < .01f && !d.force);
+    assert(n == 2 && fabsf(b.at(20).x / kDeg - 5) < .01f && !d.force);
   }
   {  // Failed measurements of the battery.
     BatteryFilter f;
