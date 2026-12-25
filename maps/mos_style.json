@@ -485,7 +485,7 @@
     "line-join": "round"
    },
    "paint": {
-    "line-color": "#FFB020",
+    "line-color": "#3BE6CD",
     "line-width": 13,
     "line-opacity": 0.85
    }

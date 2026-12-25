@@ -137,7 +137,7 @@ private struct SectionBar: View {
             }
             ZStack(alignment: .topLeading) {
                 Capsule().fill(MosColor.text.opacity(0.15)).frame(width: width, height: 8).position(x: geo.size.width / 2, y: 28)
-                Capsule().fill(Color(hex: 0xFFB020)).frame(width: max(x(section.upperBound) - x(section.lowerBound), 2), height: 8)
+                Capsule().fill(Color(hex: 0x3BE6CD)).frame(width: max(x(section.upperBound) - x(section.lowerBound), 2), height: 8)
                     .position(x: (x(section.lowerBound) + x(section.upperBound)) / 2, y: 28)
                 Rectangle().fill(MosColor.text).frame(width: 3, height: 34).position(x: x(cursor), y: 28)
                     .accessibilityHidden(true)

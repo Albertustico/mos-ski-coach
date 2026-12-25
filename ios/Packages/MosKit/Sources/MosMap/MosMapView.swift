@@ -77,6 +77,7 @@ public struct MosMapView: UIViewRepresentable {
     public static let skiwelt = CLLocationCoordinate2D(latitude: 47.475, longitude: 12.22)
 
     private static let noteTag = 147
+    fileprivate static let dotTag = 148
     var track: [TrackPoint]
     var tilted: Bool
     var follow: Bool
@@ -332,6 +333,8 @@ public struct MosMapView: UIViewRepresentable {
                 dot.layer.cornerRadius = 4
                 dot.layer.borderWidth = 1.5
                 dot.layer.borderColor = UIColor.white.cgColor
+                dot.tag = MosMapView.dotTag
+                dot.isHidden = !dotsFit(mapView)
                 v.addSubview(dot)
                 return v
             }
@@ -344,6 +347,17 @@ public struct MosMapView: UIViewRepresentable {
             i.frame = v.bounds.insetBy(dx: 8, dy: 8)
             v.addSubview(i)
             return v
+        }
+        private func dotsFit(_ v: MLNMapView) -> Bool {
+            DotRoom.fits(shown.filter(\.small).map { ($0.lat, $0.lon) }, metresPerPoint: v.metersPerPoint(atLatitude: v.centerCoordinate.latitude))
+        }
+        /// Zoomed out, the turn dots would run into each other and hide the track. They can still be tapped.
+        public func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
+            guard shown.contains(where: \.small) else { return }
+            let hidden = !dotsFit(mapView)
+            for pin in mapView.annotations ?? [] where (pin as? PinAnnotation)?.pin.small == true {
+                mapView.view(for: pin)?.viewWithTag(MosMapView.dotTag)?.isHidden = hidden
+            }
         }
         public func mapView(_ mapView: MLNMapView, annotationCanShowCallout annotation: MLNAnnotation) -> Bool { annotation is PinAnnotation }
 
