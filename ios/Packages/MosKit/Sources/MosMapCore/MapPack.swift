@@ -78,7 +78,12 @@ public struct MapPack: Codable, Equatable, Sendable {
         let old = activeFolder(maps)
         try Data(name.utf8).write(to: pointer(maps), options: .atomic)     // the one step that switches
         done = true
-        if let old, old.lastPathComponent != name { try? fm.removeItem(at: old) }
+        // Left over from a switch back to the maps of the app or from an app that was closed during an install. The pack
+        // used until now stays, a map that is open may still read it.
+        let keep = [name, old?.lastPathComponent, pointer(maps).lastPathComponent]
+        for entry in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where !keep.contains(entry) {
+            try? fm.removeItem(at: root.appendingPathComponent(entry))
+        }
         return pack
     }
 
