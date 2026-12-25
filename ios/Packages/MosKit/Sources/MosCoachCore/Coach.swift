@@ -108,6 +108,9 @@ public struct Coach: Sendable {
         memory.profile.add(m)
         streak = memory.targets.edgeInZone(m) ? streak + 1 : 0
 
+        // whoever may be in a wedge by now is not told to leave it
+        let maybeWedge = m.wedge == true || m.apartAtChange == true
+        if maybeWedge { pendingAFrame = nil }
         let cueFree = t - lastCue >= Self.cueInterval
         guard cueFree else { return nil }
 
@@ -130,7 +133,7 @@ public struct Coach: Sendable {
             return say(Cue("backseat_run"), t)
         case .edges where recent.count >= 3 && median(recent.suffix(3).map(\.rollRate)) < 0.6 * memory.targets.rollRate.value:
             return say(Cue("slow_edge_run"), t)
-        case .parallel where aFrameCount >= 3:
+        case .parallel where aFrameCount >= 3 && !maybeWedge:
             if pendingAFrame == nil { pendingAFrame = t }
             if t - pendingAFrame! > 6 { return say(Cue("aframe_run"), t) }   // no straight section came
             return nil
@@ -188,9 +191,10 @@ public struct Coach: Sendable {
         return Cue("lift_iq", [q.iq, Int(best.maxEdge.rounded()), issue], side: best.isRight ? .left : .right)
     }
 
-    /// Call regularly with the mean roll angle: detects straight sections.
-    public mutating func roll(_ phi: Double, t: Double) -> Cue? {
-        guard abs(phi) < 5 else { straightSince = nil; return nil }
+    /// Call regularly with the mean roll angle: detects straight sections. `apart`: degrees by which the boots tip to the inside against
+    /// each other. A straight section in a wedge is somebody braking.
+    public mutating func roll(_ phi: Double, apart: Double = 0, t: Double) -> Cue? {
+        guard abs(phi) < 5, apart <= FusionConfig().aFrameDiff else { straightSince = nil; return nil }
         if straightSince == nil { straightSince = t }
         guard pendingAFrame != nil, t - straightSince! >= 0.5, t - lastCue >= Self.cueInterval else { return nil }
         return say(Cue("aframe_run"), t)
@@ -258,9 +262,11 @@ public struct Coach: Sendable {
         let turns = run.measuredTurns, s = run.summary
         guard Self.teaches(run) else { return [] }
         var out: [(Focus, Cue)] = []
-        if s.parallelism < 70 && s.medianEdge < 20 { out.append((.parallel, Cue("wedge"))) }
+        // the edges tell it, not boots that turn at a different rate: the turn types would say something else
+        let wedges = turns.filter { $0.suspectsSnowplow == true }.count
+        if wedges >= 3 && Double(wedges) >= 0.4 * Double(turns.count) { out.append((.parallel, Cue("wedge"))) }
         if s.backseatShare > 0.4 { out.append((.balance, Cue("backseat"))) }
-        let frames = turns.filter { $0.aFrame }
+        let frames = turns.filter(\.isClearAFrame)
         if frames.count >= 3 && Double(frames.count) >= 0.4 * Double(turns.count) {
             out.append((.parallel, Cue("aframe", [Int(median(frames.map(\.edgeDifference)).rounded())])))
         }
@@ -315,7 +321,7 @@ public struct Coach: Sendable {
         return Double(back) > 0.4 * Double(recent.count)
     }
 
-    private var aFrameCount: Int { recent.suffix(5).filter { $0.aFrame }.count }
+    private var aFrameCount: Int { recent.suffix(5).filter(\.isClearAFrame).count }
 
     private func isGood(_ m: TurnMetrics) -> Bool {
         memory.targets.edgeInZone(m) && m.edgeSimilarity >= 85 && m.earlyEdging >= 70 && !m.aFrame && !m.backseat

@@ -116,6 +116,8 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var lateralJerk: Double?
     public var wedge: Bool?
     public var drift: Bool?
+    /// Both boots on their inside edges at both edge changes, see `isClearAFrame`. nil in older turns.
+    public var apartAtChange: Bool?
     /// Only for display, nil for turns saved before it existed, for rejected ones and with little edge.
     public var edgingSmoothness: EdgingSmoothness?
     /// See `TurnShape`. Only for display, nil like `edgingSmoothness`.
@@ -123,8 +125,11 @@ public struct TurnMetrics: Codable, Equatable, Sendable {
     public var bootTurn: Double?        // deg
     public init() {}
     public var end: Double { start + duration }
+    /// An A-frame that cannot as well be a snowplough. Only this may be called one: "both skis on the same edge" would take the brake
+    /// from somebody who skis in a wedge. The score uses `aFrame`, because both cost the same.
+    public var isClearAFrame: Bool { aFrame && wedge != true && apartAtChange != true }
     /// Everything that is only shown and goes with the rating of the turn.
-    mutating func withdrawEstimates() { edgingSmoothness = nil; heldEdge = nil; bootTurn = nil }
+    mutating func withdrawEstimates() { edgingSmoothness = nil; heldEdge = nil; bootTurn = nil; apartAtChange = nil }
 }
 
 public enum TurnAnalyzer {
