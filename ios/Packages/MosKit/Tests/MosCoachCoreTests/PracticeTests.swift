@@ -392,6 +392,40 @@ final class PracticeTests: XCTestCase {
         return r
     }
 
+    /// A day of similar runs: what was just said is not said again.
+    func testTheReviewDoesNotRepeatItself() {
+        let uneven = (0..<20).map { $0 % 2 == 0 ? 1.8 : 2.6 }
+        func spoken(_ r: LiftReview, _ id: String, hiding: Bool = false) -> [Cue] {
+            var builder = LiftBuilder()
+            return builder.build(r, runID: id, stopped: true, enabled: true, hidingScore: hiding)
+        }
+        var first = timed([95, 90, 88, 60], uneven)
+        XCTAssertFalse(first.strengthRepeats, "nothing to compare with")
+        XCTAssertEqual(spoken(first, "a").count, 4)
+        XCTAssertEqual(spoken(first, "a").last?.id, "sum_059")
+        first.previousScores = [94, 90, 92, 70]
+        XCTAssertTrue(first.strengthRepeats)
+        for hiding in [false, true] {
+            let cues = spoken(first, "a", hiding: hiding)
+            XCTAssertFalse(cues.contains { $0.spoken?.contains("strongest") == true })
+            XCTAssertEqual(cues[LiftBuilder.tipIndex(first, hidingScore: hiding)].spoken, first.advice)
+        }
+        XCTAssertTrue(first.parts[1].contains("strongest"), "the screen still shows it")
+        first.previousScores = [80, 90, 92, 70]
+        XCTAssertFalse(first.strengthRepeats)
+
+        let again = timed([95, 90, 88, 60], uneven, prior: first)
+        XCTAssertNotEqual(again.advice, first.advice)
+        XCTAssertTrue(spoken(again, "b").allSatisfy { $0.spoken != nil }, "the recording was heard after the run before")
+        XCTAssertTrue(spoken(timed([95, 90, 88, 60], uneven, prior: again), "c").contains { $0.id == "sum_059" })
+
+        let good = timed([95, 96, 94, 92], uneven), next = timed([95, 96, 94, 92], uneven, prior: good)
+        XCTAssertEqual(good.advice, "All four areas were good. Ski the next run the same way.")
+        XCTAssertEqual(next.advice, "All four areas were good. Nothing to change.")
+        XCTAssertEqual(timed([95, 96, 94, 92], uneven, prior: next).advice, good.advice)
+        XCTAssertNil(timed([95, 96, 94, 92], uneven, prior: again).variant, "the run before had something to correct")
+    }
+
     /// 40 of the 100 parts of rhythm are the time of the edge change. Long turns take longer there, and nobody is asked to hurry.
     func testEvenTurnsAreNotAskedForRhythm() {
         let long = timed([95, 96, 94, 70], Array(repeating: 2.4, count: 20))

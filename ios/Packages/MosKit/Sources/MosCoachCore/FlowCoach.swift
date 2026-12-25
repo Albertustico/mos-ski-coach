@@ -193,7 +193,7 @@ public struct LiftReview: Codable, Sendable {
             evenTiming = Self.isEven(durations)
         }
         // the same theme as last time: say it another way
-        variant = prior.flatMap { $0.focus == focus && focus != nil ? ($0.variant ?? 0) + 1 : nil }
+        variant = prior.flatMap { $0.focus == focus && (focus != nil || $0.theme == .keep && theme == .keep) ? ($0.variant ?? 0) + 1 : nil }
         guard valid.count >= 6 else { return }
         let same = prior.flatMap { p in context.flatMap { $0.comparable(to: p.context) ? p : nil } }
         previous = same?.iq
@@ -259,8 +259,14 @@ public struct LiftReview: Codable, Sendable {
     func words(_ headline: String?, unmeasured: String?) -> [String] {
         guard let high = scores.indices.max(by:{scores[$0] < scores[$1]}) else { return [] }
         let tip = focus.map { "\(evidence ?? unmeasured ?? "") \($0.advice(variant ?? 0))" }
-            ?? (scores.allSatisfy { $0 >= Self.good } ? "All four areas were good." : "Your turns were even and the other areas were good.") + " Ski the next run the same way."
+            ?? (scores.allSatisfy { $0 >= Self.good } ? "All four areas were good." : "Your turns were even and the other areas were good.")
+                + ((variant ?? 0) % 2 == 1 ? " Nothing to change." : " Ski the next run the same way.")
         return [headline, "Your strongest area was \(SkillAxis.allCases[high].rawValue).", tip, drill.map(Self.offer)].compactMap { $0 }
+    }
+    /// The strongest area is the same as in the comparable run before. The voice then leaves it out, the screen still shows it.
+    public var strengthRepeats: Bool {
+        guard let old = previousScores, old.count == scores.count, let high = scores.max(), let before = old.max() else { return false }
+        return scores.firstIndex(of: high) == old.firstIndex(of: before)
     }
     /// What was measured and what to do about it. nil: the parts of the score are not known.
     public var advice: String? { parts.isEmpty ? nil : parts[2] }
@@ -353,7 +359,8 @@ public struct LiftBuilder {
         case .area(.rhythm): .rhythmSpread
         default: nil
         }
-        if let metric {
+        // the same theme as last time: the written tip has other words then, a recording would repeat itself
+        if let metric, (review.variant ?? 0) % 2 == 0 {
             let item = OfflineCoach.Finding(status:.improveFocus,metric:metric,current:nil,reference:nil,margin:nil,
                                             baselineRuns:[],reason:"currentRunFocus")
             let choice = OfflineCoach.select([item],taskMetric:metric,phase:.safelyStationary,modeFreeSki:false,
@@ -363,9 +370,12 @@ public struct LiftBuilder {
                 else { result[2] = Cue(clip.id) }
             }
         }
+        if review.strengthRepeats { result.remove(at:1) }
         if hidingScore { result.removeFirst() }
         return result
     }
+    /// Where `build` puts the tip.
+    public static func tipIndex(_ review: LiftReview, hidingScore: Bool) -> Int { (hidingScore ? 0 : 1) + (review.strengthRepeats ? 0 : 1) }
 }
 
 public extension LiftReview {
