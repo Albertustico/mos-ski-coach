@@ -28,7 +28,7 @@ final class FlowTests: AppTestCase {
         launch()
         try tab("Ski").tap()
         see(modePill, "mode")
-        XCTAssertEqual(modePill.label, "Track")
+        XCTAssertTrue(modePill.label.hasPrefix("Track"), modePill.label)
         modePill.tap()
         let track = button("No audio.")
         see(track, "mode Track")
@@ -40,13 +40,14 @@ final class FlowTests: AppTestCase {
 
         // as the other tests expect it
         try chooseMode("Also get tips on")
-        XCTAssertEqual(modePill.label, "Learn")
+        XCTAssertTrue(modePill.label.hasPrefix("Learn"), modePill.label)
         app.buttons["Settings"].tap()
         see(app.buttons["Mute coach"], "coach with sound")
     }
 
+    /// The symbol in the button may add its own name after the mode.
     @MainActor private var modePill: XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label IN {'Track', 'Learn', 'Train', 'Active Coach', 'Monitor'}")).firstMatch
+        app.buttons.matching(NSPredicate(format: "label MATCHES '(Track|Learn|Train|Active Coach|Monitor)(, .*)?'")).firstMatch
     }
 
     /// Chooses the mode with this text on its card.
@@ -146,7 +147,7 @@ final class FlowTests: AppTestCase {
     }
 
     /// The film shows no skiing, its values come from a made-up run.
-    @MainActor func testVideoCoachFollowsTheFinger() {
+    @MainActor func testVideoCoachFollowsTheFinger() throws {
         launch("-review", "64")
         let turn = element("label == 'Turns in the video'"), line = element("label ENDSWITH ' along the video'")
         see(turn, "video with values", timeout: 180)
@@ -163,7 +164,9 @@ final class FlowTests: AppTestCase {
         XCTAssertGreaterThan(Set(scores).count, 1, "scores: \(scores)")
         XCTAssertTrue(scores.contains { Int($0) != nil }, "scores: \(scores)")
         XCTAssertTrue(app.buttons["Play"].exists, "the film plays by itself after it was moved")
-        check(app.buttons["Close"].firstMatch, "Close")
+        // the page under the video has a "Close" of its own
+        let close = app.buttons.matching(NSPredicate(format: "label == 'Close'")).allElementsBoundByIndex.first { $0.isHittable }
+        check(try XCTUnwrap(close, "Close cannot be reached"), "Close")
     }
 
     @MainActor func testTrackChartFollowsFingerAndValue() {
@@ -185,6 +188,22 @@ final class FlowTests: AppTestCase {
 
     // MARK: recording
 
+    /// No is no: the recording goes on, and its time too. Without the calculated run, because that one ends by itself after 50 s.
+    @MainActor func testCancelKeepsRecording() throws {
+        launch()
+        try tab("Ski").tap()
+        see(button("START"), "START")
+        button("START").tap()
+        see(app.staticTexts["Recording"], "recording")
+        button("STOP").tap()
+        cancelStop()
+        see(app.staticTexts["Recording"], "recording after Cancel")
+        let time = element("label BEGINSWITH 'TIME, '")
+        see(time, "time of the recording")
+        waitForLabel(of: time, toDifferFrom: time.label)
+        stopWithoutDescent()
+    }
+
     /// START, a calculated run, STOP, report, day, and the run is still there after a restart.
     @MainActor func testRecordingReachesReportAndSurvivesRestart() throws {
         launch("-review", "52")      // takes the made-up runs away
@@ -197,13 +216,6 @@ final class FlowTests: AppTestCase {
         button("START").tap()
         let started = Date()
         see(app.staticTexts["Recording"], "recording")
-        // no is no: the recording goes on, and its time too
-        button("STOP").tap()
-        cancelStop()
-        see(app.staticTexts["Recording"], "recording after Cancel")
-        let time = element("label BEGINSWITH 'TIME, '")
-        see(time, "time of the recording")
-        waitForLabel(of: time, toDifferFrom: time.label)
         Thread.sleep(until: started.addingTimeInterval(30))       // the calculated run ends by itself after 50 s
         button("STOP").tap()
         see(app.buttons["Stop"], "question before the end")

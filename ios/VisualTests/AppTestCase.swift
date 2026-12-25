@@ -95,7 +95,8 @@ class AppTestCase: XCTestCase {
 
     /// Without the calculated run nothing ends or saves the recording by itself, so a slow Mac has all the time.
     @MainActor func checkControlsOfARecording() throws {
-        launch()
+        // mode Learn with sound, whatever another test left behind: Track has no switch for the audio
+        launch("-muted", "NO", "-coachSettings.v1", "{}")
         for title in ["Home", "Coaching", "Ski", "Community", "More"] {
             let item = try tab(title)
             XCTAssertGreaterThanOrEqual(item.frame.width, 43.9, title)
