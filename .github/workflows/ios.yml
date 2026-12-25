@@ -220,27 +220,27 @@ jobs:
         if: ${{ !cancelled() && steps.simbuild.outcome == 'success' }}
         timeout-minutes: 25
         run: |
-          # The views are compared at the size of the iPhone 13 mini. Another device is allowed, but never silently.
+          # The views are compared at the size of the iPhone 16 Pro. Another device is allowed, but never silently.
           read -r RUNTIME VERSION <<< "$(xcrun simctl list runtimes -j | python3 -c "
           import json, sys
           r = [r for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['identifier']]
           r.sort(key=lambda r: [int(n) for n in r['version'].split('.')])
           print(r[-1]['identifier'], r[-1]['version'])")"
-          ID=$(xcrun simctl create "iPhone 13 mini" com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini "$RUNTIME") || ID=""
+          ID=$(xcrun simctl create "iPhone 16 Pro" com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro "$RUNTIME") || ID=""
           if [ -z "$ID" ]; then
             ID=$(xcrun simctl list devices available -j | python3 -c "
           import json, sys
           d = [d for r, l in json.load(sys.stdin)['devices'].items() if r == sys.argv[1] for d in l if 'iPhone' in d['name']]
-          order = ['iPhone 13', 'iPhone 16e', 'iPhone 17e', 'iPhone 16', 'iPhone 17']
+          order = ['iPhone 16 Pro', 'iPhone 17 Pro', 'iPhone 17', 'iPhone 16', 'iPhone 15 Pro']
           print(min(d, key=lambda d: order.index(d['name']) if d['name'] in order else 9)['udid'])" "$RUNTIME")
           fi
           NAME=$(xcrun simctl list devices -j | python3 -c "
           import json, sys
           print(next(d['name'] for l in json.load(sys.stdin)['devices'].values() for d in l if d['udid'] == sys.argv[1]))" "$ID")
           echo "$NAME, iOS $VERSION, $(xcodebuild -version | head -1)" | tee build/device.txt | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$NAME" != "iPhone 13 mini" ]; then
-            echo "DEVIATION: not an iPhone 13 mini, sizes in the pictures do not match the reference" | tee -a build/device.txt | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "::warning title=Wrong simulator::The views were taken on $NAME, not on an iPhone 13 mini."
+          if [ "$NAME" != "iPhone 16 Pro" ]; then
+            echo "DEVIATION: not an iPhone 16 Pro, sizes in the pictures do not match the reference" | tee -a build/device.txt | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Wrong simulator::The views were taken on $NAME, not on an iPhone 16 Pro."
           fi
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
@@ -249,6 +249,7 @@ jobs:
           xcrun simctl status_bar "$ID" list | tee -a build/device.txt
           xcrun simctl install "$ID" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
           echo "ID=$ID" >> "$GITHUB_ENV"
+          echo "RUNTIME=$RUNTIME" >> "$GITHUB_ENV"
           echo "ready=yes" >> "$GITHUB_OUTPUT"
           xcrun simctl privacy "$ID" grant location-always com.mos.skicoach
           xcrun simctl location "$ID" set 47.4905,12.1905
@@ -268,9 +269,9 @@ jobs:
         timeout-minutes: 75
         run: |
           cat > build/capture.sh <<'SH'
-          # capture.sh <simulator> <file prefix> [review numbers]: one picture of every review screen,
-          # with numbers one of the lower end of these screens
-          sim=$1 name=$2 numbers=${3:-} failed=""
+          # capture.sh <simulator> <file prefix> [review numbers] [-end]: one picture of every review screen or only of these,
+          # with -end one of their lower end
+          sim=$1 name=$2 numbers=${3:-} end=${4:-} failed=""
           mkdir -p build/crashes
           size() { stat -f %z "$1"; }
           shot() { xcrun simctl io "$sim" screenshot "$1" >/dev/null 2>&1; }
@@ -278,12 +279,12 @@ jobs:
             local i=$1 file=$2 rest=$3 drawn="" n s; shift 3
             echo "$(date +%T) $file"
             xcrun simctl launch --terminate-running-process "$sim" com.mos.skicoach -review "$i" "$@" || failed="$failed $i"
-            # on a slow Mac the white launch screen or the home screen can stay for a minute
+            # on a slow Mac the white launch screen (3 % of the size of the home screen, the emptiest view 7 %) or the home screen can stay for a minute
             for n in {1..20}; do
               sleep 2
               shot build/probe.png || continue
               s=$(size build/probe.png)
-              if [ "$s" -gt 110000 ] && [ $((s > home ? s - home : home - s)) -gt $((home / 50)) ]; then drawn=yes; break; fi
+              if [ "$s" -gt $((home / 22)) ] && [ $((s > home ? s - home : home - s)) -gt $((home / 50)) ]; then drawn=yes; break; fi
             done
             [ -n "$drawn" ] || { echo "not drawn: $i"; failed="$failed $i"; }
             sleep "$rest"
@@ -294,16 +295,17 @@ jobs:
           sleep 5
           shot build/probe.png
           home=$(size build/probe.png)
-          if [ -n "$numbers" ]; then
+          if [ -n "$end" ]; then
             view 9 build/probe.png 5       # the review data again
             for i in $numbers; do view "$i" "build/$name$i-end.png" 5 -end YES; done
           else
             # the app names its last review screen itself, so a new one is never forgotten here
             last=$(sed -nE 's/.*\(0\.\.\.([0-9]+)\)\.contains\(id\).*/\1/p' Mos/Views/SeasonShell.swift)
             test -n "$last" || { echo "::error::The last review screen is not named in SeasonShell.swift"; exit 1; }
-            echo "Views $name 0 to $last"
+            [ -n "$numbers" ] || numbers=$(seq 0 "$last")
+            echo "Views $name, last $last"
             # ascending order, because 49 to 54 delete the review data and 55 creates it again
-            for ((i = 0; i <= last; i++)); do
+            for i in $numbers; do
               case "$i" in
                 6|9|13|17|19|23|24|29|3[0-6]|47|48|55|57|58|60|63|6[4-8]|71) rest=12 ;;   # maps, 3D and calculated recordings
                 *) rest=4 ;;
@@ -317,7 +319,7 @@ jobs:
           SH
           failed=""
           bash build/capture.sh "$ID" view || failed=yes
-          bash build/capture.sh "$ID" view "3 9 12 14 16 19 23 26 29 37 65 70" || failed=yes
+          bash build/capture.sh "$ID" view "3 9 12 14 16 19 23 26 29 37 65 70" -end || failed=yes
           test -z "$failed"
       # kept before the longest step, in case GitHub loses the Mac
       - uses: actions/upload-artifact@v4
@@ -348,11 +350,46 @@ jobs:
             ios/build/flow.xcresult
           if-no-files-found: ignore
           retention-days: 14
+      # the most important views on the smallest iPhone that iOS 26 supports: nothing may be cut off there
+      - name: Capture a few views on a small iPhone
+        if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
+        timeout-minutes: 35
+        run: |
+          pkill -f build/capture.sh || true
+          xcrun simctl shutdown "$ID" || true
+          NAME="iPhone SE (3rd generation)"
+          SMALL=$(xcrun simctl create "$NAME" com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$RUNTIME") || {
+            NAME="iPhone 13 mini"
+            SMALL=$(xcrun simctl create "$NAME" com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini "$RUNTIME")
+          }
+          echo "SMALL=$SMALL" >> "$GITHUB_ENV"
+          echo "Small iPhone: $NAME" | tee -a build/device.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          xcrun simctl boot "$SMALL"
+          xcrun simctl bootstatus "$SMALL" -b
+          xcrun simctl status_bar "$SMALL" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 \
+            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+          xcrun simctl install "$SMALL" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
+          xcrun simctl privacy "$SMALL" grant location-always com.mos.skicoach
+          xcrun simctl privacy "$SMALL" grant motion com.mos.skicoach || applesimutils --byId "$SMALL" --bundle com.mos.skicoach --setPermissions motion=YES || true
+          xcrun simctl location "$SMALL" set 47.4905,12.1905
+          # start, ski, modes, home, coaching, lesson, segment, metrics, metric, run, timeline, report, training, cockpit, video, recap
+          bash build/capture.sh "$SMALL" small "0 5 6 10 11 12 13 16 17 19 23 28 57 58 64 65"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
+        with:
+          name: simulator-small
+          path: |
+            ios/build/small*.png
+            ios/build/device.txt
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Capture the views on an iPad
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
-        timeout-minutes: 130
+        timeout-minutes: 105
         run: |
+          pkill -f build/capture.sh || true
           xcrun simctl shutdown "$ID" || true
+          xcrun simctl shutdown "$SMALL" || true
           read -r PAD NAME <<< "$(xcrun simctl list devices available -j | python3 -c "
           import json, sys
           d = [d for r, l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in l if d['name'].startswith('iPad')]
