@@ -20,6 +20,16 @@ struct CrewView: View {
     @State private var checked: CrewImport?
     @State private var open: UUID?
     @State private var leaving: CrewEntry?
+    @AppStorage("crewGroups") private var stored = Data()
+    @State private var group: UUID?
+    @State private var naming = false
+    @State private var newName = ""
+    private var groups: CrewGroups { (try? JSONDecoder().decode(CrewGroups.self, from: stored)) ?? CrewGroups() }
+    private func change(_ edit: (inout CrewGroups) -> Void) {
+        var list = groups
+        edit(&list)
+        if let data = try? JSONEncoder().encode(list) { stored = data }
+    }
 
     private func scoreText(_ e: CrewEntry) -> String {
         let s = e.score(rough: rough, in: period)
@@ -47,7 +57,9 @@ struct CrewView: View {
             }
             Text(period == .all ? "Only the cards on this iPhone." : "Only the cards on this iPhone. The time is when the score was skied. A card does not know what was skied after it was shared.")
                 .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+            groupPicker
             ranking
+            if let chosen = groups.groups.first(where: { $0.id == group }) { members(of: chosen) }
             Card {
                 Text("Your name").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
                 TextField("Name", text: $model.userName)
@@ -64,9 +76,18 @@ struct CrewView: View {
         }
         .padding(.top, 16).background(MosColor.background).presentationDragIndicator(.visible)
         .onAppear { refresh() }
+        .alert("New group", isPresented: $naming) {
+            TextField("Name", text: $newName)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                var made: UUID?
+                change { made = $0.add(newName) }
+                if let made { group = made } else { message = "A group needs a new name. There can be \(CrewGroups.most) groups." }
+            }
+        }
         .confirmationDialog("Remove \(leaving?.name ?? "this friend")? They only come back if you import their file again.",
                             isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
-            Button("Remove", role: .destructive) { if let leaving { model.removeFromCrew(leaving) }; leaving = nil }
+            Button("Remove", role: .destructive) { if let leaving { model.removeFromCrew(leaving); change { $0.forget(leaving.id) } }; leaving = nil }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             do {
@@ -110,8 +131,39 @@ struct CrewView: View {
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6).accessibilityElement(children: .combine)
     }
 
+    private var groupPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip("Everyone", selected: !groups.groups.contains { $0.id == group }) { group = nil }
+                ForEach(groups.groups) { g in chip(g.name, selected: group == g.id) { group = g.id } }
+                chip("New group", selected: false) { newName = ""; naming = true }
+            }
+        }
+    }
+
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(MosFont.of(13, .medium)).lineLimit(1).padding(.horizontal, 14).frame(minHeight: 44)
+                .foregroundStyle(selected ? Color.white : MosColor.text)
+                .background(selected ? MosColor.iceBlue : MosColor.tile, in: Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func members(of chosen: CrewGroup) -> some View {
+        let friends = model.crew.filter { !model.isMe($0) }
+        return Card {
+            Text("In \(chosen.name)").font(MosFont.of(18, .bold))
+            if friends.isEmpty { Text("Import a friend's file first.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary) }
+            ForEach(friends) { friend in
+                Toggle(friend.name, isOn: Binding(get: { chosen.members.contains(friend.id) }, set: { _ in change { $0.toggle(friend.id, in: chosen.id) } }))
+                    .font(MosFont.of(15)).frame(minHeight: 44)
+            }
+            Button("Delete group", role: .destructive) { change { $0.remove(chosen.id) }; group = nil }.font(MosFont.of(14, .medium)).frame(minHeight: 44)
+        }
+    }
+
     private var ranking: some View {
-        let list = model.crewRanking(rough: rough, in: period)
+        let list = model.crewRanking(rough: rough, in: period, only: groups.filter(model.crew, to: group, me: model.crew.first(where: model.isMe)?.id ?? UUID()))
         return Card {
             if let style = list.style { Text(style.title).font(MosFont.of(14)).foregroundStyle(MosColor.secondary) }
             ForEach(Array(list.ranked.enumerated()), id: \.element.id) { i, e in

@@ -154,6 +154,8 @@ public extension Discipline {
         }
     }
     /// Own skills that have no counterpart in the documented path. Their levels stay available.
+    /// The documented cards of the style and then the own skills that have no counterpart there.
+    public var cards: [PathSkill] { path + extras }
     var extras: [PathSkill] {
         let shown = Set(path.compactMap(\.skill))
         return skills.filter { !shown.contains($0) }.map { PathSkill($0, self) }

@@ -1,0 +1,21 @@
+/// Changes of the app that the rider can see, newest first. Only what is really in this build belongs here.
+public struct WhatsNew: Equatable, Sendable {
+    /// Higher for every later entry. The app remembers the highest one the rider has seen.
+    public let number: Int
+    public let title: String
+    public let lines: [String]
+
+    public static let entries = [
+        WhatsNew(number: 1, title: "Maps and history", lines: [
+            "Where you skied: all recorded tracks on one map.",
+            "Import GPX files and see them on that map. They never count as your runs.",
+            "Bookmark runs and filter the list by bookmarks.",
+            "Friend groups on this iPhone, each with its own leaderboard.",
+            "Older runs can show a second number by today's score rules. Your stored score stays."
+        ])
+    ]
+
+    public static var newest: Int { entries.map(\.number).max() ?? 0 }
+    /// `seen`: 0 until the page was opened once.
+    public static func unseen(since seen: Int) -> Bool { seen < newest }
+}

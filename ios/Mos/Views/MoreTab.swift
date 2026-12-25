@@ -7,7 +7,7 @@ import MosMap
 import MosStore
 import SwiftUI
 
-enum MorePage: Hashable { case settings, audio, voices, hardware, map, resorts, history, video, programs, chat, diagnostics, lesson, sources }
+enum MorePage: Hashable { case settings, audio, voices, hardware, map, resorts, history, video, programs, chat, diagnostics, lesson, sources, skied, whatsNew }
 
 struct MorePageView: View {
     let page: MorePage
@@ -26,6 +26,8 @@ struct MorePageView: View {
         case .chat: CoachView().pageTitle("")
         case .diagnostics: SettingsView().pageTitle("")
         case .lesson: LessonPage()
+        case .skied: SkiedMapPage()
+        case .whatsNew: WhatsNewPage()
         case .sources:
             Screen(title: "Map sources") {
                 Card {
@@ -72,6 +74,7 @@ struct MoreTab: View {
     @Binding var path: NavigationPath
     let openSki: () -> Void
     @State private var rider = false
+    @AppStorage("whatsNewSeen") private var seen = 0
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -86,6 +89,7 @@ struct MoreTab: View {
                         link("All runs and records", "list.bullet", .history, runs.isEmpty ? "" : String(runs.counted.count))
                         link("Training and challenges", "medal", .programs)
                         Button { rider = true } label: { RowLabel(title: "Trophies and rider data", symbol: "trophy") }
+                        link("Where you skied", "point.topleft.down.to.point.bottomright.curvepath", .skied)
                         link("Resorts and pistes", "mountain.2", .resorts)
                         link("Video studio", "video", .video)
                         link("Ask the coach", "bubble.left", .chat)
@@ -93,6 +97,7 @@ struct MoreTab: View {
                     RowGroup(title: "Help") {
                         link("How \(ScoreName.title) works", "questionmark.circle", .lesson)
                         link("Map sources", "map", .sources)
+                        link("What's new", "sparkles", .whatsNew, WhatsNew.unseen(since: seen) ? "New" : "")
                     }
                     VStack(spacing: 9) {
                         AltoMark().fill(.black).frame(width: 38, height: 36)

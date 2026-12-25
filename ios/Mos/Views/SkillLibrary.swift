@@ -6,11 +6,6 @@ struct SkillRoute: Hashable {
     var card: PathSkill
 }
 
-extension Discipline {
-    /// The documented cards of the style and then the own skills that have no counterpart there.
-    var cards: [PathSkill] { path + extras }
-}
-
 extension PathSkill {
     func text(_ value: Double) -> String {
         switch source {
@@ -44,7 +39,7 @@ struct CoachingTab: View {
                         if !model.hidesScores { seasonBest(report) }
                         ForEach(Array(discipline.cards.enumerated()), id: \.element) { i, item in
                             Button { lesson = SkillRoute(card: item) } label: { card(i, item, report) }
-                                .accessibilityHint(item.leveled ? model.levelNote(item, report) : item.basis)
+                                .accessibilityHint(LessonPlan(item, levels: model.levels, report: report).note ?? item.basis)
                         }
                         Text(report.included == 0 ? report.emptyNote
                              : "Based on your best \(report.included) of the last 50 segments. Estimated from boot motion.")
@@ -223,21 +218,6 @@ struct CoachingTab: View {
     }
 }
 
-extension AppModel {
-    /// Says which level was earned in training and which one is only estimated from segments.
-    func levelNote(_ card: PathSkill, _ report: SkillReport) -> String {
-        let estimate = levels.estimate(card, report)
-        if let history = levels.history(card) {
-            return history + (estimate.map { "\nEstimate from your recent segments: level \($0)." } ?? "")
-        }
-        if let estimate { return "Estimated from your segments: level \(estimate). Not earned yet." }
-        if report.included == 0 { return "No level yet. It needs a segment of three turns in a row in this style, measured with both boot sensors." }
-        let support = report.support(card)
-        if support >= SkillReport.neededSupport { return "No level yet. Your value is below level 1." }
-        return "No estimate yet: \(support) of your best \(report.included) segments have this value, \(SkillReport.neededSupport) are needed."
-    }
-}
-
 extension SkiSkill {
     func text(_ value: Double) -> String { self == .force ? Show.decimal(value) + " g" : Show.int(value) + unit }
 }
@@ -253,16 +233,8 @@ struct SkillLesson: View {
 
     private var card: PathSkill { route.card }
     private var average: Double? { report.average(card) }
-    /// The drill of this skill first, then the others that fit the style.
-    private var drills: [Exercise] {
-        var list = [card.exercise]
-        for e in card.discipline.cards.map(\.exercise) where !list.contains(e) { list.append(e) }
-        return list
-    }
-
     var body: some View {
-        let current = model.levels.earned(card) ?? model.levels.estimate(card, report)
-        let next = model.levels.next(card, report) ?? 1
+        let plan = LessonPlan(card, levels: model.levels, report: report)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -275,15 +247,15 @@ struct SkillLesson: View {
                     Caps(card.leveled ? "How to level up" : "How to practise", size: 12, color: MosColor.text).frame(maxWidth: .infinity, alignment: .leading)
                     if card.leveled {
                         HStack(spacing: 14) {
-                            LevelBadge(level: current, reached: model.levels.earned(card) != nil, width: 66)
-                            if !model.levels.completed(card) {
+                            LevelBadge(level: plan.level, reached: plan.earned, width: 66)
+                            if let next = plan.nextLevel {
                                 Image(systemName: "arrow.right").font(.system(size: 18))
                                 LevelBadge(level: next, reached: false, width: 66)
                             }
                         }
                     }
-                    if card.leveled {
-                        Text(model.levels.completed(card) ? "All 30 levels earned. Free practice from here." : model.levelNote(card, report))
+                    if let note = plan.note {
+                        Text(note)
                             .font(MosFont.of(12)).foregroundStyle(MosColor.secondary).multilineTextAlignment(.center)
                     }
                     if card.leveled && model.usesPhone {
@@ -301,17 +273,17 @@ struct SkillLesson: View {
                     }
                     LessonStory(card: card)
                     VStack(spacing: 10) {
-                        if card.leveled { goals(next) }
+                        if card.leveled { goals(plan.trainLevel) }
                         // a chosen mute stays
                         Button {
-                            model.train(card, level: next)
+                            model.train(card, level: plan.trainLevel)
                             openSki()
-                        } label: { HStack(spacing: 12) { Text(card.leveled ? "TRAIN NOW" : "PRACTICE NOW"); Image(systemName: "chevron.right") } }
+                        } label: { HStack(spacing: 12) { Text(plan.button); Image(systemName: "chevron.right") } }
                             .buttonStyle(MainPillStyle(outlined: true))
                     }
                 }.padding(.horizontal, 16).padding(.vertical, 22).instrumentCard()
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 15) { ForEach(drills, id: \.self) { item in Button { drill = item } label: { drillCard(item) } } }.scrollTargetLayout()
+                    HStack(spacing: 15) { ForEach(plan.drills, id: \.self) { item in Button { drill = item } label: { drillCard(item) } } }.scrollTargetLayout()
                 }
                 .scrollTargetBehavior(.viewAligned).safeAreaPadding(.horizontal, 26).padding(.horizontal, -15)
                 Caps("Technique cards", size: 12, color: MosColor.text).padding(.horizontal, 8).padding(.top, 8)

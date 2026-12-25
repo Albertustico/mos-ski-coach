@@ -10,11 +10,15 @@ import SwiftUI
 struct ActivityView: View {
     @Environment(AppModel.self) private var model
     @State private var camera = false
+    @AppStorage("runBookmarks") private var saved = Data()
+    @State private var onlyMarked = false
+    private var marks: RunBookmarks { (try? JSONDecoder().decode(RunBookmarks.self, from: saved)) ?? RunBookmarks() }
     @Query(sort: \Run.start, order: .reverse) private var runs: [Run]
 
     private struct Day: Identifiable { var id: Date; var runs: [Run] }
     private var days: [Day] {
-        Dictionary(grouping: runs) { Calendar.current.startOfDay(for: $0.shownStart) }
+        let marks = marks
+        return Dictionary(grouping: onlyMarked && !marks.isEmpty ? runs.filter { marks.contains($0.mark) } : runs) { Calendar.current.startOfDay(for: $0.shownStart) }
             .map { Day(id: $0.key, runs: $0.value) }.sorted { $0.id > $1.id }
     }
 
@@ -27,6 +31,9 @@ struct ActivityView: View {
                 if runs.isEmpty {
                     VStack(spacing: 18) { Text("No runs yet. Open Ski and press START.").font(MosFont.of(15)); OpenSkiButton() }.frame(maxWidth: .infinity).padding(30).instrumentCard()
                 } else { records }
+                if !marks.isEmpty {
+                    Picker("Runs", selection: $onlyMarked) { Text("All").tag(false); Text("Bookmarked").tag(true) }.pickerStyle(.segmented)
+                }
                 ForEach(days) { day in
                     VStack(alignment: .leading, spacing: 0) {
                         NavigationLink(value: Route.day(day.id)) {
@@ -105,6 +112,7 @@ struct ActivityView: View {
                 if let open = summary.openLabel { Text(open).font(MosFont.of(12, .medium)).foregroundStyle(MosColor.deepTeal) }
             }
             Spacer()
+            if marks.contains(run.mark) { Image(systemName: "bookmark.fill").foregroundStyle(MosColor.deepTeal).accessibilityLabel("Bookmarked") }
             if summary.phone != nil { Image(systemName: "iphone").foregroundStyle(MosColor.secondary).accessibilityLabel("Recorded with the iPhone") }
             else { ScoreText(score: summary.altoIQ, size: 19) }
             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
@@ -134,6 +142,10 @@ struct RunDetailView: View {
     @State private var video = false
     @State private var confirmDelete = false
     @State private var deleteFailed = false
+    @AppStorage("runBookmarks") private var saved = Data()
+    private var marks: RunBookmarks { (try? JSONDecoder().decode(RunBookmarks.self, from: saved)) ?? RunBookmarks() }
+    /// See `Rescore`. Never stored.
+    @State private var second: AltoScore?
 
     var body: some View {
         let a = RunAnalysis.of(run)
@@ -151,6 +163,7 @@ struct RunDetailView: View {
                 }
                 if summary.interrupted == true { notice("Restored after an interruption. The run is incomplete.") }
                 if summary.phone == nil { score(a, summary) }
+                if let second { secondView(second) }
                 map(a, summary)
                 if a.track.count > 1 { replay(a, summary) }
                 if a.technique && !a.rows.isEmpty { turns(a) }
@@ -171,6 +184,7 @@ struct RunDetailView: View {
         .background(MosColor.tile).foregroundStyle(MosColor.text)
         .pageTitle(summary.phone?.manual == true ? "Recording" : "Run \(run.number)", line: true, color: MosColor.tile)
         .task {
+            second = Rescore.today(run.summary, turns: run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) })
             altitude = TracePoint.make(a.track) { $0.shownAltitude }
             shown = a.track.count
             path = TrackReplay(a.track, rated: a.technique)
@@ -232,6 +246,7 @@ struct RunDetailView: View {
             deleteFailed = true
             return
         }
+        self.mark { $0.forget(mark) }
         dismiss()
         // if the file cannot be written, the answers stay without a run and go with "Delete all Alto data"
         model.removeSegmentNotes(of: mark)
@@ -241,6 +256,23 @@ struct RunDetailView: View {
         model.relearn()
         model.release(held)
         if counted, let session { HealthExport.decided(session, counts: false) }
+    }
+
+    private func mark(_ change: (inout RunBookmarks) -> Void) {
+        var list = marks
+        change(&list)
+        if let data = try? JSONEncoder().encode(list) { saved = data }
+    }
+
+    private func secondView(_ score: AltoScore) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Caps("With today's score rules", size: 10)
+                Spacer()
+                ScoreText(score: score.value, size: 20)
+            }
+            Text(Rescore.note).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+        }.padding(22).instrumentCard(26)
     }
 
     private func notice(_ text: String) -> some View {
@@ -520,6 +552,12 @@ struct RunDetailView: View {
                     AnalysisStudio(markers: a.rows.map { $0.start - summary.start }, telemetry: a.technique ? a.track : [], origin: summary.start).pageTitle("")
                 } label: { RowLabel(title: "Video with turn markers", symbol: "film") }
                 NavigationLink { RevisionView(run: run).pageTitle("") } label: { RowLabel(title: "Timeline and export", symbol: "square.and.arrow.up") }
+            }
+            RowGroup {
+                Button { mark { $0.toggle(run.mark) } } label: {
+                    RowLabel(title: marks.contains(run.mark) ? "Remove bookmark" : "Bookmark this run",
+                             symbol: marks.contains(run.mark) ? "bookmark.fill" : "bookmark")
+                }
             }
             Button("Delete run", role: .destructive) { confirmDelete = true }.font(MosFont.of(15, .medium)).foregroundStyle(MosColor.warning).frame(minHeight: 48)
         }
