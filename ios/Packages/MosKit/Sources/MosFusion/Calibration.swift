@@ -226,6 +226,9 @@ public struct Calibrator: Sendable {
         case .done: return isConfirmed && !offsetUnknown ? 1 : 0.95
         }
     }
+    /// Turn rate of the boot about the vertical, deg/s, positive to the left, mean of about a second. nil until the offset is known.
+    private(set) var turning: Double?
+
     /// Shown in the app.
     public var text: String {
         if phase != .stand, offsetUnknown { return Phase.stand.rawValue }
@@ -290,7 +293,9 @@ public struct Calibrator: Sendable {
     /// accelerating: true while the speed rises from below 1 to above 3 m/s.
     /// speed: nil if unknown. That is no proof of standing, so the gyro offset is not learned from it.
     /// descending: false if the way is known not to go down. Skating steps, walking and legs on the chair also lean and turn.
-    public mutating func process(_ s: SensorSample, speed: Double?, accelerating: Bool = false, descending: Bool = true) -> Event? {
+    /// sinking: the height alone shows a descent. It stands in for the speed while that is unknown, otherwise nobody without GPS
+    /// would ever be calibrated.
+    public mutating func process(_ s: SensorSample, speed: Double?, accelerating: Bool = false, descending: Bool = true, sinking: Bool = false) -> Event? {
         // an uncertain time is not remembered, so that the next certain one shows the whole gap
         guard s.q.isUnit, !s.clockUncertain else { dropEvidence(); return nil }
         let gap = s.t - (lastT ?? s.t)
@@ -307,6 +312,10 @@ public struct Calibrator: Sendable {
         let dt = discontinuity ? 0 : clamp(gap, 0, s.lowRate ? 0.11 : 0.02)
         lastT = s.t
         offsetUnknown = s.offsetUnknown
+        if biasKnown {
+            let rate = (s.gyro - gyroBias).dot(s.q.matrix.r2) * deg
+            turning = turning.map { $0 + (1 - exp(-dt)) * (rate - $0) } ?? rate
+        }
         if s.reconstructed { return nil }        // no measurement, so it neither teaches anything nor ends a standstill
         let agreed = updateStill(s, dt, allowAlignment: speed.map { $0 < 1.5 || ($0 < 12 && !accelerating) } ?? !accelerating,
                     standing: speed.map { $0 < 1.5 } ?? false,
@@ -315,7 +324,7 @@ public struct Calibrator: Sendable {
         guard phase != .stand else { return nil }
         let w = s.gyro - gyroBias
         if phase == .done { turnAxis?.add(w) }
-        guard let speed, speed > cfg.axisMinSpeed, descending, !s.lowRate else { return nil }
+        guard speed.map({ $0 > cfg.axisMinSpeed }) ?? sinking, descending, !s.lowRate else { return nil }
         let up = s.q.matrix.r2, right = -w.dot(up) * deg
         guard phase == .ride else {
             turnLean.add(up: up, right: right, dt: dt)

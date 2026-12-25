@@ -106,7 +106,7 @@ class Ride:
             shape = np.sin(np.pi * u ** skew)
             drop = p["bump"] * np.cos(2 * np.pi * u)
             keep = 0.3 if T > .5 else 0
-            self.add(T, None, heading=heading, slip=sign * p["slip"] * shape, roll=sign * E * shape, wedge=p["W"], lag=.03,
+            self.add(T, None, heading=heading, slip=sign * p["slip"] * shape, roll=sign * E * shape, wedge=p["W"] * p.get("fan", np.ones_like)(u), lag=.03,
                      rollL=p.get("stem", 0) / 2 * shape, rollR=-p.get("stem", 0) / 2 * shape,
                      flexL=bend + sign * 3 * shape, flexR=bend - sign * 3 * shape, lift=drop, v=p["v"], slope=p["slope"],
                      vib=p["vib"] * (.7 + .5 * shape), blend=0)
@@ -142,9 +142,12 @@ class Ride:
         self.add(seconds, "lift", blend=2, v=2.5, climb=.8, slope=-15, vib=.3, heading=self.last["heading"] + self.wander(seconds, 4, 5),
                  roll=self.wander(seconds, 4, 3))
 
-    def fuse(self, name, folder, group, fault=None, offset=(0, 0), skew=(0, 0), mounts=None, **labels):
+    def fuse(self, name, folder, group, fault=None, offset=(0, 0), skew=(0, 0), mounts=None, harm=None, delays=((.002, .032),) * 2, gps=True, **labels):
+        """harm(side, t, f, w, ok): changes what one sensor measured and which readings arrive, see faults.py. t in s of the ride. It returns
+        the moments at which the sensor starts again, and the stretches in which the radio holds everything back."""
         rng = self.rng
         c = {k: np.concatenate(v) for k, v in self.c.items()}
+        c["slip"] = np.degrees(np.unwrap(c["slip"] * RAD))      # after a full turn it goes on from 0
         n = self.n
         t = 100 + np.arange(n) / HZ
         slope = c["slope"] * RAD
@@ -184,6 +187,9 @@ class Ride:
             bias = rng.uniform(-1.2, 1.2, 3) * RAD
             f += rng.normal(0, .025, 3) * G         # the data sheet of the MPU6886 gives a zero offset of 40 mg typical, 100 at most
             rows.append((M, f @ M, w @ M + bias))
+        # the app withdraws the permission to learn the offset while both boots turn on the spot, see `turnsOnTheSpot`
+        rate = np.abs(np.convolve(np.gradient(np.unwrap((c["heading"] - c["slip"]) * RAD), 1 / HZ) / RAD, np.ones(HZ) / HZ, "same"))
+        standing = (c["v"] < 1.2) & (rate < 3)
         records, ok = [], [np.ones(n), np.ones(n)]
         hits = []
         if fault == "loss":
@@ -203,8 +209,15 @@ class Ride:
                 turn = rz(np.array([18 * RAD]))[0]
                 f[a:], w[a:] = f[a:] @ turn, w[a:] @ turn
             f = np.clip(f, -16 * G, 16 * G); w = np.clip(w, -2000 * RAD, 2000 * RAD)
+            starts, held = harm(side, t - 100, f, w, ok[side]) or ((), ()) if harm else ((), ())
             clock = t * (1 + skew[side] * 1e-6) - 100 * skew[side] * 1e-6 + offset[side]
-            for part in boot(np.column_stack([clock, f, w]), ok[side], c["v"] < 1.2, c["climb"] > 0, t, side, rng):
+            cuts = [0, *(int(x * HZ) for x in starts), n]
+            pieces = [boot(np.column_stack([clock, f, w])[a:b], ok[side][a:b], standing[a:b], c["climb"][a:b] > 0, t[a:b], side, rng, delays[side])
+                      for a, b in zip(cuts, cuts[1:])]
+            for part in ([x for p in pieces for x in p[k]] for k in range(2)):
+                for a, b in held:
+                    late = [i for i, x in enumerate(part) if a <= x[0] - 100 < b]
+                    for k, i in enumerate(late): part[i] = (100 + b + .004 * k, *part[i][1:])
                 if fault == "disorder":
                     for i in range(20, len(part) - 1, 37): part[i] = (part[i + 1][0] + .002, *part[i][1:])          # overtaken by the next one
                     part += [(a + .004, k, p) for a, k, p in part[30::41]]
@@ -219,8 +232,8 @@ class Ride:
             speed = np.hypot(vx, vy) if c["v"][j:i].max() > .3 else 0
             # north = down the fall line
             east, north = -y[i] + wander[s, 0], x[i] + wander[s, 1]
-            records.append(fix(t[i] + .3, t[i], 47 + north / 111320, 12 + east / (111320 * np.cos(47 * RAD)), speed,
-                               np.degrees(np.arctan2(-vy, vx)) % 360))
+            if gps: records.append(fix(t[i] + .3, t[i], 47 + north / 111320, 12 + east / (111320 * np.cos(47 * RAD)), speed,
+                                       np.degrees(np.arctan2(-vy, vx)) % 360))
             records.append(height(t[i] + .1, alt[i] + rng.normal(0, .15)))
         for a in self.turns + self.other: a["start"] += 100; a["end"] += 100
         save(folder, name, records, dict(set="synthetic", group=group, turns=self.turns, other=self.other,

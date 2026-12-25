@@ -94,6 +94,8 @@ final class TurnBenchTests: XCTestCase {
                 case .apex: r.peaks += 1
                 case .runFinished(let run):
                     r.kept += run.turns.map(\.start)
+                    // what the run says in the end counts: a rating may have been taken back
+                    for m in run.turns { if let i = r.turns.lastIndex(where: { $0.start == m.start }) { r.turns[i].reliable = m.reliable == true } }
                     r.runs.append(["start": run.summary.start, "end": run.summary.end, "turns": Double(run.turns.count),
                                    "rated": Double(run.turns.filter { $0.reliable == true }.count),
                                    "score": run.summary.score.map { Double($0.value) } ?? -1, "gap": run.summary.hasGap == true ? 1 : 0])
