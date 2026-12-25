@@ -48,6 +48,8 @@ Mindestmaß 0,8 mm Breite und Tiefe laut [JLC3DP für MJF](https://jlc3dp.com/3d
 
 ## Offene Prüfungen an den realen Sensoren
 
+Dichtpfade, Maßketten und die Prüfliste für ein leeres Muster stehen in [PROBEDRUCK.md](PROBEDRUCK.md). Vor einem Probedruck sind dort drei Änderungen vorgeschlagen.
+
 Alle Punkte sind offen. Sollwerte sind aus dem CAD, beide PLUS2 einzeln messen.
 
 Am PLUS2 allein, ohne Druckteil:
