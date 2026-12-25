@@ -38,7 +38,8 @@ struct SettingsView: View {
             Button("Check sides: move the left boot") { model.verifyLeft() }.buttonStyle(BigButtonStyle())
                 .disabled(!model.active || model.recordsWithPhone || model.live.state != .pause)
             Text(model.sideResult.isEmpty ? "Press START, stand still with both sensors connected, then move only the left boot." : model.sideResult)
-            Button("Calibrate again") { model.recalibrate() }.buttonStyle(BigButtonStyle()).disabled(!model.active || model.recordsWithPhone)
+            Button("Calibrate again") { model.recalibrate() }.buttonStyle(BigButtonStyle())
+                .disabled(!model.active || model.recordsWithPhone || model.live.state != .pause)
             maps
             voice
             Card {
@@ -160,11 +161,12 @@ struct SettingsView: View {
             Text("Ice sensitivity: \(Show.int(model.sensitivity * 100)) %")
             Slider(value: $settings.sensitivity, in: 0.6...1.4, step: 0.05)
             Text("Edge offset: \(Show.decimal(model.edgeOffset))°")
-            Slider(value: $settings.edgeOffset, in: -4...4, step: 0.1)
+            Slider(value: $settings.edgeOffset, in: -4...4, step: 0.1).disabled(model.active)
             Button("Reset fine tuning") {
                 model.sensitivity = 1
                 model.edgeOffset = 0
-            }
+            }.disabled(model.active)
+            Text("Ice sensitivity only changes the hints on ice, never a score. The edge offset can be changed after STOP.").font(.footnote)
         }
     }
 

@@ -73,23 +73,29 @@ final class SkiSession: NSObject, @unchecked Sendable {
             self.offset = offset
             coach.selection = choice
             engine?.iceSensitivity = sensitivity
-            engine?.edgeOffset = offset
+            // the offset is part of the measurement: a recording keeps the one it began with
         }
     }
-    private var checkingSide = false
-    private var leftPeak = 0.0, rightPeak = 0.0
     var onSideCheck: (@MainActor (String) -> Void)?
     func verifyLeft() {
         queue.async { [self] in
-            guard engine?.usesPhone == false, engine?.live.state == .pause, !checkingSide else { return }
-            checkingSide = true
-            leftPeak = 0; rightPeak = 0
+            guard let e = engine, !e.checksSides else { return }
+            guard let ticket = e.beginSideCheck() else {
+                main { $0.onSideCheck?("Not possible now. Stand still while the recording is on, then check again.") }
+                return
+            }
             main { $0.onSideCheck?("Now move only the left boot for five seconds.") }
             queue.asyncAfter(deadline:.now()+5) { [self] in
-                checkingSide = false
-                let result = SideCheck.resolve(left:leftPeak,right:rightPeak)
-                if result != .unknown { engine?.wrongSide = result == .swapped }
-                main { $0.onSideCheck?(result.title) }
+                // a later recording has nothing to do with this check
+                guard engine === e else {
+                    if engine == nil { main { $0.onSideCheck?("") } }
+                    return
+                }
+                if let result = e.endSideCheck(ticket) {
+                    main { $0.onSideCheck?(result.title) }
+                } else if !e.checksSides {
+                    main { $0.onSideCheck?("The side check was interrupted. Stand still and check again.") }
+                }
             }
         }
     }
@@ -296,10 +302,11 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     func recalibrate() {
         queue.async { [self] in
+            // only while standing with the boots, and decided before anything stored is given up
+            guard let engine, !engine.usesPhone, engine.live.state == .pause else { return }
             calibrated = []
             saidReady = false
             for side in Side.allCases { mounts.remounted(side) }
-            guard let engine else { return }
             engine.recalibrate()
             say([Cue("calib_start")])
         }
@@ -320,10 +327,6 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     private func samples(_ s: [SensorSample], _ side: Side) {
         guard let engine, !engine.usesPhone else { return }
-        if checkingSide {
-            let peak = s.map { $0.gyro.norm }.max() ?? 0
-            if side == .left { leftPeak = max(leftPeak,peak) } else { rightPeak = max(rightPeak,peak) }
-        }
         engine.health.add(s,side:side,arrival:MosClock.now)
         handle(engine.sensor(s, side: side))
         let live = engine.live
@@ -343,6 +346,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         info[side] = new
         main { $0.onInfo?(side, new) }
         guard let engine, !engine.usesPhone else { return }
+        if wasConnected && !new.connected { engine.cancelSideCheck() }
         if wasConnected && !new.connected { say([Cue(side == .left ? "lost_left" : "lost_right")]) }
         restoreMount(side)
         announceReady()

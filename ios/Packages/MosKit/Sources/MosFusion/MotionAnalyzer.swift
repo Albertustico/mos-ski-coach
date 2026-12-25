@@ -27,6 +27,8 @@ public struct MotionAnalyzer: Sendable {
     private var departure = 0.0
     private var peaks: [(Bool, Double)] = []
 
+    /// `sensitivity`: a choice of the rider for the hints on ice. It never changes what was measured, because the classifier and with it
+    /// the score use `energyMG`.
     mutating func sample(_ t: Double, _ angle: Double, _ l: UInt16?, _ r: UInt16?, sensitivity: Double = 1) {
         if let previous, t <= previous || t - previous > 0.06 {
             sign = 0
@@ -52,7 +54,7 @@ public struct MotionAnalyzer: Sendable {
         let zcr = (Int(l >> 8) + Int(r >> 8)) / 2 // crossings/s
         normalizer.update(t, rms: Double(rms))
         let scaled = Double(rms)/normalizer.scale
-        energyMG = scaled * clamp(sensitivity,0.6,1.4)
+        energyMG = scaled
         crossings = Double(zcr)
         let next: Snow = scaled * clamp(sensitivity,0.6,1.4) >= 120 && zcr >= 110 ? .hard :
             (rms < 8 ? .unknown : (scaled < 60 && zcr < 75 ? .soft : .grip))

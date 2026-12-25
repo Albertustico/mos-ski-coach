@@ -105,3 +105,15 @@ public extension SensorInfo {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }
+
+/// What is wrong with Bluetooth and with the sides of the sensors, each until it is put right itself.
+struct SensorProblems: Equatable {
+    var bluetooth: String?
+    private var swapped = Set<Side>()
+
+    /// Only a status of this sensor shows that its side is right again.
+    mutating func status(_ reported: Side, of side: Side) { if reported == side { swapped.remove(side) } else { swapped.insert(side) } }
+    mutating func forget(_ side: Side) { swapped.remove(side) }
+
+    var text: String? { bluetooth ?? (swapped.isEmpty ? nil : "The sensor reports a different side than the one it is paired as.") }
+}

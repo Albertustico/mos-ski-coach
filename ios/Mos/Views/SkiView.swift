@@ -256,6 +256,7 @@ struct SkiView: View {
         if model.paused { return "Nothing is recorded" }
         if model.sensors.values.contains(where:{ $0.connected && $0.imuError }) { return "Sensor error. Check sides and firmware." }
         if model.usesPhone {
+            if model.active && model.live.stale { return "No motion data from the iPhone. Turns are not detected." }
             if model.active { return "The iPhone is recording. Lock the screen and put it away." }
             return model.offersSensors ? "The iPhone records. Both boot sensors are connected too." : "Press START, then put the iPhone in your thigh pocket"
         }
