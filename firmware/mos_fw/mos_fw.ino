@@ -11,7 +11,7 @@
 #include "gatt.h"
 #include "power.h"
 #include "capsule.h"
-#include "stream.h"
+#include "samples.h"
 #include "health.h"
 using namespace mos;
 

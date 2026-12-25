@@ -3,7 +3,7 @@
 #include <cassert>
 #include <cstdio>
 #include <limits>
-#include "stream.h"
+#include "samples.h"
 #include "health.h"
 #include "power.h"
 #include "gatt.h"
