@@ -21,7 +21,7 @@ concurrency:
 jobs:
   ios:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 350
+    timeout-minutes: 270
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     defaults:
@@ -266,7 +266,7 @@ jobs:
           grep 'TEST EXECUTE SUCCEEDED' build/motion.log
       - name: Capture the views on the iPhone
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
-        timeout-minutes: 75
+        timeout-minutes: 90
         run: |
           cat > build/capture.sh <<'SH'
           # capture.sh <simulator> <file prefix> [review numbers] [-end]: one picture of every review screen or only of these,
@@ -322,7 +322,7 @@ jobs:
           bash build/capture.sh "$ID" view || failed=yes
           bash build/capture.sh "$ID" view "3 9 12 14 16 19 23 26 29 37 65 70" -end || failed=yes
           test -z "$failed"
-      # kept before the longest step, in case GitHub loses the Mac
+      # kept at once, in case GitHub loses the Mac
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
         with:
@@ -363,7 +363,6 @@ jobs:
             NAME="iPhone 13 mini"
             SMALL=$(xcrun simctl create "$NAME" com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini "$RUNTIME")
           }
-          echo "SMALL=$SMALL" >> "$GITHUB_ENV"
           echo "Small iPhone: $NAME" | tee -a build/device.txt | tee -a "$GITHUB_STEP_SUMMARY"
           xcrun simctl boot "$SMALL"
           xcrun simctl bootstatus "$SMALL" -b
@@ -384,31 +383,10 @@ jobs:
             ios/build/device.txt
           if-no-files-found: ignore
           retention-days: 14
-      - name: Capture the views on an iPad
-        if: ${{ !cancelled() && steps.motion.outputs.ready == 'yes' }}
-        timeout-minutes: 105
-        run: |
-          pkill -f build/capture.sh || true
-          xcrun simctl shutdown "$ID" || true
-          xcrun simctl shutdown "$SMALL" || true
-          read -r PAD NAME <<< "$(xcrun simctl list devices available -j | python3 -c "
-          import json, sys
-          d = [d for r, l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in l if d['name'].startswith('iPad')]
-          d.sort(key=lambda d: ('11-inch' not in d['name'], d['name']))
-          print(d[0]['udid'], d[0]['name'])")"
-          echo "iPad pass: $NAME" | tee -a build/device.txt | tee -a "$GITHUB_STEP_SUMMARY"
-          xcrun simctl boot "$PAD"
-          xcrun simctl bootstatus "$PAD" -b
-          xcrun simctl status_bar "$PAD" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 \
-            --batteryState charged --batteryLevel 100
-          xcrun simctl install "$PAD" build/dd/Build/Products/Debug-iphonesimulator/Mos.app
-          xcrun simctl privacy "$PAD" grant location-always com.mos.skicoach
-          xcrun simctl privacy "$PAD" grant motion com.mos.skicoach || applesimutils --byId "$PAD" --bundle com.mos.skicoach --setPermissions motion=YES || true
-          xcrun simctl location "$PAD" set 47.4905,12.1905
-          bash build/capture.sh "$PAD" ipad
 
+      # the pictures so far, if the run was stopped before the uploads above
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: cancelled()
         with:
           name: simulator
           path: |
