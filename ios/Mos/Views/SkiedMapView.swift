@@ -12,6 +12,8 @@ struct SkiedMapPage: View {
     @Query(sort: \Run.start) private var runs: [Run]
     @State private var lines: [[PisteDirectory.Place]] = []
     @State private var tracks: [ImportedTrack] = []
+    /// Of the recorded runs, so that an imported track does not read them all again.
+    @State private var recorded: [[ImportedTrack.Point]] = []
     @State private var loaded = false
     @State private var importing = false
     @State private var message: String?
@@ -51,7 +53,13 @@ struct SkiedMapPage: View {
         }
         .background(MosColor.background)
         .pageTitle("")
-        .task(id: runs.count) { await load() }
+        .task(id: runs.count) {
+            let counted = runs.filter { $0.summary.countsInTotals }
+            guard let read = await RunDigests.map(counted, turns: false, { SkiedLines.of($0.track) }) else { return }
+            recorded = counted.flatMap { read[$0.persistentModelID] ?? [] }
+            await load()
+            loaded = true
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "gpx") ?? .xml, .xml]) { result in
             add(result)
         }
@@ -70,11 +78,8 @@ struct SkiedMapPage: View {
     /// A season of tracks takes a moment to unpack, so that happens beside the screen.
     private func load() async {
         tracks = ImportedTracks.app.all()
-        let own = runs.filter { $0.summary.countsInTotals }.map(\.trackData), others = tracks.flatMap(\.segments)
-        lines = await Task.detached {
-            SkiedLines.thinned(own.flatMap { SkiedLines.of(StoredTrack($0).points) } + others).map { $0.map { PisteDirectory.Place(lat: $0.lat, lon: $0.lon) } }
-        }.value
-        loaded = true
+        let all = recorded + tracks.flatMap(\.segments)
+        lines = await Task.detached { SkiedLines.thinned(all).map { $0.map { PisteDirectory.Place(lat: $0.lat, lon: $0.lon) } } }.value
     }
 
     private func add(_ result: Result<URL, Error>) {

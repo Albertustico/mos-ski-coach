@@ -63,7 +63,11 @@ public struct TransferCredit {
         guard !all.isEmpty else { return }
         defaults.set(try? PropertyListEncoder().encode(all), forKey: Self.key)
     }
-    public func contains(_ run: RunMark) -> Bool { waiting.contains { TransferRun.same($0, run) } }
+    /// Those of `runs` that are waiting, in their order.
+    public func among(_ runs: [RunMark]) -> [RunMark] {
+        let waiting = waiting           // the list is unpacked at every access
+        return runs.filter { run in waiting.contains { TransferRun.same($0, run) } }
+    }
     public func done() { defaults.removeObject(forKey: Self.key) }
 }
 

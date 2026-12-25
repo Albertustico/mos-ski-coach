@@ -85,7 +85,8 @@ measure("video.telemetry 5 min, 60 pictures a second") { s in
 // MARK: pistes
 
 let maps = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../ios/Mos/Resources/Maps").standardizedFileURL
-if let index = try? Data(contentsOf: maps.appendingPathComponent("ski_index_at.json")), let directory = try? PisteDirectory(json: index) {
+let index = try? Data(contentsOf: maps.appendingPathComponent("ski_index_at.json")), directory = index.flatMap { try? PisteDirectory(json: $0) }
+if let index, let directory {
     measure("pistes.load directory", times: 3) { s in s.add((try? PisteDirectory(json: index))?.entries.count ?? 0) }
     measure("pistes.visit one run") { s in s.add(directory.visit(run.track).pistes.count) }
     measure("pistes.search") { s in for e in directory.search("hopfgarten") { s.add(e.id) } }
@@ -95,4 +96,5 @@ screenMeasurements(turnData: turnData, summaries: library, track: coded)
 
 #if canImport(SQLite3)
 try journalMeasurements()
+try seasonMeasurements(pistes: directory)
 #endif

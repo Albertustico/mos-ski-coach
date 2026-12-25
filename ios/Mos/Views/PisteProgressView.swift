@@ -11,24 +11,22 @@ enum PisteRuns {
         StoredRun.runID(run.summaryData)?.uuidString ?? String(run.start.timeIntervalSince1970)
     }
 
-    @MainActor static func inputs(_ runs: [Run], model: AppModel) -> [PisteRunInput] {
-        runs.map { run in
+    /// Read run by run beside the screen. nil if the task was cancelled.
+    @MainActor static func matches(_ runs: [Run], directory: PisteDirectory, model: AppModel) async -> [PisteProgress.Match]? {
+        let snow = Dictionary(runs.map { ($0.persistentModelID, model.dayNote(on: $0.shownStart).snow) }, uniquingKeysWith: { a, _ in a })
+        return await RunDigests.map(runs, turns: false) { run -> PisteProgress.Match? in
             let summary = run.summary
             // turns are only read for runs that can count
-            return PisteRunInput(id: id(run), start: run.shownStart, summary: summary,
-                                 turns: summary.altoIQ == nil ? [] : run.turns.map(\.metricsData),
-                                 track: run.trackData, notedSnow: model.dayNote(on: run.shownStart).snow)
-        }
+            return PisteProgress.Match(PisteRunInput(id: id(run), start: run.shownStart, summary: summary,
+                                                     turns: summary.altoIQ == nil ? [] : run.turns.map(\.metricsData),
+                                                     track: run.trackData, notedSnow: snow[run.persistentModelID] ?? []), directory: directory)
+        }.map { $0.values.compactMap { $0 } }
     }
 
-    static func answer(_ question: PisteQuestion, _ text: String, runs: [PisteRunInput]) async -> String {
-        await Task.detached(priority: .userInitiated) { () -> String in
-            guard let url = Bundle.main.resourceURL?.appendingPathComponent("Maps/ski_index_at.json"),
-                  let json = try? Data(contentsOf: url), let directory = try? PisteDirectory(json: json) else {
-                return "The piste names could not be read."
-            }
-            return question.answer(text, histories: PisteProgress.histories(runs, directory: directory), directory: directory)
-        }.value
+    @MainActor static func answer(_ question: PisteQuestion, _ text: String, runs: [Run], model: AppModel) async -> String {
+        guard let directory = await ResortData.directory() else { return "The piste names could not be read." }
+        let matches = await matches(runs, directory: directory, model: model) ?? []
+        return question.answer(text, histories: PisteProgress.histories(matches), directory: directory)
     }
 }
 
@@ -70,11 +68,8 @@ struct PisteProgressView: View {
         .foregroundStyle(MosColor.text)
         .pageTitle("Your progress")
         .task(id: runs.count) {
-            let input = PisteRuns.inputs(runs, model: model)
-            let directory = directory, piste = entry.id
-            history = await Task.detached(priority: .userInitiated) {
-                PisteProgress.histories(input, directory: directory, only: piste)[piste]
-            }.value
+            guard let matches = await PisteRuns.matches(runs, directory: directory, model: model) else { return }
+            history = PisteProgress.histories(matches, only: entry.id)[entry.id]
             loaded = true
         }
         .scoreCurtain(.page)

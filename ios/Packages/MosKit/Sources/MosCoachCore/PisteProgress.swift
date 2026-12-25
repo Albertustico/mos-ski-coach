@@ -147,12 +147,16 @@ public struct PisteHistory: Sendable {
 public enum PisteProgress {
     /// History of every piste that a run went along. `only`: of this piste alone, which is much quicker.
     public static func histories(_ runs: [PisteRunInput], directory: PisteDirectory, only: Int? = nil) -> [Int: PisteHistory] {
-        var samples: [PisteSample] = []
-        var result: [Int: PisteHistory] = [:]
-        var seen = Set<String>()
-        for run in runs.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }) {
-            guard run.summary.countsInTotals, run.summary.interrupted != true, seen.insert(run.id).inserted,
-                  let track = StoredRun.track(run.track) else { continue }
+        histories(runs.compactMap { Match($0, directory: directory) }, only: only)
+    }
+
+    /// What one run says about the pistes, without its track and turns. So a season can be read run by run.
+    public struct Match: Sendable {
+        let id: String, start: Date, pistes: Set<Int>, sample: PisteSample?, reason: PisteExclusion
+
+        /// nil for a run that does not count or has no readable track.
+        public init?(_ run: PisteRunInput, directory: PisteDirectory) {
+            guard run.summary.countsInTotals, run.summary.interrupted != true, let track = StoredRun.track(run.track) else { return nil }
             var pistes = directory.visit(track).pistes
             var sample: PisteSample?
             var reason = PisteExclusion.noScore
@@ -176,11 +180,22 @@ public enum PisteProgress {
                     } else { reason = .unknownTerrain }
                 }
             }
+            (id, start, self.pistes, self.sample, self.reason) = (run.id, run.start, pistes, sample, reason)
+        }
+    }
+
+    public static func histories(_ runs: [Match], only: Int? = nil) -> [Int: PisteHistory] {
+        var samples: [PisteSample] = []
+        var result: [Int: PisteHistory] = [:]
+        var seen = Set<String>()
+        for run in runs.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }) {
+            guard seen.insert(run.id).inserted else { continue }
+            let sample = run.sample
             if let sample { samples.append(sample) }
-            for piste in pistes where only == nil || piste == only {
+            for piste in run.pistes where only == nil || piste == only {
                 // a run counts for the one piste its scored turns lie on, never for the others it went along
                 var history = result[piste] ?? PisteHistory(piste: piste)
-                if sample?.context.piste != piste { history.excluded[sample == nil ? reason : .notWhollyOnPiste, default: 0] += 1 }
+                if sample?.context.piste != piste { history.excluded[sample == nil ? run.reason : .notWhollyOnPiste, default: 0] += 1 }
                 result[piste] = history
             }
         }

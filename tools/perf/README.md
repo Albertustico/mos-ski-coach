@@ -2,7 +2,7 @@
 
 Misst die Teile von MosKit, die mit langen Aufzeichnungen und vielen Läufen arbeiten, immer mit denselben erfundenen Daten. Gehört nicht zur App.
 
-**Die Zeiten vergleichen zwei Fassungen auf demselben Rechner.** Sie sagen nichts über das iPhone 13 mini, über Bildraten oder über den Akku.
+**Die Zeiten vergleichen zwei Fassungen auf demselben Rechner.** Sie sagen nichts über ein iPhone, über Bildraten oder über den Akku.
 
 ```
 cd tools/perf
@@ -25,6 +25,8 @@ ALTO_MOSKIT=../../../alt/ios/Packages/MosKit ALTO_BEFORE=1 swift run -c release 
 ```
 strace -f -e trace=fdatasync,pwrite64 -o log.txt .build/release/perf "journal.live phone"
 ```
+
+`long` misst Arbeit über 500 Läufe zu 8 Minuten: Karte aller Spuren, Pistenverlauf, Sicherung, Import und das Lernen des Coachs. Dazu steht unter Linux der höchste Speicherbedarf des Messprogramms samt seiner erfundenen Daten, also nicht der der App.
 
 Unter Linux braucht das Paket eine SQLite-Modulkarte, sonst fehlen die Journal-Messungen ohne Meldung. In Xcode und auf dem Mac ist nichts weiter nötig.
 Mit `ALTO_KEEP=Ordner` bleiben die geschriebenen Journale liegen, zum Beispiel für `tools/bench/journal_report.py`.

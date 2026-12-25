@@ -159,6 +159,9 @@ final class AppModel {
 
     let assistant = VoiceCommandEngine()
     private static let profileKey = "mos.rider.binary.v2"
+    /// Set while the profile may still hold something of a deleted run.
+    private static let relearnKey = "riderRelearn"
+    @ObservationIgnored private var learning: Task<Void,Never>?
     private static let oldProfileKey = "mos.rider.binary.v1"
     private var agent = AdaptiveCoachAgent()
     private(set) var profileRuns = 0
@@ -1010,6 +1013,9 @@ final class AppModel {
     }
 
     func resetLearning() {
+        learning?.cancel()
+        learning = nil
+        UserDefaults.standard.removeObject(forKey:Self.relearnKey)
         agent.reset(now:Date())
         // targets that can be read stay, as before
         if store.storedMemory == .inaccessible { readMemory() }
@@ -1037,10 +1043,25 @@ final class AppModel {
     }
     /// After a run was deleted: what was learned from it goes too.
     func relearn() {
-        guard savedRuns != nil else { return }      // forgetting without learning again would lose everything
-        agent.forget()
-        learnSavedRuns()
-        keepProfile()
+        // forgetting without learning again would lose everything
+        guard !store.isTemporary, let runs = savedRuns else { return }
+        UserDefaults.standard.set(true,forKey:Self.relearnKey)
+        learn(runs,from:RiderProfile(since:agent.profile.learned.since))
+    }
+    /// Learns beside the screen, because a season takes seconds. Until then the old profile is used. Ended before, `relearnKey` or the
+    /// runs that are still to be learned start it again.
+    private func learn(_ runs: [Run], from profile: RiderProfile) {
+        learning?.cancel()
+        learning = Task { [weak self] in
+            let new = await RunDigests.learned(profile,from:runs)
+            guard !Task.isCancelled, let self else { return }
+            self.learning = nil
+            guard let new else { return }           // at the next start again
+            self.agent.adopt(new)
+            self.learnSavedRuns(beside:false)       // what was saved meanwhile
+            self.keepProfile()
+            UserDefaults.standard.removeObject(forKey:Self.relearnKey)
+        }
     }
     private func keepProfile() {
         profileRuns = agent.profile.runs
@@ -1058,20 +1079,19 @@ final class AppModel {
             agent = AdaptiveCoachAgent(profile:.successor(oldRuns:old.map { RiderProfile.oldRuns($0) ?? 0 },saved:saved,now:Date()))
         }
         guard !store.isTemporary else { return }        // made without the saved runs, it must not replace anything
-        learnSavedRuns()
+        if d.bool(forKey:Self.relearnKey) { relearn() } else { learnSavedRuns() }
         keepProfile()
     }
-    /// Saved runs the profile does not know yet, for example after a crash or a recovery.
-    private func learnSavedRuns() {
-        guard !store.isTemporary else { return }
+    /// Saved runs the profile does not know yet, for example after a crash or a recovery. Many of them are learned `beside` the screen.
+    private func learnSavedRuns(beside: Bool = true) {
+        guard !store.isTemporary, learning == nil else { return }
         let runs = (savedRuns ?? []).map { ($0,$0.mark) }.sorted { $0.1.start < $1.1.start }
-        let pending = agent.profile.learned.pending(runs.map(\.1))
+        let marks = agent.profile.learned.pending(runs.map(\.1)), pending = runs.filter { marks.contains($0.1) }.map(\.0)
         guard !pending.isEmpty else { return }
-        for (run,mark) in runs where pending.contains(mark) {
-            // a turn that cannot be read stays as a rejected one, so that nothing is compared across it
-            let turns = run.turns.sorted { $0.start < $1.start }.map { (try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData)) ?? TurnMetrics() }
-            agent.learn(turns,of:run.summary,mark:mark,afternoon:Calendar.current.component(.hour,from:run.shownStart) >= 13)
-        }
+        if beside, pending.count > 5 { learn(pending,from:agent.profile); return }
+        var profile = agent.profile
+        for run in pending { RunDigests.learn(run,into:&profile) }
+        agent.adopt(profile)
     }
     var sensitivity = 1.0 { didSet { updateCoaching() } }
     var edgeOffset = 0.0 { didSet { updateCoaching() } }
@@ -1667,18 +1687,21 @@ final class AppModel {
     private func creditTransfer() {
         let waiting = TransferCredit()
         guard waiting.isWaiting, !store.isTemporary, let runs = savedRuns else { return }
-        for (run,mark) in runs.map({ ($0,$0.mark) }).sorted(by:{ $0.1.start < $1.1.start }) where waiting.contains(mark) { credit(run.summary,id:mark.id) }
+        let all = runs.map { ($0,$0.mark) }.sorted { $0.1.start < $1.1.start }, open = waiting.among(all.map(\.1))
+        credit(all.filter { open.contains($0.1) }.map { ($0.0.summary,$0.1.id) })
         waiting.done()
     }
-    private func credit(_ entry: RunJournal.Entry) { if let id = entry.id { credit(entry.run.summary,id:id) } }
-    private func credit(_ s: RunSummary, id: UUID?) {
-        guard !isDemo, s.phone == nil, s.countsInTotals, let iq = s.altoIQ else { return }
-        if let context = ScoreContext(s,conditions:nil) { _ = bests.record(iq,context) }
-        UserDefaults.standard.set(try? PropertyListEncoder().encode(bests),forKey:"runBests.v1")
-        if let id, let evidence = ScoreEvidence(s,id:id) {
-            milestones.record(evidence,silent:true)
-            UserDefaults.standard.set(try? PropertyListEncoder().encode(milestones),forKey:"milestones.v1")
+    private func credit(_ entry: RunJournal.Entry) { if let id = entry.id { credit([(entry.run.summary,id)]) } }
+    /// Written down once for all of them.
+    private func credit(_ runs: [(summary: RunSummary, id: UUID?)]) {
+        let counted = runs.filter { $0.summary.phone == nil && $0.summary.countsInTotals && $0.summary.altoIQ != nil }
+        guard !isDemo, !counted.isEmpty else { return }
+        for (s,id) in counted {
+            if let iq = s.altoIQ, let context = ScoreContext(s,conditions:nil) { _ = bests.record(iq,context) }
+            if let id, let evidence = ScoreEvidence(s,id:id) { milestones.record(evidence,silent:true) }
         }
+        UserDefaults.standard.set(try? PropertyListEncoder().encode(bests),forKey:"runBests.v1")
+        UserDefaults.standard.set(try? PropertyListEncoder().encode(milestones),forKey:"milestones.v1")
     }
 
     private func save(_ r: SkiSession.RunResult) {

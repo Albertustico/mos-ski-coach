@@ -30,7 +30,12 @@ struct RunAnalysis {
     @MainActor private static var cache: [PersistentIdentifier: (revision: Revision, analysis: RunAnalysis)] = [:]
     @MainActor private static var order: [PersistentIdentifier] = []
 
+    /// Short of memory, iOS would otherwise end the app, and with it a recording.
+    @MainActor private static let warning: any NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { cache = [:]; order = [] } }
+
     @MainActor static func of(_ run: Run) -> RunAnalysis {
+        _ = warning
         let id = run.persistentModelID
         let revision = Revision(summary: run.summaryData, turns: run.turnCount)
         if let known = cache[id], known.revision == revision { return known.analysis }

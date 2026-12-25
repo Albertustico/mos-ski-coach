@@ -147,8 +147,7 @@ final class DataTransferTests: XCTestCase {
         XCTAssertFalse(TransferCredit(d).isWaiting)
         TransferCredit(d).add([a])
         TransferCredit(d).add([a, b])          // the next try
-        XCTAssertTrue([a, b].allSatisfy(TransferCredit(d).contains))
-        XCTAssertFalse(TransferCredit(d).contains(run(1200).mark), "a run of this iPhone is not counted again")
+        XCTAssertEqual(TransferCredit(d).among([b, run(1200).mark, a]), [b, a], "in the given order, and a run of this iPhone is not counted again")
         TransferCredit(d).done()
         XCTAssertFalse(TransferCredit(d).isWaiting)
     }
