@@ -235,12 +235,13 @@ def contour_layer(items):
     return LayerSpec("contours", items, 11, 15, keep=lambda p, z: z >= 13 or p["ele"] % 100 == 0)
 
 
-def build_contours(scope, areas):
+def build_contours(scope, areas, lines=()):
     if scope == "skiwelt":
         items = contours_for_box(SKIWELT_BBOX, 13)
         out = OUT / "contours_skiwelt.pmtiles"
     else:
-        polys = [g for g, _ in areas if g.geom_type.endswith("Polygon")]
+        # outlines, and the pistes and lifts themselves: many areas are only a point in the data, SkiWelt among them
+        polys = [g for g, _ in areas if g.geom_type.endswith("Polygon")] + [g for g, _ in lines]
         # 2 km buffer: 0.018 deg latitude, longitude stretched by cos(47.5 deg)
         k = math.cos(math.radians(47.5))
         sc = [shapely.transform(g, lambda a: a * [k, 1]) for g in map(shapely.force_2d, polys)]
@@ -291,7 +292,7 @@ def main():
         else:
             extract_base(OUT / "at_base.pmtiles", AT_BBOX, 12)
         if a.contours_scope == "ski-areas":
-            build_contours("ski-areas", areas)
+            build_contours("ski-areas", areas, runs + lifts)
 
     print("\nResult")
     for p in sorted(OUT.glob("*.pmtiles")):

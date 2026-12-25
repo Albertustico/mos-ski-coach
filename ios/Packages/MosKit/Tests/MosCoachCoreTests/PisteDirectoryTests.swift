@@ -93,6 +93,21 @@ final class PisteDirectoryTests: XCTestCase {
         XCTAssertNil(PisteDirectory.bounds([]))
     }
 
+    /// N189: equal name and number in two places are two entries, also within one area; one with several difficulties is one.
+    func testGroupNumbersKeepEqualNamesApart() throws {
+        let d = try PisteDirectory(json: Data("""
+        {"areas":[{"n":"A","lon":12.2,"lat":47.5}],"lifts":[],
+         "pistes":[{"n":"Skiweg","r":"247","k":"easy","a":0,"g":0,"p":[[12.2,47.5,12.2,47.51]]},
+                   {"n":"Skiweg","r":"247","k":"intermediate","a":0,"g":0,"p":[[12.2,47.51,12.2,47.52]]},
+                   {"n":"Skiweg","r":"247","k":"easy","a":0,"g":1,"p":[[13.2,47.0,13.2,47.01]]},
+                   {"n":"Skiweg","r":"247","k":"easy","a":-1,"g":2,"p":[[14.2,47.0,14.2,47.01]]}]}
+        """.utf8))
+        XCTAssertEqual(d.entries.count, 3)
+        XCTAssertEqual(d.entries[0].kinds, ["easy", "intermediate"])
+        XCTAssertEqual(d.pisteCount(area: 0), 2)
+        XCTAssertEqual(d.pisteCount(area: 9), 0)
+    }
+
     /// The bundled file loads and knows the SkiWelt.
     func testBundledIndex() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -101,5 +116,7 @@ final class PisteDirectoryTests: XCTestCase {
         let skiwelt = try XCTUnwrap(d.areas.firstIndex { $0.name.hasPrefix("SkiWelt") })
         XCTAssertGreaterThan(d.pisteCount(area: skiwelt), 50)
         XCTAssertFalse(d.search("hohe salve").isEmpty)
+        // N193: areas without an assigned line are listed too
+        XCTAssertGreaterThan(Set(d.areas.map(\.name)).count, 360)
     }
 }

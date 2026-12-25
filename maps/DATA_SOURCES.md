@@ -17,10 +17,16 @@ SHA-256:
 050871d0fb1e572810875c89096859d682b8f723b664a9d590e0e5b566511297  ski_at.pmtiles
 786d14497babf10be3429e0a110194109d38a756c1e245f00c2d3c68de7d5e06  contours_skiwelt.pmtiles
 e77f7509c90b47d6c701ec90d52388f3960458f72708cd83b406f5830b0d0b83  ski_lines_at.json
-5258a59a27c5c3bda07e3ce0b9769a74cd883726eca82d347cb0378c8c3e087d  ski_index_at.json
+396dc8f6b7f6f1c732d9477e4f5eed8a63ea160ebe6e30de795ac4aa074d1339  ski_index_at.json
 ```
 
 Die Zuordnung zu einem Gebiet folgt dem Umriss des Gebiets. Hat ein Gebiet nur einen Punkt (auch die SkiWelt), zählt das zusammenhängende Netz aus Pisten und Liften um diesen Punkt. Was so nicht eindeutig ist, bleibt ohne Gebiet.
+
+Gleicher Name und gleiche Nummer mehr als 500 m voneinander entfernt sind zwei Einträge. Alle Gebiete der Karte stehen im Verzeichnis, auch ohne sicher zugeordnete Piste.
+
+## Zusatzkarten zum Importieren
+
+Im Release `maps-v1` (Stand 2026-12-19, `build_maps.py`): `at_base.pmtiles` (295,5 MB, z0–12, SHA-256 `ef3beedc79f5150ad5e4c0d6a2a09c6f79baa21a335fe2d2b043aee977554e3b`) und `contours_at.pmtiles` (28,7 MB, SHA-256 `4da67767897330fcbdda3eb3a4e809fcdcf5f314f87f27d090c1d04ed112abe1`). Neue Skidaten kommen als Paket aus drei Dateien und `alto_pack.json` (`make_pack.py`).
 
 ## Bedingungen
 

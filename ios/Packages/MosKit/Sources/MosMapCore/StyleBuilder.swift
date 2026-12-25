@@ -8,8 +8,11 @@ public enum StyleBuilder {
         public var austria: URL?        // downloaded base map, zoom 0-12
         public var ski: URL?
         public var contours: URL?
-        public init(base: URL?, austria: URL?, ski: URL?, contours: URL?) {
-            self.base = base; self.austria = austria; self.ski = ski; self.contours = contours
+        /// The SkiWelt contours of the app, drawn as well when `contours` is an imported Austria file: that one need not
+        /// cover all of the SkiWelt.
+        public var detailContours: URL?
+        public init(base: URL?, austria: URL?, ski: URL?, contours: URL?, detailContours: URL? = nil) {
+            self.base = base; self.austria = austria; self.ski = ski; self.contours = contours; self.detailContours = detailContours
         }
     }
 
@@ -48,6 +51,16 @@ public enum StyleBuilder {
                 copy["id"] = id + "_at"
                 copy["source"] = "base_at"
                 return [copy, layer]
+            }
+        }
+        if let detail = files.detailContours, files.contours != nil {
+            sources["contours_sw"] = ["type": "vector", "url": pmtiles(detail)]
+            layers = layers.flatMap { layer -> [[String: Any]] in
+                guard layer["source"] as? String == "contours", let id = layer["id"] as? String else { return [layer] }
+                var copy = layer
+                copy["id"] = id + "_sw"
+                copy["source"] = "contours_sw"
+                return [layer, copy]
             }
         }
         for (name, file) in [("base", files.base), ("ski", files.ski), ("contours", files.contours)] where file == nil {

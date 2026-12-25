@@ -1118,32 +1118,55 @@ final class AppModel {
 
     var mapNotice = ""
     var importing = false
-    func installMap(_ url:URL) {
-        guard !active,!importing else { return }
+    /// One map file, or the files of a ski pack together with its alto_pack.json.
+    func installMap(_ urls:[URL]) {
+        guard !active,!importing,!urls.isEmpty else { return }
         importing = true
         Task {
             defer { importing = false }
             do {
                 let folder = MapStyleLoader.downloads
-                let result = try await Task.detached(priority:.utility) { () throws -> PisteIndex? in
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    let name = url.lastPathComponent
-                    guard ["ski_lines_alps.json","ski_alps.pmtiles"].contains(name) else { throw CocoaError(.fileReadUnknown) }
-                    let lines = name.hasSuffix("json")
+                let result = try await Task.detached(priority:.utility) { () throws -> (lines: PisteIndex?, message: String) in
+                    let access = urls.map { $0.startAccessingSecurityScopedResource() }
+                    defer { for (url, open) in zip(urls, access) where open { url.stopAccessingSecurityScopedResource() } }
                     // the same readers that load the files later
-                    return try MapImport.install(url,as:folder.appendingPathComponent(name),limit:lines ? 32000000 : 300000000) { copy -> PisteIndex? in
-                        guard lines else { _ = try PMTilesFile(contentsOf:copy); return nil }
-                        let map = try PisteIndex(json:Data(contentsOf:copy))
+                    func lines(_ url: URL) throws -> PisteIndex {
+                        let map = try PisteIndex(json:Data(contentsOf:url))
                         guard map.counts.runs > 0 else { throw CocoaError(.fileReadCorruptFile) }
                         return map
                     }
+                    if urls.contains(where: { $0.lastPathComponent == MapPack.manifest }) {
+                        var map: PisteIndex?
+                        let pack = try MapPack.install(urls, in: folder) { copy in
+                            switch copy.lastPathComponent {
+                            case "ski_lines_at.json": map = try lines(copy)
+                            case "ski_index_at.json": _ = try PisteDirectory(json:Data(contentsOf:copy))
+                            default: _ = try PMTilesFile(contentsOf:copy)
+                            }
+                        }
+                        return (map, "Ski data \(pack.revision) installed")
+                    }
+                    var done: [String] = [], map: PisteIndex?
+                    for url in urls {
+                        let name = url.lastPathComponent
+                        let limits = ["ski_lines_alps.json": 32_000_000, "ski_alps.pmtiles": 300_000_000,
+                                      "at_base.pmtiles": 800_000_000, "contours_at.pmtiles": 300_000_000]
+                        guard let limit = limits[name] else { throw CocoaError(.fileReadUnknown) }
+                        let read = try MapImport.install(url, as:folder.appendingPathComponent(name), limit:limit) { copy -> PisteIndex? in
+                            if name.hasSuffix("json") { return try lines(copy) }
+                            _ = try PMTilesFile(contentsOf:copy); return nil
+                        }
+                        // a single ski file must not stay hidden behind an older pack
+                        if name.hasPrefix("ski_") { MapPack.deactivate(in: folder) }
+                        map = read ?? map
+                        done.append(name)
+                    }
+                    return (map, "Installed: " + done.joined(separator: ", "))
                 }.value
-                if let result {
-                    ski.useAlps(result)
-                    mapNotice = "\(result.counts.runs) runs · \(result.counts.lifts) lifts · next recording"
-                } else { maps.refreshImported(); mapNotice = "Alpine trail layer installed" }
-            } catch { mapNotice = "Import failed, your map is unchanged. Choose an intact ski_lines_alps.json or ski_alps.pmtiles." }
+                if let map = result.lines { ski.useAlps(map) }
+                maps.refreshImported()
+                mapNotice = result.message
+            } catch { mapNotice = "Import failed. Files that were installed before are unchanged. Choose at_base.pmtiles, contours_at.pmtiles or the ski pack with its alto_pack.json." }
         }
     }
     let store = MosStore()

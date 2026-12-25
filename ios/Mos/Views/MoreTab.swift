@@ -138,7 +138,7 @@ struct SettingsHub: View {
                 }
                 RowGroup(title: "Map") {
                     NavigationLink(value: MorePage.map) { RowLabel(title: "Map style and path colour", symbol: "map") }
-                    Button { mapPicker = true } label: { RowLabel(title: "Import trails or elevation", symbol: "square.and.arrow.down") }
+                    Button { mapPicker = true } label: { RowLabel(title: "Import map files", symbol: "square.and.arrow.down") }
                         .disabled(model.active || model.importing)
                     if model.importing { ProgressView().padding() }
                     if !model.mapNotice.isEmpty { Text(model.mapNotice).font(MosFont.of(12)).padding([.horizontal, .bottom], 20) }
@@ -150,8 +150,8 @@ struct SettingsHub: View {
         }
         .background(MosColor.background)
         .pageTitle("Settings")
-        .fileImporter(isPresented: $mapPicker, allowedContentTypes: [.data]) { result in
-            if case .success(let url) = result { model.installMap(url) }
+        .fileImporter(isPresented: $mapPicker, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { model.installMap(urls) }
         }
     }
 }
