@@ -90,7 +90,7 @@ bool configureIMU(){
   return regWrite(0x6B,1)&&regWrite(0x6C,0)&&regWrite(0x19,0)&&
     regWrite(0x1A,1)&&regWrite(0x1B,0x18)&&regWrite(0x1C,0x18)&&regWrite(0x1D,1);
 }
-bool measure(Vec3f &a,Vec3f &w,bool *railed=nullptr){
+bool measure(Vec3f &a,Vec3f &w){
   uint8_t b[14];
   if(!regRead(0x3B,b,14)) { watch.miss(); return false; }
   watch.got(b);
@@ -98,10 +98,6 @@ bool measure(Vec3f &a,Vec3f &w,bool *railed=nullptr){
   a=Vec3f(val(0),val(2),val(4))*(kG/2048);
   w=Vec3f(val(8),val(10),val(12))*(kDeg/16.4f);
   temp=25+val(6)/326.8f;
-  if(railed) {
-    *railed=false;
-    for(int i : {0,2,4,8,10,12}) if(abs(val(i))>=32700) *railed=true;
-  }
   return true;
 }
 void battery(){
@@ -220,8 +216,8 @@ void saveBias(uint32_t now) {
   biasDirty=false;
 }
 
-// Readings are missing or the rate changes. Nothing may reach across: the next packet starts later, and the app
-// sees that in its time.
+// Too many readings are missing or the rate changes. Nothing may reach across: the next packet starts later, and the
+// app sees that in its time.
 void interrupt() {
   packet.n=0;
   stream.restart();
@@ -363,7 +359,7 @@ void sample() {
   due=t+(idle ? kIdleTickUs : kTickUs);
   Vec3f a,raw;
   Reading r;
-  const bool read=measure(a,raw,&r.railed);
+  const bool read=measure(a,raw);
   if (watch.broken()) { setImuError(true); repairIMU(now); return; }
   if (!read) return;
   if (watch.fine()) setImuError(false);
@@ -371,7 +367,17 @@ void sample() {
   const int64_t gap=lastReading ? t-lastReading : 0;
   lastReading=t;
   const bool hole=!idle && gap>kHoleUs;
-  if (hole) interrupt();
+  if (hole) {
+    if (gap>kBridgeUs) interrupt();
+    else {
+      Reading last;
+      int64_t stamp;
+      if (packet.n && stream.unsent(t,last,stamp)) emitSample(stamp,last);
+      stream.resume(t);
+      vibration.restart();
+      detector.reset();
+    }
+  }
   if (!idle && gap) {
     const int missed=int((gap+kTickUs/2)/kTickUs)-1;
     ++bench.reads;

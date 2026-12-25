@@ -50,20 +50,30 @@ int main() {
       assert(worst < 1.01 && abs(n - 104 * 600) <= 1);
     }
   }
-  {  // Slow rate, a new start at a change of the rate, and a reading at the end of the range is not averaged away.
+  {  // Slow rate, and a new start at a change of the rate.
     SampleGrid s;
     Reading out, r = at(1);
     int64_t stamp, last = 0;
     int n = 0;
     for (int i = 0; i < 4000; i++) if (s.add(i * kTickUs, r, true, out, stamp)) { if (n++) assert(stamp - last == 100000); last = stamp; }
     assert(n == 100);
-    int railed = 0;
-    for (int i = 4000; i < 8000; i++) {
-      Reading x = r;
-      if (i == 6000) { x.railed = true; x.a.x = 16 * kG; }
-      if (s.add(i * kTickUs, x, false, out, stamp) && out.railed) { ++railed; assert(out.a.x == 16 * kG); }
-    }
-    assert(railed == 1);
+    assert(s.add(4000 * kTickUs, r, false, out, stamp) && stamp == 4000 * kTickUs);
+  }
+  // Holes at every place of the grid: every sample is a reading that was not sent before, places never follow each other
+  // faster than the app counts, and behind the hole the places are true again.
+  for (int start = 400; start < 440; start++) for (int hole : {4, 5, 8, 12, 24, 39}) {
+    SampleGrid s;
+    Reading out;
+    int64_t stamp, before = -1;
+    float sent = -1;
+    int i = 0;
+    auto check = [&] { assert(out.a.x > sent && (before < 0 || stamp - before >= 9615)); sent = out.a.x; before = stamp; };
+    for (; i < start; i++) if (s.add(i * kTickUs, at(float(i)), false, out, stamp)) check();
+    i += hole - 1;
+    const int64_t back = i * kTickUs;
+    if (s.unsent(back, out, stamp)) { assert(out.a.x == start - 1 && fabs(double(stamp) - (start - 1) * kTickUs) < 9615); check(); }
+    s.resume(back);
+    for (int k = 0; k < 40; k++, i++) if (s.add(i * kTickUs, at(float(i)), false, out, stamp)) { check(); assert(fabs(out.a.x * kTickUs - double(stamp)) <= kTickUs / 2 + 1); }
   }
   {  // Offsets from the flash memory.
     BiasModel good;

@@ -1,4 +1,4 @@
-// Time base of the readings and the four readings behind every transmitted value. No Arduino, tested on the host.
+// Time base of the readings and the choice of those that are transmitted. No Arduino, tested on the host.
 #pragma once
 #include <stdint.h>
 #include "mahony.h"
@@ -7,41 +7,60 @@ namespace mos {
 
 constexpr int32_t kTickUs = 2500;        // planned distance of two readings while connected
 constexpr int32_t kIdleTickUs = 40000;   // while nobody is connected
-constexpr int32_t kHoleUs = 7600;        // more than two readings missing: no packet may reach across
+constexpr int32_t kHoleUs = 7600;        // more than two readings missing: nothing is learned across
 constexpr int32_t kFusionUs = 10000;     // longest single step of the attitude filter
-constexpr int32_t kBridgeUs = 100000;    // beyond this the turn in between is unknown
+constexpr int32_t kBridgeUs = 100000;    // beyond this the turn in between is unknown, and a packet that had begun is dropped
 
 struct Reading {
   Vec3f a, w;                            // m/s^2, rad/s, not corrected
   float q[4] = {1, 0, 0, 0};
-  bool railed = false;                   // a channel at the end of its range
 };
 
-// The app numbers the four samples of a packet on at 1/104 s or 0.1 s. So they are taken from the reading times on
-// exactly this grid, and not by counting readings: a missed reading moves nothing that follows.
+// The app numbers the four samples of a packet on at 1/104 s or 0.1 s. So the reading nearest to each place of exactly this
+// grid is sent, and not every fourth one: a missed reading moves nothing that follows.
 class SampleGrid {
  public:
-  void restart() { count_ = 0; running_ = false; }
+  void restart() { running_ = false; }
 
   // One reading, `t` in us. Returns true if a sample is due: `out` and `stamp` are set.
   bool add(int64_t t, const Reading& r, bool slow, Reading& out, int64_t& stamp) {
-    ring_[head_] = r;
-    head_ = (head_ + 1) % kDepth;
-    if (count_ < kDepth) count_++;
-    fresh_++;
     if (!running_ || slow != slow_) {
       running_ = true;
       slow_ = slow;
-      next_ = t + kDelayUs;
+      next_ = before_ = t;
       rest_ = 0;
-      count_ = fresh_ = 1;
-      return false;
     }
-    // the middle of the last four readings is 3.75 ms old
-    if (t - kDelayUs < next_ - kTickUs / 2) return false;
-    out = average();
-    stamp = next_;
-    fresh_ = 0;
+    const bool due = t >= next_ - kTickUs / 2;
+    if (due) {
+      const bool earlier = next_ - before_ < t - next_;
+      out = earlier ? last_ : r;
+      sent_ = earlier ? before_ : t;
+      stamp = step();
+    }
+    before_ = t;
+    last_ = r;
+    return due;
+  }
+
+  // Readings are missing until `t`. The last one before the hole is due if it was not sent yet and is the nearest.
+  bool unsent(int64_t t, Reading& out, int64_t& stamp) {
+    if (!running_ || slow_ || before_ <= sent_ || next_ - before_ >= t - next_) return false;
+    out = last_;
+    sent_ = before_;
+    stamp = step();
+    return true;
+  }
+  // Readings are back since `t`. A packet that had begun goes on with them, as in firmware 2.2. The times of these up to three
+  // samples are too early then, but the app sees the jump at the next packet and does not rate what is next to it. Dropping
+  // the packet instead made the hole longer, and the app lost more runs.
+  void resume(int64_t t) {
+    before_ = t;
+    if (next_ < t) { next_ = t; rest_ = 0; }
+  }
+
+ private:
+  int64_t step() {
+    const int64_t s = next_;
     if (slow_) {
       next_ += 100000;
     } else {
@@ -49,40 +68,12 @@ class SampleGrid {
       rest_ += 5;
       if (rest_ >= 13) { rest_ -= 13; next_++; }
     }
-    return true;
+    return s;
   }
 
- private:
-  static constexpr int kDepth = 4;
-  static constexpr int32_t kDelayUs = 3 * kTickUs / 2;
-
-  // Vibration above 52 Hz would show up as a slow movement if single readings were sent. The mean of four
-  // removes most of it. A reading at the end of the range is passed on as it is, so that the app sees it.
-  Reading average() const {
-    Reading m;
-    m.q[0] = 0;
-    const Reading& last = at(0);
-    for (int i = 0; i < count_; i++) {
-      const Reading& r = at(i);
-      m.a = m.a + r.a;
-      m.w = m.w + r.w;
-      const float s = r.q[0] * last.q[0] + r.q[1] * last.q[1] + r.q[2] * last.q[2] + r.q[3] * last.q[3] < 0 ? -1 : 1;
-      for (int k = 0; k < 4; k++) m.q[k] += s * r.q[k];
-    }
-    m.a = m.a * (1.0f / count_);
-    m.w = m.w * (1.0f / count_);
-    const float n = 1 / sqrtf(m.q[0] * m.q[0] + m.q[1] * m.q[1] + m.q[2] * m.q[2] + m.q[3] * m.q[3]);
-    for (int k = 0; k < 4; k++) m.q[k] *= n;
-    for (int i = 0; i < count_ && i < fresh_; i++) {
-      if (at(i).railed) { m.a = at(i).a; m.w = at(i).w; m.railed = true; break; }
-    }
-    return m;
-  }
-  const Reading& at(int back) const { return ring_[(head_ + 2 * kDepth - 1 - back) % kDepth]; }
-
-  Reading ring_[kDepth];
-  int head_ = 0, count_ = 0, fresh_ = 0, rest_ = 0;
-  int64_t next_ = 0;
+  Reading last_;
+  int64_t next_ = 0, before_ = 0, sent_ = 0;
+  int32_t rest_ = 0;
   bool running_ = false, slow_ = false;
 };
 
