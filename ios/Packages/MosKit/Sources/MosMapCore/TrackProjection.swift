@@ -12,6 +12,9 @@ public struct TrackProjection: Sendable {
     public let hasHeight: Bool
     /// Lowest point, for the lines to the ground.
     public let ground: Double
+    /// The stretch without a gap or a GPS jump each point lies on. A line may only be drawn between two points of the same one.
+    /// nil without a position, or with one so old that nobody knows where the rider really was.
+    public let stretches: [Int?]
 
     public init(_ points: [TrackPoint]) {
         let origin = points.first(where: \.hasPosition)
@@ -28,6 +31,22 @@ public struct TrackProjection: Sendable {
         radius = max(places.compactMap { $0?.norm }.max() ?? 0, 1)
         ground = places.compactMap { $0?.z }.min() ?? 0
         hasHeight = high
+        stretches = Self.stretches(points)
+    }
+
+    /// The same rules as on the map and in the exported file: the rows repeat the last fix, so their times say nothing about a gap.
+    private static func stretches(_ points: [TrackPoint]) -> [Int?] {
+        var reader = TrackReader(rated: false, noSpeed: false), last: TrackPoint?, number = 0, hole = false
+        return points.map { p in
+            guard p.hasPosition else { hole = true; return nil }
+            if let fix = reader.read(p)?.fix {
+                if let last, hole || !TrackReplay.connected(last, fix) { number += 1 }
+                last = fix
+                hole = false
+            }
+            guard let last, !hole, p.t - last.t < TrackReplay.maxGap else { return nil }
+            return number
+        }
     }
 
     /// Metres to the right and up in the picture. `azimuth` turns around the vertical, `elevation` is 0 from the side
