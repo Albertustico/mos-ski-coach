@@ -118,7 +118,7 @@ struct RootView: View {
                 showRider = true
             }
         }
-        .modifier(SessionSummary(runs: runs))
+        .modifier(SessionSummary())
         .sheet(isPresented: $showRider) { RiderWall(runs: runs).interactiveDismissDisabled(!riderSetup) }
         // The ski screen shows the report itself.
         .sheet(item: Binding<AppModel.Report?>(get: { showRider ? nil : model.report }, set: { model.report = $0 })) { ReportView(report: $0) }
@@ -260,7 +260,7 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...92).contains(id) else { return }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...93).contains(id) else { return }
         if (49...54).contains(id) { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
         if id >= 22 { model.mode = .flow }
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
@@ -281,6 +281,7 @@ struct RootView: View {
         case 7: tab = .community
         case 8: tab = .more; more = NavigationPath([MorePage.audio])
         case 9: open { [.day($0.shownStart)] }
+        case 93: open { [.daySummary($0.shownStart)] }
         case 11: tab = .coaching
         case 12: tab = .coaching; lesson = SkillRoute(card: PathSkill(.grip, .carving))
         case 13: open { [.segment($0.persistentModelID, 0)] }
@@ -370,10 +371,11 @@ struct RootView: View {
 /// and a recording without a run, or one that is only in the backup so far, has nothing to show here.
 private struct SessionSummary: ViewModifier {
     @Environment(AppModel.self) private var model
-    let runs: [Run]
     @State private var day: RouteSheet?
     /// START of the running or last recording. The model forgets it with STOP.
     @State private var since: Date?
+    /// The phone mode shows its report instead.
+    @State private var withPhone = false
 
     func body(content: Content) -> some View {
         content
@@ -382,14 +384,19 @@ private struct SessionSummary: ViewModifier {
                 Task {
                     // the STOP question has to be gone before a sheet can appear
                     try? await Task.sleep(for: .milliseconds(700))
-                    guard !model.active, !model.isSaving, !model.waitsForDisk, model.report == nil, let started = since,
-                          let last = runs.filter({ $0.start >= started.addingTimeInterval(-5) && ($0.summary.countsInTotals || $0.summary.needsConfirmation) })
+                    guard !withPhone, !model.active, !model.isSaving, !model.waitsForDisk, model.report == nil, let started = since else { return }
+                    // read anew: the last run was stored only just now
+                    let runs = (try? model.store.context.fetch(FetchDescriptor<Run>())) ?? []
+                    guard let last = runs.filter({ $0.start >= started.addingTimeInterval(-5) && ($0.summary.countsInTotals || $0.summary.needsConfirmation) })
                               .max(by: { $0.start < $1.start }) else { return }
-                    day = RouteSheet(route: .day(Calendar.current.startOfDay(for: last.shownStart)))
+                    let date = Calendar.current.startOfDay(for: last.shownStart)
+                    // a run that waits for an answer is asked about on the Runs page
+                    let answers = runs.contains { Calendar.current.isDate($0.shownStart, inSameDayAs: date) && $0.summary.needsConfirmation }
+                    day = RouteSheet(route: answers ? .day(date) : .daySummary(date))
                 }
             }
             // a new recording is never held up by the summary of the one before
-            .onChange(of: model.started, initial: true) { _, started in if let started { since = started } }
+            .onChange(of: model.started, initial: true) { _, started in if let started { since = started; withPhone = model.usesPhone } }
             .onChange(of: model.active) { _, active in if active { day = nil } }
             .sheet(item: $day) { RouteSheetView(route: $0.route) }
     }

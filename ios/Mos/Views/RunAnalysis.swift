@@ -111,6 +111,8 @@ struct RunAnalysis {
 enum Route: Hashable {
     case profile
     case day(Date)
+    /// The same screen, opened on its summary: after STOP.
+    case daySummary(Date)
     case run(PersistentIdentifier)
     case segment(PersistentIdentifier, Int)
     case metrics(PersistentIdentifier, Int?)
@@ -157,6 +159,7 @@ struct RouteScreen: View {
         switch route {
         case .profile: ProfileView(runs: runs)
         case .day(let date): DayView(date: date, runs: runs.filter { Calendar.current.isDate($0.shownStart, inSameDayAs: date) })
+        case .daySummary(let date): DayView(date: date, runs: runs.filter { Calendar.current.isDate($0.shownStart, inSameDayAs: date) }, opening: .summary)
         case .run(let id): found(id) { RunDetailView(run: $0) }
         case .segment(let id, let i): found(id) { SegmentView(run: $0, index: i) }
         case .metrics(let id, let i): found(id) { MetricsView(run: $0, segment: i) }
@@ -187,13 +190,14 @@ struct DayView: View {
     @AppStorage("speedPath") private var speed = false
     let date: Date
     let runs: [Run]
+    /// The page the screen starts on. It never changes by itself, so an answered question does not move the list.
+    var opening = DayPage.runs
     private struct Spot: Equatable { var run: PersistentIdentifier; var segment: Int? }
     @State private var spot: Spot?
-    /// nil until the rider chooses. See `page`.
+    /// nil until the rider chooses.
     @State private var chosenPage: DayPage?
-    private enum DayPage: String, CaseIterable { case summary = "Summary", runs = "Runs" }
-    /// The summary, unless there is nothing to sum up yet or a run still waits for an answer.
-    private var page: DayPage { chosenPage ?? (runs.counted.isEmpty || runs.contains { $0.summary.needsConfirmation } ? .runs : .summary) }
+    enum DayPage: String, CaseIterable { case summary = "Summary", runs = "Runs" }
+    private var page: DayPage { chosenPage ?? opening }
     @Environment(\.pushRoute) private var push
     /// Tracks of all counted runs of the day. Shown until a row or the map is tapped.
     @State private var dayTrack: [TrackPoint] = []

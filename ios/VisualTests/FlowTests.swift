@@ -73,9 +73,6 @@ final class FlowTests: AppTestCase {
     @MainActor func testBackLeadsToTheSameDayAndRun() {
         launch("-review", "9")
         let cards = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'RUN '"))
-        // the day opens on its summary, the run cards are on the second page
-        see(app.buttons["Runs"], "page of the runs", timeout: 120)
-        app.buttons["Runs"].tap()
         see(cards.firstMatch, "runs of the day", timeout: 120)
         let day = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[A-Z][a-z]+day,? [0-9]+ [A-Z][a-z]+'")).firstMatch
         see(day, "day")
@@ -229,8 +226,6 @@ final class FlowTests: AppTestCase {
         see(day, "saved run in the report")
         XCTAssertFalse(day.label.contains("--"), "report without values: \(day.label)")
         day.tap()
-        see(app.buttons["Runs"], "page of the runs")
-        app.buttons["Runs"].tap()
         see(app.buttons["Open run"], "run on its day")
         XCTAssertTrue(app.staticTexts["1 run"].exists, "not exactly one run")
         see(button("Recorded with the iPhone only"), "note that technique was not measured")
