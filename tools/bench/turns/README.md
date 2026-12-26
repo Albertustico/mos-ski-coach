@@ -51,3 +51,9 @@ Das Programm ordnet jeder Marke höchstens einen Schwung derselben Seite zu und 
 `found`: in derselben Richtung und mindestens zur Hälfte überdeckt. `rated`: gefunden und von der App als verlässlich gewertet. `dbl`: ein zweiter Schwung in einem schon gefundenen. `wrong`: ein Schwung, der zu keinem bekannten passt. `extra`: ein Schwung, wo niemand geschwungen hat. `right`: Anteil der Schwünge der App, die es wirklich gab. Die Anzahl allein beweist nichts, weil sich ein verpasster und ein erfundener Schwung aufheben. `late`: Sekunden zwischen dem Ende des Schwungs und dem Zeitpunkt, an dem die App ihn kennt (Median/90 %). `doubt`: Sekunden mit "ein Sensor sitzt schief". `runs`: Läufe mit Score. Mehr gewertete Schwünge zählen nur als Fortschritt, wenn `found` nicht sinkt und `extra` nicht steigt.
 
 Ein Schwung reicht hier und in der App von Kantenwechsel zu Kantenwechsel des Schuhs (Durchgang durch die flache Stellung). Er ist kein Bogen mit gemessenem Radius: Die Namen kurz, mittel und lang beschreiben Dauer und Fahrweise. Fremde Aufnahmen mit anderem Bezugspunkt (Wade, Ski, Körperschwerpunkt) legen den Wechsel anders fest, ihre Zeiten sind darum nur ungefähr vergleichbar.
+
+## Measured radio delays
+
+`simulate.py` lets every packet arrive evenly 2 to 32 ms after its last reading. `radio_trace.py` plays the same rides with the delays of a public
+recording of two sensors and an iPhone instead (see the head of the file; the recording stays outside the repository). There about one packet in
+five needs more than 30 ms and the slowest 306 ms. Compare the folders `even` and `measured` with `score.py`. Seeds 61001 to 61018 are looked at.
