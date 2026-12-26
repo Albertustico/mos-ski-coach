@@ -14,6 +14,12 @@ public struct FusionConfig: Sendable {
     public var standGyro = 8.0
     /// g by which the length of gravity may be wrong. The zero offset of the MPU6886 is 40 mg typical and 100 at most.
     public var accelError = 0.1
+    /// deg by which the attitude may be wrong because the sensor itself has missed some turning, and how well it has to agree with gravity
+    /// while standing to be trusted again.
+    public var attitudeError = 5.0
+    public var attitudeAgrees = 1.5
+    /// deg/s^2 by which the rate of tipping may change meanwhile: 45 deg to each side in turns of 1 s.
+    public var tippingChange = 450.0
     public var stillHole = 0.1            // s without data that a standstill may have, two packets
     // The long axis from the lean, see `LeanAxis`. Set on the first half of real rides and on simulated ones.
     public var leanSeconds = 5.0          // of riding, at least

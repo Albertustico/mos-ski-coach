@@ -1,6 +1,6 @@
 // The sampling loop of firmware/mos_fw/mos_fw.ino on a computer: offset learning, fusion, vibration word, rest rate, packets.
 // The headers of the firmware are used unchanged. stdin: doubles, 8 per 2.5 ms step (sensor clock in s, accel x y z in m/s^2,
-// gyro x y z in rad/s, 1 = received + 2 = the app has sent "lift mode"). stdout: one double (index of the last step) + 88 byte packet.
+// gyro x y z in rad/s, 1 = received + 2 = the app has sent "lift mode" + 4 = the sensor did not take this reading). stdout: one double (index of the last step) + 88 byte packet.
 #include <cstdio>
 #include "mahony.h"
 #include "gatt.h"
@@ -20,6 +20,7 @@ int main() {
   bool lost = false;
   int phase = 0, mode = 0;
   for (long i = 0; fread(row, sizeof row, 1, stdin) == 1; i++) {
+    if (i && (int)row[7] & 4) continue;  // the loop was late or the chip did not answer: the clock goes on, the fusion does not
     const uint32_t now = (uint32_t)(int64_t)floor(row[0] * 1000);
     if (!i) power.reset(now);
     Vec3f a(row[1], row[2], row[3]), raw(row[4], row[5], row[6]);

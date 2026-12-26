@@ -51,3 +51,7 @@ Das Programm ordnet jeder Marke höchstens einen Schwung derselben Seite zu und 
 `found`: in derselben Richtung und mindestens zur Hälfte überdeckt. `rated`: gefunden und von der App als verlässlich gewertet. `dbl`: ein zweiter Schwung in einem schon gefundenen. `wrong`: ein Schwung, der zu keinem bekannten passt. `extra`: ein Schwung, wo niemand geschwungen hat. `right`: Anteil der Schwünge der App, die es wirklich gab. Die Anzahl allein beweist nichts, weil sich ein verpasster und ein erfundener Schwung aufheben. `late`: Sekunden zwischen dem Ende des Schwungs und dem Zeitpunkt, an dem die App ihn kennt (Median/90 %). `doubt`: Sekunden mit "ein Sensor sitzt schief". `runs`: Läufe mit Score. Mehr gewertete Schwünge zählen nur als Fortschritt, wenn `found` nicht sinkt und `extra` nicht steigt.
 
 Ein Schwung reicht hier und in der App von Kantenwechsel zu Kantenwechsel des Schuhs (Durchgang durch die flache Stellung). Er ist kein Bogen mit gemessenem Radius: Die Namen kurz, mittel und lang beschreiben Dauer und Fahrweise. Fremde Aufnahmen mit anderem Bezugspunkt (Wade, Ski, Körperschwerpunkt) legen den Wechsel anders fest, ihre Zeiten sind darum nur ungefähr vergleichbar.
+
+`faults.py --only skip --takes 10` writes only the rides in which the sensor itself skips readings (10 to 400 ms every 14 s or so). Losing a
+packet hides values, skipping readings makes the attitude wrong until the boot stands still again. The limit in the app was set with seed
+71000 and checked with 81000 and 82000, so all three have been looked at.

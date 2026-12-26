@@ -46,7 +46,7 @@ struct PacketClock {
 
         let raw = arrival - end.t
         needsSync = raw < -Self.ahead || raw > 1
-        var known = false, skipped = false
+        var known = false, skipped = 0.0
         if let old, old.lowRate != first.lowRate {
             // The rate changes at an unknown moment, but the clock goes on. Only a sync at the same time would hide.
             let syncing = syncedAt.map { arrival - $0 < 2 } ?? false
@@ -60,9 +60,11 @@ struct PacketClock {
                 shift -= step
                 self.syncedAt = nil
                 known = true
-            } else if step > 0, step < 0.5, abs(first.t - old.raw - elapsed) < 0.1 {
-                known = true            // the sensor paused, its clock went on
-                skipped = true
+            } else if step > 0, abs(first.t - old.raw - elapsed) < 0.1 || abs(arrival - end.t - shift - offset) < 0.1 {
+                // The sensor paused, its clock went on. If it paused inside a packet, that one came late already and nothing was between
+                // it and this one, but the delay is the usual one.
+                known = step < 0.5              // after a longer pause the clock has to settle again
+                skipped = step
             }
         }
         let delay = arrival - end.t - shift
@@ -87,7 +89,7 @@ struct PacketClock {
         var p = shifted(packet, uncertain: !settled || (roundTrip ?? .infinity) > Self.maxRoundTrip)
         // Readings are missing between two packets that follow each other or inside the first one. Which of them, and so the
         // true times of the samples before, the packets do not say.
-        if skipped { for i in p.samples.indices { p.samples[i].afterTimeGap = true } }
+        if skipped > 0 { for i in p.samples.indices { p.samples[i].afterTimeGap = true; p.samples[i].skipped = skipped } }
         return p
     }
 

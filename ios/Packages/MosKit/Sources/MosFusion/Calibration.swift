@@ -20,6 +20,8 @@ public struct SensorSample: Sendable {
     /// The sensor skipped readings shortly before this sample. Only the first sample of a packet carries a time, the others are
     /// numbered on from it, so the times in the packet before may be wrong by as much as was skipped.
     public var afterTimeGap = false
+    /// s that the sensor skipped, on every sample of that packet. How the boot turned meanwhile is missing in its angles from then on.
+    public var skipped = 0.0
     /// The acceleration (16 g) or the rate (2000 deg/s) is at the end of the range, so the true value is unknown.
     public var clipped: Bool {
         [acc.x, acc.y, acc.z].contains { abs($0) >= 15.95 * 9.80665 } || [gyro.x, gyro.y, gyro.z].contains { abs($0) * deg >= 1995 }
@@ -52,6 +54,53 @@ public struct BodySample: Sendable {
     public init(roll: Double = 0, pitch: Double = 0, yawRate: Double = 0, linX: Double = 0, g: Double = 1) {
         self.roll = roll; self.pitch = pitch; self.yawRate = yawRate; self.linX = linX; self.g = g
     }
+}
+
+/// How far the angles of a sensor may be off because the sensor itself has missed readings. A packet lost on the way does no harm to them:
+/// the sensor has gone on counting. While it skips readings nobody follows the boot, and on snow the error stays, because the sensor
+/// hardly follows gravity there. Nothing is corrected here, the turning in the gap is unknown. The rate around it says how much it may be.
+/// Only gravity while standing shows that the angles are right again, whatever the sensor does to get there.
+struct AttitudeDoubt: Sendable {
+    /// deg, the parts of several gaps add up like independent errors
+    private(set) var error = 0.0
+    private var before = Vec3(), after = Vec3(), n = 0.0, open = 0.0
+    private var quiet = true, stirred = false
+    private var pull = Vec3(), calm = 0.0, count = 0.0, lastT: Double?
+
+    mutating func add(_ s: SensorSample, bias: Vec3, _ cfg: FusionConfig) {
+        guard s.q.isUnit, !s.reconstructed else { return }
+        // in the sensor's own world. Turning about its vertical does not change how far the boot is tipped
+        var rate = s.q.matrix * (s.gyro - bias) * deg
+        rate.z = 0
+        let still = abs(s.acc.norm / cfg.g - 1) < cfg.accelError && (s.gyro - bias).norm * deg < cfg.standGyro
+        defer { quiet = still }
+        if s.skipped > 0 {
+            if n == 0 { open = error; stirred = !quiet }
+            after = after + rate; n += 1
+            stirred = stirred || !still
+            // the rate on both sides says little about a longer gap: a boot that tips over and back may turn at neither end
+            let missed = s.skipped * max(before.norm, (after * (1 / n)).norm) + (stirred ? cfg.tippingChange / 2 * s.skipped * s.skipped : 0)
+            error = (open * open + missed * missed).squareRoot()
+            clearCalm(); lastT = s.t
+            return
+        }
+        // about the last packet, so that the shaking of the ski counts less
+        before = n > 0 ? after * (1 / n) : before + (rate - before) * 0.25
+        after = Vec3(); n = 0
+        let dt = s.t - (lastT ?? s.t)
+        lastT = s.t
+        guard error > 0 else { return }
+        guard dt >= 0, dt <= (s.lowRate ? 0.16 : cfg.stillHole), still else {
+            clearCalm()
+            return
+        }
+        pull = pull + s.q.matrix * s.acc
+        calm += dt; count += 1
+        guard calm >= 1 else { return }
+        if (pull * (1 / count)).unit.angle(to: Vec3(0, 0, 1)) <= cfg.attitudeAgrees { error = 0 }
+        clearCalm()
+    }
+    private mutating func clearCalm() { pull = Vec3(); calm = 0; count = 0 }
 }
 
 /// Takes the vibration out of everything that stands for a movement of the skier. A ski on snow shakes the boot with 0.5 to 1 g and
@@ -260,6 +309,9 @@ public struct Calibrator: Sendable {
     /// The mounting was measured or checked while standing, and the sensor has not been away since. Without it the angles
     /// are shown as doubtful and no turn is rated.
     public private(set) var isConfirmed = false
+    /// The sensor has missed so much turning that its angles may be clearly wrong. They are doubtful until it has stood still.
+    public var attitudeDoubtful: Bool { attitude.error > cfg.attitudeError }
+    private var attitude = AttitudeDoubt()
     /// The last turns disagree with the mounting, not yet often enough to drop it. Their angles are not trustworthy.
     public var slipSuspected: Bool { !oddAxes.isEmpty || otherAxis != nil }
 
@@ -282,8 +334,9 @@ public struct Calibrator: Sendable {
     }
 
     public mutating func restart() {
-        let bias = gyroBias, known = biasKnown
+        let bias = gyroBias, known = biasKnown, doubt = attitude
         self = Calibrator(config: cfg)
+        attitude = doubt                // of the sensor, not of the mounting
         gyroBias = bias
         biasKnown = known
     }
@@ -296,6 +349,7 @@ public struct Calibrator: Sendable {
     /// sinking: the height alone shows a descent. It stands in for the speed while that is unknown, otherwise nobody without GPS
     /// would ever be calibrated.
     public mutating func process(_ s: SensorSample, speed: Double?, accelerating: Bool = false, descending: Bool = true, sinking: Bool = false) -> Event? {
+        attitude.add(s, bias: gyroBias, cfg)
         // an uncertain time is not remembered, so that the next certain one shows the whole gap
         guard s.q.isUnit, !s.clockUncertain else { dropEvidence(); return nil }
         let gap = s.t - (lastT ?? s.t)
@@ -309,6 +363,7 @@ public struct Calibrator: Sendable {
             isConfirmed = false
         }
         if s.afterTimeGap || s.clipped { clearWindow(); turnBroken = true }
+        if attitudeDoubtful { turnBroken = true }
         let dt = discontinuity ? 0 : clamp(gap, 0, s.lowRate ? 0.11 : 0.02)
         lastT = s.t
         offsetUnknown = s.offsetUnknown
@@ -421,7 +476,7 @@ public struct Calibrator: Sendable {
         if abs(r.r2.x) < 0.97 { body.heading = -atan2(ahead.y, ahead.x) * deg }
         body.timeDoubt = s.clockUncertain || s.afterTimeGap
         body.clipped = s.clipped
-        if s.clockUncertain || s.offsetUnknown || slipSuspected || !isConfirmed { body.quality = .doubtful } else if s.reconstructed { body.quality = .filled }
+        if s.clockUncertain || s.offsetUnknown || slipSuspected || attitudeDoubtful || !isConfirmed { body.quality = .doubtful } else if s.reconstructed { body.quality = .filled }
         return body
     }
 

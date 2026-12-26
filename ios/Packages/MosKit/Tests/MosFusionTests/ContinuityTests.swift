@@ -49,6 +49,68 @@ final class ContinuityTests: XCTestCase {
         }
     }
 
+    /// Where in the packet the readings stop must not matter. A pause inside a packet delays that packet, and the next one shows the gap.
+    func testThePauseIsKnownWhereverItFalls() throws {
+        for skipped in [20, 40, 80, 160, 400] {
+            for at in 1...4 {
+                var clock = PacketClock(), seen: [Double] = []
+                var t = 10.0, seq = 0, arrival = 0.0
+                while t < 22 {
+                    let hit = seq == 200
+                    var times = (0..<4).map { t + Double($0) / 104 }
+                    if hit { for i in at..<4 { times[i] += Double(skipped) * 0.0025 } }
+                    let stamp = (times[0] * 1000).rounded(.down) / 1000
+                    let p = MosProtocol.ImuPacket(seq: UInt16(seq), still: false, biasKnown: true, freefall: false, samples: (0..<4).map {
+                        SensorSample(t: stamp + Double($0) / 104, q: Quat(), acc: Vec3(0, 0, 9.81), gyro: Vec3())
+                    })
+                    arrival = max(arrival, times[3] + (seq % 3 == 0 ? 0.002 : 0.03))
+                    let out = clock.align(p, arrival: arrival)
+                    if out.samples[0].skipped > 0 {
+                        seen.append(out.samples[0].skipped)
+                        XCTAssertTrue(out.samples.allSatisfy { $0.skipped > 0 && $0.afterTimeGap })
+                    }
+                    t += 4.0 / 104 + (hit ? Double(skipped) * 0.0025 : 0)
+                    seq += 1
+                }
+                XCTAssertEqual(seen.count, 1, "\(skipped) at \(at)")
+                XCTAssertEqual(seen.first ?? 0, Double(skipped) * 0.0025, accuracy: 0.004, "\(skipped) at \(at)")
+            }
+        }
+    }
+
+    /// A boot on the snow that tips by 100 deg/s about its long axis. Packets lost on the way do not touch the angles, readings that
+    /// the sensor skipped do, until it has stood still and agrees with gravity again.
+    func testAnglesStayDoubtfulAfterSkippedReadingsUntilTheBootStands() throws {
+        func sample(_ t: Double, rate: Double = 0, tipped: Double = 0, skipped: Double = 0) -> SensorSample {
+            let h = tipped * rad / 2
+            var s = SensorSample(t: t, q: Quat(cos(h), sin(h), 0, 0), acc: Vec3(0, 0, 9.81), gyro: Vec3(rate * rad, 0, 0))
+            s.skipped = skipped; s.afterTimeGap = skipped > 0
+            return s
+        }
+        func ride(_ gaps: [Double], lost: Double = 0, tippedAfter: Double = 0) throws -> (after: Bool, wrong: Bool, stood: Bool) {
+            var c = Calibrator(), t = 0.0
+            c.restore(MountCalibration(rBS: Mat3(array: [1, 0, 0, 0, 1, 0, 0, 0, 1])!, theta0: 0), confirmed: true)
+            func go(_ seconds: Double, rate: Double = 0, tipped: Double = 0, skipped: Double = 0) {
+                for i in 0..<Int(seconds * 104) { _ = c.process(sample(t, rate: rate, tipped: tipped, skipped: i < 4 ? skipped : 0), speed: rate == 0 ? 0 : 10); t += 1 / 104.0 }
+            }
+            go(1, rate: 100)
+            t += lost
+            for g in gaps { t += g; go(1, rate: 100, skipped: g) }
+            let after = try XCTUnwrap(c.body(sample(t, rate: 100))).quality == .doubtful
+            // still wrong while the boot stands: calm alone is no proof
+            go(3, tipped: 6)
+            let wrong = try XCTUnwrap(c.body(sample(t, tipped: 6))).quality == .doubtful
+            go(2)
+            return (after, wrong, try XCTUnwrap(c.body(sample(t))).quality == .doubtful)
+        }
+        XCTAssertTrue(try ride([]) == (false, false, false))
+        XCTAssertTrue(try ride([], lost: 0.3) == (false, false, false), "lost on the way")
+        XCTAssertTrue(try ride([0.01, 0.01, 0.01]) == (false, false, false), "too short to matter")
+        XCTAssertTrue(try ride([0.1]) == (true, true, false))
+        XCTAssertTrue(try ride([0.04, 0.04]) == (true, true, false), "two short ones together")
+        XCTAssertTrue(try ride([0.6]) == (true, true, false))
+    }
+
     func testNoBridgeAcrossSkippedReadings() {
         func packet(_ k: Int, gap: Bool = false) -> MosProtocol.ImuPacket {
             .init(seq: UInt16(k), still: false, biasKnown: true, freefall: false, samples: (0..<4).map {

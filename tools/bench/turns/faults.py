@@ -47,6 +47,19 @@ def holes(sides, low, high, every, seed, together=False):
     return harm
 
 
+def skips(sides, seconds, every, seed):
+    """The sensor itself takes no readings for a moment, from the first turn on. A lost packet hides values, but the sensor has followed the
+    turning of the boot. Here nobody has, and its attitude is wrong afterwards until gravity has corrected it."""
+    def harm(s, t, f, w, ok):
+        if s not in sides: return
+        rng = np.random.default_rng(seed + s)
+        at = 18.0
+        while at < t[-1]:
+            ok[(t >= at) & (t < at + seconds)] = 4
+            at += seconds + rng.uniform(.6, 1.4) * every
+    return harm
+
+
 def restart(at):
     def harm(s, t, f, w, ok):
         if s == 1:
@@ -122,6 +135,7 @@ for sides, word in (((1,), "one"), ((0, 1), "both")):
     case(f"holes_short_{word}", harm=lambda k, x=sides: holes(x, .08, .4, 4, k))
     case(f"holes_long_{word}", harm=lambda k, x=sides: holes(x, 1, 3, 9, k, together=True))
 case("outage_12s", harm=lambda k: holes((1,), 12, 12.1, 200, k))
+for ms in (10, 30, 60, 100, 200, 400): case(f"skip_{ms:03d}", harm=lambda k, x=ms: skips((1,), x / 1000, 14, k))
 case("restart_riding", harm=lambda k: restart(24))
 case("restart_break", harm=lambda k: restart(47))
 case("stall_one", harm=lambda k: stall((1,), [(22, 22.6), (28, 29.5), (62, 63), (70, 70.3)]))
@@ -232,8 +246,9 @@ case("way_one_sided", one_sided); case("way_stop_and_go", stop_and_go)
 for what in (sideslip, hockey, schuss, pumping, spin, fall, climb, backwards): case("no_" + what.__name__, warm(what))
 
 
-def write(folder, seed, takes=3):
+def write(folder, seed, takes=3, only=""):
     for name, (ride, how) in CASES.items():
+        if not name.startswith(only): continue
         for take in range(takes):
             how = dict(how); make = how.pop("harm", None) if take == 0 else make
             def play(ride, suffix, **how):
@@ -280,5 +295,6 @@ def compare(folder, *versions):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("folder"); p.add_argument("results", nargs="*"); p.add_argument("--compare", action="store_true"); p.add_argument("--seed", type=int, default=5000)
+    p.add_argument("--only", default="", help="cases that begin with this"); p.add_argument("--takes", type=int, default=3)
     a = p.parse_args()
-    compare(a.folder, *a.results) if a.compare else write(a.folder, a.seed)
+    compare(a.folder, *a.results) if a.compare else write(a.folder, a.seed, a.takes, a.only)
