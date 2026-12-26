@@ -107,7 +107,7 @@ struct ActivityView: View {
         let summary = run.summary
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)") · \(Show.clock(run.shownStart))").font(MosFont.of(15, .medium))
+                Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)")\(summary.dayUnknown == true ? "" : " · " + Show.clock(run.shownStart))").font(MosFont.of(15, .medium))
                 Text("\(Show.turnText(run.turnCount)) · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                 if let open = summary.openLabel { Text(open).font(MosFont.of(12, .medium)).foregroundStyle(MosColor.deepTeal) }
             }
@@ -153,14 +153,17 @@ struct RunDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 15) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(Show.day(run.shownStart)).font(MosFont.of(17, .medium))
-                    Spacer()
-                    Text("\(Show.clock(run.shownStart)) to \(Show.clock(run.shownEnd))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                    if summary.dayUnknown == true { Text("Day unknown").font(MosFont.of(17, .medium)) } else {
+                        Text(Show.day(run.shownStart)).font(MosFont.of(17, .medium))
+                        Spacer()
+                        Text("\(Show.clock(run.shownStart)) to \(Show.clock(run.shownEnd))").font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                    }
                 }.padding(.horizontal, 6)
                 if summary.hasQuestion { RunDecision(run: run) }
                 if summary.phone == nil {
                     if let reason = summary.unratedReason { notice(reason + (summary.turnCount == 0 ? " Distance, height and speed come from GPS and barometer." : "")) }
                 }
+                if summary.dayUnknown == true { notice("The time of this recording could not be read from the damaged journal. It is only listed here by the recording before it and counts in no day, season, record or Health entry.") }
                 if summary.interrupted == true { notice("Restored after an interruption. The run is incomplete.") }
                 if summary.phone == nil { score(a, summary) }
                 if let second { secondView(second) }
@@ -239,9 +242,13 @@ struct RunDetailView: View {
         // first the journal, so that a crash cannot bring the run back from an open recording
         let journal: RunJournal, note: Int64
         do { journal = try RunJournal(); note = try journal.forget(run.mark) } catch { deleteFailed = true; return }
-        session?.runs.removeAll { $0.persistentModelID == run.persistentModelID }
-        context.delete(run)
-        do { try context.save() } catch {
+        do {
+            try RunDigests.removing {
+                session?.runs.removeAll { $0.persistentModelID == run.persistentModelID }
+                context.delete(run)
+                try context.save()
+            }
+        } catch {
             context.rollback()
             try? journal.withdraw(note)
             deleteFailed = true
@@ -373,7 +380,7 @@ struct RunDetailView: View {
             GeometryReader { geo in
                 TraceChart(title: "Altitude", points: altitude, cursor: i).contentShape(Rectangle())
                     .onTapGesture { point in seek(point.x / max(1, geo.size.width), track.count) }
-                    .gesture(DragGesture(minimumDistance: 10).onChanged { seek($0.location.x / max(1, geo.size.width), track.count) })
+                    .sidewaysDrag { seek($0 / max(1, geo.size.width), track.count) }
             }.frame(height: 105)
                 .overlay { if altitude.count < 2 { Text("No altitude recorded").font(MosFont.of(13)).foregroundStyle(MosColor.secondary).allowsHitTesting(false) } }
                 .accessibilityElement().accessibilityLabel("Altitude profile").accessibilityValue(p.shownAltitude.map { Show.int($0) + " metres" } ?? "Not recorded")
@@ -460,7 +467,7 @@ struct RunDetailView: View {
             HStack {
                 StatLink(title: "Vertical", value: Show.height(s.descent), route: .trace(id, nil, .altitude))
                 Stat(title: "Distance", value: Show.distance(s.distance))
-                Stat(title: "Time", value: Show.time(s.end - s.start))
+                Stat(title: "Time", value: Show.time(s.activeSeconds))
             }
         }.padding(22).instrumentCard()
     }

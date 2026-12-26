@@ -332,6 +332,87 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertEqual(entries.last?.run.turns.map(\.start), [20, 24])
     }
 
+    // The times in the rows begin anew with every start of the app. `broken`: which starts have a damaged record.
+    private func starts(_ epochs: [Date], broken: [Int]) throws {
+        let j = try RunJournal(url)
+        for (n, epoch) in epochs.enumerated() {
+            try j.begin(epoch: epoch, phone: false)
+            for i in 0..<3 { try j.append(.init(turn: turn(10 * n + i))) }
+            try j.flush()
+        }
+        for n in broken { execute("UPDATE log SET payload=x'00FF' WHERE id=(SELECT id FROM log WHERE kind='boots' ORDER BY id LIMIT 1 OFFSET \(n))", on: url) }
+    }
+
+    func testARecordingWithoutItsStartBelongsToNoDay() throws {
+        let june = Date(timeIntervalSince1970: 1_782_820_800), july = june.addingTimeInterval(86_400)
+        try starts([june, july], broken: [1])
+        let entries = try RunJournal(url).recover()
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertEqual(entries.map(\.run.turns.count), [3, 3])
+        XCTAssertEqual(entries.map(\.run.summary.dayUnknown), [nil, true])
+        XCTAssertEqual(entries.map(\.run.summary.countsInTotals), [true, false])
+        XCTAssertFalse(entries[1].run.summary.needsConfirmation)
+        var answered = entries[1].run.summary
+        answered.confirmed = true
+        XCTAssertFalse(answered.countsInTotals)
+        // also after it went through the database
+        XCTAssertEqual(StoredRun.summary(StoredRun.data(answered, id: nil))?.dayUnknown, true)
+    }
+
+    func testDamagedStartsInARowAndASoundOneAfterThem() throws {
+        try starts([day, day.addingTimeInterval(86_400), day.addingTimeInterval(200_000), day.addingTimeInterval(300_000)], broken: [0, 1, 2])
+        let first = try RunJournal(url).recover()
+        XCTAssertEqual(first.map(\.run.summary.dayUnknown), [true, true, true, nil])
+        XCTAssertEqual(first.last?.mark.start, day.addingTimeInterval(300_000 + 60))
+        XCTAssertEqual(Set(first.compactMap(\.id)).count, 3)
+        // opened again nothing arrives twice, and nothing passes for a run that only has the same times
+        let again = try RunJournal(url).recover()
+        XCTAssertEqual(again.map(\.id), first.map(\.id))
+        XCTAssertTrue(again.allSatisfy { $0.isAmong(first.map(\.mark)) })
+        let long = RunMark(id: UUID(), start: .distantPast, end: .distantFuture), old = RunMark(id: nil, start: .distantPast, end: .distantFuture)
+        XCTAssertFalse(first[0].isAmong([long, old]))
+        // a deleted one stays deleted, and only that one
+        _ = try RunJournal(url).forget(first[1].mark)
+        XCTAssertEqual(try RunJournal(url).recover().map(\.id), [first[0].id, first[2].id, nil])
+    }
+
+    /// The times begin with every start of the app, so two recordings of a day lie over each other as soon as one start is unknown.
+    func testDeletingARunOfAnUnknownDayTakesNoOtherWithIt() throws {
+        let j = try RunJournal(url)
+        for (turns, from) in [(30..<36, day), (20..<50, day.addingTimeInterval(7200))] {
+            try j.begin(epoch: from, phone: false)
+            for i in turns { try j.append(.init(turn: turn(i))) }
+            try j.flush()
+        }
+        execute("UPDATE log SET payload=x'00FF' WHERE id=(SELECT max(id) FROM log WHERE kind='boots')", on: url)
+        let entries = try RunJournal(url).recover()
+        XCTAssertEqual(entries.map(\.run.summary.dayUnknown), [nil, true])
+        let unknown = entries[1], sound = entries[0]
+        // as the database and a file give it back
+        let stored = RunMark(StoredRun.data(unknown.run.summary, id: unknown.id), start: unknown.mark.start, end: unknown.mark.end)
+        XCTAssertEqual(stored, unknown.mark)
+        XCTAssertFalse(sound.isAmong([stored]))
+        XCTAssertFalse(unknown.isAmong([sound.mark]))
+        XCTAssertFalse(TransferRun.same(stored, RunMark(id: nil, start: stored.start, end: stored.end)))
+        _ = try RunJournal(url).forget(stored)
+        XCTAssertEqual(try RunJournal(url).deletedRuns(), [stored])
+        XCTAssertEqual(try RunJournal(url).recover().map(\.mark), [sound.mark])
+    }
+
+    /// A finished run of the same recording still knows when it began.
+    func testAFinishedRunTellsTheDayOfItsRecording() throws {
+        let j = try RunJournal(url)
+        try j.begin(epoch: day, phone: false)
+        try j.append(.init(turn: turn(0)))
+        try j.flush(run: finished([turn(0)]), epoch: day)
+        for i in 10..<13 { try j.append(.init(turn: turn(i))) }
+        try j.flush()
+        execute("UPDATE log SET payload=x'00FF' WHERE kind='boots'", on: url)
+        let entries = try RunJournal(url).recover()
+        XCTAssertEqual(entries.map(\.run.summary.dayUnknown), [nil, nil])
+        XCTAssertEqual(entries.last?.mark.start, day.addingTimeInterval(20))
+    }
+
     /// If the record of a finished run is damaged, its turns are still there one by one.
     func testAWithdrawnTurnDoesNotComeBack() throws {
         let url = folder.appendingPathComponent("withdrawn.sqlite")

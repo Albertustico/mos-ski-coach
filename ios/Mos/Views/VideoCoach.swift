@@ -127,6 +127,9 @@ struct VideoCoach: View {
 
     // MARK: line
 
+    /// Of the picture on screen, as in the exported video.
+    private func score(_ now: Double) -> Int? { line.score(at: clock.times[clock.index(at: now)]) }
+
     private func chart(_ now: Double) -> some View {
         GeometryReader { space in
             let size = space.size, scale = Self.turnWidth / CGFloat(line.step), middle = size.width / 2
@@ -170,7 +173,7 @@ struct VideoCoach: View {
                 }
                 if let v = line.value(at: now) {
                     // hollow while the picture may show either of two turns
-                    if line.score(at: now) == nil {
+                    if score(now) == nil {
                         context.stroke(Path(ellipseIn: CGRect(x: middle - 7, y: y(v) - 7, width: 14, height: 14)), with: .color(.white), lineWidth: 2)
                     } else {
                         context.fill(Path(ellipseIn: CGRect(x: middle - 8, y: y(v) - 8, width: 16, height: 16)), with: .color(.white))
@@ -190,7 +193,7 @@ struct VideoCoach: View {
         }
         .accessibilityElement()
         .accessibilityLabel("\(VideoLabel.turnQuality) along the video")
-        .accessibilityValue(line.score(at: now).map(String.init) ?? "no score at this moment")
+        .accessibilityValue(score(now).map(String.init) ?? "no score at this moment")
         .accessibilityAdjustableAction { step($0, from: now) }
     }
 

@@ -157,7 +157,7 @@ struct IQDetail: View {
                 }
             }
         }
-        for run in single ? [] : rivals {
+        for run in single ? [] : rivals where run.isStored {
             if let q = run.summary.scoredQuality, let iq = run.summary.altoIQ {
                 maxima = zip(maxima,scores(q)).map { max($0.0,$0.1) }
                 if iq > (top ?? -1) {
@@ -171,8 +171,8 @@ struct IQDetail: View {
         // of the winning run only the turns behind its score, like the values they stand next to
         if !single, let summary = winner { winning = ScoreExplanation(summary, turns: winning.sorted { $0.start < $1.start }).turns }
         high=top; best=top == nil ? [] : maxima; recordMetrics=winning
-        if !single, let run = self.run {
-            let others = runs.filter { $0.persistentModelID != run.persistentModelID && $0.summary.rated && $0.summary.scoreGroup == group }
+        if !single, let run = self.run, run.isStored {
+            let others = runs.filter { $0.isStored && $0.persistentModelID != run.persistentModelID && $0.summary.rated && $0.summary.scoreGroup == group }
                 .sorted { $0.start > $1.start }.prefix(20)
             let own = input(run), inputs = others.count < PersonalReference.runsNeeded ? [] : others.map(input)
             let found = await Task.detached { PersonalReference(for: own, others: inputs) }.value

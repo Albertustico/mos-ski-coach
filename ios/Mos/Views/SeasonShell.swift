@@ -29,7 +29,7 @@ struct SeasonIndex {
         await RunDigests.prepare(runs)
         var result = [Entry]()
         // a recording the rider called no ski run is in no best list either
-        for run in runs where run.summary.rated && run.summary.countsInTotals {
+        for run in runs where run.isStored && run.summary.rated && run.summary.countsInTotals {
             if Task.isCancelled { return result }
             let parts = RunDigests.of(run).segments
             for i in parts.indices.reversed() {
@@ -146,7 +146,7 @@ struct RootView: View {
         let result = await SeasonIndex.load(runs)
         if Task.isCancelled { return }
         index.entries = result
-        model.rebuildAwards(runs)
+        model.rebuildAwards(runs.filter(\.isStored))
     }
 
     /// Together with the 34 pt of the home indicator this gives the 77 pt of the reference.

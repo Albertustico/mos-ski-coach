@@ -127,6 +127,7 @@ final class GermanCoachTests: XCTestCase {
             check("Your best for \(style.title.lowercased()) today is 120, compared with 110 yesterday.")
         }
         for track in BeatTrack.allCases { check(track.title + " is playing.") }
+        for text in ["Music off.", "Training stopped.", "No training is running."] { check(text) }
     }
 
     func testTheMessagesOfATurn() {

@@ -385,7 +385,7 @@ private struct MotionScrubber: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { seek(range.lowerBound + Double($0.x / width) * length) }
-            .gesture(DragGesture(minimumDistance: 8).onChanged { seek(range.lowerBound + Double($0.location.x / width) * length) })
+            .sidewaysDrag { seek(range.lowerBound + Double($0 / width) * length) }
         }
         .frame(height: 92).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

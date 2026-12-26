@@ -323,6 +323,32 @@ final class SkillPathTests: XCTestCase {
         for (phrase, expected) in cases { XCTAssertEqual(Ask.parse(phrase), expected, phrase) }
     }
 
+    /// Off comes before on, and only whole words count.
+    func testOffSwitchesOffAndAQuestionChangesNothing() {
+        for phrase in ["Beat aus!", "Stop the beat please", "mach die Musik aus", "Musik ausschalten", "Kannst du bitte die Musik ausmachen", "turn off the music now",
+                       "can you stop the music", "mach den Beat aus", "Beat ausmachen", "stop beat now", "no beat", "kein Beat", "stop music", "Stoppe die Musik", "turn the beat off"] {
+            XCTAssertEqual(Ask.parse(phrase), .musicOff, phrase)
+        }
+        for phrase in ["another beat", "start the beat", "play the beat", "give me a beat", "mach einen Beat an", "Beat", "Musik wechseln", "No, change the music"] {
+            XCTAssertEqual(Ask.parse(phrase), .beat, phrase)
+        }
+        for phrase in ["Active Coach off", "stop active coach", "Active Coach beenden", "turn off active coach", "stop training", "Training beenden", "Übung abbrechen", "stop the exercise", "Challenge off"] {
+            XCTAssertEqual(Ask.parse(phrase), .trainingOff, phrase)
+        }
+        for phrase in ["turn on active coach", "start active coach", "Aktiv Edging"] { XCTAssertEqual(Ask.parse(phrase), .edging, phrase) }
+        for phrase in ["Heartbeat", "What is Active Coach?", "Why is the music off?", "Don't stop the music", "Mach die Musik nicht aus", "Stop recording", "start off-piste training", "Off piste training", "Coach", "Next drill",
+                       "Warum fehlen Daten?", "Does recording work offline?", "Kannst du Tempo und Rhythmus messen?"] {
+            XCTAssertNil(Ask.parse(phrase), phrase)
+        }
+        XCTAssertEqual(CoachQuestion.parse("Warum fehlen Daten?"), .askDataGap)
+        XCTAssertEqual(CoachQuestion.parse("Does recording work offline?"), .askOffline)
+        XCTAssertEqual(CoachQuestion.parse("Kannst du Tempo und Rhythmus messen?"), .askSpeedVsRhythm)
+        XCTAssertEqual(Ask.parse("Wie viele Höhenmeter fehlen mir zum Ziel?"), .remaining)
+        // the last answer in line must not switch a mode on either
+        for phrase in ["What is the challenge mode?", "Don't start skills training", "Flow mode off", "What does edging mean?"] { XCTAssertEqual(CoachCommand(phrase), .unknown, phrase) }
+        XCTAssertEqual(CoachCommand("How was my rhythm?"), .lastRun)
+    }
+
     func testCommandsInEnglish() {
         XCTAssertEqual(CoachCommand("Focus on edge angle"), .focus(.angle))
         XCTAssertEqual(CoachCommand("Focus on symmetry"), .focus(.symmetry))

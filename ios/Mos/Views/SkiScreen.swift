@@ -150,7 +150,7 @@ struct SkiScreen: View {
                         .foregroundStyle(readings.contains(where: \.warns) ? MosColor.warning : Color(hex: 0x1E9E5A))
                 }
             }
-        }.frame(minWidth: 48, minHeight: 44)
+        }.frame(minWidth: 48, minHeight: 44).contentShape(Rectangle())
     }
 
     private func pill(_ text: String, mode: SkiMode? = nil, discipline: Discipline? = nil, _ action: @escaping () -> Void) -> some View {

@@ -4,7 +4,13 @@ import Foundation
 public struct HealthDay: Equatable, Sendable {
     public struct Descent: Equatable, Sendable {
         public let start: Date, end: Date, distance: Double
-        public init(start: Date, end: Date, distance: Double) { self.start = start; self.end = end; self.distance = distance }
+        /// s without the pauses. Calories only count for this time.
+        public let active: Double
+        /// `active` nil: there was no pause.
+        public init(start: Date, end: Date, distance: Double, active: Double? = nil) {
+            self.start = start; self.end = end; self.distance = distance
+            self.active = active ?? end.timeIntervalSince(start)
+        }
         /// Names the run inside its ski day.
         public var key: String { HealthDay.key(start) }
     }
@@ -15,7 +21,10 @@ public struct HealthDay: Equatable, Sendable {
     public static func key(_ date: Date) -> String { String(Int64((date.timeIntervalSinceReferenceDate * 1_000_000).rounded())) }
     public var key: String { Self.key(start) }
     fileprivate var content: String {
-        ([Self.key(end), String(height)] + runs.sorted { $0.start < $1.start }.map { "\($0.key)-\(Self.key($0.end))-\($0.distance)" })
+        ([Self.key(end), String(height)] + runs.sorted { $0.start < $1.start }.map { r in
+            // Without a pause the text stays as it was, otherwise every day of the past would be written to Health again.
+            "\(r.key)-\(Self.key(r.end))-\(r.distance)" + (r.active == r.end.timeIntervalSince(r.start) ? "" : "-\(r.active)")
+        })
             .joined(separator: ";")
     }
 }

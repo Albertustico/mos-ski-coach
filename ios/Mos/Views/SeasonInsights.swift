@@ -57,7 +57,7 @@ enum SkiTime {
     static func prepare(_ runs: [Run]) async {
         for run in runs {
             if Task.isCancelled { return }
-            _ = of(run)
+            if run.isStored { _ = of(run) }
             await Task.yield()
         }
     }
@@ -115,7 +115,7 @@ extension TurnDay {
     @MainActor static func load(_ runs: [Run]) async -> [TurnDay] {
         let counted = runs.filter { $0.summary.rated && $0.summary.countsInTotals }
         guard let turns = await RunDigests.turns(counted) else { return [] }
-        return comparable(counted.map { ($0.shownStart, $0.summary, turns[$0.persistentModelID] ?? []) })
+        return comparable(counted.filter(\.isStored).map { ($0.shownStart, $0.summary, turns[$0.persistentModelID] ?? []) })
     }
 }
 
@@ -270,7 +270,10 @@ struct KindView: View {
     let kind: TurnKind
     let runs: [Run]
     @State private var rows: [Row]?
-    private struct Row: Identifiable { let run: Run; let count: Int; let total: Int; var id: PersistentIdentifier { run.persistentModelID } }
+    private struct Row: Identifiable {
+        // not the run itself: it can be deleted on the page behind the row, and this list is drawn once more before it is read again
+        let id: PersistentIdentifier, title: String, count: Int, total: Int
+    }
 
     var body: some View {
         ScrollView {
@@ -298,7 +301,9 @@ struct KindView: View {
                 let all = RunDigests.decoded(run)
                 return (all.filter { TurnTypes.kind($0) == kind }.count, all.count)
             }) else { return }
-            rows = shown.compactMap { run in turns[run.persistentModelID].flatMap { $0.count > 0 ? Row(run: run, count: $0.count, total: $0.total) : nil } }
+            rows = shown.filter(\.isStored).compactMap { run in
+                turns[run.persistentModelID].flatMap { $0.count > 0 ? Row(id: run.persistentModelID, title: "Run \(run.number), \(Show.shortDay(run.shownStart))", count: $0.count, total: $0.total) : nil }
+            }
         }
     }
 
@@ -306,7 +311,7 @@ struct KindView: View {
         HStack(spacing: 15) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Text("Run \(row.run.number), \(Show.shortDay(row.run.shownStart))")
+                    Text(row.title)
                     Spacer()
                     Text("\(row.count) of \(row.total) turns").monospacedDigit()
                 }.font(MosFont.of(14, .medium))
@@ -550,11 +555,12 @@ struct RecapView: View {
         .background(MosColor.background).foregroundStyle(MosColor.text)
         .pageTitle("Season recap")
         .task {
-            let season = season, counted = season.counted
+            var season = season, counted = season.counted
             let entries = await SeasonIndex.load(season.reversed())
             let days = await TurnDay.load(season)
             await Peak.prepare(counted)
             if Task.isCancelled { return }
+            season = season.filter(\.isStored); counted = counted.filter(\.isStored)
             let turns = counted.reduce(0) { $0 + $1.turnCount }
             loaded = Loaded(entries: entries, days: days, highlights: Highlight.season(season, entries),
                             types: TurnTypes(days.flatMap(\.rows), total: turns), peak: Peak.highest(counted)?.metres ?? 0)

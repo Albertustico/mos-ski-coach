@@ -52,10 +52,13 @@ final class ScoreLineTests: XCTestCase {
         XCTAssertNil(ScoreLine(turns: rows, rated: true, sync: .init(offset: 10, uncertainty: .nan)).turn(at: 0.5))
     }
 
-    func testTheScoreBurnedIntoTheVideoBelongsToItsTurn() {
-        var rows = turns(70, 2, from: 10) + turns(90, 1, from: 20)
-        rows[1].reliable = false
-        XCTAssertEqual(ScoreLine.turnScores(at: [9, 10.5, 11.5, 15, 20.5, 30], turns: rows), [nil, 112, nil, nil, 144, nil])
-        XCTAssertEqual(ScoreLine.turnScores(at: [1, 2], turns: []), [nil, nil])
+    /// Both the preview and the export ask the line. At 0.81 s the picture may already belong to the second turn.
+    func testAPictureNearATurnChangeHasNoScore() throws {
+        var rows = turns(70, 1, from: 10) + turns(90, 1, from: 11)
+        let sync = try XCTUnwrap(VideoSync.measuring(anchors: [.init(video: 0, track: 10), .init(video: 2, track: 12)], runConfirmed: true))
+        XCTAssertEqual([0.5, 0.81, 1.5].map(ScoreLine(turns: rows, rated: true, sync: sync).score), [112, nil, 144])
+        // nobody said that this turn was measured well
+        rows[0].reliable = nil
+        XCTAssertEqual([0.5, 1.5].map(ScoreLine(turns: rows, rated: true, sync: sync).score), [nil, 144])
     }
 }

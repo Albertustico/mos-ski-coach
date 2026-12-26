@@ -64,7 +64,7 @@ public final class Run {
     /// durations. See `SkiClock`.
     public var shownStart: Date { SkiClock.shown(start, recordedIn: RunZones.of(self)) }
     public var shownEnd: Date { SkiClock.shown(end, recordedIn: RunZones.of(self)) }
-    public var mark: RunMark { RunMark(id: StoredRun.runID(summaryData), start: start, end: end) }
+    public var mark: RunMark { RunMark(summaryData, start: start, end: end) }
 }
 
 /// The zone of a run never changes and lists ask for it all the time, so it is read once.
@@ -97,6 +97,11 @@ public final class TurnRecord {
         duration = m.duration
         metricsData = StoredRun.data(m)
     }
+}
+
+extension Run {
+    /// False once the run is deleted. After every `await` a list of runs has to be filtered by it: reading a deleted run ends the app.
+    public var isStored: Bool { modelContext != nil && !isDeleted }
 }
 
 /// Targets, focus and averages of the coach.

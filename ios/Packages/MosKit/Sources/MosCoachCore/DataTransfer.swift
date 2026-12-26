@@ -36,11 +36,12 @@ public struct TransferRun: Codable, Sendable {
         summary = stored; self.track = track; self.turns = turns
     }
 
-    public var mark: RunMark { RunMark(id: StoredRun.runID(summary), start: start, end: end) }
+    public var mark: RunMark { RunMark(summary, start: start, end: end) }
 
     /// Whether both are the same run. The export of the first versions has neither the ID nor parts of a second.
     public static func same(_ a: RunMark, _ b: RunMark) -> Bool {
         if let x = a.id, let y = b.id { return x == y }
+        guard a.isTimed(with: b) else { return false }
         return abs(a.start.timeIntervalSince(b.start)) < 1.001 && abs(a.end.timeIntervalSince(b.end)) < 1.001
     }
     /// Two runs that are the same only by their times, but not by what was counted. Files of two iPhones may have been mixed up, so

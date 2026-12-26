@@ -154,7 +154,8 @@ final class FlowTests: AppTestCase {
         see(line, "line of the scores")
         see(app.buttons["Play"], "end of the film")       // it plays once by itself, 8 s
         var turns = [turn.value as? String ?? ""], scores = [line.value as? String ?? ""]
-        for _ in 0..<6 {       // backwards, about one turn each
+        // Backwards, about one turn each. How far the end of the film lies behind the last turn is not known here.
+        for _ in 0..<20 where Set(turns.filter { $0.hasPrefix("Turn ") }).count < 2 || !scores.contains(where: { Int($0) != nil }) {
             let from = line.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 30, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
             turns.append(turn.value as? String ?? "")
@@ -210,15 +211,15 @@ final class FlowTests: AppTestCase {
         see(app.staticTexts["No runs yet. Open Ski and press START."], "empty history", timeout: 120)
         app.terminate()
 
-        launch("-skiDemo", "YES")
+        launch("-skiDemo", "YES", "-skiDemoSeconds", "900")      // it must not end by itself before STOP is tapped
         try tab("Ski").tap()
         see(button("START"), "START")
         button("START").tap()
         let started = Date()
         see(app.staticTexts["Recording"], "recording")
-        Thread.sleep(until: started.addingTimeInterval(30))       // the calculated run ends by itself after 50 s
+        Thread.sleep(until: started.addingTimeInterval(30))
         button("STOP").tap()
-        see(app.buttons["Stop"], "question before the end")
+        see(app.buttons["Stop"], "question before the end", timeout: 180)
         app.buttons["Stop"].tap()
         see(app.staticTexts["Saved"], "report")
         let day = button("Open the day")

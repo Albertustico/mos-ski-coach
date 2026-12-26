@@ -355,9 +355,7 @@ extension View {
                 let send = { (x: CGFloat) in action(min(1, max(0, Double(x / max(1, geo.size.width))))) }
                 Color.clear.contentShape(Rectangle())
                     .onTapGesture { point in send(point.x) }
-                    .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { drag in
-                        if abs(drag.translation.width) > abs(drag.translation.height) { send(drag.location.x) }
-                    })
+                    .sidewaysDrag { send($0) }
             }
         }
     }

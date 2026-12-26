@@ -4,9 +4,9 @@ import SwiftUI
 
 extension RunSummary {
     /// The rider was asked about this run, or still has to be.
-    var hasQuestion: Bool { needsConfirmation || confirmed != nil }
+    var hasQuestion: Bool { dayUnknown != true && (needsConfirmation || confirmed != nil) }
     /// Label for a run that is not part of the totals.
-    var openLabel: String? { countsInTotals ? nil : confirmed == false ? "Not counted" : "Unconfirmed" }
+    var openLabel: String? { countsInTotals ? nil : dayUnknown == true ? "Day unknown" : confirmed == false ? "Not counted" : "Unconfirmed" }
 }
 
 extension Collection where Element == Run {

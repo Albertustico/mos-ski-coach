@@ -73,7 +73,7 @@ struct TelemetryCamera: View {
     @State private var message = ""
     @State private var points: [TrackPoint] = []
     @State private var scores: [Int?] = []
-    @State private var ends: [Double] = []
+    @State private var turns = FilmedTurns(total:0)
     @State private var original: URL?
     /// The finished film with the values. It stays until the next recording or until this screen is left.
     @State private var film: KeptFile<URL>?
@@ -114,7 +114,7 @@ struct TelemetryCamera: View {
                 Button(recording ? "Stop recording" : "Start video") {
                     if recording { finish() }
                     else {
-                        points=[]; scores=[]; ends=[]; message=""; original=nil; film=nil; saved=false; cutShort=nil; firstPicture=nil; recordedFrom=nil
+                        points=[]; scores=[]; turns=FilmedTurns(total:model.live.turnsTotal); message=""; original=nil; film=nil; saved=false; cutShort=nil; firstPicture=nil; recordedFrom=nil
                         started=Date(); recording=true; sample(); camera.start()
                     }
                 }.buttonStyle(BigButtonStyle(filled:true)).disabled(!ready || processing || !model.active)
@@ -122,8 +122,9 @@ struct TelemetryCamera: View {
             }.padding()
         }
         .interactiveDismissDisabled(recording || processing)
+        .keepsScreenOn(while:recording || processing)
         .onChange(of:model.live.t) { _,_ in if recording { sample() } }
-        .onChange(of:model.live.turnsTotal) { _,_ in if recording { ends.append(Date().timeIntervalSince(started)) } }
+        .onChange(of:model.live.turnsTotal) { _,total in if recording { turns.update(total:total,at:Date().timeIntervalSince(started)) } }
         .onChange(of:model.active) { _,active in if !active && recording { finish() } }
         .task {
             guard await AVCaptureDevice.requestAccess(for:.video) else { message="No access to the camera"; return }
@@ -132,6 +133,7 @@ struct TelemetryCamera: View {
                 guard let url else { processing=false; message=error ?? "Recording failed"; return }
                 original=url
                 cutShort=error
+                processing=true
                 Task { await burn(url) }
             }
             camera.began = { firstPicture=$0; recordedFrom=model.live.t }
@@ -168,7 +170,7 @@ struct TelemetryCamera: View {
     private func burn(_ url:URL) async {
         processing=true
         defer { processing=false }
-        var hud = HUDData(track:points,turnEnds:ends,focus:model.mode.rawValue,focusProgress:nil)
+        var hud = HUDData(track:points,turnEnds:turns.ends,focus:model.mode.rawValue,focusProgress:nil)
         hud.scores=scores
         hud.scoreTitle=VideoLabel.window
         do {
