@@ -2,6 +2,7 @@
 
 Usage: python3 wit.py <folder> [--seed N] [--ski <folder>] [--boots <folder>] [--only ...]    then TurnBenchTests per folder
        python3 wit.py --compare <folder> <results>
+       python3 wit.py <folder> --loss --truth <file>    also counts the values that carry a time in which nothing arrived
 
 SIMULATED, nothing measured. From documents: 100 or 200 values per second (not 104), 16 g, 2000 deg/s, filter steps 20, 42, 98 Hz, no time and
 no counter in the packets, 4 values arrive together about every 40 ms at 100 Hz, true rate about 99.3 instead of 100 and 195 to 198
@@ -10,7 +11,7 @@ instead of 200 on a related model (unknown for this one). Assumed: the filter is
 Two questions are kept apart: what rate and filter do (time known exactly), and what it costs that the time has to be guessed (`air`).
 `angle`: the sensor calculates the attitude itself, as well as the firmware of the M5 does. That is a best case, its method is not published.
 """
-import argparse, math, multiprocessing, struct, sys
+import argparse, json, math, multiprocessing, struct, sys
 import numpy as np
 import rates
 from common import G, HZ
@@ -46,6 +47,26 @@ BUNDLE = .04                                                        # s
 WAIT = .085                                                         # s: values are handed on evenly instead of in lumps. The app must know this constant delay, so it is
                                                                     # taken out here again; every hint would come that much later
 measure_rates = rates.measure
+TRUTH = None                                                        # --truth: where to write what really was lost
+
+
+def truth(c, side, grid, given, told, real, lost, rate):
+    """Which values were handed on for a time in which nothing arrived, and how wrong the guessed times are. Only for the judge: neither the
+    clock nor the packets see any of this. A guessed time is late by the shortest way through the air, so 5 ms at both ends of a hole do not count."""
+    inside = np.zeros(len(grid), bool)
+    for a, b in lost: inside |= (grid > a + .005) & (grid < b - .005)
+    wrong = np.abs(told - real) * 1000
+    row = dict(sensor=next((k for k, x in rates.SENSORS.items() if (rates.BASE | x) == c or x == c), "?"), side=side, holes=len(lost), points=int(inside.sum()),
+               false=int((inside & given).sum()), median=float(np.median(wrong)), late20=float((wrong > 20).mean()), worst=float(wrong.max()))
+    with open(TRUTH, "a") as f: f.write(json.dumps(row) + "\n")
+
+
+def judge(path):
+    rows = [json.loads(x) for x in open(path)]
+    for n in dict.fromkeys(r["sensor"] for r in rows):
+        r = [x for x in rows if x["sensor"] == n]; add = lambda k: sum(x[k] for x in r)
+        print(f"{n:26s} holes {add('holes'):5d}  places without a value {add('points'):6d}, handed on all the same {add('false'):6d}"
+              f"  time wrong: median {np.median([x['median'] for x in r]):5.1f} ms, by more than 20 ms {100 * np.mean([x['late20'] for x in r]):5.1f} %, at most {max(x['worst'] for x in r):6.0f} ms")
 
 
 class Clock:
@@ -155,6 +176,11 @@ def measure(ride, side, c):
     q /= np.linalg.norm(q, axis=1)[:, None]
     raw = np.concatenate([np.round(q * 16384), np.round(y[:, :3] / (G * .000488)), np.round(y[:, 3:] / (RAD * .07))], 1)
     raw = np.clip(raw, -32768, 32767).astype("<i2")
+    if TRUTH:
+        ends = np.flatnonzero(np.diff(np.concatenate([[0], ~here, [0]]).astype(int))).reshape(-1, 2)
+        whole = (~hole).reshape(-1, 4); sent = whole if c.get("each") else np.repeat(whole.all(1)[:, None], 4, 1)
+        # from the last value before to the first one after
+        truth(c, side, grid, sent.ravel(), told, at[keep], [(at[max(a * size - 1, 0)], at[min(b * size, len(at) - 1)]) for a, b in ends], rate)
     quiet = np.linalg.norm(y[:, :3], axis=1) < .3 * G
     out, free = [], 0.0
     for k in range(0, len(grid), 4):
@@ -179,7 +205,9 @@ if __name__ == "__main__":
     p.add_argument("folder"); p.add_argument("results", nargs="?"); p.add_argument("--compare", action="store_true")
     p.add_argument("--seed", type=int, default=12000); p.add_argument("--ski"); p.add_argument("--boots"); p.add_argument("--only", nargs="*"); p.add_argument("--sensors", nargs="*")
     p.add_argument("--loss", action="store_true"); p.add_argument("--filters", action="store_true")
+    p.add_argument("--truth", help="also write to this file what really was lost, and print it")
     a = p.parse_args()
+    if a.truth: TRUTH = a.truth; open(TRUTH, "w").close()
     if a.compare: sys.exit(rates.compare(a.folder, a.results, a.only))
     if a.ski or a.boots:
         import convert_real
@@ -192,3 +220,4 @@ if __name__ == "__main__":
     with multiprocessing.get_context("fork").Pool() as pool:
         pool.map(rates.work, [(a.folder, i, a.sensors or list(rates.SENSORS)) for i in range(len(rates.RIDES))], chunksize=1)
     print(len(rates.RIDES), "rides", len(a.sensors or rates.SENSORS), "sensors")
+    if a.truth: judge(a.truth)
