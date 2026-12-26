@@ -199,6 +199,19 @@ final class CoachTests: XCTestCase {
         XCTAssertNil(c.roll(1, t: 24))
     }
 
+    /// The turn after a delay is old, and so is the reason for the hint that waits for a straight section.
+    func testALateTurnEndsTheWaitingHint() {
+        let frame: (inout TurnMetrics) -> Void = { $0.aFrame = true; $0.edgeDifference = 14; $0.edgeSimilarity = 30; $0.parallelism = 50 }
+        for delay in [0.1, 1.5] {
+            var c = coach(frame)
+            _ = play(&c, from: 1, count: 21, frame)
+            let last = turn(21, frame)
+            XCTAssertNil(c.turn(last, t: 22, now: last.end + delay))
+            XCTAssertNil(c.roll(1, t: 22.1))
+            XCTAssertEqual(c.roll(1, t: 23)?.id, delay < 1 ? "aframe_run" : nil)
+        }
+    }
+
     func testSlowEdgeFollowsFocus() {
         let slow: (inout TurnMetrics) -> Void = { $0.maxEdge = 16; $0.earlyEdging = 10; $0.rollRate = 40 }
         var c = coach(slow)

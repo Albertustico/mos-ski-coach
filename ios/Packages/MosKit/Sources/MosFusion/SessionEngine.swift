@@ -31,7 +31,8 @@ public struct LiveState: Sendable {
     /// Turns of the row that is open now, 0...8. For "3 of 8", never a reason to stop or to go on.
     public internal(set) var scoreTurns = 0
     public var calibration: [Side: CalibrationStatus] = [:]
-    /// No pair of boot samples yet, or none for more than a second: the angles and g above are old and must not be shown as live.
+    /// No pair of boot samples yet, none for more than a second, or only ones that arrive later than that: the angles and g above are old
+    /// and must neither be shown as live nor lead to an announcement.
     public var stale = false { didSet { if stale { boots = nil } } }
     /// Orientation of both boots, 10 times a second, nil without current data and with the phone alone. `bootsTime` is when it was measured.
     public internal(set) var boots: BootPoses?
@@ -171,6 +172,8 @@ public final class SessionEngine {
     private var pauseGate = PauseGate()
     private var excludedUntil = -Double.infinity
     private var turns: [TurnMetrics] = [], jumps: [Jump] = [], track: [TrackPoint] = []
+    /// Times of the points in `track` that `trackWithoutBoots` has added.
+    private var silent: [Double] = []
     private var run = RunSummary()
     private var topBefore = 0.0         // top speed of the day before this run
     // the whole session with the phone, in case no descent is recognised
@@ -246,8 +249,22 @@ public final class SessionEngine {
     public var onFoot = false
     // MARK: inputs
 
-    public func sensor(_ received: [SensorSample], side: Side) -> [Event] {
+    /// s between a measurement and its arrival. Beyond it the values belong into the record and are no longer live, the same limit as in
+    /// `TurnMetrics.justEnded(at:)`.
+    public static let maxDelay = 1.0
+    /// A tone marks the moment itself, so it may be no later than both links may differ.
+    static let maxToneDelay = 0.3
+    /// Of the samples that are being processed, 0 if the caller does not know when they arrived.
+    private var delay = 0.0
+    private func note(arrival: Double?, of t: Double?) {
+        guard let arrival, let t else { delay = 0; return }
+        delay = arrival - t
+    }
+
+    /// `arrival`: when these samples came, on the clock of the samples. Late ones count for the run like any other.
+    public func sensor(_ received: [SensorSample], side: Side, arrival: Double? = nil) -> [Event] {
         guard !isPaused else { return [] }
+        note(arrival: arrival, of: received.last?.t)
         let (samples, frozenFrom) = freeze.check(received, side: side)
         if let frozenFrom { forget(from: frozenFrom, side: side) }
         if sides.open, let peak = samples.map(\.gyro.norm).max() { sides.peaks[side] = max(sides.peaks[side] ?? 0, peak) }
@@ -315,8 +332,9 @@ public final class SessionEngine {
     }
 
     /// Motion of the iPhone, only with `phone: true`.
-    public func phone(_ s: PhoneSample) -> [Event] {
+    public func phone(_ s: PhoneSample, arrival: Double? = nil) -> [Event] {
         guard !isPaused else { return [] }
+        note(arrival: arrival, of: s.t)
         if let from = skippedFrom { skipped += max(0, s.t - from); skippedFrom = nil }
         let b = motion.push(s, speed: phoneSpeed(at: s.t) ?? 0)
         if samples == 0 { all.start = s.t }
@@ -418,6 +436,7 @@ public final class SessionEngine {
     private func trackWithoutBoots(_ p: LocationFix) {
         guard live.stale, live.state == .run, p.t > track.last?.t ?? -.infinity else { return }
         track.append(TrackPoint(t: p.t, fix: p, speed: live.knownSpeed ?? -1, alt: height(at: p.t), live: live))
+        silent.append(p.t)
     }
 
     /// For the track, where 0 means unknown. The height from before a silence of the barometer belongs to another place.
@@ -539,7 +558,7 @@ public final class SessionEngine {
         // The mean of two angles on both sides of +-180 is near 0, so each boot has to be upright by itself.
         let upright = [l, r].allSatisfy { abs($0.roll) <= cfg.maxRoll && abs($0.pitch) <= cfg.maxPitch }
         let sure = [l, r].allSatisfy { $0.quality != .doubtful && !$0.timeDoubt && !$0.clipped }
-        if measured, upright, sure, !usesPhone, live.state == .run, let peak = apex.push(s) { events.append(.apex(peak)) }
+        if measured, upright, sure, !usesPhone, live.state == .run, let peak = apex.push(s), delay <= Self.maxToneDelay { events.append(.apex(peak)) }
         let edges = usesPhone ? (0, 0) : (s.edgeLeft, s.edgeRight)     // the phone knows nothing about the edges
         buffer.append(s)
         let before = segmenter.lastEdgeChange
@@ -556,7 +575,7 @@ public final class SessionEngine {
         // here and not only at the end of a turn, because a long gap leaves no turn behind
         if !usesPhone, run.start > 0, t - (lastPair ?? run.start) > cfg.bootGap { gaps.append((lastPair ?? run.start, t)) }
         lastPair = t
-        live.stale = false
+        live.stale = delay > Self.maxDelay
         live.signedLeft = usesPhone ? 0 : s.left.roll - s.beta
         live.signedRight = usesPhone ? 0 : s.right.roll - s.beta
         live.edgeLeft = edges.0
@@ -585,11 +604,16 @@ public final class SessionEngine {
             lastTrack = t
             rolls.append(RollRow(t: t, phi: s.meanRoll))
             rolls.removeAll { t - $0.t > 10 }
-            if !usesPhone { live.boots = poses(s); live.bootsTime = t }
+            let boots = usesPhone ? nil : poses(s)
+            if !live.stale, let boots { live.boots = boots; live.bootsTime = t }
             if let f = fix {
                 let p = TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.knownSpeed ?? -1, alt: height(at: t),
-                                   edgeLeft: edges.0, edgeRight: edges.1, g: s.g, fixTime: f.t, accuracy: f.accuracy, boots: live.boots)
-                if live.state == .run { track.append(p) }
+                                   edgeLeft: edges.0, edgeRight: edges.1, g: s.g, fixTime: f.t, accuracy: f.accuracy, boots: boots)
+                if live.state == .run {
+                    // the boots were late, not silent: their points take the place of those that only knew the position
+                    while let last = track.last, last.t >= t, last.t - t < 60, silent.last == last.t { track.removeLast(); silent.removeLast() }
+                    track.append(p)
+                }
                 if usesPhone, allTrack.count < 36000 { allTrack.append(p) }     // one hour
             }
         }
@@ -909,7 +933,7 @@ public final class SessionEngine {
     private func finishRun(at t: Double, _ events: inout [Event]) {
         defer {
             missingData = false; gaps = []; stops = []; pausedAt = nil; pauseGate = PauseGate(); excludedUntil = -.infinity
-            turns = []; jumps = []; track = []; faulty = []; lastAgainst = nil
+            turns = []; jumps = []; track = []; silent = []; faulty = []; lastAgainst = nil
             run = RunSummary()
             live.turns = 0
             live.score = nil; live.scoreTurns = 0
