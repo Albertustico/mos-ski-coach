@@ -121,7 +121,7 @@ final class TurnBenchTests: XCTestCase {
             now = number(o)
             var kind = Int(b[o + 8])
             o += 9
-            if both, kind < 2 || kind > 3 {
+            if both, kind < 2 || kind == 4 || kind == 5 {
                 guard (kind >= 4) == asked else { o += 88; continue }
                 kind %= 4
             }
@@ -130,6 +130,18 @@ final class TurnBenchTests: XCTestCase {
                 if let p = MosProtocol.decodeImu(Data(b[o..<(o + 88)])) {
                     let side: Side = kind == 0 ? .left : .right
                     let samples = recovery[kind].accept(clocks[kind].align(p, arrival: now))
+                    engine.health.add(samples, side: side, arrival: now)
+                    take(engine.sensor(samples, side: side))
+                }
+                o += 88
+            case 6, 7:
+                // An adapter that hands on every value with its own time (wit.py --loss), so without clock and recovery. Byte 7 tells which there are.
+                var body = Array(b[o..<(o + 88)])
+                let mask = body[7], side: Side = kind == 6 ? .left : .right
+                body[7] = 4
+                if let p = MosProtocol.decodeImu(Data(body)) {
+                    var samples = p.samples.indices.filter { mask & (1 << $0) != 0 }.map { p.samples[$0] }
+                    if mask & 16 != 0 { for i in samples.indices { samples[i].vibration = nil } }
                     engine.health.add(samples, side: side, arrival: now)
                     take(engine.sensor(samples, side: side))
                 }

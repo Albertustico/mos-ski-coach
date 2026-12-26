@@ -28,6 +28,20 @@ for f, cut in ((100, 42), (200, 98)):
     W[n + "_air_lost1_angle"] = W[n] | dict(true=true, lost=.01, angle=True)
     W[n + "_air_naive"] = W[n] | dict(true=true, naive=True)        # counts with the rate from the data sheet
 for n in ("wit100_42", "wit104_42", "wit200_98"): W[n + "_lost02"] = W[n] | dict(lost=.002)      # as if every value carried its number
+# --loss: what a lost bundle costs. "each": the values are handed on one by one, so that a hole is as long as it was, and not whole packets of four.
+# "carry": the attitude is turned on through the hole with the mean of the rates measured before and after it; these values are used for nothing else and not handed on.
+L = {"wit200_98": W["wit200_98"], "wit200_98_air": W["wit200_98_air"], "wit100_20": W["wit100_20"]}
+for n, a in (("wit200_98", {}), ("wit200_98_air", {}), ("wit100_20", {})):
+    for k, share in (("20s", .002), ("60s", .04 / 60), ("180s", .04 / 180)):
+        L[f"{n}_{k}"] = L[n] | dict(lost=share)
+        L[f"{n}_{k}_each"] = L[n] | dict(lost=share, each=True)
+        L[f"{n}_{k}_carry"] = L[n] | dict(lost=share, each=True, carry=True)
+# --filters: the same rate with other filters. "calm": today's sensor on a ski that does not shake (everything above 10 Hz taken out, without delay)
+F = {"calm": dict(calm=10)}
+for f, cuts in ((100, (10, 20, 42, 98)), (200, (10, 20, 42, 98, 188, None))):
+    for cut in cuts: F[f"wit{f}_{cut or 'none'}"] = dict(rate=f, filter=cut)
+for f, cut in ((100, 20), (100, 42), (200, 98)): F[f"wit{f}_{cut}_first"] = dict(rate=f, filter=cut, order=1)
+F["wit100_20_angle"] = dict(rate=100, filter=20, angle=True)
 BUNDLE = .04                                                        # s
 WAIT = .085                                                         # s: values are handed on evenly instead of in lumps. The app must know this constant delay, so it is
                                                                     # taken out here again; every hint would come that much later
@@ -72,12 +86,39 @@ class Clock:
     def at(self, i): return self.line[1] + (i - self.line[0]) * self.p
 
 
+def first(v, hertz):
+    """A filter of first order."""
+    s = 1j * np.fft.rfftfreq(len(v), 1 / HZ) / hertz
+    return np.fft.irfft(np.fft.rfft(v - v[0], axis=0) / (s + 1)[:, None], len(v), axis=0) + v[0]
+
+
+def through(told, x, m, rate):
+    """The attitude also through the holes. Returns the rows of the fusion for the values that were received, and where the vibration is incomplete."""
+    n = np.maximum(np.round(np.diff(told) * rate).astype(int) - 1, 0)
+    n[n > .1 * rate] = 0
+    where = np.arange(len(told)) + np.concatenate([[0], np.cumsum(n)])
+    full = np.interp(np.arange(where[-1] + 1), where, told)
+    y = rates.between(full, told, x)
+    for i in np.flatnonzero(n):                                     # one value is mostly shaking, so the mean of as many before and after as are missing
+        k = n[i]; before, after = x[max(0, i + 1 - k):i + 1].mean(0), x[i + 1:i + 1 + k].mean(0)
+        y[where[i] + 1:where[i + 1]] = before + (after - before) * (np.arange(1, k + 1) / (k + 1))[:, None]
+    f = rates.fusion(np.column_stack([full, y, m[np.searchsorted(where, np.arange(where[-1] + 1), "right") - 1]]), rate)
+    window = round(rate / 4)
+    made = np.ones(len(full), bool); made[where] = False
+    part = np.add.reduceat(made, np.arange(0, len(full), window)) > 0
+    word = (where + 1) // window - 1                                # the window the vibration word comes from
+    return f[where], (word >= 0) & part[np.maximum(word, 0)]
+
+
 def measure(ride, side, c):
+    if c.get("calm"):                                               # there and back, so without delay
+        v = rates.lowpass(rates.lowpass(ride["v"][side], c["calm"])[::-1], c["calm"])[::-1]
+        return measure_rates(ride | dict(v=[v, v]), side, c)
     if "rate" not in c: return measure_rates(ride, side, c)
     t, v, mode = ride["t"][side], ride["v"][side], ride["mode"][side]
     rng = np.random.default_rng([7, side, len(t)])
     v = np.clip(v, *(s * np.array([16 * G] * 3 + [2000 * RAD] * 3) for s in (-1, 1)))
-    slow = rates.lowpass(v, c["filter"])
+    slow = v if c["filter"] is None else first(v, c["filter"]) if c.get("order") == 1 else rates.lowpass(v, c["filter"])
     # both sensors run at a slightly different rate, 0.05 % apart
     rate = c.get("true", c["rate"]) * (1 + (.00025 if side else -.00025) * ("true" in c))
     at = np.arange(t[0], t[-1], 1 / rate)
@@ -101,7 +142,9 @@ def measure(ride, side, c):
         told = np.array(told)
     else: told, arrival = at[keep], arrival[here]
     x, m = x[keep], m[keep]
-    f = rates.fusion(np.column_stack([told, x, m]), rate)
+    partial = np.zeros(len(told), bool)
+    if c.get("carry"): f, partial = through(told, x, m, rate)
+    else: f = rates.fusion(np.column_stack([told, x, m]), rate)
     q = (inside[:n * size][keep] if inside is not None else f[:, :4]).copy()
     q[1:] *= np.cumprod(np.where((q[1:] * q[:-1]).sum(1) < 0, -1, 1))[:, None]
     # to the 104 values per second that the app works with
@@ -115,22 +158,27 @@ def measure(ride, side, c):
     quiet = np.linalg.norm(y[:, :3], axis=1) < .3 * G
     out, free = [], 0.0
     for k in range(0, len(grid), 4):
-        if hole[k:k + 4].any(): continue                            # nothing is made up; the app may bridge one packet by its own rules
+        given = ~hole[k:k + 4]
+        if not given.any() or not (given.all() or c.get("each")): continue                            # nothing is made up; the app may bridge one packet by its own rules
         body = raw[k:k + 4].copy(); w = int(f[j[k + 3], 6])
         for b in range(16): body[b // 4, b % 4] = (body[b // 4, b % 4] & ~1) | (w >> b & 1)
         flags = 128 | (f[j[k:k + 4], 4] > 0).all() | (f[j[k + 3], 5] > 0) << 1 | quiet[k:k + 4].any() << 2
         free = max(free, arrival[j[k + 3] // size], grid[k + 3] + WAIT)
+        if c.get("each"):                                           # kinds 6 and 7 of TurnBenchTests: which values there are, 16 = the vibration is not known
+            mask = int((given * (1, 2, 4, 8)).sum()) | 16 * bool(partial[j[k + 3]])
+            out.append((free - WAIT + .01, side + 6, struct.pack("<HIBB", k // 4 & 0xFFFF, int(round(grid[k] * 1000)), flags, mask) + body.tobytes())); continue
         out.append((free - WAIT + .01, side + 4, struct.pack("<HIBB", k // 4 & 0xFFFF, int(round(grid[k] * 1000)), flags, 4) + body.tobytes()))
     return out
 
 
 rates.measure = measure
-rates.SENSORS = {k: rates.SENSORS[k] for k in ("base", "early", "m5")} | W
+rates.SENSORS = {k: rates.SENSORS[k] for k in ("base", "early", "m5")} | (L if "--loss" in sys.argv else F if "--filters" in sys.argv else W)
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("folder"); p.add_argument("results", nargs="?"); p.add_argument("--compare", action="store_true")
     p.add_argument("--seed", type=int, default=12000); p.add_argument("--ski"); p.add_argument("--boots"); p.add_argument("--only", nargs="*"); p.add_argument("--sensors", nargs="*")
+    p.add_argument("--loss", action="store_true"); p.add_argument("--filters", action="store_true")
     a = p.parse_args()
     if a.compare: sys.exit(rates.compare(a.folder, a.results, a.only))
     if a.ski or a.boots:
