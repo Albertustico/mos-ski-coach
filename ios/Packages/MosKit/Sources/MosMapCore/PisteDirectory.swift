@@ -35,6 +35,7 @@ public struct PisteDirectory: Sendable {
     private let pisteCounts: [Int]
     /// What `search` compares with, in the order of `entries`: folding 14000 names takes too long for every letter that is typed.
     private let folded: [(ref: String, text: String)]
+    private let foldedAreas: [String]
 
     private struct Segment: Sendable {
         var entry: Int32
@@ -98,8 +99,9 @@ public struct PisteDirectory: Sendable {
         for e in list where !e.isLift && e.isNamed { if let a = e.area { counts[a] += 1 } }
         pisteCounts = counts
         folded = list.map { e in
-            (Self.fold(e.ref), Self.fold("\(e.ref) \(e.name) \(e.area.map { file.areas[$0].name } ?? "")"))
+            (Self.fold(e.ref), Self.searchable("\(e.ref) \(e.name) \(e.area.map { file.areas[$0].name } ?? "")"))
         }
+        foldedAreas = areas.map { Self.searchable($0.name) }
     }
 
     private static func column(_ lon: Double) -> Int { Int((lon / cellLon).rounded(.down)) }
@@ -141,17 +143,46 @@ public struct PisteDirectory: Sendable {
         s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "de_AT"))
     }
 
+    /// "Sölden" as somebody types it without an umlaut: "soelden".
+    private static func spelled(_ s: String) -> String {
+        fold([("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")].reduce(s.lowercased().precomposedStringWithCanonicalMapping) {
+            $0.replacingOccurrences(of: $1.0, with: $1.1)
+        })
+    }
+
+    /// Both spellings. Only to compare with, a name is always shown as it is written on the map.
+    private static func searchable(_ s: String) -> String {
+        let name = s.replacingOccurrences(of: "\u{200B}", with: "").replacingOccurrences(of: "Sankt ", with: "St. ")
+        let plain = fold(name), long = spelled(name)
+        return plain == long ? plain : plain + "\n" + long
+    }
+
+    private static func words(_ text: String) -> [[String]] {
+        text.replacingOccurrences(of: "\u{200B}", with: "").split(whereSeparator: \.isWhitespace)
+            .map(String.init).map { fold($0) == "sankt" ? ["st."] : [fold($0), spelled($0)] }
+    }
+
+    private static func has(_ words: [[String]], in text: String) -> Bool { words.allSatisfy { $0.contains { text.contains($0) } } }
+
+    /// Areas with every word of `text` in their name, sorted by name.
+    public func searchAreas(_ text: String) -> [Int] {
+        let words = Self.words(text)
+        guard !words.isEmpty else { return [] }
+        return areas.indices.filter { Self.has(words, in: foldedAreas[$0]) }
+            .sorted { areas[$0].name.localizedStandardCompare(areas[$1].name) == .orderedAscending }
+    }
+
     /// Named pistes and lifts. Every word of `text` has to be in the number, the name or the area; an exact number comes
     /// first. With an empty text everything of `area`, sorted by number.
     public func search(_ text: String, area: Int? = nil, lifts: Bool? = nil, limit: Int = .max) -> [Entry] {
-        let words = Self.fold(text).split(separator: " ").map(String.init)
+        let words = Self.words(text)
         if words.isEmpty && area == nil { return [] }
         let hits = entries.filter { e in
             guard e.isNamed, area == nil || e.area == area, lifts == nil || e.isLift == lifts else { return false }
             if words.isEmpty { return true }
-            return words.allSatisfy { folded[e.id].text.contains($0) }
+            return Self.has(words, in: folded[e.id].text)
         }
-        let exact = words.joined(separator: " ")
+        let exact = words.map { $0[0] }.joined(separator: " ")
         return Array(hits.sorted { a, b in
             let x = folded[a.id].ref == exact, y = folded[b.id].ref == exact
             if x != y { return x }
@@ -298,7 +329,7 @@ public struct PisteDirectory: Sendable {
             fixes.append((p.fixTime ?? p.t, p.lat, p.lon))
         }
         guard let first = fixes.first, let last = fixes.last, first.t <= start + Self.maxFixGap, last.t >= end - Self.maxFixGap,
-              zip(fixes, fixes.dropFirst()).allSatisfy({ $1.t - $0.t <= Self.maxFixGap }) else { return nil }
+              zip(fixes, fixes.dropFirst()).allSatisfy({ $1.t > $0.t && $1.t - $0.t <= Self.maxFixGap }) else { return nil }
         var piste: Int?
         for f in fixes {
             let around = near(f.lat, f.lon, 150).filter { !entries[$0.key].isLift }.sorted { $0.value < $1.value }

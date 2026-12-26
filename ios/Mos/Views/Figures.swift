@@ -277,7 +277,7 @@ enum TraceKind: String, CaseIterable, Hashable {
     }
     var definition: String {
         switch self {
-        case .altitude: return "Height from the barometer of the iPhone, set to sea level with GPS."
+        case .altitude: return "Height from the barometer of the iPhone, set to sea level with GPS. If the barometer is silent, from GPS alone, which is less exact."
         case .speed: return "Speed from GPS. Where the signal was missing the line has a gap."
         case .force: return "Acceleration at the boots, or in your pocket with the iPhone alone. 1 g is standing still."
         }

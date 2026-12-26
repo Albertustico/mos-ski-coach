@@ -116,6 +116,17 @@ final class PisteDirectoryTests: XCTestCase {
         let skiwelt = try XCTUnwrap(d.areas.firstIndex { $0.name.hasPrefix("SkiWelt") })
         XCTAssertGreaterThan(d.pisteCount(area: skiwelt), 50)
         XCTAssertFalse(d.search("hohe salve").isEmpty)
+        // with and without umlauts, and the area itself, also one without a line
+        func area(_ text: String) -> [String] { d.searchAreas(text).map { d.areas[$0].name } }
+        for text in ["Sölden", "solden", "Soelden", "SO\u{0308}LDEN"] { XCTAssertTrue(area(text).contains("Sölden"), text) }
+        XCTAssertEqual(d.search("Soelden").map(\.id), d.search("Sölden").map(\.id))
+        XCTAssertEqual(area("aflenzer buergeralm"), ["Aflenzer Bürgeralm"])
+        for i in d.areas.indices { XCTAssertTrue(d.searchAreas(d.areas[i].name).contains(i), d.areas[i].name) }
+        XCTAssertEqual(area("grossglockner"), area("Großglockner"))
+        XCTAssertFalse(area("grossglockner").isEmpty)
+        XCTAssertEqual(area("sankt anton"), area("St. Anton"))
+        XCTAssertEqual(area(" "), [])
+        XCTAssertEqual(area("xyzzy"), [])
         // N193: areas without an assigned line are listed too
         XCTAssertGreaterThan(Set(d.areas.map(\.name)).count, 360)
     }
