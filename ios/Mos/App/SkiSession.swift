@@ -21,6 +21,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         }
     }
     private var flusher: DispatchSourceTimer?
+    /// After STOP and after each `retryJournal`: whether every run, turn and point of the recording is in the journal.
     var onCommit: (@MainActor (Bool) -> Void)?
     /// Whether the journal takes what is recorded. Told only when that changes.
     var onJournal: (@MainActor (Bool) -> Void)?
@@ -267,15 +268,24 @@ final class SkiSession: NSObject, @unchecked Sendable {
             }
             flusher?.cancel()
             flusher = nil
-            flushJournal()
-            journal = nil
-            let ok = !writeFailed
-            main { $0.onCommit?(ok) }
+            closeJournal()
             engine = nil
             let live = LiveState()
             main { $0.onLive?(live, nil) }
         }
     }
+
+    /// Lets go of the journal only when the disk has taken all of it: what it still holds is nowhere else.
+    private func closeJournal() {
+        flushJournal()
+        let ok = journal?.holdsRecords != true
+        if ok { journal = nil }
+        main { $0.onCommit?(ok) }
+    }
+    /// After STOP, as long as `onCommit` tells false.
+    func retryJournal() { queue.async { [self] in if engine == nil, journal != nil { closeJournal() } } }
+    /// The database has the runs now.
+    func dropJournal() { queue.async { [self] in if engine == nil { journal = nil } } }
 
     /// Pause by hand. The open run is closed and saved like at the end of a descent. GPS and sensors stay connected,
     /// but nothing of what they send is recorded.
