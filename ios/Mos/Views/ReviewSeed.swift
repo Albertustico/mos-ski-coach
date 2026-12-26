@@ -130,6 +130,10 @@ import SwiftData
     /// Same way as a file from another iPhone.
     static func addFriends(_ model: AppModel) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("review_crew.json")
+        // with the kind of turns of the rider, other kinds are not ranked together
+        model.updateCrew()
+        let group = model.crew.first(where: model.isMe)?.msiGroup
+        let friends = friends.map { f in var f = f; f.msiGroup = group ?? f.msiGroup; return f }
         guard let data = try? CrewEntry.encode(friends), (try? data.write(to: url, options: .atomic)) != nil else { return }
         if let checked = try? model.readCrew(url) { model.addFriends(checked) }
     }

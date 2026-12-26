@@ -173,23 +173,29 @@ final class MapFileTests: XCTestCase {
     func testPistesArePaleAndThinOnTheDayMapUnlessAskedForInFull() throws {
         let u = URL(fileURLWithPath: "/m/x.pmtiles")
         let files = StyleBuilder.Files(base: u, austria: u, ski: u, contours: u)
-        func paint(_ id: String, daylight: Bool, full: Bool) throws -> [String: Any] {
+        func layers(daylight: Bool, full: Bool) throws -> [[String: Any]] {
             let data = try StyleBuilder.build(template: try template, files: files, glyphs: "asset://g", daylight: daylight, fullPistes: full)
             let style = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-            let layers = try XCTUnwrap(style["layers"] as? [[String: Any]])
-            return try XCTUnwrap(layers.first { $0["id"] as? String == id }?["paint"] as? [String: Any])
+            return try XCTUnwrap(style["layers"] as? [[String: Any]])
+        }
+        func paint(_ id: String, daylight: Bool, full: Bool) throws -> [String: Any] {
+            try XCTUnwrap(try layers(daylight: daylight, full: full).first { $0["id"] as? String == id }?["paint"] as? [String: Any])
         }
         /// Width at zoom 13, the stops are zoom and width in turn.
         func width(_ paint: [String: Any]) throws -> Double {
             try XCTUnwrap((paint["line-width"] as? [Any])?[6] as? NSNumber).doubleValue
         }
-        for id in ["runs", "runs_halo"] {
-            let pale = try paint(id, daylight: true, full: false), full = try paint(id, daylight: true, full: true)
-            XCTAssertNotNil(pale["line-opacity"])
-            XCTAssertNil(full["line-opacity"])
-            XCTAssertNil(try paint(id, daylight: false, full: false)["line-opacity"])
-            XCTAssertLessThan(try width(pale), try width(full), id)
+        let pale = try paint("runs", daylight: true, full: false), full = try paint("runs", daylight: true, full: true)
+        XCTAssertNil(full["line-opacity"])
+        XCTAssertNil(try paint("runs", daylight: false, full: false)["line-opacity"])
+        XCTAssertLessThan(try width(pale), try width(full))
+        // every piste is one line by day, a black one no wider than a red one; the dark map needs a light edge around it
+        func lines(daylight: Bool, full: Bool) throws -> [String] {
+            try layers(daylight: daylight, full: full).filter { $0["source-layer"] as? String == "runs" && $0["type"] as? String == "line" }.compactMap { $0["id"] as? String }
         }
+        XCTAssertEqual(try lines(daylight: true, full: false), ["runs"])
+        XCTAssertEqual(try lines(daylight: true, full: true), ["runs"])
+        XCTAssertEqual(try lines(daylight: false, full: false), ["runs_halo", "runs"])
         XCTAssertEqual(try paint("runs", daylight: true, full: false)["line-opacity"] as? Double, 0.4)
     }
 
