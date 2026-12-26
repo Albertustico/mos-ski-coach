@@ -1,0 +1,7 @@
+description: Motion sensor of the ALTO boot sensor, driven by src/lsm6dsox.h
+compatible: "alto,imu"
+include: spi-device.yaml
+properties:
+  int1-gpios:
+    type: phandle-array
+    required: true

@@ -1,0 +1,6 @@
+board:
+  name: alto_a1
+  full_name: ALTO boot sensor A1 (draft, never built)
+  vendor: alto
+  socs:
+  - name: nrf52832

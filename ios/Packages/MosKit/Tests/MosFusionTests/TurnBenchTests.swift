@@ -21,7 +21,14 @@ final class TurnBenchTests: XCTestCase {
                  "rotation": m.rotationDPS ?? -1, "wedge": m.wedge == true ? 1 : 0, "drift": m.drift == true ? 1 : 0, "aFrame": m.aFrame ? 1 : 0]
         if let b = m.bootTurn { v["bootTurn"] = b }
         if let h = m.heldEdge { v["heldEdge"] = h }
-        if let p = m.prediction { v["band"] = p.highBand }
+        if let p = m.prediction {
+            v["band"] = p.highBand
+            v["snow"] = p.surface.flatMap { Surface.allCases.firstIndex(of: $0) }.map(Double.init) ?? -1
+            v["chopped"] = p.chopped.map { $0 ? 1 : 0 } ?? -1
+        }
+        if let x = m.syncMS { v["sync"] = Double(x) }
+        if let x = m.transitionMS { v["transition"] = Double(x) }
+        if let x = m.engagementMS { v["engagement"] = Double(x) }
         if let q = m.quality { v["balance"] = q.balance; v["edging"] = q.edging; v["rotary"] = q.rotary; v["rhythm"] = q.rhythm; v["iq"] = Double(q.iq) }
         return v
     }
@@ -36,6 +43,7 @@ final class TurnBenchTests: XCTestCase {
         var doubt = 0.0                     // s with "one sensor sits crooked"
         var kept: [Double] = []             // starts of the turns that ended up in a run
         var runs: [[String: Double]] = []
+        var jumps: [[Double]] = []          // take-off, time in the air
         var roll: [[Double]] = []           // 10 Hz: time, left, right
     }
 
@@ -92,6 +100,7 @@ final class TurnBenchTests: XCTestCase {
                     r.axis[s.rawValue, default: []].append(m.rBS.array)
                 case .slipped: r.slips += 1
                 case .apex: r.peaks += 1
+                case .jump(let j): r.jumps.append([j.t, j.airTime])
                 case .runFinished(let run):
                     r.kept += run.turns.map(\.start)
                     // what the run says in the end counts: a rating may have been taken back

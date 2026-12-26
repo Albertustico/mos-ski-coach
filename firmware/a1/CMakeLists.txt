@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.20.0)
+list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
+list(APPEND DTS_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(alto_a1 LANGUAGES C CXX)
+target_sources(app PRIVATE src/main.cpp)
+target_compile_options(app PRIVATE -Wno-unused-variable)
+if(NOT BOARD MATCHES alto_a1)
+  # the simulated board, see tests/radio
+  target_include_directories(app PRIVATE tests tests/radio $ENV{BSIM_COMPONENTS_PATH}/libUtilv1/src/ $ENV{BSIM_COMPONENTS_PATH}/libPhyComv1/src/)
+endif()
