@@ -150,7 +150,7 @@ public final class SessionEngine {
     private var rolls: [RollRow] = []
 
     private var fix: LocationFix?           // last position, with or without a speed
-    private var counted: LocationFix?       // up to here the way is in the distance
+    private var counted: LocationFix?       // up to here the way is in the distance, nil after a gap or a jump
     private var speeds: [Double] = []
     private var now = -Double.infinity      // latest time of any input
     private var startedFromStop = false
@@ -345,6 +345,7 @@ public final class SessionEngine {
         guard usesPhone, samples > 0 else { return nil }
         var s = RunSummary.phone(turns: allTurns, config: cfg)
         s.start = all.start; s.end = all.end
+        if skipped > 0 { s.paused = skipped }
         s.topSpeed = all.topSpeed; s.distance = all.distance; s.descent = all.descent
         s.phone?.manual = true
         return FinishedRun(summary: s, turns: allTurns, jumps: [], track: allTrack)
@@ -352,6 +353,12 @@ public final class SessionEngine {
 
     public func location(_ p: LocationFix) -> [Event] {
         guard !isPaused else { return [] }
+        if let old = fix {
+            // Repeated or overtaken by a later one. Further back than any delay it is another clock, and everything after it still counts.
+            guard p.t > old.t || old.t - p.t >= GPSLink.maxGap else { return [] }
+            // Judged by the last position and not by `counted`: without a speed that one stays behind until the way is longer than its error.
+            if !GPSLink.connected(old, p) { counted = nil }
+        }
         guard p.speed >= 0, p.speed <= cfg.maxPlausibleSpeed else {
             speeds = []
             live.knownSpeed = nil

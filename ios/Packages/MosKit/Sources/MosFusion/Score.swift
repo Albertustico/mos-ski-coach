@@ -93,6 +93,11 @@ public struct RunSummary: Codable, Equatable, Sendable {
     /// The rider should be asked. Not true any more after a no.
     public var needsConfirmation: Bool { confirmed == nil && !countsInTotals }
     public var start = 0.0, end = 0.0
+    /// s between `start` and `end` in which the recording was paused by hand. Both stay the real times, the replay needs them. nil: none,
+    /// or saved before this was known.
+    public var paused: Double?
+    /// The time to show as duration and to calculate with.
+    public var activeSeconds: Double { max(0, end - start - (paused ?? 0)) }
     public var turnCount = 0
     public var medianEdge = 0.0, maxEdge = 0.0
     public var medianEdgeLeftTurns = 0.0, medianEdgeRightTurns = 0.0
