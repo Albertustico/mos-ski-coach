@@ -1,17 +1,20 @@
 import Foundation
 
 /// Header of a PMTiles v3 archive. A file that was cut off or is not a map must never replace a working one,
-/// and MapLibre must not be pointed at it. Loading and importing use this one check. It reads the header and the start of
-/// the root directory, not the tiles, so it does not prove that every tile can be drawn.
+/// and MapLibre must not be pointed at it. Loading and importing use this one check. It reads the header and the
+/// whole root directory, not the other directories and the tiles, so it does not prove that every tile can be drawn.
 public struct PMTilesFile: Equatable, Sendable {
-    public enum Problem: Error, Equatable, Sendable { case unreadable, notAMap, version(Int), cutOff, wrongTiles, compression }
+    public enum Problem: Error, Equatable, Sendable { case unreadable, notAMap, version(Int), cutOff, wrongTiles, compression, damaged }
 
     public static let headerLength = 127
     /// The specification keeps the root directory inside the first 16 KiB.
     static let rootLimit: UInt64 = 16384
     public let minZoom, maxZoom: Int
     public let west, south, east, north: Double
-    let rootOffset: Int, rootIsGzip: Bool
+    /// More than this is not unpacked. A limit of this check, not of the format: 16 KiB of real directories make far less.
+    static let rootRoom = 4 << 20
+    let root: Range<Int>, rootIsGzip: Bool
+    let leafLength, tilesLength: UInt64
 
     /// `size` is the length of the complete file.
     public init(header: Data, size: Int) throws {
@@ -36,7 +39,7 @@ public struct PMTilesFile: Equatable, Sendable {
         guard b[99] == 1 else { throw Problem.wrongTiles }      // 1 = vector tiles, the style has only those
         // 1 = none, 2 = gzip. The directories must say which, an unknown one cannot be read.
         guard b[97] == 1 || b[97] == 2, b[98] <= 2 else { throw Problem.compression }
-        rootOffset = Int(number(8, 8)); rootIsGzip = b[97] == 2
+        root = Int(number(8, 8))..<Int(number(8, 8) + number(16, 8)); leafLength = number(48, 8); tilesLength = number(64, 8); rootIsGzip = b[97] == 2
         func degrees(_ at: Int) -> Double { Double(Int32(bitPattern: UInt32(number(at, 4)))) / 1e7 }
         minZoom = Int(b[100]); maxZoom = Int(b[101])
         west = degrees(102); south = degrees(106); east = degrees(110); north = degrees(114)
@@ -49,9 +52,45 @@ public struct PMTilesFile: Equatable, Sendable {
         defer { try? file.close() }
         try file.seek(toOffset: 0)
         try self.init(header: file.read(upToCount: Self.headerLength) ?? Data(), size: Int(size))
-        guard rootIsGzip else { return }
-        try file.seek(toOffset: UInt64(rootOffset))
-        guard try file.read(upToCount: 2) == Data([0x1F, 0x8B]) else { throw Problem.notAMap }
+        try file.seek(toOffset: UInt64(root.lowerBound))
+        guard let stored = try file.read(upToCount: root.count), stored.count == root.count,
+              let directory = rootIsGzip ? Gzip.unpack(stored, limit: Self.rootRoom) : stored, isDirectory([UInt8](directory)) else { throw Problem.damaged }
+    }
+
+    /// Whether the entries can be read, are in order and point into the file.
+    private func isDirectory(_ b: [UInt8]) -> Bool {
+        var at = 0
+        func next() -> UInt64? {
+            var v: UInt64 = 0
+            for shift in stride(from: UInt64(0), to: 64, by: 7) {
+                guard at < b.count else { return nil }
+                let byte = b[at]
+                at += 1
+                if shift == 63, byte > 1 { return nil }
+                v |= UInt64(byte & 0x7F) << shift
+                if byte < 0x80 { return v }
+            }
+            return nil
+        }
+        // every entry takes at least 4 bytes
+        guard let n = next(), n > 0, n <= UInt64(b.count / 4) else { return false }
+        func column() -> [UInt64]? {
+            var all: [UInt64] = []
+            for _ in 0..<n { guard let v = next() else { return nil }; all.append(v) }
+            return all
+        }
+        guard let steps = column(), let runs = column(), let lengths = column(), let offsets = column(), at == b.count else { return false }
+        var id: UInt64 = 0, end: UInt64 = 0
+        for i in steps.indices {
+            let (sum, over) = id.addingReportingOverflow(steps[i])
+            guard !over, i == 0 || steps[i] > 0, lengths[i] > 0, offsets[i] > 0 || i > 0 else { return false }
+            id = sum
+            // 0 means right after the entry before
+            let offset = offsets[i] == 0 ? end : offsets[i] - 1, room = runs[i] == 0 ? leafLength : tilesLength
+            guard offset <= room, lengths[i] <= room - offset else { return false }
+            end = offset + lengths[i]
+        }
+        return true
     }
 
     public func covers(lat: Double, lon: Double) -> Bool { (south...north).contains(lat) && (west...east).contains(lon) }

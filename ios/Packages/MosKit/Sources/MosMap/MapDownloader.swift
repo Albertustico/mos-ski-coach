@@ -127,8 +127,8 @@ private final class Relay: NSObject, URLSessionDownloadDelegate, @unchecked Send
             return
         }
         do { _ = try PMTilesFile(contentsOf: location) } catch {
-            failure[downloadTask.taskIdentifier] = error as? PMTilesFile.Problem == .cutOff
-                ? "The downloaded map is incomplete. The old map stays in place." : "The downloaded file is not a map. The old map stays in place."
+            failure[downloadTask.taskIdentifier] = [.cutOff, .damaged].contains(error as? PMTilesFile.Problem)
+                ? "The downloaded map is incomplete or damaged. The old map stays in place." : "The downloaded file is not a map. The old map stays in place."
             return
         }
         // the temporary file disappears after this method returns
