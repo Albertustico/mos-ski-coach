@@ -229,6 +229,8 @@ public struct DataTransfer: Sendable {
         private var journal: RunJournal?, records = [(recording: Int64, record: Int64)](), first = [Int64: Date](), numbers = [Int64: Int]()
         private var list = [(run: TransferRun, said: Said)]()
         private var cutOff: Bool?
+        /// Cut off, and only in single rows of the journal.
+        private var unfinished = [(recording: Int64, entry: RunJournal.Entry)]()
 
         init(_ source: Source) {
             switch source {
@@ -243,7 +245,7 @@ public struct DataTransfer: Sendable {
             if let u = url {
                 url = nil
                 name = u.path
-                if cutOff != nil { let j = try RunJournal(reading: u); journal = j; records = try j.finishedRuns().reversed() } else { backup = try BackupFile.Reader(u) }
+                if cutOff != nil { let j = try RunJournal(reading: u); journal = j; records = try j.finishedRuns().reversed(); if cutOff == true { unfinished = try j.unfinishedRuns().reversed() } } else { backup = try BackupFile.Reader(u) }
             }
             if let backup {
                 while let (kind, data) = try backup.next() {
@@ -258,16 +260,20 @@ public struct DataTransfer: Sendable {
                         if cutOff == true { continue }      // counted among the others
                         return (nil, Said())
                     }
-                    let m = e.mark, begun = first[r.recording] ?? m.start, n = (numbers[r.recording] ?? 0) + 1
-                    first[r.recording] = begun; numbers[r.recording] = n
-                    if e.cutOff != cutOff { continue }
-                    return (TransferRun(session: "journal \(name) \(r.recording)", sessionStart: begun, sessionEnd: nil, number: n, start: m.start, end: m.end, summary: e.run.summary,
-                                        // a new ID at every reading would make another run of it each time
-                                        stored: StoredRun.data(e.run.summary, id: e.id, zone: e.zone), track: StoredRun.data(e.run.track), turns: e.run.turns.map(TransferRun.Turn.init)), Said())
+                    let run = transferred(e, of: r.recording)
+                    if e.cutOff == cutOff { return (run, Said()) }
                 }
-                return nil
+                return unfinished.popLast().map { (transferred($0.entry, of: $0.recording), Said()) }
             }
             return list.popLast().map { ($0.run, $0.said) }
+        }
+
+        private mutating func transferred(_ e: RunJournal.Entry, of recording: Int64) -> TransferRun {
+            let m = e.mark, begun = first[recording] ?? m.start, n = (numbers[recording] ?? 0) + 1
+            first[recording] = begun; numbers[recording] = n
+            return TransferRun(session: "journal \(name) \(recording)", sessionStart: begun, sessionEnd: nil, number: n, start: m.start, end: m.end, summary: e.run.summary,
+                               // a new ID at every reading would make another run of it each time
+                               stored: StoredRun.data(e.run.summary, id: e.id, zone: e.zone), track: StoredRun.data(e.run.track), turns: e.run.turns.map(TransferRun.Turn.init))
         }
     }
 
