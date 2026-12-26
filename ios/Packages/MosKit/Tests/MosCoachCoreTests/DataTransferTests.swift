@@ -329,6 +329,39 @@ final class DataTransferTests: XCTestCase {
         XCTAssertEqual(try j.recover().count, 0)
     }
 
+    /// The journal was copied before Alto was started again. The copy is only read, and with the next one the run is not there twice.
+    func testACutOffRunInSingleRowsComesAlong() throws {
+        let live = file("journal"), files = ExportFiles(root: file("copies")), id = UUID()
+        func copy(_ j: RunJournal, _ name: String) throws -> URL {
+            let to = file(name)
+            try FileManager.default.copyItem(at: j.snapshot(into: files), to: to)
+            return to
+        }
+        let j = try RunJournal(live)
+        try j.begin(epoch: day, phone: false)
+        try j.append(.init(side: .left, packet: Data([1, 2])))
+        try j.flush(run: finished(0), epoch: day, id: id)
+        for p in finished(600).track { try j.append(.init(point: p)) }
+        for t in [601.0, 602] { try j.append(.init(turn: turn(t))) }
+        try j.flush()
+        let early = try copy(j, "early.sqlite"), bytes = try Data(contentsOf: early)
+        let a = try DataTransfer([early])
+        XCTAssertEqual([a.runs.count, a.complete, a.unreadable], [2, 2, 0])
+        XCTAssertEqual(a.runs.map(\.id), [id, nil])
+        XCTAssertEqual(try Data(contentsOf: early), bytes)
+        // the next start of Alto
+        let again = try RunJournal(live)
+        XCTAssertEqual(try again.recover().count, 2)
+        try again.flush(end: true)
+        let late = try copy(again, "late.sqlite")
+        XCTAssertEqual(try DataTransfer([late]).runs.count, 2)
+        XCTAssertEqual(try DataTransfer([early, late]).runs.count, 2)
+        XCTAssertEqual(try DataTransfer([early, backup(runs: [run(0, id: id), run(600)])]).runs.count, 2)
+        // deleted before the copy
+        try j.forget(a.runs[1])
+        XCTAssertEqual(try DataTransfer([copy(j, "gone.sqlite")]).runs.map(\.id), [id])
+    }
+
     func testOnlySensorsThatMeasuredInTheRunCount() {
         let id = UUID(), a = SensorUsed(side: .left, id: id, firmware: "2.2"), full = SensorUsed(side: .left, id: id, firmware: "2.2", rate: 104)
         let other = SensorUsed(side: .left, id: UUID(), firmware: "2.2", rate: 104), right = SensorUsed(side: .right, id: UUID(), firmware: "2.2", rate: 104)
