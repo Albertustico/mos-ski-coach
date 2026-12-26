@@ -106,6 +106,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var runOpen = false
     private var heights = HeightSource(hasBarometer: false, start: 0)
     private var fix: LocationFix?
+    private var gate = FixGate(from: 0)
     private var lastLive = 0.0
     private var saidReady = false
     private var wantsLocation = false     // main thread only
@@ -176,6 +177,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             accuracy = nil
             heights = HeightSource(hasBarometer: CMAltimeter.isRelativeAltitudeAvailable(), start: MosClock.now)
             fix = nil
+            gate = FixGate(from: MosClock.now)
             saidReady = false
             engine = e
             restored = []
@@ -294,6 +296,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             guard let engine, engine.isPaused else { return }
             // the position from before the pause must not become the first one after it
             fix = nil
+            gate = FixGate(from: MosClock.now)
             engine.resume()
         }
     }
@@ -493,7 +496,8 @@ extension SkiSession: CLLocationManagerDelegate {
             for l in locations where l.horizontalAccuracy >= 0 { accuracy = min(accuracy ?? .infinity, l.horizontalAccuracy) }
             let gps = locations.last.map { (0...20).contains($0.horizontalAccuracy) && (0...2).contains($0.speedAccuracy) && abs($0.timestamp.timeIntervalSinceNow) <= 3 } ?? false
             main { $0.onGPS?(gps) }
-            for (l, t) in zip(locations, times) where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 && abs(l.timestamp.timeIntervalSinceNow) <= 3 {
+            for (l, stamp) in zip(locations, times) where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 && abs(l.timestamp.timeIntervalSinceNow) <= 3 {
+                guard let t = gate.accept(stamp, now: now) else { continue }
                 let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, speedAccuracy: l.speedAccuracy,
                                     course: l.course, courseAccuracy: l.courseAccuracy, accuracy: l.horizontalAccuracy)
                 fix = f
