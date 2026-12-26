@@ -160,8 +160,17 @@ int main() {
     CHECK(r.sensor.trouble.settings == 1 && r.chip.r[0x10] == 0x64, "range");
     r.chip.world = lying; r.chip.stuck = true; r.until(33);
     CHECK(r.sensor.trouble.frozen > 0, "stuck");
+    r.until(35);
+    for (double s = 35; s < 38; s += .01) { r.until(s); CHECK(!r.sensor.healthy(), "a restart alone proves nothing, %f", s); }
     r.chip.stuck = false; r.until(40);
     CHECK(r.sensor.healthy() && r.got.back().at > 39900000, "back");
+    r.chip.loseReadings = 1 << 30; r.until(43);
+    for (double s = 43; s < 46; s += .01) { r.until(s); CHECK(!r.sensor.healthy(), "no readings, %f", s); }
+  }
+  // Nobody knows how long the gyro needs after a start
+  for (int ms : {0, 80, 120, 300, 800}) {
+    Rig r; r.chip.gyroLateMs = ms; r.until(1.5); r.start(); r.until(10);
+    CHECK(r.sensor.healthy() && r.sensor.trouble.stalls == 0 && r.worst(6) < 1.5, "gyro %d ms late: %u stalls, %f", ms, r.sensor.trouble.stalls, r.worst(6));
   }
 
   // Time stamp of the chip and clocks of processor and phone run over
@@ -180,7 +189,7 @@ int main() {
     r.chip.world = lying;
     CHECK(r.sensor.watch() && r.sensor.watching() && !r.chip.measuring() && !r.chip.level(), "watch");
     CHECK(r.chip.r[0x11] == 0 && r.chip.r[0x0A] == 0, "gyro off, FIFO off");
-    r.chip.run(5000000); CHECK(!r.chip.line() && r.sensor.moved() == 0, "still");
+    r.chip.run(5000000); CHECK(!r.chip.line() && r.sensor.moved() == 0, "still, and switching on is no movement");
     r.chip.moveAt = 6; r.chip.run(6100000); CHECK(r.chip.line(), "moved");
     r.chip.run(7000000); CHECK(r.sensor.moved() == 1 && !r.chip.line(), "read once, line down");
     r.start(); r.until(10); CHECK(r.sensor.healthy() && r.got.size() > 50, "measures again");

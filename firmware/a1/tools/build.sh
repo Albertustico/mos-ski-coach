@@ -6,8 +6,11 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); mkdir -p "$1"; out=$(realpath "$1")
 make() { cmake -GNinja "-DZEPHYR_MODULES=$MODS" "${@:2}" -B "$out/$1" > "$out/$1.log" 2>&1 && ninja -j2 -C "$out/$1" >> "$out/$1.log" 2>&1 || { tail -40 "$out/$1.log"; exit 1; }; }
 if [ "$2" = board ]; then
-  make left -S "$here" -DBOARD=alto_a1 -DEXTRA_CONF_FILE=a1.conf & a=$!
-  make right -S "$here" -DBOARD=alto_a1 -DEXTRA_CONF_FILE=a1.conf -DCONFIG_ALTO_RIGHT=y & b=$!
+  # file names stand in the image, so without this it would depend on the folders
+  map="-fmacro-prefix-map=$(dirname "$ZEPHYR_BASE")=tools -fmacro-prefix-map=$here=a1"
+  set -- "$1" "$2" "-DEXTRA_CFLAGS=$map" "-DEXTRA_CXXFLAGS=$map"
+  make left -S "$here" -DBOARD=alto_a1 -DEXTRA_CONF_FILE=a1.conf "${@:3}" & a=$!
+  make right -S "$here" -DBOARD=alto_a1 -DEXTRA_CONF_FILE=a1.conf -DCONFIG_ALTO_RIGHT=y "${@:3}" & b=$!
   wait $a; wait $b
   for s in left right; do echo $s; grep -E "FLASH:|RAM:" "$out/$s.log"; (cd "$out/$s/zephyr" && sha256sum zephyr.hex); done
 else

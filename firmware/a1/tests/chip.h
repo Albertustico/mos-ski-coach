@@ -10,6 +10,7 @@ struct Chip {
   int busUs = 25, busPerByteUs = 1;           // 1 us per byte: SPI at 8 MHz
   bool dead = false, timeFirst = false;       // no answer; does the time stand before or after the values of its reading? Not known
   bool stuck = false;                         // the same values for ever
+  int gyroLateMs = 0;                         // from switching on to the first word of the gyro
   int loseReadings = 0, loseWords = 0;        // faults that no flag shows
   double next = 0, moveAt = -1;               // moveAt: true time in s at which the resting boot is moved
   long made = 0;
@@ -26,6 +27,7 @@ struct Chip {
     while (next <= double(to)) {
       if (r[0x19] & 0x20) stamp += 96;
       if (measuring() && (r[0x0A] & 7) == 6 && r[0x09] == 0x66) reading(next * 1e-6);
+      else if (r[0x10] >> 4 && r[0x58] & 0x80 && fresh_) { fresh_ = false; r[0x1B] |= 8; }    // assumed: 0 g to 1 g is a step
       else if (r[0x10] >> 4 && r[0x58] & 0x80 && moveAt >= 0 && next * 1e-6 >= moveAt && next * 1e-6 < moveAt + .5) r[0x1B] |= 8;
       next += 1e6 / odr;
     }
@@ -44,6 +46,8 @@ struct Chip {
     if (dead) return true;                    // SPI: nobody notices
     if (a == 0x12 && v & 1) { const uint32_t s = stamp; fresh(); stamp = s; return true; }
     if (a == 0x0A && !(v & 7)) clearFifo();
+    if (a == 0x11 && v) gyroOn_ = t;
+    if (a == 0x10 && v && !r[a]) fresh_ = true;
     r[a] = v;
     return true;
   }
@@ -77,7 +81,8 @@ struct Chip {
     made++;
     if (loseReadings > 0) { loseReadings--; return; }
     if (timed && timeFirst) time(slot);
-    push(1, slot, v.g); push(2, slot, v.a);
+    if (at * 1e6 >= gyroOn_ + gyroLateMs * 1000.) push(1, slot, v.g);
+    push(2, slot, v.a);
     if (timed && !timeFirst) time(slot);
   }
   int16_t noisy(int16_t v) {
@@ -96,6 +101,7 @@ struct Chip {
   }
   uint8_t fifo_[512][7], out_[7];
   int first_ = 0, count_ = 0, slot_ = 0;
-  bool over_ = false;
+  bool over_ = false, fresh_ = false;
+  int64_t gyroOn_ = 0;
   uint32_t seed_ = 1;
 };

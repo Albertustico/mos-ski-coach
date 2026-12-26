@@ -16,12 +16,13 @@ class Board {
     wake_ = wake;
     hwinfo_get_reset_cause(&cause_);
     hwinfo_clear_reset_cause();
+    const bool measures = !adc_channel_setup_dt(&adc_);    // first: the battery counts even if the rest fails
     wdt_timeout_cfg limit = {};
     limit.window.max = 15000;
     limit.flags = WDT_FLAG_RESET_SOC;
     channel_ = wdt_install_timeout(dog_, &limit);
     if (channel_ < 0 || wdt_setup(dog_, WDT_OPT_PAUSE_HALTED_BY_DBG)) return false;
-    if (adc_channel_setup_dt(&adc_) || gpio_pin_configure_dt(&int_, GPIO_INPUT)) return false;
+    if (!measures || gpio_pin_configure_dt(&int_, GPIO_INPUT)) return false;
     gpio_init_callback(&callback_, onLine, BIT(int_.pin));
     self() = this;
     return !gpio_add_callback_dt(&int_, &callback_);

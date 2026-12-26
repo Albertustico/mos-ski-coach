@@ -112,6 +112,11 @@ def main(folder):
         after = r.between(s, back[0], 30)
         check(after and max(late(after)) < .15 and after[-1][0] > 29.9, f"5 s of silence {n}: again values {after[0][0] - 19:.1f} s after the silence, none from before, oldest {1000 * max(late(after)):.0f} ms")
 
+    r = Ride(folder, "stuck")
+    after = [b[7] & 1 for t, b in r.states[0] if t > 12.5]
+    check(len(after) >= 3 and all(after) and len(r.states[0]) < 12, f"stuck motion sensor from second 10: error in all {len(after)} states behind it, {len(r.states[0])} states in all")
+    check(not any(b[7] for _, b in r.states[1]) and r.packets[0][-1][0] < 10.5 and r.packets[1][-1][0] > 29.9, "stuck: no values from it, the other side goes on")
+
     r = Ride(folder, "still")
     for s, n in enumerate(side_names):
         gone, back = r.when(s, "disconnected, reason"), r.when(s, "connected")

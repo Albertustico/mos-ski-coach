@@ -83,7 +83,7 @@ ssize_t onWrite(bt_conn*, const bt_gatt_attr* attr, const void* data, uint16_t n
   r.length = uint8_t(n);
   if (mounting) {                                        // the app reads it back at once
     k_mutex_lock(&guard, K_FOREVER);
-    if (memcmp(&mount, data, n)) mountKept = false;
+    mountKept = false;                                   // also the same again: storing it may have failed
     memcpy(&mount, data, n);
     k_mutex_unlock(&guard);
   } else if (k_msgq_put(&requests, &r, K_NO_WAIT)) return BT_GATT_ERR(BT_ATT_ERR_INSUFFICIENT_RESOURCES);
@@ -226,6 +226,9 @@ void report(bt_conn* c, uint32_t now) {
 
 void commands(uint32_t now) {
   if (atomic_clear(&ended)) {
+    // A phone can come and go while the loop does something else. Then nobody noticed that the advertising has ended.
+    bt_le_adv_stop();
+    air = Air::off;
     core.disconnected();
     outbox.clear();
     plan.disconnected(now);
@@ -267,7 +270,12 @@ int main() {
     plan.battery(nowMs(), cell.value());
   }
   load();
-  if (!ready || bt_enable(NULL)) { k_msleep(1000); board.restart(); }
+  if (!ready || bt_enable(NULL)) {
+    // Quick restarts would empty a battery that nobody measures. So everything stays off for 10 minutes before the next attempt.
+    sensor.off();
+    for (int i = 0; i < 120; i++) { board.feed(); k_msleep(5000); }
+    board.restart();
+  }
   bt_set_name(board.right() ? "MOS_RIGHT" : "MOS_LEFT");
   plan = Plan(nowMs());
   Mode mode = Mode::live;

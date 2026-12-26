@@ -47,8 +47,8 @@ constexpr Setting kWatch[] = {
     {reg::CTRL6_C, 0x10},                                // accelerometer without high performance
     {reg::TAP_CFG0, 0x41},                               // hold the line, reading clears it
     {reg::WAKE_UP_DUR, 0x10}, {reg::WAKE_UP_THS, 5},     // 5/256 of 2 g = 39 mg, firmware 2.x wakes at 35 mg
-    {reg::TAP_CFG2, 0x80}, {reg::MD1_CFG, 0x20},
-    {reg::CTRL1_XL, 0x20},                               // 26 Hz, +-2 g
+    {reg::TAP_CFG2, 0x80}, {reg::CTRL1_XL, 0x20},        // 26 Hz, +-2 g
+    {reg::MD1_CFG, 0x20},                                // the line comes last, see watch()
 };
 
 struct Trouble { uint32_t bus = 0, overruns = 0, uncounted = 0, stalls = 0, settings = 0, frozen = 0, tags = 0; };
@@ -107,11 +107,13 @@ template <class Bus> class Sensor {
   int64_t longestPause = 0;                              // between two looks at the FIFO, us
   explicit Sensor(Bus& bus) : bus_(bus) {}
 
-  // The status of the app says "sensor error" as long as this is false.
-  bool healthy() const { return running_ && failures_ < 5; }
+  // The status of the app says "sensor error" as long as this is false. Only readings that were handed on prove a sensor, not that it
+  // could be started again.
+  bool healthy() const { return wanted_ && failures_ < 5 && bus_.micros() - given_ < kSilent; }
 
   // Call at every interrupt, and also at least every 100 ms: a sensor that has stopped raises no interrupt.
   template <class Send> void service(Core& core, Send&& send) {
+    if (!wanted_) { wanted_ = true; given_ = bus_.micros(); }
     if (!running_ && !start()) return;
     uint8_t s[2];
     const bool read = bus_.read(reg::FIFO_STATUS1, s, 2);
@@ -123,7 +125,7 @@ template <class Bus> class Sensor {
     if (n > kDepth) n = kDepth;
     if (s[1] & reg::OVER_RUN) { trouble.overruns++; hole_ = true; words_.lose(); }
     if (!n) {
-      if (now - fed_ > 50000) { trouble.stalls++; running_ = false; }
+      if (now - fed_ > (begun_ ? 50000 : kSettle)) { trouble.stalls++; running_ = false; }
       return;
     }
     constexpr int kBurst = 32;
@@ -139,9 +141,9 @@ template <class Bus> class Sensor {
     int64_t newest = -1;
     for (int i = 0; i < n && count.add(buffer_ + i * kWordBytes, [&](const Raw&, int64_t k) { newest = k; }); i++) {}
     if (newest >= 0) {
-      fed_ = now;
+      fed_ = now; begun_ = true;
       if (!clock.seen(newest, now)) { trouble.uncounted++; restart(); return; }
-    } else if (now - fed_ > 100000) { trouble.stalls++; running_ = false; return; }
+    } else if (now - fed_ > (begun_ ? 100000 : kSettle)) { trouble.stalls++; running_ = false; return; }
     const uint32_t missing = words_.missing, odd = words_.odd;
     for (int i = 0; i < n; i++) {
       const uint32_t before = words_.missing;
@@ -151,6 +153,7 @@ template <class Bus> class Sensor {
             for (int j = 0; j < 3; j++)                  // 30 mg or 3 deg/s, as in firmware 2.x, but against an earlier reading
               if (abs(r.a[j] - still_.a[j]) > 61 || abs(r.g[j] - still_.g[j]) > 43) { moving = true; still_ = r; }
             if (k < skip_ || !clock.ready()) return;
+            given_ = now;
             core.add(r, clock.at(k), clock.period(), hole_, send);
             hole_ = false;
           })) break;
@@ -164,14 +167,25 @@ template <class Bus> class Sensor {
   }
 
   // Sleeps and raises the line when the boot is moved. False: ask again later.
-  bool watch() { return prepare() && put(kWatch) && moved() >= 0; }
+  bool watch() {
+    wanted_ = false;
+    if (!prepare()) return false;
+    for (const Setting& s : kWatch) {
+      // The first values after switching on are a step of their own. Whatever it raised is cleared before the line is connected.
+      if (s.reg == reg::MD1_CFG) { bus_.wait(200); if (moved() < 0) { fail(); return false; } }
+      if (!bus_.write(s.reg, s.value)) { fail(); return false; }
+    }
+    if (!stands(kWatch)) { fail(); return false; }
+    return true;
+  }
   bool watching() { return stands(kWatch); }
   // 1: was moved, 0: not, -1: no answer. Lowers the line.
   int moved() { uint8_t v; return bus_.read(reg::WAKE_UP_SRC, &v, 1) ? (v & reg::WOKE ? 1 : 0) : -1; }
   // Both sensors off, for an empty battery.
-  bool off() { return prepare(); }
+  bool off() { wanted_ = false; return prepare(); }
 
  private:
+  static constexpr int64_t kSettle = 1000000, kSilent = 2000000;   // us: from a start to the first reading; without any until it is an error
   // A reset switches both sensors and the FIFO off.
   bool prepare() {
     running_ = false; hole_ = true;
@@ -195,6 +209,7 @@ template <class Bus> class Sensor {
     if (!prepare() || !put(kMeasure)) return false;
     restart();
     fed_ = checked_ = looked_ = bus_.micros();
+    begun_ = false;
     same_ = 0;
     failures_ = 0;
     return running_ = true;
@@ -220,8 +235,9 @@ template <class Bus> class Sensor {
   Words words_;
   Raw last_ = {}, still_ = {};
   bool running_ = false, hole_ = true;
+  bool wanted_ = false, begun_ = false;                  // is it to measure; did a reading come since the start
   int failures_ = 0, same_ = 0;
-  int64_t skip_ = 0, fed_ = 0, checked_ = 0, looked_ = 0;
+  int64_t skip_ = 0, fed_ = 0, checked_ = 0, looked_ = 0, given_ = 0;
   uint8_t buffer_[kDepth * kWordBytes];
 };
 

@@ -12,12 +12,12 @@
 namespace sim {
 inline bool right;
 // BabbleSim sets every number to NAN that is not given.
-inline double odr, crystal, emptyAt, chargedAt, stillAt, moveAt;
+inline double odr, crystal, emptyAt, chargedAt, stillAt, moveAt, stuckAt;
 inline void defaults() {
   if (isnan(odr)) odr = 416.67;
   if (isnan(crystal)) crystal = 0;
   if (isnan(moveAt)) moveAt = -1;
-  for (double* never : {&emptyAt, &chargedAt, &stillAt}) if (isnan(*never)) *never = 1e9;
+  for (double* never : {&emptyAt, &chargedAt, &stillAt, &stuckAt}) if (isnan(*never)) *never = 1e9;
 }
 inline double truth(double t) { return t * (1 + crystal * 1e-6); }     // the crystal of this sensor against true time
 
@@ -39,6 +39,7 @@ inline void options() {
       {.option = "charged", .name = "s", .type = 'f', .dest = &chargedAt, .descript = "from then on 4.05 V"},
       {.option = "still", .name = "s", .type = 'f', .dest = &stillAt, .descript = "from then on the boot lies still"},
       {.option = "move", .name = "s", .type = 'f', .dest = &moveAt, .descript = "then a sleeping boot is moved"},
+      {.option = "stuck", .name = "s", .type = 'f', .dest = &stuckAt, .descript = "from then on the same values for ever"},
       ARG_TABLE_ENDMARKER};
   a[0].is_switch = true;
   bs_add_extra_dynargs(a);
@@ -62,6 +63,7 @@ class Board {
   [[noreturn]] void restart() { k_panic(); CODE_UNREACHABLE; }
   void feed() {
     const double t = micros() * 1e-6;
+    chip_.stuck = t > sim::stuckAt;
     if (chip_.measuring() != measuring_) { measuring_ = !measuring_; printk("X %.3f motion sensor %s\n", t, measuring_ ? "measures" : "rests"); }
   }
   bool read(uint8_t reg, uint8_t* to, int n) { chip_.run(micros()); return n <= 231 && chip_.read(reg, to, n); }

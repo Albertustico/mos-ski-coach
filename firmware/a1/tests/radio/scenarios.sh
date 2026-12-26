@@ -15,6 +15,7 @@ run normal 45 -- --  &
 run crystals 100 -- -odr=388 -crystal=-90 -xo_drift=90e-6 -- -odr=446 -crystal=90 -xo_drift=-90e-6 &
 run second 25 -- -- -- $(silence second 15000 16000) &
 run app 36 -- -odr=390 -crystal=-60 -xo_drift=60e-6 -- -odr=443 -crystal=60 -xo_drift=-60e-6 -- $(silence app 15650 16450) &
+run stuck 30 -- -still=5 -stuck=10 -- &
 run away 30 -- -- -- $(silence away 14000 19000) &
 wait
 run still 240 -to=12 -- -still=15 -move=215 -- -still=15 -move=215 &
