@@ -13,6 +13,10 @@ struct ResortData: Sendable {
     var nearest: (area: Int, distance: Double)?
     /// Day of the last recorded position.
     var lastSeen: Date?
+    /// How many runs went along each piste, over all seasons. Rejected, damaged and interrupted runs are not counted.
+    var times: [Int: Int] = [:]
+    /// Best Alto:IQ of this season per area, and the style it was scored in.
+    var best: [Int: (score: Int, style: TurnStyle?)] = [:]
 
     /// One run without its track.
     private struct Seen: Sendable {
@@ -23,6 +27,7 @@ struct ResortData: Sendable {
         var last: TrackPoint?
         /// nil if the run does not count.
         var visit: PisteDirectory.Visit?
+        var summary: RunSummary
     }
 
     static func directory() async -> PisteDirectory? {
@@ -34,15 +39,23 @@ struct ResortData: Sendable {
     /// nil if the task was cancelled.
     @MainActor static func load(_ runs: [Run], directory: PisteDirectory) async -> ResortData? {
         guard let seen = await RunDigests.map(runs, turns: false, { run -> Seen in
-            let track = StoredRun.track(run.trackData) ?? []
+            let track = StoredRun.track(run.trackData) ?? [], summary = run.summary
             return Seen(start: run.start, shownStart: run.shownStart, descent: run.descent, last: track.last(where: \.hasPosition),
-                        visit: run.summary.countsInTotals ? directory.visit(track) : nil)
+                        visit: summary.countsInTotals ? directory.visit(track) : nil, summary: summary)
         }) else { return nil }
         return await Task.detached(priority: .userInitiated) {
             var data = ResortData(directory: directory)
             let ordered = seen.values.sorted { $0.start < $1.start }, last = ordered.last { $0.last != nil }
             data.lastSeen = last?.shownStart
             data.progress = PisteDirectory.progress(ordered.compactMap { run in run.visit.map { (run.shownStart, run.descent, $0) } })
+            let whole = ordered.filter { $0.summary.damaged != true && $0.summary.interrupted != true }
+            data.times = whole.compactMap(\.visit).flatMap(\.pistes).reduce(into: [:]) { $0[$1, default: 0] += 1 }
+            let season = SeasonCalendar.year(of: Date())
+            let scored = whole.filter { $0.summary.phone == nil && $0.summary.altoIQ != nil && SeasonCalendar.year(of: $0.shownStart) == season }
+            for (area, runs) in Dictionary(grouping: scored.filter { $0.visit?.area != nil }, by: { $0.visit?.area ?? 0 }) {
+                let summaries = runs.map(\.summary)        // still in order of time
+                if let score = summaries.comparableScores.max() { data.best[area] = (score, summaries.last?.score?.style) }
+            }
             data.nearest = last?.last.flatMap { directory.nearestArea(lat: $0.lat, lon: $0.lon) }
             return data
         }.value
@@ -101,6 +114,8 @@ private struct PisteRow: View {
     var entry: PisteDirectory.Entry
     var area = ""
     var ridden = false
+    /// Runs that went along it.
+    var times: Int?
     var body: some View {
         HStack(spacing: 14) {
             Group {
@@ -112,7 +127,7 @@ private struct PisteRow: View {
             }.frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title).font(MosFont.of(15, .medium)).multilineTextAlignment(.leading)
-                Text([PisteLook.label(entry), Show.km(entry.length), area].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([PisteLook.label(entry), Show.km(entry.length), area, times.map { $0 == 1 ? "1 run" : "\($0) runs" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
             }
             Spacer(minLength: 6)
@@ -256,6 +271,9 @@ struct AreaView: View {
                         Stat(title: "Days", value: progress.map { String($0.days) } ?? "--")
                         Stat(title: "Runs", value: progress.map { String($0.runs) } ?? "--")
                     }
+                    let best = data.best[area]
+                    Stat(title: "Season best \(ScoreName.title)" + (best?.style.map { ", " + $0.title.lowercased() } ?? ""),
+                         value: best.map { String($0.score) } ?? "--")
                     HStack {
                         Stat(title: "Vertical", value: Show.height(progress?.descent ?? 0))
                         Stat(title: "Named pistes skied", value: progress.map { "\($0.ridden.count) of \(data.directory.pisteCount(area: area))" } ?? "--")
@@ -273,7 +291,8 @@ struct AreaView: View {
                 }
                 ForEach(entries) { entry in
                     NavigationLink(value: ResortPage(data: data, target: .map(entry))) {
-                        PisteRow(entry: entry, ridden: progress?.ridden.contains(entry.id) == true).instrumentCard(26)
+                        PisteRow(entry: entry, ridden: progress?.ridden.contains(entry.id) == true,
+                                 times: lifts ? nil : data.times[entry.id]).instrumentCard(26)
                     }.foregroundStyle(MosColor.text)
                 }
                 MapDataCredit()

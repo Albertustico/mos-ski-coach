@@ -189,6 +189,11 @@ struct DayView: View {
     let runs: [Run]
     private struct Spot: Equatable { var run: PersistentIdentifier; var segment: Int? }
     @State private var spot: Spot?
+    /// nil until the rider chooses. See `page`.
+    @State private var chosenPage: DayPage?
+    private enum DayPage: String, CaseIterable { case summary = "Summary", runs = "Runs" }
+    /// The summary, unless there is nothing to sum up yet or a run still waits for an answer.
+    private var page: DayPage { chosenPage ?? (runs.counted.isEmpty || runs.contains { $0.summary.needsConfirmation } ? .runs : .summary) }
     @Environment(\.pushRoute) private var push
     /// Tracks of all counted runs of the day. Shown until a row or the map is tapped.
     @State private var dayTrack: [TrackPoint] = []
@@ -213,6 +218,11 @@ struct DayView: View {
                         Text(runs.countText).font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                     }
                     .padding(.horizontal, 6)
+                    if !runs.isEmpty {
+                        Picker("Page", selection: Binding(get: { page }, set: { chosenPage = $0 })) {
+                            ForEach(DayPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented)
+                    }
                     // also the way back to the only track from a run without one
                     if let spot, whole.contains(where: { $0.persistentModelID != spot.run }) {
                         Button { withAnimation(.spring(duration: 0.3)) { self.spot = nil } } label: {
@@ -221,17 +231,20 @@ struct DayView: View {
                         }
                     }
                     if runs.isEmpty { Text("No runs on this day.").foregroundStyle(MosColor.secondary) }
-                    ForEach(Array(runs.enumerated()), id: \.element.persistentModelID) { i, run in
-                        if i > 0, let climb = climb(from: runs[i - 1], to: run) { ascent(climb) }
-                        card(run)
-                    }
-                    bestByStyle
-                    DaySummary(date: date, runs: runs)
-                    TrainedSkillsCard(date: date)
-                    if !runs.isEmpty {
-                        DayNoteCard(date: date)
-                        RecordingNotesCard(runs: runs)
-                        DayPhotosCard(date: date)
+                    if page == .runs {
+                        ForEach(Array(runs.enumerated()), id: \.element.persistentModelID) { i, run in
+                            if i > 0, let climb = climb(from: runs[i - 1], to: run) { ascent(climb) }
+                            card(run)
+                        }
+                    } else {
+                        bestByStyle
+                        DaySummary(date: date, runs: runs)
+                        TrainedSkillsCard(date: date)
+                        if !runs.isEmpty {
+                            DayNoteCard(date: date)
+                            RecordingNotesCard(runs: runs)
+                            DayPhotosCard(date: date)
+                        }
                     }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 16)
@@ -303,6 +316,7 @@ struct DayView: View {
                     guard let turn = a.turn(lat, lon, within: reach),
                           let i = a.segments.firstIndex(where: { $0.turnRange.contains(turn) }) else { continue }
                     spot = Spot(run: run.persistentModelID, segment: i)
+                    chosenPage = .runs      // the tapped segment is marked there
                     return
                 }
             }

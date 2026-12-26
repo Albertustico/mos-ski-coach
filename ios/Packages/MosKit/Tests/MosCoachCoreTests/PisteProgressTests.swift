@@ -84,6 +84,25 @@ final class PisteProgressTests: XCTestCase {
         XCTAssertTrue(h.groups.allSatisfy { $0.comparison(.iq) == nil })
     }
 
+    func testASeasonOnOnePisteListsItsRunsAndItsBestScore() throws {
+        var damaged = input(3)
+        var summary = damaged.summary
+        summary.damaged = true
+        damaged = PisteRunInput(id: "damaged", start: damaged.start, summary: summary, turns: damaged.turns, track: damaged.track, notedSnow: [])
+        let directory = try directory()
+        let matches = [input(1), input(2, turns: turns(3)), damaged, input(4, track: track(lon: 12.207))]
+            .compactMap { PisteProgress.Match($0, directory: directory) }
+        let year = SeasonCalendar.year(of: input(1).start)
+        let season = PisteSeason(matches, piste: 0, season: year)
+        XCTAssertEqual(season.runs.map(\.id), ["run2", "run1"])
+        XCTAssertNil(season.runs[0].score)      // three turns give no Alto:IQ
+        XCTAssertEqual(season.best, season.runs[1].score)
+        XCTAssertNotNil(season.best)
+        XCTAssertEqual(PisteSeason(matches, piste: 1, season: year).runs.map(\.id), ["run4"])
+        XCTAssertTrue(PisteSeason(matches, piste: 0, season: year - 1).runs.isEmpty)
+        XCTAssertNil(PisteSeason(matches, piste: 0, season: year - 1).best)
+    }
+
     func testScoreVersionsStayApart() throws {
         let old = (1...3).map { day -> PisteRunInput in
             let now = input(day)

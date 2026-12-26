@@ -118,6 +118,7 @@ struct RootView: View {
                 showRider = true
             }
         }
+        .modifier(SessionSummary(runs: runs))
         .sheet(isPresented: $showRider) { RiderWall(runs: runs).interactiveDismissDisabled(!riderSetup) }
         // The ski screen shows the report itself.
         .sheet(item: Binding<AppModel.Report?>(get: { showRider ? nil : model.report }, set: { model.report = $0 })) { ReportView(report: $0) }
@@ -363,6 +364,32 @@ struct RootView: View {
         }
     }
     #endif
+}
+
+/// After STOP, once everything is saved, the day of the recording opens as its summary. The iPhone mode has its report instead,
+/// and a recording without a run, or one that is only in the backup so far, has nothing to show here.
+private struct SessionSummary: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let runs: [Run]
+    @State private var day: RouteSheet?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model.isSaving) { was, saving in
+                guard was, !saving, !model.active else { return }
+                Task {
+                    // the STOP question has to be gone before a sheet can appear
+                    try? await Task.sleep(for: .milliseconds(700))
+                    guard !model.active, !model.isSaving, !model.waitsForDisk, model.report == nil, let started = model.started,
+                          let last = runs.filter({ $0.start >= started.addingTimeInterval(-5) && ($0.summary.countsInTotals || $0.summary.needsConfirmation) })
+                              .max(by: { $0.start < $1.start }) else { return }
+                    day = RouteSheet(route: .day(Calendar.current.startOfDay(for: last.shownStart)))
+                }
+            }
+            // a new recording is never held up by the summary of the one before
+            .onChange(of: model.active) { _, active in if active { day = nil } }
+            .sheet(item: $day) { RouteSheetView(route: $0.route) }
+    }
 }
 
 /// When a view has to work out again what it shows about many runs. An answer to "Was this a ski run?" or a new version of a run
