@@ -14,7 +14,7 @@ struct DataTransferCard: View {
 
     /// A file that was checked completely. Nothing has changed yet.
     private struct Found {
-        let transfer: DataTransfer, new: Int, deleted: Int, replacing: Bool
+        let transfer: DataTransfer, plan: TransferPlan
     }
 
     var body: some View {
@@ -55,27 +55,27 @@ struct DataTransferCard: View {
     private var busy: Bool { !working.isEmpty || model.transferWaits != nil }
 
     private func preview(_ f: Found) -> some View {
-        let t = f.transfer, days = t.runs.map(\.start)
+        let t = f.transfer, new = f.plan.new.count, deleted = f.plan.deleted, days = t.runs.map(\.start)
         return VStack(alignment: .leading, spacing: 9) {
             Text("In this file").font(MosFont.of(16, .bold))
             if let first = days.min(), let last = days.max() {
-                Text("\(count(t.runs.count, "run")) from \(day(first)) to \(day(last)). \(f.new) \(f.new == 1 ? "is" : "are") new here.")
+                Text("\(count(t.runs.count, "run")) from \(day(first)) to \(day(last)). \(new) \(new == 1 ? "is" : "are") new here.")
             }
             if t.complete < t.runs.count {
                 Text("\(count(t.runs.count - t.complete, "run")) without track and turns. Add the journal export to get them.")
             }
-            if f.deleted > 0 { Text("\(count(f.deleted, "run")) deleted on this iPhone \(f.deleted == 1 ? "stays" : "stay") deleted.") }
+            if deleted > 0 { Text("\(count(deleted, "run")) deleted on this iPhone \(deleted == 1 ? "stays" : "stay") deleted.") }
             if t.leftOut > 0 { Text("\(count(t.leftOut, "run")) deleted on the other iPhone \(t.leftOut == 1 ? "is" : "are") left out.") }
             if t.onlyInJournal + t.onlyInList > 0 {
                 Text("The two files differ: \(count(t.onlyInJournal, "run")) only in the journal, \(count(t.onlyInList, "run")) only in the data export. If they are not from the same iPhone and day, cancel and export both again.")
             }
-            if t.unclear > 0 { Text("\(count(t.unclear, "run")) of the data export \(t.unclear == 1 ? "fits" : "fit") only by time. Answers and notes of \(t.unclear == 1 ? "it" : "them") are not used.") }
+            if let left = UnclearRuns.text(f.plan.unclear, betterThanHere: f.plan.betterThanHere) { Text(left) }
             if t.isInUse { Text("This journal was not made with “Export journal”. The last runs may be missing.") }
             if t.unreadable > 0 { Text("\(count(t.unreadable, "record")) cannot be read and will be left out.") }
             if t.photos + t.tracks > 0 { Text("\(count(t.photos, "day photo")), \(count(t.tracks, "imported track")).") }
             if !t.hasSettings {
                 Text("No settings, training levels or trophies: this kind of file does not hold them.")
-            } else if f.replacing {
+            } else if f.plan.coversHere {
                 Text("This iPhone has no other runs, so its settings are replaced by those in the file.")
             } else {
                 Text("This iPhone has runs of its own, so its settings stay. Only what is missing here is added.")
@@ -110,8 +110,7 @@ struct DataTransferCard: View {
                         return try ExportFiles.shared.copy(url, stem: "transfer", kind: .transfer)
                     })
                 }.value
-                let c = try model.store.compare(transfer)
-                found = Found(transfer: transfer, new: c.new, deleted: c.deleted, replacing: c.replacing)
+                found = Found(transfer: transfer, plan: try model.store.plan(transfer))
             } catch {
                 message = error.localizedDescription
                 forget()

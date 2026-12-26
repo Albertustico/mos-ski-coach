@@ -11,6 +11,8 @@ struct CoachView: View {
     @Query(sort: \Run.start) private var runs: [Run]
     @State private var messages = [Message(mine: false, text: "Ask me something about your ski day.")]
     @State private var input = ""
+    /// Answers that were asked for before the scores were hidden belong to an earlier one and are not shown any more.
+    @State private var chat = UUID()
 
     var body: some View {
         VStack(spacing: 10) {
@@ -47,7 +49,7 @@ struct CoachView: View {
         }
         #endif
         // earlier answers may name a score
-        .onChange(of: model.hidesScores) { _, hides in if hides { messages = [Message(mine: false, text: ScoreCurtain.answer)] } }
+        .onChange(of: model.hidesScores) { _, hides in if hides { chat = UUID(); messages = [Message(mine: false, text: ScoreCurtain.answer)] } }
     }
 
     private var inputRow: some View {
@@ -86,7 +88,12 @@ struct CoachView: View {
         messages.append(Message(mine: true, text: q))
         if let piste = PisteQuestion.parse(q) {
             if model.hidesScores { messages.append(Message(mine: false, text: ScoreCurtain.answer)); return }
-            Task { messages.append(Message(mine: false, text: await PisteRuns.answer(piste, q, runs: piste == .live ? [] : runs, model: model))) }
+            let asked = chat
+            Task {
+                let text = await PisteRuns.answer(piste, q, runs: piste == .live ? [] : runs, model: model)
+                guard asked == chat, !model.hidesScores else { return }
+                messages.append(Message(mine: false, text: text))
+            }
             return
         }
         let today = runs.filter { Calendar.current.isDateInToday($0.shownStart) }.map(\.summary)       // the answer itself leaves out what does not count

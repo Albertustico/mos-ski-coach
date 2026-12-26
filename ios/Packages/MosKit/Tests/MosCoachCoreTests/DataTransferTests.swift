@@ -245,10 +245,138 @@ final class DataTransferTests: XCTestCase {
         try list([(0, 1, false, "Blue")]).write(to: url)
         let t = try DataTransfer([url, j])
         XCTAssertEqual([t.runs.count, t.unclear], [1, 1])
-        let a = run(0).mark, b = RunMark(id: nil, start: a.start, end: a.end)
-        XCTAssertTrue(TransferRun.isUnclear(a, turns: 2, b, turns: 9))
-        XCTAssertFalse(TransferRun.isUnclear(a, turns: 2, b, turns: 2))
-        XCTAssertFalse(TransferRun.isUnclear(a, turns: 2, a, turns: 9), "the ID decides alone")
+        // the ID decides alone
+        let known = t.runs[0]
+        let plan = t.plan(here: [.init(known, turns: 1)], deletedHere: [])
+        XCTAssertEqual([plan.new.count, plan.unclear.count], [0, 1])
+    }
+
+    /// All orders of the given runs, each in a file of its own and all in one.
+    private func plans(_ runs: [TransferRun], here: [TransferPlan.Known] = [], gone: [RunMark] = []) throws -> [TransferPlan] {
+        func orders<T>(_ a: [T]) -> [[T]] { a.isEmpty ? [[]] : a.indices.flatMap { i in var b = a; let x = b.remove(at: i); return orders(b).map { [x] + $0 } } }
+        var n = 0
+        return try orders(runs).flatMap { all in
+            n += 1
+            return [try DataTransfer(all.enumerated().map { try backup("o\(n)-\($0)", runs: [$1]) }), try DataTransfer([backup("o\(n)", runs: all)])].map { $0.plan(here: here, deletedHere: gone) }
+        }
+    }
+    private func cut(_ r: TransferRun, id: UUID?, _ from: Double, _ to: Double) -> TransferRun {
+        var r = r, s = StoredRun.summary(r.summary)!
+        s.interrupted = true; s.start += from; s.end = s.start - from + to
+        r.start = r.start.addingTimeInterval(from); r.end = day.addingTimeInterval(s.end)
+        r.summary = StoredRun.data(s, id: id)
+        return r
+    }
+
+    /// Astra's audit: a part without an ID lies in two runs. Which of them it was nobody knows, whatever comes first.
+    func testTheOrderOfTheFilesDoesNotMatter() throws {
+        let a = UUID(), b = UUID(), runs = [run(0, id: a), run(20, id: b)], part = cut(run(0, id: nil), id: nil, 15, 55)
+        for p in try plans(runs + [part]) {
+            XCTAssertEqual(Set(p.new.map(\.id)), [a, b])
+            XCTAssertEqual(p.unclear, [part.mark])
+        }
+        // with one of the two it is clear, unless other turns were counted
+        for p in try plans([runs[0], part]) { XCTAssertEqual([p.new.count, p.unclear.count], [1, 0]) }
+        var other = part
+        other.turnCount = 1
+        for p in try plans([runs[0], other]) { XCTAssertEqual([p.new.count, p.unclear.count], [1, 1]) }
+    }
+
+    /// A run here without an ID, and two of that time in the file: before, both went into it and one was gone.
+    func testTwoRunsNeverGoIntoOne() throws {
+        let runs = [run(0), run(0)], old = RunMark(id: nil, start: day, end: day.addingTimeInterval(60))
+        for p in try plans(runs, here: [.init(old, turns: 2)]) {
+            XCTAssertEqual(p.new, [])
+            XCTAssertEqual(p.unclear.count, 2)
+            XCTAssertFalse(p.coversHere)
+        }
+        for p in try plans([runs[0]], here: [.init(old, turns: 2)]) {
+            XCTAssertEqual([p.new.count, p.unclear.count], [0, 0])
+            XCTAssertEqual(p.groups.map(\.status), [.here(0)])
+        }
+        // two IDs with the same times stay two runs
+        for p in try plans(runs) { XCTAssertEqual([p.new.count, p.unclear.count], [2, 0]) }
+    }
+
+    /// The journal gave a run that was cut off an ID of its own, an older backup has it whole with the first one.
+    func testARebuiltRunIsNamedBesideTheWholeOne() throws {
+        let whole = run(0), part = cut(run(0), id: UUID(), 5, 40)
+        for p in try plans([whole], here: [.init(part.mark, turns: 1)]) {
+            XCTAssertEqual([p.new.count, p.unclear.count, p.betterThanHere], [0, 1, 1])
+            XCTAssertFalse(p.coversHere, "its settings stay")
+            let text = try XCTUnwrap(UnclearRuns.text(p.unclear, betterThanHere: p.betterThanHere))
+            XCTAssertTrue(text.hasPrefix("1 run (") && text.contains("delete the run at that time here"), text)
+        }
+        // after the rider has deleted the part, the whole one comes
+        for p in try plans([whole], gone: [part.mark]) { XCTAssertEqual(p.new.map(\.id), [whole.mark.id]) }
+        for p in try plans([part], here: [.init(whole.mark, turns: 2)]) { XCTAssertEqual([p.new.count, p.unclear.count, p.betterThanHere], [0, 1, 0]) }
+        // both only in files: the whole one is taken
+        for p in try plans([whole, part]) where p.groups.count == 2 && !p.unclear.isEmpty { XCTAssertEqual(p.new.map(\.id), [whole.mark.id]) }
+        XCTAssertTrue(try DataTransfer([backup("x", runs: [part]), backup("y", runs: [whole])]).runs.map(\.id) == [whole.mark.id])
+        // the run after it is another one
+        for p in try plans([run(60)], here: [.init(part.mark, turns: 1)]) { XCTAssertEqual([p.new.count, p.unclear.count], [1, 0]) }
+    }
+
+    func testTheSameFileTwiceGivesNothingNew() throws {
+        for id in [UUID(), nil] {
+            for unknown in [nil, true] {
+                var r = run(0, id: id), s = StoredRun.summary(r.summary)!
+                s.dayUnknown = unknown
+                r.summary = StoredRun.data(s, id: id)
+                let t = try DataTransfer([backup(runs: [r])])
+                XCTAssertEqual(t.runs.count, 1)
+                let again = t.plan(here: t.runs.map { .init($0, turns: 2) }, deletedHere: [])
+                XCTAssertEqual(again.new, [], "\(String(describing: id)) \(String(describing: unknown))")
+                XCTAssertEqual(again.unclear.count, id == nil && unknown == true ? 1 : 0)
+                XCTAssertEqual(again.coversHere, id != nil || unknown != true, "a stopped import goes on with its settings")
+            }
+        }
+    }
+
+    /// The comparison runs beside the screen's own work, also after many seasons.
+    func testManyRunsAreComparedQuickly() throws {
+        let entries = (0..<3000).map { n in TransferPlan.Entry(source: 0, run: .init(RunMark(id: n % 5 == 0 ? nil : UUID(), start: day.addingTimeInterval(Double(n) * 600), end: day.addingTimeInterval(Double(n) * 600 + 60)), turns: 20), isComplete: true) }
+        let begun = Date(), p = TransferPlan(entries, here: entries.map(\.run), deletedHere: [], deletedThere: [])
+        XCTAssertEqual([p.new.count, p.unclear.count], [0, 0])
+        XCTAssertTrue(p.coversHere)
+        let took = Date().timeIntervalSince(begun)
+        print("compared in \(took) s")
+        XCTAssertLessThan(took, 20)
+        XCTAssertEqual(TransferPlan(entries, here: [], deletedHere: [], deletedThere: []).new.count, 3000)
+    }
+
+    /// The data export of this version names the runs, that of an earlier one does not.
+    func testTheListOfRunsCarriesTheirIDs() throws {
+        let id = UUID(), url = file("ids.json")
+        var row: [String: JSONValue] = ["start": .string("2027-02-13T10:00:00Z"), "end": .string("2027-02-13T10:01:00Z"), "number": .int(1), "summary": try finished(0).summary.known()]
+        try JSONEncoder().encode([JSONValue.object(row)]).write(to: url)
+        XCTAssertNil(try DataTransfer([url]).runs[0].id)
+        row["runID"] = .string(id.uuidString)
+        try JSONEncoder().encode([JSONValue.object(row)]).write(to: url)
+        XCTAssertEqual(try DataTransfer([url]).runs.map(\.id), [id])
+    }
+
+    func testSensorsAreOnlyAddedToTheSameRun() throws {
+        let used = [SensorUsed(side: .left, id: UUID(), firmware: "2.2", rate: 104)], plain = StoredRun.data(finished(0).summary, id: UUID())
+        var other = finished(0).summary
+        other.sensors = used
+        XCTAssertNil(StoredRun.completed(plain, from: other))
+        let new = try XCTUnwrap(StoredRun.completed(plain, from: other, sameID: true))
+        XCTAssertEqual(StoredRun.summary(new)?.sensors, used)
+        XCTAssertEqual(StoredRun.runID(new), StoredRun.runID(plain))
+        var mine = other
+        mine.sensors = [SensorUsed(side: .right)]
+        XCTAssertNil(StoredRun.completed(StoredRun.data(mine, id: UUID()), from: other, sameID: true), "what is known stays")
+    }
+
+    /// The summary is damaged, but what it still says about its day counts.
+    func testADamagedRunKeepsThatItsDayIsUnknown() throws {
+        var s = finished(0).summary
+        s.dayUnknown = true
+        guard case .object(var o) = try s.known() else { return XCTFail() }
+        o["turnCount"] = .string("?")
+        XCTAssertEqual(StoredRun.summary(try JSONEncoder().encode(JSONValue.object(o)))?.dayUnknown, nil)
+        XCTAssertEqual(StoredRun.remains(try JSONEncoder().encode(JSONValue.object(o)), columns: RunSummary()).dayUnknown, true)
     }
 
     /// The journal was locked at STOP and has the run only as rows, the database has it whole: one run, in the richer version.
@@ -480,6 +608,37 @@ final class DataTransferTests: XCTestCase {
         XCTAssertEqual(d.string(forKey: "name"), "Old")
         XCTAssertEqual(d.integer(forKey: "longest"), 3)
         XCTAssertFalse(waiting.isWaiting)
+    }
+
+    func testSettingsWaitUntilTheyAreSaved() throws {
+        let suite = "DataTransferTests2", d = try XCTUnwrap(UserDefaults(suiteName: suite)), waiting = SettingsTransfer.Waiting(dir), file = dir.appendingPathComponent("restore.pending")
+        d.removePersistentDomain(forName: suite)
+        defer { d.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(waiting.apply(to: d), .done)
+        try waiting.put(SettingsTransfer.data(["name": "Old"]), replacing: true, defaults: d)
+        XCTAssertEqual(waiting.apply(to: d) { _ in false }, .again)
+        XCTAssertTrue(waiting.isWaiting)
+        let bytes = try Data(contentsOf: file)
+        XCTAssertEqual(waiting.apply(to: d), .done)
+        XCTAssertFalse(waiting.isWaiting)
+        // ended between saving and removing the file: what the rider changes afterwards stays
+        try bytes.write(to: file)
+        d.set(true, forKey: "restoreDone"); d.set("New", forKey: "name")
+        XCTAssertEqual(waiting.apply(to: d), .done)
+        XCTAssertEqual(d.string(forKey: "name"), "New")
+        XCTAssertFalse(waiting.isWaiting)
+        // chosen once more, it counts again
+        try waiting.put(bytes.dropFirst(), replacing: true, defaults: d)
+        XCTAssertEqual(waiting.apply(to: d), .done)
+        XCTAssertEqual(d.string(forKey: "name"), "Old")
+        // nobody can read it: said once, kept beside, and START does not wait for ever
+        for damaged in [Data(), Data([1, 2, 3]), bytes.prefix(bytes.count / 2), Data([7]) + bytes.dropFirst()] {
+            try damaged.write(to: file)
+            XCTAssertEqual(waiting.apply(to: d), .damaged)
+            XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("restore.damaged")), damaged)
+            XCTAssertEqual(waiting.apply(to: d), .done)
+        }
+        XCTAssertEqual(d.string(forKey: "name"), "Old")
     }
 
     /// A new setting has to say whether it goes to another iPhone.

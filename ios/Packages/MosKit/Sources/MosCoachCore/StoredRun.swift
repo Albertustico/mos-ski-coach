@@ -37,6 +37,8 @@ public enum StoredRun {
         guard let o = try? JSONDecoder().decode(JSONValue.self, from: data) else { return s }
         if case .bool(let answer)? = o["confirmed"] { s.confirmed = answer }
         if case .bool(let cut)? = o["interrupted"] { s.interrupted = cut }
+        // without a day it never counts, whatever the rider has answered
+        if case .bool(let unknown)? = o["dayUnknown"] { s.dayUnknown = unknown }
         if let used = o["sensors"] { s.sensors = (try? JSONEncoder().encode(used)).flatMap { try? JSONDecoder().decode([SensorUsed].self, from: $0) } }
         if let phone = o["phone"], phone != .null {
             // even if its values are lost: the boots measured nothing in this run

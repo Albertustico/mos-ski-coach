@@ -369,8 +369,11 @@ public enum CoachChat {
         let q = question.lowercased()
         func has(_ w: String...) -> Bool { w.contains { q.contains($0) } }
         guard let last = runs.last else { return "No runs yet today. Go ski one and I'll take a look." }
+        let asksLast = has("last run", "last descent", "letzte abfahrt", "letzten abfahrt", "letzter lauf", "letzten lauf", "letztem lauf", "letzte fahrt", "letzten fahrt")
+        // never the run before it instead
+        if asksLast, all.last?.needsConfirmation == true { return "Your last descent has no recognized turns. It counts once you confirm that it was a ski run." }
         // the day is the sum of all runs, also if the iPhone alone recorded the last one
-        let isDay = has("today", "heute", " day", "tag ", "tag?") && !has("last run", "letzte")
+        let isDay = has("today", "heute", " day", "tag ", "tag?") && !asksLast
         let asksMore = isDay && runs.count > 1 || has("fokus", "focus")
         if let p = last.phone, let a = phoneAnswer(q, last, p, onlyTechnique: asksMore) { return a }
         let t = memory.targets
@@ -394,8 +397,17 @@ public enum CoachChat {
             return "Parallel skis: \(i(last.parallelism))%, by how alike your boots move. Edge similarity: \(i(last.edgeSimilarity)) out of 100. \(advice(.parallel))"
         }
         if has("schnell", "geschwindigkeit", "tempo", "km", "fast", "speed") {
+            if asksLast {
+                guard let top = last.measuredTopSpeed else { return "I have no speed reading for your last run." }
+                return "Top speed on your last run: \(i(top * 3.6)) km/h."
+            }
             guard let top = runs.compactMap(\.measuredTopSpeed).max() else { return "I have no speed reading for today." }
             return "Top speed today: \(i(top * 3.6)) km/h."
+        }
+        if asksLast {
+            return "Last run: \(turns([last])), \(vertical(last.measuredDescent.map { [$0] } ?? [], of: 1)). "
+                + (hidingScore ? ScoreCurtain.answer : last.altoIQ.map { "\(ScoreName.title) \($0)." } ?? "No \(ScoreName.title), it needs more reliable turns.")
+                + " Next up: \(focus.title). \(advice(focus))"
         }
         let scores = runs.comparableScores
         let heights = runs.compactMap(\.measuredDescent)
