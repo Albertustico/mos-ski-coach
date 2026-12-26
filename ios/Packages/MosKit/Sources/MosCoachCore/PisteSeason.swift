@@ -19,8 +19,9 @@ public struct PisteSeason: Sendable {
 
     /// `season`: year in which it began, see `SeasonCalendar.year`. Damaged runs stay out.
     public init(_ matches: [PisteProgress.Match], piste: Int, season: Int) {
-        let went = matches.filter { !$0.damaged && $0.pistes.contains(piste) && SeasonCalendar.year(of: $0.start) == season }
-            .sorted { $0.start > $1.start }
+        let went = Array(PisteProgress.Match.inOrder(matches.filter {
+            !$0.damaged && $0.pistes.contains(piste) && SeasonCalendar.year(of: $0.start) == season
+        }).reversed())
         func sample(_ match: PisteProgress.Match) -> PisteSample? { match.sample.flatMap { $0.context.piste == piste ? $0 : nil } }
         runs = went.map { Visit(id: $0.id, start: $0.start, score: sample($0)?.values[.iq]) }
         let scored = went.compactMap(sample).filter { $0.values[.iq] != nil }

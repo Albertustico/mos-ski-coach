@@ -89,7 +89,7 @@ public struct FinishedRun: Codable, Sendable {
 public final class SessionEngine {
     public enum Event {
         case edgeChange(t: Double)
-        case apex(Double)
+        case apex(Double, at: Double)
         /// Finished, but not final before `runFinished`: see `withdrawn`.
         case turn(TurnMetrics)
         /// Every turn already reported with `end >= from` was none: what followed was a fall, a stop or the way to the lift. Whoever has
@@ -253,18 +253,13 @@ public final class SessionEngine {
     /// `TurnMetrics.justEnded(at:)`.
     public static let maxDelay = 1.0
     /// A tone marks the moment itself, so it may be no later than both links may differ.
-    static let maxToneDelay = 0.3
-    /// Of the samples that are being processed, 0 if the caller does not know when they arrived.
-    private var delay = 0.0
-    private func note(arrival: Double?, of t: Double?) {
-        guard let arrival, let t else { delay = 0; return }
-        delay = arrival - t
-    }
+    public static let maxToneDelay = 0.3
+    /// Of the pair that is being processed, nil if the caller does not know when it arrived. Then the caller has to check the age.
+    private var delay: Double?
 
     /// `arrival`: when these samples came, on the clock of the samples. Late ones count for the run like any other.
     public func sensor(_ received: [SensorSample], side: Side, arrival: Double? = nil) -> [Event] {
         guard !isPaused else { return [] }
-        note(arrival: arrival, of: received.last?.t)
         let (samples, frozenFrom) = freeze.check(received, side: side)
         if let frozenFrom { forget(from: frozenFrom, side: side) }
         if sides.open, let peak = samples.map(\.gyro.norm).max() { sides.peaks[side] = max(sides.peaks[side] ?? 0, peak) }
@@ -313,6 +308,7 @@ public final class SessionEngine {
                 live.motion.sample(t, (bl.roll + br.roll) / 2, l.clipped ? nil : l.vibration,
                                    r.clipped ? nil : r.vibration, sensitivity: iceSensitivity)
             }
+            delay = arrival.map { $0 - t }      // each pair by itself: a packet can be long, and one boot can be later than the other
             events += process(t: t, bl, br, measured: !l.reconstructed && !r.reconstructed)
         }
         return events
@@ -334,7 +330,7 @@ public final class SessionEngine {
     /// Motion of the iPhone, only with `phone: true`.
     public func phone(_ s: PhoneSample, arrival: Double? = nil) -> [Event] {
         guard !isPaused else { return [] }
-        note(arrival: arrival, of: s.t)
+        delay = arrival.map { $0 - s.t }
         if let from = skippedFrom { skipped += max(0, s.t - from); skippedFrom = nil }
         let b = motion.push(s, speed: phoneSpeed(at: s.t) ?? 0)
         if samples == 0 { all.start = s.t }
@@ -558,7 +554,7 @@ public final class SessionEngine {
         // The mean of two angles on both sides of +-180 is near 0, so each boot has to be upright by itself.
         let upright = [l, r].allSatisfy { abs($0.roll) <= cfg.maxRoll && abs($0.pitch) <= cfg.maxPitch }
         let sure = [l, r].allSatisfy { $0.quality != .doubtful && !$0.timeDoubt && !$0.clipped }
-        if measured, upright, sure, !usesPhone, live.state == .run, let peak = apex.push(s), delay <= Self.maxToneDelay { events.append(.apex(peak)) }
+        if measured, upright, sure, !usesPhone, live.state == .run, let peak = apex.push(s), delay ?? 0 <= Self.maxToneDelay { events.append(.apex(peak, at: t)) }
         let edges = usesPhone ? (0, 0) : (s.edgeLeft, s.edgeRight)     // the phone knows nothing about the edges
         buffer.append(s)
         let before = segmenter.lastEdgeChange
@@ -575,7 +571,7 @@ public final class SessionEngine {
         // here and not only at the end of a turn, because a long gap leaves no turn behind
         if !usesPhone, run.start > 0, t - (lastPair ?? run.start) > cfg.bootGap { gaps.append((lastPair ?? run.start, t)) }
         lastPair = t
-        live.stale = delay > Self.maxDelay
+        live.stale = delay ?? 0 > Self.maxDelay
         live.signedLeft = usesPhone ? 0 : s.left.roll - s.beta
         live.signedRight = usesPhone ? 0 : s.right.roll - s.beta
         live.edgeLeft = edges.0

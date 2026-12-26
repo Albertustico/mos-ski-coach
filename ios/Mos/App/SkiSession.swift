@@ -41,7 +41,10 @@ final class SkiSession: NSObject, @unchecked Sendable {
     let sensors: SensorManager
     // callbacks, always on the main queue
     var onLive: (@MainActor (LiveState, TrackPoint?) -> Void)?
+    /// Something about the state of the recording: a sensor, the mounting, the end of a run.
     var onSay: (@MainActor ([Cue]) -> Void)?
+    /// A hint about what was just measured.
+    var onCoach: (@MainActor (Cue, LiveMoment) -> Void)?
     var onRun: (@MainActor (RunResult) -> Void)?
     var onFocus: (@MainActor (Focus) -> Void)?
     var onInfo: (@MainActor (Side, SensorInfo) -> Void)?
@@ -69,7 +72,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     var onBootTurn: (@MainActor (TurnMetrics) -> Void)?
     /// The turns told before with `end >= value`, on the clock of the turns, were none. Comes before `onRun` of their run.
     var onTurnsWithdrawn: (@MainActor (Double) -> Void)?
-    var onPing: (@MainActor (Double) -> Void)?
+    var onPing: (@MainActor (LiveMoment) -> Void)?
 
     func configure(_ choice: CoachingFocus, sensitivity: Double, offset: Double) {
         queue.async { [self] in
@@ -353,7 +356,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
         handle(engine.sensor(s, side: side, arrival: now))
         let live = engine.live
         if live.state == .run, live.stale { coach.interrupt() }
-        else if live.state == .run, let cue = coach.roll(live.roll, apart: live.signedLeft - live.signedRight, t: live.t) { say([cue]) }
+        else if live.state == .run, let cue = coach.roll(live.roll, apart: live.signedLeft - live.signedRight, t: live.t) {
+            say(cue, about: LiveMoment(measured: live.t, limit: SessionEngine.maxDelay))
+        }
         publish()
     }
 
@@ -400,7 +405,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         for e in events {
             let t = engine?.live.t ?? 0
             switch e {
-            case .apex(let angle): main { $0.onPing?(angle) }
+            case .apex(_, let time): main { $0.onPing?(.tone(at: time)) }
             case .edgeChange:
                 break
             case .turn(let m):
@@ -408,7 +413,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 if engine?.usesPhone == false, engine?.live.state == .run {
                     main { $0.onBootTurn?(m) }
                 }
-                if engine?.live.state == .run, let cue = coach.turn(m, t: t, now: MosClock.now, motion: engine?.live.motion) { say([cue]) }
+                if engine?.live.state == .run, let cue = coach.turn(m, t: t, now: MosClock.now, motion: engine?.live.motion) { say(cue, about: .turn(m)) }
             case .withdrawn(let from):
                 persist { try $0.append(.init(withdrawn: from)) }
                 coach.withdraw(from: from)
@@ -421,7 +426,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 // after a short stop the same run goes on, see `RunCounter`
                 if new == .run, !runOpen || engine?.live.turns == 0 {
                     runOpen = true
-                    if let cue = coach.runStarted(t: t) { say([cue]) }
+                    if let cue = coach.runStarted(t: t) { say(cue, about: LiveMoment(measured: MosClock.now, limit: 3)) }
                 }
             case .runFinished(var run):
                 if engine?.usesPhone == false, !used.isEmpty { run.summary.sensors = used }
@@ -459,6 +464,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     }
 
     private func say(_ cues: [Cue]) { main { $0.onSay?(cues) } }
+    private func say(_ cue: Cue, about moment: LiveMoment) { main { $0.onCoach?(cue, moment) } }
 
     // MARK: remembered mounting
 

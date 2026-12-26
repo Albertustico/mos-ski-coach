@@ -188,20 +188,26 @@ public enum PisteProgress {
             damaged = run.summary.damaged == true
         }
 
-        /// The turns behind the score, by its time. Their position in the run is wrong as soon as one stored turn cannot be read.
-        /// Empty if they are not all there.
+        /// The turns behind the score, the same as in the details of the run and in the export. Empty if they are not all there or do not
+        /// fit the score any more.
         private static func window(of score: AltoScore, in turns: [TurnMetrics]) -> [TurnMetrics] {
-            let found = turns.filter { $0.start > score.start - 0.01 && $0.end < score.end + 0.01 }
-            return found.count == AltoScore.turnsNeeded ? found : []
+            score.turns(in: turns).map { Array(turns[$0]) } ?? []
+        }
+
+        /// Each run once, in order of time. The order in which they were read never decides, also not between two copies of a run.
+        static func inOrder(_ runs: [Match]) -> [Match] {
+            var seen = Set<String>()
+            func rank(_ m: Match) -> (Int, Int) { (m.damaged ? 1 : 0, -(m.sample?.values[.iq] ?? -1)) }
+            return runs.sorted { a, b in
+                (a.start, a.id) != (b.start, b.id) ? (a.start, a.id) < (b.start, b.id) : rank(a) < rank(b)
+            }.filter { seen.insert($0.id).inserted }
         }
     }
 
     public static func histories(_ runs: [Match], only: Int? = nil) -> [Int: PisteHistory] {
         var samples: [PisteSample] = []
         var result: [Int: PisteHistory] = [:]
-        var seen = Set<String>()
-        for run in runs.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }) {
-            guard seen.insert(run.id).inserted else { continue }
+        for run in Match.inOrder(runs) {
             let sample = run.sample
             if let sample { samples.append(sample) }
             for piste in run.pistes where only == nil || piste == only {

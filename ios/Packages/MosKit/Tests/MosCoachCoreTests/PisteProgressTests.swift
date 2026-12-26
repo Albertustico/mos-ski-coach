@@ -110,7 +110,11 @@ final class PisteProgressTests: XCTestCase {
             // as stored by the version before: the version sits in the score
             var json = String(decoding: StoredRun.data(summary), as: UTF8.self)
             json = json.replacingOccurrences(of: AltoScore.currentVersion, with: "alto-iq.best8.2")
-            summary = try! JSONDecoder().decode(RunSummary.self, from: Data(json.utf8))
+            // and that version took the mean of the rhythm
+            var object = try! JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+            var score = object["score"] as! [String: Any], quality = score["quality"] as! [String: Any]
+            quality["rhythm"] = 90; score["quality"] = quality; object["score"] = score
+            summary = try! JSONDecoder().decode(RunSummary.self, from: JSONSerialization.data(withJSONObject: object))
             return PisteRunInput(id: now.id, start: now.start, summary: summary, turns: now.turns, track: now.track, notedSnow: [])
         }
         let h = try XCTUnwrap(history(old + (4...6).map { input($0) }))
@@ -142,16 +146,58 @@ final class PisteProgressTests: XCTestCase {
         XCTAssertEqual(try history([damaged([2, 3], noted: [.ice])])?.groups.first?.context.snow, .noted(.ice))
     }
 
+    /// Eight turns in the time of the score are not enough, they have to be the ones it was made from (ASTRA 7d6f28b, piste).
+    func testOnlyTheScoredTurnsTellTheSnow() throws {
+        let whole = input(1, turns: turns(10))
+        func changed(_ at: Int = 3, noted: Set<SkiDayNote.Snow> = [], _ change: (inout TurnMetrics) -> Void) throws -> PisteHistory? {
+            var rows = turns(10); change(&rows[at])
+            return try history([PisteRunInput(id: whole.id, start: whole.start, summary: whole.summary, turns: rows.map { StoredRun.data($0) },
+                                              track: whole.track, notedSnow: noted)])
+        }
+        XCTAssertEqual(try changed { _ in }?.groups.first?.context.snow, .estimated("Firm snow"))
+        let changes: [(inout TurnMetrics) -> Void] = [{ $0.start += 0.02 }, { $0.reliable = false }, { $0.quality = nil }]
+        for (i, change) in changes.enumerated() {
+            let h = try XCTUnwrap(changed { change(&$0) })
+            XCTAssertTrue(h.groups.isEmpty, "\(i)")
+            XCTAssertEqual(h.excluded, [.unknownSnow: 1], "\(i)")
+            XCTAssertEqual(try changed(noted: [.ice], { change(&$0) })?.groups.first?.context.snow, .noted(.ice), "\(i)")
+            XCTAssertEqual(try changed(9, { change(&$0) })?.groups.first?.context.snow, .estimated("Firm snow"), "after the window \(i)")
+        }
+    }
+
+    func testCopiesAndEqualTimesCountTheSameInAnyOrder() throws {
+        func long(_ rows: [TurnMetrics]) -> [TurnMetrics] {
+            rows.map { var t = $0; t.prediction?.kind = .gs; t.quality = TurnQuality(balance: 50, edging: 50, rotary: 50, rhythm: 50); return t }
+        }
+        let directory = try directory(), empty = input(1, turns: turns(3))
+        // a and b end the season at the same moment in different styles, and run1 is there twice, once without its score
+        let runs = [input(1), empty, input(2, id: "a"), input(2, id: "b", turns: long(turns()))]
+        let matches = runs.compactMap { PisteProgress.Match($0, directory: directory) }
+        XCTAssertEqual(matches.count, 4)
+        let year = SeasonCalendar.year(of: runs[0].start)
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1]] {
+            let list = order.map { matches[$0] }, season = PisteSeason(list, piste: 0, season: year)
+            XCTAssertEqual(season.runs.map(\.id), ["b", "a", "run1"], "\(order)")
+            XCTAssertNotNil(season.runs[2].score, "\(order)")
+            XCTAssertEqual(season.best, season.runs[0].score, "\(order)")
+            XCTAssertNotEqual(season.runs[0].score, season.runs[1].score)
+            XCTAssertEqual(season.style, .long)
+            let groups = try XCTUnwrap(PisteProgress.histories(list)[0]).groups
+            XCTAssertEqual(groups.map(\.samples.count).sorted(), [1, 2], "\(order)")
+        }
+    }
+
+    /// The snow is noted: turns that do not fit the damaged score any more cannot tell it.
     func testDamagedValuesStayOutAndAreNotCounted() throws {
         let runs = (1...6).map { day -> PisteRunInput in
-            let now = input(day)
+            let now = input(day, noted: [.ice])
             guard day < 3 else { return now }
             var json = try! JSONSerialization.jsonObject(with: StoredRun.data(now.summary)) as! [String: Any]
             var score = json["score"] as! [String: Any], quality = score["quality"] as! [String: Any]
             quality["edging"] = day == 1 ? 1e100 : -50
             score["quality"] = quality; json["score"] = score
             let summary = try! JSONDecoder().decode(RunSummary.self, from: JSONSerialization.data(withJSONObject: json))
-            return PisteRunInput(id: now.id, start: now.start, summary: summary, turns: now.turns, track: now.track, notedSnow: [])
+            return PisteRunInput(id: now.id, start: now.start, summary: summary, turns: now.turns, track: now.track, notedSnow: [.ice])
         }
         let h = try XCTUnwrap(history(runs))
         XCTAssertEqual(h.groups[0].samples.count, 6)
