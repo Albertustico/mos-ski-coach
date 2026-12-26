@@ -71,6 +71,15 @@ struct VideoCoach: View {
                let score = VideoLabel.windowScore(run.summary.altoIQ, range: range, turns: turns, sync: sync) { window = (score, range) }
             play()
         }
+        #if DEBUG
+        .task {
+            // the picture for the comparison: a scored turn in the middle of the line
+            guard UserDefaults.standard.string(forKey: "review") == "88" else { return }
+            try? await Task.sleep(for: .seconds(1))
+            pause()
+            if let t = clock.times.dropFirst(clock.times.count / 2).first(where: { line.score(at: $0) != nil && line.value(at: $0) != nil }) { seek(t) }
+        }
+        #endif
         .preferredColorScheme(.dark)
         .onDisappear { player.pause() }
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in

@@ -45,6 +45,9 @@ struct SkiScreen: View {
                 case .cockpit: sheet = .cockpit
                 case .none: if model.mode == .pro { section = .coaching }
                 }
+                #if DEBUG
+                if UserDefaults.standard.string(forKey: "review") == "90" { tall = true }
+                #endif
             }
             .fullScreenCover(isPresented: page(.modes)) { ModePicker(report: SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline)) }
             .fullScreenCover(isPresented: page(.focus)) { FocusPicker(index: index) }

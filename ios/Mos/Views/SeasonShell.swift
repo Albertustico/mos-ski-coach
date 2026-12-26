@@ -247,7 +247,8 @@ struct RootView: View {
     /// 71 the map of everything skied, 72 what is new, 73 a friend group, 74 the run list with a bookmark,
     /// 75 to 77 edge build, boot turn angle and distance per turn, 78 to 80 the coaching cards of parallel, short turns and
     /// moguls, 81 and 82 a lesson at its goals, closed and open, 83 Train with its level row before START, 84 several tips,
-    /// 85 the last run after STOP, 86 the focus page, 87 the average turn path, 88 a video that shows the 8 scored turns.
+    /// 85 the last run after STOP, 86 the focus page, 87 the average turn path, 88 a video that shows the 8 scored turns,
+    /// 89 the coaching cards of powder, 90 the panel of the ski screen pulled up with several tips.
     private func review() {
         let d = UserDefaults.standard
         if d.bool(forKey: "checkMotion") {
@@ -256,7 +257,7 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...88).contains(id) else { return }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...90).contains(id) else { return }
         if (49...54).contains(id) { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
         if id >= 22 { model.mode = .flow }
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
@@ -346,10 +347,10 @@ struct RootView: View {
         case 75: open { [.figure($0.persistentModelID, 0, .heldEdge)] }
         case 76: open { [.figure($0.persistentModelID, 0, .bootTurn)] }
         case 77: open { [.figure($0.persistentModelID, 0, .distance)] }
-        case 78, 79, 80: tab = .coaching // CoachingTab chooses the style
+        case 78, 79, 80, 89: tab = .coaching // CoachingTab chooses the style
         case 81, 82: tab = .coaching; lesson = SkillRoute(card: PathSkill(.grip, .carving)) // the lesson scrolls to its goals
         case 83: model.train(PathSkill(.grip, .carving), level: 5); tab = .ski; skiStart = .coaching
-        case 84: model.reviewTips(); tab = .ski; skiStart = .coaching
+        case 84, 90: model.reviewTips(); tab = .ski; skiStart = .coaching
         case 85: tab = .ski; model.reviewRecap(from: reviewRun(nil))
         case 86: tab = .ski; skiStart = .focus
         case 87: open { [.metric($0.persistentModelID, 0, .parallel)] } // the metric page scrolls to the path

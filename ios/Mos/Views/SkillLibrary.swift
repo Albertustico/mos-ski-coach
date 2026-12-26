@@ -66,7 +66,7 @@ struct CoachingTab: View {
             discipline = lesson?.card.discipline ?? model.discipline
             #if DEBUG
             if UserDefaults.standard.string(forKey: "review") == "42" { leaders = true }
-            if let style = ["78": Discipline.parallel, "79": .short, "80": .moguls][UserDefaults.standard.string(forKey: "review") ?? ""] { discipline = style }
+            if let style = ["78": Discipline.parallel, "79": .short, "80": .moguls, "89": .powder][UserDefaults.standard.string(forKey: "review") ?? ""] { discipline = style }
             #endif
         }
     }
@@ -78,7 +78,7 @@ struct CoachingTab: View {
                     ForEach(Discipline.allCases, id: \.self) { item in
                         let on = item == discipline
                         Button {
-                            withAnimation(.spring(duration: 0.3)) { discipline = item; reader.scrollTo(item, anchor: .center) }
+                            withAnimation(.spring(duration: 0.3)) { discipline = item }
                         } label: {
                             HStack(spacing: 9) {
                                 DisciplineIcon(discipline: item)
@@ -91,6 +91,8 @@ struct CoachingTab: View {
                 }.padding(.horizontal, 15)
             }
             .onAppear { reader.scrollTo(discipline, anchor: .center) }
+            // the style in use is set only after this row has appeared
+            .onChange(of: discipline) { _, item in withAnimation(.spring(duration: 0.3)) { reader.scrollTo(item, anchor: .center) } }
             .sensoryFeedback(.selection, trigger: discipline)
         }
     }
@@ -142,12 +144,18 @@ struct CoachingTab: View {
         item.leveled && model.levels.earned(item) == nil && model.levels.history(item) == nil && model.levels.estimate(item, report) != nil
     }
 
+    /// Why a card without levels shows no value, nil if it has something to say.
+    private func unmeasured(_ item: PathSkill, _ report: SkillReport) -> String? {
+        if report.average(item) != nil || report.wedgeNote(item) != nil { return nil }
+        return item.measured ? "No value yet" : "For practice · not measured"
+    }
+
     private func card(_ i: Int, _ item: PathSkill, _ report: SkillReport) -> some View {
         let earned = model.levels.earned(item)
         let level = earned ?? model.levels.estimate(item, report)
         let recommended = report.recommendedCard == item
         // one short line says what kind of level it is, the whole sentence is in the lesson and read by VoiceOver
-        let state: String? = !item.leveled ? nil : isEstimate(item, report) ? "Estimated · not earned yet" : level == nil ? "No level yet" : nil
+        let state: String? = !item.leveled ? unmeasured(item, report) : isEstimate(item, report) ? "Estimated · not earned yet" : level == nil ? "No level yet" : nil
         return VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
