@@ -31,7 +31,7 @@ enum HealthExport {
             return $0.end > $0.start && s.countsInTotals && (s.phone?.manual != true || s.confirmed == true)
         }
         return HealthDay(start: session.start, end: end, height: counted.reduce(0) { $0 + $1.descent },
-                         runs: counted.map { .init(start: $0.start, end: $0.end, distance: $0.distance) })
+                         runs: counted.map { .init(start: $0.start, end: $0.end, distance: $0.distance, active: $0.summary.paused == nil ? nil : $0.summary.activeSeconds) })
     }
 
     // The rules are in HealthLedger. It is stored before anything is asked of Health.
@@ -194,7 +194,7 @@ enum HealthExport {
             }
             if kg > 0, store.authorizationStatus(for: energy) == .sharingAuthorized {
                 // Compendium 19150, active minutes only, less resting metabolic rate.
-                let kcal = 3.3 * kg * run.end.timeIntervalSince(run.start) / 3600
+                let kcal = 3.3 * kg * run.active / 3600
                 samples.append(HKQuantitySample(type: energy, quantity: HKQuantity(unit: .kilocalorie(), doubleValue: kcal), start: run.start, end: run.end, metadata: mark("energy.\(run.key)")))
             }
         }

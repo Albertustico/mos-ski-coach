@@ -32,6 +32,25 @@ final class HealthLedgerTests: XCTestCase {
         XCTAssertFalse(plan.stored)
     }
 
+    /// Calories count without the pauses. A day without one looks as before, so it is not written again.
+    func testAPauseChangesOnlyTheDayItIsIn() throws {
+        func day(active: Double?) -> HealthDay {
+            HealthDay(start: date(0), end: date(500), height: 120, runs: [.init(start: date(10), end: date(430), distance: 300, active: active)])
+        }
+        XCTAssertEqual(day(active: nil).runs[0].active, 420)
+        XCTAssertEqual(day(active: 120).runs[0].active, 120)
+        func written(_ first: HealthDay, then second: HealthDay) throws -> Bool {
+            var ledger = HealthLedger()
+            ledger.finish(first, enabled: true)
+            let t = try ticket(ledger.step(first, enabled: true))
+            ledger.stored(t)
+            ledger.done(t, holdsDay: true)
+            return ledger.changed(second, enabled: true)
+        }
+        XCTAssertFalse(try written(day(active: nil), then: day(active: 420)))
+        XCTAssertTrue(try written(day(active: nil), then: day(active: 120)))
+    }
+
     func testARepeatAfterACrashAddsNoCopy() {
         let a = UUID()
         let complete = [object(a, 2, workout: true), object(a, 2), object(a, 1, workout: true)]

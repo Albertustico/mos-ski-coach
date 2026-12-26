@@ -86,12 +86,14 @@ public struct RunSummary: Codable, Equatable, Sendable {
     public var confirmed: Bool?
     /// Whether height, distance, speed and the run itself count in totals, records, trophies and Health. A descent
     /// without recognised turns may as well have been a gondola or a bus, so it counts only when the rider says so.
-    public var countsInTotals: Bool { confirmed ?? (damaged != true && (turnCount > 0 || phone != nil)) }
+    public var countsInTotals: Bool { dayUnknown != true && confirmed ?? (damaged != true && (turnCount > 0 || phone != nil)) }
+    /// The journal could not tell when this was recorded, so it belongs to no day and no season and never counts. nil in all other runs.
+    public var dayUnknown: Bool?
     /// The stored summary cannot be read, and this is what is left of it. Something else than `hasGap`, a fault of the measurement. An
     /// earlier answer of the rider may be lost, so nothing counts until there is one. Never stored.
     public var damaged: Bool?
     /// The rider should be asked. Not true any more after a no.
-    public var needsConfirmation: Bool { confirmed == nil && !countsInTotals }
+    public var needsConfirmation: Bool { confirmed == nil && dayUnknown != true && !countsInTotals }
     public var start = 0.0, end = 0.0
     /// s between `start` and `end` in which the recording was paused by hand. Both stay the real times, the replay needs them. nil: none,
     /// or saved before this was known.

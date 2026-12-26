@@ -546,7 +546,7 @@ final class AppModel {
             for (recording,record) in try journal.finishedRuns() {
                 guard let entry = try journal.finishedRun(record) else { continue }
                 let mark = entry.mark
-                if known.contains(where:{ $0.covers(mark,cutOff:entry.cutOff) }) { continue }
+                if entry.isAmong(known) { continue }
                 guard let s = store.restore(entry.run,id:entry.id ?? UUID(),start:mark.start,end:mark.end,zone:entry.zone,into:sessions[recording]) else {
                     throw CocoaError(.fileWriteUnknown)
                 }
@@ -572,7 +572,7 @@ final class AppModel {
             var known = try store.context.fetch(FetchDescriptor<Run>()).map(\.mark)
             for entry in entries {
                 let mark = entry.mark
-                if known.contains(where:{ $0.covers(mark,cutOff:entry.cutOff) }) { continue }
+                if entry.isAmong(known) { continue }
                 guard store.keep(entry.run,id:entry.id ?? UUID(),start:mark.start,end:mark.end,sessionStart:mark.start,zone:entry.zone) else {
                     throw CocoaError(.fileWriteUnknown)
                 }
@@ -582,6 +582,9 @@ final class AppModel {
             try journal.flush(end:true)
             lastCue = "Recording restored from the journal."
             if journal.unreadable > 0 { notice = "Restored, but \(journal.unreadable) journal records were damaged." }
+            if entries.contains(where:{ $0.run.summary.dayUnknown == true }) {
+                notice = "Restored, but the day of a recording could not be read. It is kept under Activity and counts in no day and no season."
+            }
             return true
         } catch { return false }
     }
@@ -1903,7 +1906,14 @@ extension AppModel {
         case .remaining: reply = heightKnown ? "\(max(0,10000-vertical)) vertical meters to your ten thousand meter goal." : missing
         case .edging: mode = .active; focusMetric = nil; axis = .edging; reply = "Active Coach. Edging selected."
         case .beat: let next = BeatTrack.after(music); music = next.rawValue; reply = "\(next.title) is playing."
-        case .musicOff: music = 0; reply = "Music off."
+        case .musicOff:
+            // the clicks of this mode are a beat too
+            if mode == .beat { mode = .flow }
+            music = 0; reply = "Music off."
+        case .trainingOff:
+            guard [.active,.pro,.challenge,.restart,.beat].contains(mode) else { reply = "No training is running."; break }
+            mode = .flow
+            reply = "Training stopped."
         case .vertical: reply = heightKnown ? "\(vertical) vertical meters in completed runs today." : missing
         case .turns:
             // a run without turns is a descent in which none were recognised
@@ -1916,11 +1926,11 @@ extension AppModel {
             let phase = voicePhase(live)
             guard phase.resting else { return }
             reply = TopSpeed.sentence(runs.first?.topSpeed, phase: phase) ?? missing
-        case .duration: reply = runs.first.map { "Last run, \(Int($0.end.timeIntervalSince($0.start))) seconds." } ?? missing
+        case .duration: reply = runs.first.map { "Last run, \(Int($0.summary.activeSeconds)) seconds." } ?? missing
         case .angle: reply = runs.first.flatMap { $0.summary.measured && $0.summary.hasGap != true ? "Peak edge angle, \(Int($0.maxEdge)) degrees." : nil } ?? missing
         case .tempo:
-            if let r = runs.first, r.end > r.start, r.turnCount > 0, r.summary.hasGap != true {
-                reply = "\(Int(60*Double(r.turnCount)/r.end.timeIntervalSince(r.start))) turns per minute."
+            if let r = runs.first, r.summary.activeSeconds > 0, r.turnCount > 0, r.summary.hasGap != true {
+                reply = "\(Int(60*Double(r.turnCount)/r.summary.activeSeconds)) turns per minute."
             } else { reply = missing }
         }
         announce(reply)

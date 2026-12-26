@@ -38,6 +38,10 @@ public final class RunJournal {
             RunMark(id: id, start: epoch.addingTimeInterval(run.summary.start), end: epoch.addingTimeInterval(run.summary.end))
         }
         public var cutOff: Bool { run.summary.interrupted == true }
+        /// Whether one of these runs is this one. Without a known day the times say nothing, then only the ID does.
+        public func isAmong(_ marks: [RunMark]) -> Bool {
+            run.summary.dayUnknown == true ? marks.contains { $0.id != nil && $0.id == id } : marks.contains { $0.covers(mark, cutOff: cutOff) }
+        }
     }
     /// Raw data waiting for free space, about an hour of phone motion.
     private static let rawLimit = 16 << 20
@@ -364,7 +368,9 @@ public final class RunJournal {
         var entries = [Entry](), tail = [Int64](), phone = false, zone: String?
         /// Runs that have no record of their own yet.
         var loose = [Entry]()
-        // only used if the record of the start is damaged
+        // The times in the rows count from the start of the app, so they say nothing without the record of START. If that is damaged,
+        // the day is unknown, and `epoch` is only a place holder: the start before, or the file.
+        var start: Int64 = 0, dayKnown = true
         var epoch = (try? FileManager.default.attributesOfItem(atPath: file.path)[.creationDate] as? Date) ?? Date(timeIntervalSince1970: 0)
         func partial() throws {
             var points = [TrackPoint](), turns = [TurnMetrics](), latest: Double?
@@ -382,10 +388,24 @@ public final class RunJournal {
             tail = []
             // a single point has no duration and is no run
             guard points.contains(where: { $0.t > points[0].t }) || !turns.isEmpty else { return }
-            loose.append(Entry(epoch: epoch, run: FinishedRun(interrupted: turns, track: points, phone: phone), zone: zone))
+            var run = FinishedRun(interrupted: turns, track: points, phone: phone)
+            if !dayKnown {
+                run.summary.dayUnknown = true
+                // the same each time the journal is read, so that it arrives in the database once
+                let id = Self.id(start, run.summary.start)
+                loose.append(Entry(epoch: epoch, run: run, id: id, zone: zone))
+            } else { loose.append(Entry(epoch: epoch, run: run, zone: zone)) }
             entries.append(loose[loose.count - 1])
         }
-        for r in records {
+        /// START as a finished run of the same recording has it, for a damaged record at `index`.
+        func began(before index: Int) -> Date? {
+            for r in records[(index + 1)...] {
+                if r.kind == "phone" || r.kind == "boots" { return nil }
+                if r.kind == "run", let e = try? decoder.decode(Entry.self, from: payload(r.id)), e.run.summary.dayUnknown != true { return e.epoch }
+            }
+            return nil
+        }
+        for (index, r) in records.enumerated() {
             switch r.kind {
             case "raw", "gone": break
             case "data": tail.append(r.id)
@@ -397,7 +417,10 @@ public final class RunJournal {
                 try partial()
                 phone = r.kind == "phone"
                 zone = nil
-                if let e = try read([Date].self, r.id)?.first { epoch = e }
+                start = r.id
+                let known = try read([Date].self, r.id)?.first ?? began(before: index)
+                dayKnown = known != nil
+                if let known { epoch = known }
             case "zone": zone = try read([String].self, r.id)?.first
             default: unreadable += 1
             }
@@ -407,7 +430,7 @@ public final class RunJournal {
         var gone = [Int64]()
         try reading { try query("SELECT id FROM log WHERE kind='gone'") { gone.append(sqlite3_column_int64($0, 0)) } }
         let deleted = try gone.compactMap { try read(RunMark.self, $0) }
-        func isDeleted(_ e: Entry) -> Bool { deleted.contains { $0.covers(e.mark, cutOff: e.cutOff) } }
+        func isDeleted(_ e: Entry) -> Bool { e.isAmong(deleted) }
         entries.removeAll(where: isDeleted)
         rebuilt = damaged ? [] : loose.filter { !isDeleted($0) }
 
@@ -423,6 +446,11 @@ public final class RunJournal {
             try write()
         }
         return entries
+    }
+
+    private static func id(_ record: Int64, _ t: Double) -> UUID {
+        let b = withUnsafeBytes(of: (record.bigEndian, t.bitPattern.bigEndian)) { Array($0) }
+        return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
     }
 
     /// The records of all finished runs of all days, the oldest first, for a database that has to be made again. Read them one after
@@ -484,7 +512,7 @@ public final class RunJournal {
         guard let e = try read(Entry.self, record) else { return nil }
         var gone = [Int64]()
         do { try query("SELECT id FROM log WHERE kind='gone'") { gone.append(sqlite3_column_int64($0, 0)) } } catch let e as SQLError where e.isDamage {}
-        return try gone.contains { try read(RunMark.self, $0)?.covers(e.mark, cutOff: e.cutOff) == true } ? nil : e
+        return try gone.contains { try read(RunMark.self, $0).map { e.isAmong([$0]) } == true } ? nil : e
     }
 }
 
