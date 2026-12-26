@@ -64,7 +64,7 @@ public final class Run {
     /// durations. See `SkiClock`.
     public var shownStart: Date { SkiClock.shown(start, recordedIn: RunZones.of(self)) }
     public var shownEnd: Date { SkiClock.shown(end, recordedIn: RunZones.of(self)) }
-    public var mark: RunMark { RunMark(id: StoredRun.runID(summaryData), start: start, end: end) }
+    public var mark: RunMark { RunMark(summaryData, start: start, end: end) }
 }
 
 /// The zone of a run never changes and lists ask for it all the time, so it is read once.

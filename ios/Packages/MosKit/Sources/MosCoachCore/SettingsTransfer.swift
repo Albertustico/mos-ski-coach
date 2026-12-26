@@ -15,7 +15,7 @@ public enum SettingsTransfer {
     /// Belongs to the one iPhone: iOS gives every phone other names for the same sensor, a mounting is only valid for hours, Health asks
     /// for permission on each phone, and the pace was measured with the voice of that phone. The rest is for tests.
     static let staying: Set<String> = ["storeRebuilt", "exportSkiHealth", "healthResult", "voicePace.v1", "transferCredit", "riderRelearn",
-                                       "review", "reviewSeeded", "skiDemo", "skiStill", "checkMotion", "end"]
+                                       "review", "reviewSeeded", "skiDemo", "skiDemoSeconds", "skiStill", "checkMotion", "end"]
     static let stayingPrefixes = ["sensor.", "alto.mount.", "plus2.mount."]
 
     static func travels(_ key: String) -> Bool { own.contains(key) || ownPrefixes.contains { key.hasPrefix($0) } }

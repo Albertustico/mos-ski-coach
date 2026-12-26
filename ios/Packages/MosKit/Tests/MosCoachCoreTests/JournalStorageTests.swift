@@ -376,6 +376,29 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertEqual(try RunJournal(url).recover().map(\.id), [first[0].id, first[2].id, nil])
     }
 
+    /// The times begin with every start of the app, so two recordings of a day lie over each other as soon as one start is unknown.
+    func testDeletingARunOfAnUnknownDayTakesNoOtherWithIt() throws {
+        let j = try RunJournal(url)
+        for (turns, from) in [(30..<36, day), (20..<50, day.addingTimeInterval(7200))] {
+            try j.begin(epoch: from, phone: false)
+            for i in turns { try j.append(.init(turn: turn(i))) }
+            try j.flush()
+        }
+        execute("UPDATE log SET payload=x'00FF' WHERE id=(SELECT max(id) FROM log WHERE kind='boots')", on: url)
+        let entries = try RunJournal(url).recover()
+        XCTAssertEqual(entries.map(\.run.summary.dayUnknown), [nil, true])
+        let unknown = entries[1], sound = entries[0]
+        // as the database and a file give it back
+        let stored = RunMark(StoredRun.data(unknown.run.summary, id: unknown.id), start: unknown.mark.start, end: unknown.mark.end)
+        XCTAssertEqual(stored, unknown.mark)
+        XCTAssertFalse(sound.isAmong([stored]))
+        XCTAssertFalse(unknown.isAmong([sound.mark]))
+        XCTAssertFalse(TransferRun.same(stored, RunMark(id: nil, start: stored.start, end: stored.end)))
+        _ = try RunJournal(url).forget(stored)
+        XCTAssertEqual(try RunJournal(url).deletedRuns(), [stored])
+        XCTAssertEqual(try RunJournal(url).recover().map(\.mark), [sound.mark])
+    }
+
     /// A finished run of the same recording still knows when it began.
     func testAFinishedRunTellsTheDayOfItsRecording() throws {
         let j = try RunJournal(url)

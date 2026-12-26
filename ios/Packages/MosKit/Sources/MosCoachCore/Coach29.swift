@@ -17,7 +17,10 @@ public struct RecentCueHistory {
 /// beat, and "aus" is not in "aushalten".
 struct CommandWords {
     let words:[String]
-    init(_ s:String) { words = s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+    init(_ s:String) {
+        words = s.lowercased().replacingOccurrences(of:"off[- ]piste",with:"offpiste",options:.regularExpression)
+            .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
     func has(_ list:Set<String>) -> Bool { words.contains(where:list.contains) }
     func has(phrase:String) -> Bool { (" "+words.joined(separator:" ")+" ").contains(" "+phrase+" ") }
 

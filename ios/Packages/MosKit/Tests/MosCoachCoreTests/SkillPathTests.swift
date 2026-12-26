@@ -336,7 +336,7 @@ final class SkillPathTests: XCTestCase {
             XCTAssertEqual(Ask.parse(phrase), .trainingOff, phrase)
         }
         for phrase in ["turn on active coach", "start active coach", "Aktiv Edging"] { XCTAssertEqual(Ask.parse(phrase), .edging, phrase) }
-        for phrase in ["Heartbeat", "What is Active Coach?", "Why is the music off?", "Don't stop the music", "Mach die Musik nicht aus", "Stop recording", "Coach", "Next drill",
+        for phrase in ["Heartbeat", "What is Active Coach?", "Why is the music off?", "Don't stop the music", "Mach die Musik nicht aus", "Stop recording", "start off-piste training", "Off piste training", "Coach", "Next drill",
                        "Warum fehlen Daten?", "Does recording work offline?", "Kannst du Tempo und Rhythmus messen?"] {
             XCTAssertNil(Ask.parse(phrase), phrase)
         }

@@ -35,13 +35,11 @@ public final class RunJournal {
             self.epoch = epoch; self.run = run; self.id = id; self.zone = zone
         }
         public var mark: RunMark {
-            RunMark(id: id, start: epoch.addingTimeInterval(run.summary.start), end: epoch.addingTimeInterval(run.summary.end))
+            RunMark(id: id, start: epoch.addingTimeInterval(run.summary.start), end: epoch.addingTimeInterval(run.summary.end), dayUnknown: run.summary.dayUnknown)
         }
         public var cutOff: Bool { run.summary.interrupted == true }
-        /// Whether one of these runs is this one. Without a known day the times say nothing, then only the ID does.
-        public func isAmong(_ marks: [RunMark]) -> Bool {
-            run.summary.dayUnknown == true ? marks.contains { $0.id != nil && $0.id == id } : marks.contains { $0.covers(mark, cutOff: cutOff) }
-        }
+        /// Whether one of these runs is this one.
+        public func isAmong(_ marks: [RunMark]) -> Bool { marks.contains { $0.covers(mark, cutOff: cutOff) } }
     }
     /// Raw data waiting for free space, about an hour of phone motion.
     private static let rawLimit = 16 << 20

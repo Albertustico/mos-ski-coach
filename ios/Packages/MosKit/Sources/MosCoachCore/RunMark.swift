@@ -6,12 +6,26 @@ public struct RunMark: Codable, Equatable, Sendable {
     public var id: UUID?
     public var start: Date
     public var end: Date
-    public init(id: UUID?, start: Date, end: Date) { self.id = id; self.start = start; self.end = end }
+    /// `RunSummary.dayUnknown`: the times only hold a place and may lie over any other run, so the run is known by its ID alone.
+    public var dayUnknown: Bool?
+    public init(id: UUID?, start: Date, end: Date, dayUnknown: Bool? = nil) {
+        self.id = id; self.start = start; self.end = end; self.dayUnknown = dayUnknown
+    }
+
+    /// The run in the database or in a file.
+    public init(_ summary: Data, start: Date, end: Date) {
+        struct Box: Decodable { var dayUnknown: Bool? }
+        self.init(id: StoredRun.runID(summary), start: start, end: end, dayUnknown: (try? JSONDecoder().decode(Box.self, from: summary))?.dayUnknown)
+    }
+
+    /// Whether the times of both say something.
+    func isTimed(with other: RunMark) -> Bool { dayUnknown != true && other.dayUnknown != true }
 
     /// Whether `other`, taken from the journal, is this run. `cutOff`: it was rebuilt from single rows and may be only a part of it.
     public func covers(_ other: RunMark, cutOff: Bool) -> Bool {
         // two IDs decide alone: runs with the same times stay two runs
         if let id, let theirs = other.id { return id == theirs }
+        guard isTimed(with: other) else { return false }
         return abs(start.timeIntervalSince(other.start)) < 0.001
             || (cutOff && start <= other.start.addingTimeInterval(1) && other.end <= end.addingTimeInterval(1))
     }
