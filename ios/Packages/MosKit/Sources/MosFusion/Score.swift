@@ -70,7 +70,8 @@ public struct RunSummary: Codable, Equatable, Sendable {
     /// The one Alto:IQ of a run for every view, record, comparison and export. Compare only runs with the same `scoreVersion`.
     public var altoIQ: Int? {
         guard measured, hasGap != true else { return nil }
-        return scoreVersion == nil ? moIQ ?? quality?.iq : score?.value
+        // a damaged old summary can hold numbers that no turn ever gave and that do not even fit into an Int
+        return scoreVersion == nil ? moIQ ?? quality.flatMap { $0.isPossible ? $0.iq : nil } : score?.value
     }
     /// The four parts that belong to `altoIQ`. `quality` is the mean of the whole run and no score.
     public var scoredQuality: TurnQuality? {

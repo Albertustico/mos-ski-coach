@@ -1,6 +1,7 @@
 import Foundation
 @testable import MosCoachCore
 import MosFusion
+import MosMapCore
 import XCTest
 
 final class StoredTrackTests: XCTestCase {

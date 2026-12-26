@@ -598,7 +598,7 @@ struct StyleView: View {
         }
         .background(MosColor.background).foregroundStyle(MosColor.text)
         .pageTitle(discipline.rawValue)
-        .task(id: runs.count) {
+        .task(id: RunKey.of(runs)) {
             let all = await SeasonIndex.load(runs.reversed())
             if !Task.isCancelled { entries = all.filter { $0.segment.discipline == discipline } }
         }

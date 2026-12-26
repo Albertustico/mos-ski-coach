@@ -101,7 +101,7 @@ struct RootView: View {
         .font(MosFont.of(15)).foregroundStyle(MosColor.text).tint(MosColor.iceBlue)
         .buttonStyle(.plain)
         .environment(\.openSki) { path = []; more = NavigationPath(); tab = .ski }
-        .task(id: runs.map { RunKey(id: $0.persistentModelID, summary: $0.summaryData, turns: $0.turnCount) }) { await rebuild() }
+        .task(id: RunKey.of(runs)) { await rebuild() }
         .task {
             // from the sessions, not the runs: a day whose last run was deleted may still have to leave Health
             HealthExport.resume((try? model.store.context.fetch(FetchDescriptor<Session>())) ?? [])
@@ -141,10 +141,6 @@ struct RootView: View {
         }
         #endif
     }
-
-    /// An answer to "Was this a ski run?" or a new version of a run changes the season without changing the number of runs.
-    /// `turns` is the stored number: counting them would load every turn of the season.
-    private struct RunKey: Equatable { let id: PersistentIdentifier; let summary: Data; let turns: Int }
 
     private func rebuild() async {
         let result = await SeasonIndex.load(runs)
@@ -362,4 +358,11 @@ struct RootView: View {
         }
     }
     #endif
+}
+
+/// When a view has to work out again what it shows about many runs. An answer to "Was this a ski run?" or a new version of a run
+/// changes the season without changing the number of runs. `turns` is the stored number: counting them would load every turn of the season.
+struct RunKey: Equatable {
+    let id: PersistentIdentifier, summary: Data, turns: Int
+    @MainActor static func of(_ runs: [Run]) -> [RunKey] { runs.map { RunKey(id: $0.persistentModelID, summary: $0.summaryData, turns: $0.turnCount) } }
 }

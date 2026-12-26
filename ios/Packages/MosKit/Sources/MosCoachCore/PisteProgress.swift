@@ -114,6 +114,9 @@ public struct PisteGroup: Sendable {
     /// One per run, in order of time.
     public let samples: [PisteSample]
 
+    /// How many of the runs have this value.
+    public func count(_ metric: PisteMetric) -> Int { samples.filter { $0.values[metric] != nil }.count }
+
     /// nil with fewer than `runsNeeded` runs.
     public func comparison(_ metric: PisteMetric) -> PisteComparison? {
         let known = samples.filter { $0.values[metric] != nil }
@@ -133,12 +136,12 @@ public struct PisteHistory: Sendable {
     public var excluded: [PisteExclusion: Int] = [:]
     public init(piste: Int) { self.piste = piste }
 
-    /// Why nothing can be compared yet. nil if at least one group can.
-    public var notEnough: String? {
-        if groups.contains(where: { $0.samples.count >= PisteGroup.runsNeeded }) { return nil }
+    /// Why nothing can be compared yet in this value. nil if at least one group can.
+    public func notEnough(_ metric: PisteMetric) -> String? {
+        if groups.contains(where: { $0.count(metric) >= PisteGroup.runsNeeded }) { return nil }
         var text = "Not enough data. A comparison needs \(PisteGroup.runsNeeded) runs with the same style and snow, "
             + "the first \(PisteGroup.groupSize) against the latest \(PisteGroup.groupSize)."
-        if let most = groups.map(\.samples.count).max() { text += " The most you have is \(most)." }
+        if let most = groups.map({ $0.count(metric) }).max() { text += " The most you have is \(most)." }
         for reason in PisteExclusion.allCases { if let n = excluded[reason] { text += " " + reason.text(n) } }
         return text
     }
@@ -166,13 +169,14 @@ public enum PisteProgress {
                     pistes.insert(piste)
                     let decoder = JSONDecoder()
                     let turns = run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0) }.sorted { $0.start < $1.start }
-                    let window = turns.count >= score.turnRange.upperBound ? Array(turns[score.turnRange]) : []
+                    let window = Self.window(of: score, in: turns)
                     if let uneven = score.uneven {
                         if let snow = PisteSnow(noted: run.notedSnow, turns: window) {
                             let values: [PisteMetric: Double] = [.balance: quality.balance, .edging: quality.edging,
                                                                  .rotary: quality.rotary, .rhythm: quality.rhythm]
-                            var rounded = values.filter { $0.value.isFinite }.mapValues { Int($0.rounded()) }
-                            rounded[.iq] = iq
+                            // a value that no turn can give is damaged and stays out
+                            var rounded = values.compactMapValues { Whole.rounded($0).flatMap { (0...100).contains($0) ? $0 : nil } }
+                            if (0...160).contains(iq) { rounded[.iq] = iq }
                             sample = PisteSample(id: run.id, start: run.start,
                                                  context: PisteContext(piste: piste, style: score.style, uneven: uneven, snow: snow, version: score.version),
                                                  values: rounded)
@@ -181,6 +185,13 @@ public enum PisteProgress {
                 }
             }
             (id, start, self.pistes, self.sample, self.reason) = (run.id, run.start, pistes, sample, reason)
+        }
+
+        /// The turns behind the score, by its time. Their position in the run is wrong as soon as one stored turn cannot be read.
+        /// Empty if they are not all there.
+        private static func window(of score: AltoScore, in turns: [TurnMetrics]) -> [TurnMetrics] {
+            let found = turns.filter { $0.start > score.start - 0.01 && $0.end < score.end + 0.01 }
+            return found.count == AltoScore.turnsNeeded ? found : []
         }
     }
 

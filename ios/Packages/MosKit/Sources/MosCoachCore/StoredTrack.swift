@@ -1,5 +1,6 @@
 import Foundation
 import MosFusion
+import MosMapCore
 #if canImport(Compression)
 import Compression
 #endif
@@ -121,14 +122,5 @@ public enum StoredTrack: Equatable, Sendable {
         #else
         return nil
         #endif
-    }
-}
-
-/// The usual checksum of zip and png. It finds accidental damage, it is no protection against somebody who wants to deceive.
-enum CRC32 {
-    private static let table: [UInt32] = (0..<256).map { i in (0..<8).reduce(UInt32(i)) { c, _ in c & 1 == 1 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 } }
-    static func of(_ data: Data) -> UInt32 {
-        let table = table
-        return ~data.withUnsafeBytes { $0.reduce(~UInt32(0)) { table[Int(UInt8(truncatingIfNeeded: $0) ^ $1)] ^ ($0 >> 8) } }
     }
 }

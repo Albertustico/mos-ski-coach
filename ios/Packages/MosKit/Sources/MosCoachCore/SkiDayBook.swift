@@ -41,6 +41,8 @@ public struct SkiDayBook {
     private var rest: [String: Any] = [:]
     /// Set if the file could not be used. A damaged file was renamed, a file of a newer app stays and is not written.
     public private(set) var problem: Problem?
+    /// A new one after every change, so that a view knows when to read the notes again.
+    public private(set) var revision = UUID()
 
     public init(_ url: URL = SkiDayBook.url) {
         file = url
@@ -108,6 +110,7 @@ public struct SkiDayBook {
         try data.write(to: file, options: .atomic)
         rest = root
         problem = nil
+        revision = UUID()
     }
 
     // MARK: segments

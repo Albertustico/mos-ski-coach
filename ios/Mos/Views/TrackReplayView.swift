@@ -105,7 +105,8 @@ struct TrackReplayView: View {
 
     private var place: String {
         guard let p = replay.position(at: cursor) else { return "No GPS position at this moment." }
-        let between = "Estimated between GPS positions, up to \(Show.int(max(p.spread, 1))) m off"
+        // worked out from the speeds at a few moments, so it is no limit
+        let between = "Estimated between GPS positions, about \(Show.int(max(p.spread, 1))) m of doubt"
         guard let accuracy = p.accuracy else {
             return (p.isFix ? "Measured GPS position." : between + ".") + " The error of the GPS itself was not recorded."
         }

@@ -178,7 +178,7 @@ struct ResortsView: View {
         .background(MosColor.background)
         .foregroundStyle(MosColor.text)
         .pageTitle("Resorts")
-        .task(id: runs.count) {
+        .task(id: RunKey.of(runs)) {
             var names = data?.directory
             if names == nil { names = await ResortData.directory() }
             guard let names else { failed = true; return }

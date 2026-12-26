@@ -53,7 +53,7 @@ struct SkiedMapPage: View {
         }
         .background(MosColor.background)
         .pageTitle("")
-        .task(id: runs.count) {
+        .task(id: RunKey.of(runs)) {
             let counted = runs.filter { $0.summary.countsInTotals }
             guard let read = await RunDigests.map(counted, turns: false, { SkiedLines.of($0.track) }) else { return }
             recorded = counted.flatMap { read[$0.persistentModelID] ?? [] }

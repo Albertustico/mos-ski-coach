@@ -18,6 +18,7 @@ struct SettingsView: View {
     @State private var chat = false
     @State private var export: URL?
     @State private var exportError = ""
+    @State private var copying = false
     @State private var resetProfile = false
     @State private var confirmDelete = false
     @State private var forgetting: Side?
@@ -55,16 +56,22 @@ struct SettingsView: View {
             DataTransferCard()
             Card {
                 Text("Raw data journal. It contains location and sensor data, including runs you removed from the history.")
-                Button("Create offline copy") {
+                Button(copying ? "Creating copy" : "Create offline copy") {
+                    copying = true
                     Task {
+                        defer { copying = false }
                         do {
                             let copy = try await Task.detached { try RunJournal().snapshot() }.value
                             // deleting the raw data may have removed it in the meantime
                             snapshot = FileManager.default.fileExists(atPath: copy.path) ? copy : nil
                             snapshotError = ""
-                        } catch { snapshot = nil; snapshotError = error.localizedDescription }
+                        } catch {
+                            // the earlier copy goes only when a new one is complete
+                            snapshot = snapshot.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+                            snapshotError = error.localizedDescription + (snapshot == nil ? "" : " The earlier copy is still there.")
+                        }
                     }
-                }.buttonStyle(BigButtonStyle()).disabled(model.active)
+                }.buttonStyle(BigButtonStyle()).disabled(model.active || copying)
                 if let snapshot { ShareLink(item:snapshot) { Text("Export journal") }.buttonStyle(BigButtonStyle()) }
                 if !snapshotError.isEmpty { Text(snapshotError) }
             }
