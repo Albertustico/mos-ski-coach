@@ -63,6 +63,9 @@ public final class RunJournal {
     private var failedAt: Double?
     /// Runs that the last `recover()` has put together from single rows.
     private var rebuilt = [Entry]()
+    /// The same with the record of their START, 0 if there is none. See `unfinishedRuns`.
+    private var unfinished = [(recording: Int64, entry: Entry)]()
+    private let isCopy: Bool
     private let encoder = PropertyListEncoder()
     private var zone: String?
 
@@ -79,6 +82,7 @@ public final class RunJournal {
 
     public init(_ url: URL = RunJournal.url) throws {
         file = url
+        isCopy = false
         encoder.outputFormat = .binary
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         do { try open() } catch let e as SQLError where e.isDamage {
@@ -90,6 +94,7 @@ public final class RunJournal {
     /// A copy from another iPhone, only for reading: no table is made in it, and a damaged one is not set aside.
     init(reading url: URL) throws {
         file = url
+        isCopy = true
         try check(sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil))
     }
 
@@ -359,6 +364,7 @@ public final class RunJournal {
     /// Damaged records are passed over and counted in `unreadable`.
     public func recover() throws -> [Entry] {
         unreadable = 0
+        unfinished = []
         var records = [(id: Int64, kind: String)](), damaged = false
         /// nil if the pages of the file are damaged; any other error, for example a locked file, is passed on.
         func reading<T>(_ f: () throws -> T) throws -> T? {
@@ -411,6 +417,7 @@ public final class RunJournal {
                 loose.append(Entry(epoch: epoch, run: run, id: id, zone: zone))
             } else { loose.append(Entry(epoch: epoch, run: run, zone: zone)) }
             entries.append(loose[loose.count - 1])
+            unfinished.append((start, loose[loose.count - 1]))
         }
         /// START as a finished run of the same recording has it, for a damaged record at `index`.
         func began(before index: Int) -> Date? {
@@ -448,8 +455,9 @@ public final class RunJournal {
         func isDeleted(_ e: Entry) -> Bool { e.isAmong(deleted) }
         entries.removeAll(where: isDeleted)
         rebuilt = damaged ? [] : loose.filter { !isDeleted($0) }
+        unfinished.removeAll { isDeleted($0.entry) }
 
-        if damaged {
+        if damaged, !isCopy {
             // the file cannot be continued: start a new one with what was readable
             try setAside()
             try open()
@@ -479,6 +487,13 @@ public final class RunJournal {
             }
         } catch let e as SQLError where e.isDamage {}
         return found
+    }
+
+    /// Runs that were cut off and that a copy has only as single rows, because Alto had not been started again when it was made. Reads only.
+    /// Without the record of START nothing says when they were.
+    func unfinishedRuns() throws -> [(recording: Int64, entry: Entry)] {
+        _ = try recover()
+        return unfinished.filter { $0.recording != 0 }
     }
 
     /// Whether the record of a finished run can be read, also if the rider has deleted it.
