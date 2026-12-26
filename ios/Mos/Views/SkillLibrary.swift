@@ -27,6 +27,7 @@ struct CoachingTab: View {
     @State private var discipline = Discipline.carving
     @State private var leaders = false
     @State private var tips = false
+    @State private var asking = false
 
     var body: some View {
         let report = SkillReport(newestFirst: segments, discipline: discipline)
@@ -51,6 +52,7 @@ struct CoachingTab: View {
             .pageTitle("Coaching", root: true)
             .barButton(.topBarTrailing) {
                 Menu {
+                    Button("Ask the coach", systemImage: "bubble.left") { asking = true }
                     Button("Today's tips", systemImage: "text.bubble") { tips = true }
                     Button("Recent performance", systemImage: "chart.bar") { leaders = true }
                 } label: { Image(systemName: "ellipsis").foregroundStyle(MosColor.text).frame(width: 44, height: 44).contentShape(Rectangle()) }
@@ -61,6 +63,11 @@ struct CoachingTab: View {
             }
         }
         .sheet(isPresented: $tips) { TipJournal() }
+        .sheet(isPresented: $asking) {
+            RouteStack {
+                CoachView().pageTitle("", root: true).toolbar { Button("Done") { asking = false } }
+            }
+        }
         .sheet(isPresented: $leaders) { performance(report).scoreCurtain(.sheet) }
         .onAppear {
             discipline = lesson?.card.discipline ?? model.discipline
