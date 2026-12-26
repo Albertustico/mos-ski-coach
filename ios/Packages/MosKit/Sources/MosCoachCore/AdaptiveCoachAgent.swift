@@ -205,8 +205,12 @@ public struct AdaptiveCoachAgent: Sendable {
 public enum CoachCommand: Equatable, Sendable {
     case lastRun, focus(CoachingFocus), mode(SkiMode), unknown
     public init(_ phrase: String) {
-        let s = phrase.lowercased()
-        if s.contains("flow") || s.contains("free ski") { self = .mode(.flow) }
+        let s = phrase.lowercased(), words = CommandWords(phrase)
+        // a question, "don't" or "off" must not switch a mode or a focus on
+        if words.isQuestion || words.isNegated || words.ends([]) {
+            self = s.contains("letzt") || s.contains("wie war") || s.contains("last run") || s.contains("how was") || s.contains("how did") ? .lastRun : .unknown
+        }
+        else if s.contains("flow") || s.contains("free ski") { self = .mode(.flow) }
         else if s.contains("challenge") { self = .mode(.challenge) }
         else if s.contains("pro coach") || s.contains("profi") || s.contains("skills training") || s.contains("training mode") { self = .mode(.pro) }
         else if s.contains("symmetr") { self = .focus(.symmetry) }

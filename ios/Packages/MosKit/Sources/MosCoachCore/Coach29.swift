@@ -13,25 +13,62 @@ public struct RecentCueHistory {
     }
 }
 
+/// What is meant by the words around the name of a mode or of the music, English and German. Only whole words count: "Heartbeat" is no
+/// beat, and "aus" is not in "aushalten".
+struct CommandWords {
+    let words:[String]
+    init(_ s:String) { words = s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+    func has(_ list:Set<String>) -> Bool { words.contains(where:list.contains) }
+    func has(phrase:String) -> Bool { (" "+words.joined(separator:" ")+" ").contains(" "+phrase+" ") }
+
+    /// Asks about something instead of wanting it. "Can you …" and "Kannst du …" are requests.
+    var isQuestion:Bool {
+        guard let first = words.first else { return false }
+        return ["what","why","how","when","who","which","where","is","are","does","do","did","was","were","wie","warum","wieso","weshalb","wann","wer",
+                "welche","welcher","welches","wo","ist","sind","läuft"].contains(first) && !has(phrase:"do not") || has(["explain","tell","erkläre","erklär","bedeutet"])
+    }
+    var isNegated:Bool { has(["not","don","never","nicht","nie"]) }
+    /// `names`: what is to end. "No" and "kein" only count right before it: "No, change the music".
+    func ends(_ names:Set<String>) -> Bool {
+        if has(["off","stop","stopp","stoppe","stoppen","stops","end","quit","exit","cancel","aus","ausschalten","ausmachen","abschalten","abstellen",
+                "abdrehen","beende","beenden","aufhören","abbrechen"]) { return true }
+        return zip(words,words.dropFirst()).contains { ["no","without","kein","keine","keinen","ohne"].contains($0) && names.contains($1) }
+    }
+}
 public enum Ask:String,CaseIterable {
-    case symmetry, improvement,remaining,edging,beat,vertical,turns,runs,streak,best,speed,duration,angle,tempo,musicOff
+    case symmetry, improvement,remaining,edging,beat,vertical,turns,runs,streak,best,speed,duration,angle,tempo,musicOff,trainingOff
     /// English and German phrases, whatever language the coach speaks.
     public static func parse(_ s:String) -> Self? {
         let q = s.lowercased()
         func has(_ parts:String...) -> Bool { parts.contains { q.contains($0) } }
+        let request = CommandWords(s)
+        let beat:Set<String> = ["beat","beats"], music = beat.union(["music","musik"])
+        let training:Set<String> = ["coach","coaching","training","edging","exercise","drill","challenge","übung"]
+        let active = request.has(phrase:"active coach") || request.has(phrase:"aktiver coach") || request.has(phrase:"aktiven coach")
+        // off always comes before on, and a question or "don't" changes nothing
+        if !request.isQuestion, !request.isNegated {
+            if request.has(music) {
+                if request.ends(music) { return .musicOff }
+                if request.has(beat) || request.has(["change","next","another","other","switch","wechseln","wechsle","wechsel","nächste","andere"]) { return .beat }
+            }
+            if active || request.has(training.subtracting(["coach"])), request.ends(training.union(["active"])) { return .trainingOff }
+            if active || has("aktiv") && has("edging") { return .edging }
+        }
+        // these answers explain what is measured, and "fehlen", "record" and "tempo" below would take the question away from them
+        switch CoachQuestion.parse(s) {
+        case .askDataGap, .askOffline, .askSpeedVsRhythm, .askNoScore: return nil
+        default: break
+        }
         let many = has("wie viele","how many")
         if has("symmetr") { return .symmetry }
         if has("gestern","yesterday") { return .improvement }
         if has("ziel","fehlen","vertical goal","my goal","to my goal","left to go") { return .remaining }
-        if has("active coach") || has("aktiv") && has("edging") { return .edging }
-        if has("musik aus","stoppe die musik","music off","stop the music","turn off the music") { return .musicOff }
-        if has("beat","musik wechseln","change the music","change music") { return .beat }
         if has("höhenmeter","vertical") { return .vertical }
         if has("serie","streak","in a row") { return .streak }
         if has("tempo","pro minute","per minute") { return .tempo }
         if many && has("schwünge","kurven","turns") { return .turns }
         if many && has("abfahrten","runs") { return .runs }
-        if has("bestwert","rekord","record","personal best","my best") { return .best }
+        if has("bestwert","rekord","personal best","my best") || request.has(["record","records"]) { return .best }
         if has("wie schnell","geschwindigkeit","how fast","top speed","max speed","maximum speed") { return .speed }
         if has("wie lange","dauer","how long") { return .duration }
         if has("maximal") && has("winkel") || has("max edge","maximum edge","peak edge","highest edge") { return .angle }

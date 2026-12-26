@@ -463,6 +463,8 @@
   "Active Coach. Edging selected.": "Aktiver Coach. Kanteneinsatz ausgewählt.",
   "{name} is playing.": "{name} läuft.",
   "Music off.": "Musik aus.",
+  "Training stopped.": "Training beendet.",
+  "No training is running.": "Es läuft gerade kein Training.",
   "{n} vertical meters in completed runs today.": "Heute {n} Höhenmeter in abgeschlossenen Abfahrten.",
   "{n} turns in completed runs today.": "Heute {n} Schwünge in abgeschlossenen Abfahrten.",
   "At least {n} turns in completed runs today.": "Heute mindestens {n} Schwünge in abgeschlossenen Abfahrten.",
