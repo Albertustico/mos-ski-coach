@@ -38,12 +38,14 @@ struct PisteProgressView: View {
     @Query(sort: \Run.start) private var runs: [Run]
     @State private var history: PisteHistory?
     @State private var loaded = false
+    @State private var season: PisteSeason?
     @State private var metric = PisteMetric.iq
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 14) {
                 Text(entry.title).font(MosFont.of(22, .medium)).multilineTextAlignment(.center).padding(.vertical, 8)
+                if let season, !season.runs.isEmpty { seasonCard(season) }
                 if let history, !history.groups.isEmpty || !history.excluded.isEmpty {
                     Picker("Value", selection: $metric) {
                         ForEach(PisteMetric.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -56,7 +58,7 @@ struct PisteProgressView: View {
                         }
                     }
                 } else if loaded {
-                    note("No recorded run has clearly followed this piste yet.")
+                    if season?.runs.isEmpty != false { note("No recorded run has clearly followed this piste yet.") }
                 } else {
                     ProgressView().padding(.top, 40)
                 }
@@ -70,6 +72,7 @@ struct PisteProgressView: View {
         .task(id: Revision(runs: RunKey.of(runs), notes: model.dayBook.revision)) {
             guard let matches = await PisteRuns.matches(runs, directory: directory, model: model), !Task.isCancelled else { return }
             history = PisteProgress.histories(matches, only: entry.id)[entry.id]
+            season = PisteSeason(matches, piste: entry.id, season: SeasonCalendar.year(of: Date()))
             loaded = true
         }
         .scoreCurtain(.page)
@@ -83,6 +86,19 @@ struct PisteProgressView: View {
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
     }
 
+    private func seasonCard(_ season: PisteSeason) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Caps("This season", size: 10)
+            HStack {
+                Stat(title: "Best \(ScoreName.title)" + (season.style.map { ", " + $0.title.lowercased() } ?? ""),
+                     value: season.best.map(String.init) ?? "--")
+                Stat(title: "Runs along it", value: String(season.runs.count))
+            }
+            ForEach(season.runs) { visit in row(visit.id, visit.start, visit.score) }
+        }
+        .padding(20).instrumentCard()
+    }
+
     private func card(_ group: PisteGroup) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(group.context.title).font(MosFont.of(15, .medium))
@@ -93,24 +109,24 @@ struct PisteProgressView: View {
                     Stat(title: "Difference", value: comparison.change > 0 ? "+\(comparison.change)" : String(comparison.change))
                 }
                 Caps("First runs", size: 10)
-                ForEach(comparison.earlier.runs) { row($0) }
+                ForEach(comparison.earlier.runs) { row($0.id, $0.start, $0.values[metric]) }
                 Caps("Latest runs", size: 10)
-                ForEach(comparison.latest.runs) { row($0) }
+                ForEach(comparison.latest.runs) { row($0.id, $0.start, $0.values[metric]) }
             } else {
                 note("\(group.count(metric)) of \(PisteGroup.runsNeeded) comparable runs. Not enough data to compare.")
-                ForEach(group.samples) { row($0) }
+                ForEach(group.samples) { row($0.id, $0.start, $0.values[metric]) }
             }
         }
         .padding(20).instrumentCard()
     }
 
-    @ViewBuilder private func row(_ sample: PisteSample) -> some View {
-        if let run = runs.first(where: { PisteRuns.id($0) == sample.id }) {
+    @ViewBuilder private func row(_ id: String, _ start: Date, _ value: Int?) -> some View {
+        if let run = runs.first(where: { PisteRuns.id($0) == id }) {
             NavigationLink(value: Route.run(run.persistentModelID)) {
                 HStack {
-                    Text("\(Show.shortDay(sample.start)), \(Show.clock(sample.start))").font(MosFont.of(14))
+                    Text("\(Show.shortDay(start)), \(Show.clock(start))").font(MosFont.of(14))
                     Spacer()
-                    Text(sample.values[metric].map(String.init) ?? "--").font(MosFont.of(15, .medium)).monospacedDigit()
+                    Text(value.map(String.init) ?? "--").font(MosFont.of(15, .medium)).monospacedDigit()
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain)

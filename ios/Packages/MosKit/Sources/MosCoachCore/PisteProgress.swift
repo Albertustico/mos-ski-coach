@@ -155,7 +155,7 @@ public enum PisteProgress {
 
     /// What one run says about the pistes, without its track and turns. So a season can be read run by run.
     public struct Match: Sendable {
-        let id: String, start: Date, pistes: Set<Int>, sample: PisteSample?, reason: PisteExclusion
+        let id: String, start: Date, pistes: Set<Int>, sample: PisteSample?, reason: PisteExclusion, damaged: Bool
 
         /// nil for a run that does not count or has no readable track.
         public init?(_ run: PisteRunInput, directory: PisteDirectory) {
@@ -185,6 +185,7 @@ public enum PisteProgress {
                 }
             }
             (id, start, self.pistes, self.sample, self.reason) = (run.id, run.start, pistes, sample, reason)
+            damaged = run.summary.damaged == true
         }
 
         /// The turns behind the score, by its time. Their position in the run is wrong as soon as one stored turn cannot be read.
