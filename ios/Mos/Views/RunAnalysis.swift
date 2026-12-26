@@ -51,6 +51,7 @@ struct RunAnalysis {
             // a gap or a missing boot measurement makes every technique value of the run unusable, not only the turns next to it
             for i in a.rows.indices { a.rows[i].reliable = false }
         }
+        if a.technique, case .scored(let range) = ScoreExplanation(summary, turns: a.rows).scope { a.scored = range }
         if cache[id] == nil { order.append(id) }
         if a.technique && summary.altoIQ != nil && summary.scoreVersion == AltoScore.currentVersion { a.median = AltoMedian(a.rows) }
         cache[id] = (revision, a)
@@ -77,6 +78,9 @@ struct RunAnalysis {
         guard let segment, segments.indices.contains(segment) else { return rows.indices }
         return segments[segment].turnRange
     }
+
+    /// The turns that stand out in a chart: those of the segment, or the 8 behind the score of the run. nil if there are none.
+    func marked(_ segment: Int?) -> Range<Int>? { technique ? segment == nil ? scored : range(segment) : nil }
 
     /// The turn at the point of the track that was tapped.
     func turn(_ lat: Double, _ lon: Double, within metres: Double) -> Int? {
@@ -869,7 +873,7 @@ struct MetricView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
                 VStack(alignment: .leading, spacing: 10) {
                     Caps("Turn-by-turn analysis", size: 12, color: MosColor.text)
-                    TurnBars(rows: a.rows, scored: a.range(segment), series: TurnSeries(metric, a.rows).because(run).aiming(at: model.goal(metric.skill, average: metric.meanValue(scored))), run: run, pick: $pick)
+                    TurnBars(rows: a.rows, marked: a.marked(segment), ofSegment: segment != nil, series: TurnSeries(metric, a.rows).because(run).aiming(at: model.goal(metric.skill, average: metric.meanValue(scored))), run: run, pick: $pick)
                     if metric.meanValue(a.rows) != nil { TurnPick(run: run, rows: a.rows, pick: pick) }
                 }.padding(21).instrumentCard()
                 if metric == .angle && a.technique, let i = pick, a.rows.indices.contains(i) {
@@ -918,8 +922,9 @@ struct MetricView: View {
 /// Bars of all turns of the run. Tap or drag to read one turn.
 struct TurnBars: View {
     let rows: [TurnMetrics]
-    /// Turns that belong to the score. nil if the run has none, for example with the iPhone alone.
-    let scored: Range<Int>?
+    /// See `RunAnalysis.marked`. nil: all bars look the same, and there is no legend.
+    let marked: Range<Int>?
+    let ofSegment: Bool
     let series: TurnSeries
     /// Run of the turns. With it a tap on the bubble opens the turn.
     var run: Run? = nil
@@ -958,10 +963,10 @@ struct TurnBars: View {
                         .frame(width: room).offset(x: axis)
                     }
                 }.frame(height: top + plotHeight + 22)
-                if let scored {
+                if let marked {
                     HStack(spacing: 18) {
-                        key(MosColor.teal, "\(ScoreName.title) turns")
-                        if scored.count < rows.count { key(MosColor.grey, "Other turns") }
+                        key(MosColor.teal, ofSegment ? "Turns of the segment" : "\(ScoreName.title) turns")
+                        if marked.count < rows.count { key(MosColor.grey, "Other turns") }
                     }.frame(maxWidth: .infinity)
                 }
                 if let goal = series.goal {
@@ -1014,7 +1019,7 @@ struct TurnBars: View {
                 if let value = shown[i] {
                     let h = max(2, plotHeight * CGFloat(min(1, max(0, value / limit))))
                     UnevenRoundedRectangle(topLeadingRadius: 2.5, topTrailingRadius: 2.5)
-                        .fill(scored?.contains(i) != false ? MosColor.teal : MosColor.grey)
+                        .fill(marked?.contains(i) != false ? MosColor.teal : MosColor.grey)
                         .frame(width: width, height: h).offset(x: x, y: top + plotHeight - h)
                 } else {
                     // no bar, because a low one would look like a value near 0

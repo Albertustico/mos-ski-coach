@@ -553,6 +553,25 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertEqual(try RunJournal(url).recover().map(\.id), [id])
     }
 
+    /// The database has the run, the journal only its rows, and those go on for some seconds after its end.
+    func testARunOfTheDatabaseIsNotRebuiltFromItsRows() throws {
+        let j = try RunJournal(url)
+        try j.begin(epoch: day, phone: false)
+        for i in 0..<40 { try j.append(.init(point: point(i), turn: i % 2 == 0 ? turn(i / 2) : nil)) }
+        try j.flush()
+        let entry = try XCTUnwrap(RunJournal(url).recover().first)
+        XCTAssertTrue(entry.cutOff)
+        func stored(_ from: Double, _ to: Double) -> [RunMark] { [RunMark(id: UUID(), start: day.addingTimeInterval(from), end: day.addingTimeInterval(to))] }
+        XCTAssertTrue(entry.isAmong(stored(0, 35)))
+        XCTAssertTrue(entry.isAmong(stored(-3, 34)))
+        XCTAssertFalse(entry.isAmong(stored(-60, 2)), "the run before, not this one")
+        XCTAssertFalse(entry.isAmong(stored(39, 90)), "the run after")
+        XCTAssertFalse(entry.isAmong(stored(100, 160)))
+        var run = entry.run
+        run.summary.interrupted = nil
+        XCTAssertFalse(RunJournal.Entry(epoch: day, run: run).isAmong(stored(5, 35)), "only a rebuilt run is compared this way")
+    }
+
     func testRecordingStartedOnAFullDiskKeepsItsDate() throws {
         let j = try RunJournal(url)
         try withoutSpace { XCTAssertThrowsError(try j.begin(epoch: day, phone: true)) }
