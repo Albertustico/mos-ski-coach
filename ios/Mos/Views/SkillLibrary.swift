@@ -73,6 +73,7 @@ struct CoachingTab: View {
             discipline = lesson?.card.discipline ?? model.discipline
             #if DEBUG
             if UserDefaults.standard.string(forKey: "review") == "42" { leaders = true }
+            if UserDefaults.standard.string(forKey: "review") == "91" { asking = true }
             if let style = ["78": Discipline.parallel, "79": .short, "80": .moguls, "89": .powder][UserDefaults.standard.string(forKey: "review") ?? ""] { discipline = style }
             #endif
         }

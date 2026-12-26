@@ -38,6 +38,14 @@ struct CoachView: View {
         }
         .background(MosColor.background)
         .foregroundStyle(MosColor.text)
+        #if DEBUG
+        .task {
+            // no runs of the review data are from today, so both questions look further back
+            guard UserDefaults.standard.string(forKey: "review") == "91", messages.count == 1 else { return }
+            ask("What's my focus?")
+            ask(PisteQuestion.suggestion)
+        }
+        #endif
         // earlier answers may name a score
         .onChange(of: model.hidesScores) { _, hides in if hides { messages = [Message(mine: false, text: ScoreCurtain.answer)] } }
     }
