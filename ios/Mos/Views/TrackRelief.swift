@@ -23,7 +23,7 @@ struct TrackRelief: View {
     @State private var tapped: Int?
 
     var body: some View {
-        let shape = TrackProjection(points), marks = numbered()
+        let shape = TrackProjection(points), marks = numbered(shape)
         GeometryReader { geo in
             let scale = max((min(geo.size.width, geo.size.height) - 44) / 2, 1) / shape.radius * zoom
             let middle = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
@@ -81,7 +81,7 @@ struct TrackRelief: View {
         trace.move(to: path[0])
         for i in rows.indices.dropFirst() {
             let a = points[rows[i - 1]], b = points[rows[i]]
-            if b.t - a.t > TrackReplay.maxGap { trace.move(to: path[i]); continue }
+            guard let stretch = shape.stretches[rows[i]], stretch == shape.stretches[rows[i - 1]] else { trace.move(to: path[i]); continue }
             trace.addLine(to: path[i])
             if shape.hasHeight, i.isMultiple(of: posts), let place = shape.places[rows[i]] {
                 var post = Path()
@@ -117,13 +117,13 @@ struct TrackRelief: View {
         }
     }
 
-    /// Row in the middle of each turn.
-    private func numbered() -> [(turn: Int, row: Int)] {
+    /// Row in the middle of each turn. No number where the position was unknown.
+    private func numbered(_ shape: TrackProjection) -> [(turn: Int, row: Int)] {
         var row = 0
         return turns.enumerated().compactMap { i, turn in
             let t = turn.start + turn.duration / 2
             while row < points.count, points[row].t < t { row += 1 }
-            guard row < points.count, points[row].t - t < 1 else { return nil }
+            guard row < points.count, points[row].t - t < 1, shape.stretches[row] != nil else { return nil }
             return (i, row)
         }
     }

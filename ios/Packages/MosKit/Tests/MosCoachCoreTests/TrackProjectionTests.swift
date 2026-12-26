@@ -51,6 +51,28 @@ final class TrackProjectionTests: XCTestCase {
         XCTAssertNil(TrackProjection([]).nearest(x: 0, y: 0, azimuth: 0, elevation: 1, within: 10, current: 0))
     }
 
+    /// The rows go on at 10 Hz with the old position while there is no GPS, and a jump is one step like any other.
+    func testNoLineOverAGapOrAJump() {
+        func row(_ t: Double, fix: Double, north: Double) -> TrackPoint {
+            var p = point(0, east: 0, north: north, up: 1000)
+            p.t = t; p.fixTime = fix; p.accuracy = 5
+            return p
+        }
+        // a fix every second for 5 s, none for 10 s, again for 5 s, then one 2 km away
+        var rows = [TrackPoint]()
+        for i in 0..<200 {
+            let t = Double(i) / 10, fix = t < 5 ? t.rounded(.down) : t < 15 ? 4 : t.rounded(.down)
+            rows.append(row(t, fix: fix, north: fix * 10))
+        }
+        rows.append(row(20, fix: 20, north: 2200))
+        let s = TrackProjection(rows).stretches
+        XCTAssertEqual(s[0], 0); XCTAssertEqual(s[49], 0)
+        XCTAssertNil(s[100], "the position is 6 s old")
+        XCTAssertEqual(s[150], 1); XCTAssertEqual(s[199], 1)
+        XCTAssertEqual(s[200], 2)
+        XCTAssertEqual(TrackProjection((0...5).map { point($0, east: 0, north: Double($0) * 10, up: 1000) }).stretches, Array(repeating: 0, count: 6))
+    }
+
     func testTapFindsThePointAndPrefersTheCurrentPass() {
         // there and back on the same line
         let t = TrackProjection((0...20).map { point($0, east: Double($0 <= 10 ? $0 : 20 - $0) * 10, north: 0, up: 1000) })
