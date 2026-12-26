@@ -158,16 +158,20 @@ public final class MosVoice: NSObject {
 
     public func music(_ index: Int) { stop(); mix.setMusic(index) }
     /// One tone for a confirmed hit. Without the private recording it is the built-in one.
-    public func reward(_ tone: RewardTone) {
-        guard !muted, !speaking, gate.allowsTone(now) else { return }
-        if let id = tone.clip(in: files), let url = files[id], mix.play(url, volume: catalog.clips[id]?.volume ?? 1) { return }
-        mix.ping()
+    public func reward(_ tone: RewardTone, live: LiveMoment) {
+        guard !muted, !speaking, gate.allowsTone(now), left(live) > 0 else { return }
+        let current = { self.left(live) > 0 }
+        if let id = tone.clip(in: files), let url = files[id], mix.play(url, volume: catalog.clips[id]?.volume ?? 1, while: current) { return }
+        mix.ping(while: current)
     }
     /// The optional marker at the apex. It says when, not how well, so it always sounds the same.
-    public func markApex() {
-        guard !muted, !speaking, gate.allowsTone(now) else { return }
-        mix.ping()
+    public func markApex(_ live: LiveMoment) {
+        guard !muted, !speaking, gate.allowsTone(now), left(live) > 0 else { return }
+        mix.ping { self.left(live) > 0 }
     }
+    /// The clock of the measurements. Without it nobody knows how old they are, and nothing live is heard.
+    public var clock: (() -> Double)?
+    private func left(_ live: LiveMoment) -> Double { clock.map { live.remaining($0()) } ?? 0 }
 
     // MARK: what to say
 
@@ -211,8 +215,8 @@ public final class MosVoice: NSObject {
 
     /// Announces an event with a recording that fits and was not heard for the longest time.
     /// false: silence, because of the phase, a cooldown, a missing pack or a more important announcement.
-    /// `text` is spoken by the system voice if no recording is installed.
-    @discardableResult public func play(_ event: VoiceEvent, otherwise text: String? = nil) -> Bool {
+    /// `text` is spoken by the system voice if no recording is installed. `live`: what the event is about, if it was just measured.
+    @discardableResult public func play(_ event: VoiceEvent, otherwise text: String? = nil, live: LiveMoment? = nil) -> Bool {
         guard !muted, let trigger = catalog[event], let phase = gate.phase, trigger.phases.contains(phase) else { return false }
         let date = Date()
         var cue: Cue
@@ -228,7 +232,8 @@ public final class MosVoice: NSObject {
         }
         guard gate.active?.cues != [cue], !gate.waiting.contains(where: { $0.cues == [cue] }) else { return false }
         // a hint about the last turn is worthless a few seconds later
-        let step = gate.submit([cue], priority: trigger.priority, phases: trigger.phases, patience: phase == .ride ? 3 : 60, now: now)
+        let step = gate.submit([cue], priority: trigger.priority, phases: trigger.phases,
+                               patience: live.map(left) ?? (phase == .ride ? 3 : 60), live: live != nil, now: now)
         let accepted = gate.active?.cues == [cue] || gate.waiting.contains { $0.cues == [cue] }
         if accepted && cue.spoken != nil { remember(trigger.id, nil) }
         perform(step)
@@ -240,16 +245,17 @@ public final class MosVoice: NSObject {
         UserDefaults.standard.set(try? JSONEncoder().encode(ledger), forKey: Self.ledgerKey)
     }
 
-    public func say(_ cues: [Cue]) {
+    public func say(_ cues: [Cue], live: LiveMoment? = nil) {
         guard !muted, !cues.isEmpty else { return }
         // what was said standing or in the lift must not run on into the descent, and the other way round
         let phases: Set<VoicePhase>? = gate.phase.map { $0 == .ride ? [.ride] : [.lift, .stopped] }
-        perform(gate.submit(cues, priority: .system, phases: phases, patience: gate.phase == .ride ? 4 : 60, now: now))
+        perform(gate.submit(cues, priority: .system, phases: phases, patience: live.map(left) ?? (gate.phase == .ride ? 4 : 60), live: live != nil, now: now))
     }
 
-    public func latest(_ text: String) {
+    public func latest(_ text: String, live: LiveMoment) {
+        guard left(live) > 0 else { return }
         stop()
-        say([.speech(text)])
+        say([.speech(text)], live: live)
     }
 
     // MARK: beat
@@ -365,6 +371,7 @@ public final class MosVoice: NSObject {
         generation += 1
         let g = generation
         sentenceEnds()
+        if !gate.mayStart(now) { rest = [] }        // getting the audio took too long
         guard !rest.isEmpty else {
             if let ticket = gate.active?.ticket {
                 let step = gate.finished(ticket, now: now)
@@ -616,6 +623,17 @@ extension MosVoice: AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
 
     nonisolated public func audioPlayerDecodeErrorDidOccur(_ broken: AVAudioPlayer, error: Error?) {
         audioPlayerDidFinishPlaying(broken, successfully: false)
+    }
+
+    /// A voice that has to be loaded first can begin long after `speak`.
+    nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.speaking, let current = self.currentSpeech, ObjectIdentifier(current) == id, !self.gate.mayStart(self.now) else { return }
+            self.currentSpeech = nil
+            self.synthesizer.stopSpeaking(at: .immediate)
+            self.playNextCue()
+        }
     }
 
     nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

@@ -9,8 +9,11 @@ public struct SpeechGate: Sendable {
         /// nil: no phase was reported yet, so nothing is filtered.
         public var phases: Set<VoicePhase>?
         public var expires: Double
+        /// About something that was just measured. It must also start before `expires`, not only leave the queue.
+        public var live = false
         /// Only `test` sets it.
         fileprivate(set) public var isTest = false
+        func isFresh(_ now: Double) -> Bool { live ? expires > now : expires >= now }
     }
     /// `silentMode`: the mode without audio. Nothing gets past it, whoever asks.
     public enum Hold: Hashable, Sendable { case muted, silentMode, interruption, headphones }
@@ -45,7 +48,9 @@ public struct SpeechGate: Sendable {
     /// The own music waits for as long as one of its reasons is there. Another one that ends does not start it.
     public var stopsMusic: Bool { holds[.interruption] != nil || holds[.headphones] != nil }
     /// The audio session needed another attempt. false: by now the active announcement is out of date.
-    public func stillFresh(_ now: Double) -> Bool { active.map { $0.expires >= now } ?? false }
+    public func stillFresh(_ now: Double) -> Bool { active.map { $0.isFresh(now) } ?? false }
+    /// Asked right before the output, when the audio session is ours: a live hint that has become too old on the way is dropped.
+    public func mayStart(_ now: Double) -> Bool { active.map { !$0.live || $0.isFresh(now) } ?? true }
     /// Tones without an announcement: the reward, the edge ping and the beat.
     public func allowsTone(_ now: Double) -> Bool { !held(now) && !stale(now) && phase != .uncertain }
     /// The phase rests on measurements, and they stopped coming.
@@ -68,12 +73,12 @@ public struct SpeechGate: Sendable {
         return phases.contains(phase)
     }
 
-    /// `patience`: seconds after which the announcement is out of date.
+    /// `patience`: seconds after which the announcement is out of date. `live`: they are what is left of a `LiveMoment`.
     public mutating func submit(_ cues: [Cue], priority: VoicePriority, phases: Set<VoicePhase>? = nil,
-                                patience: Double, now: Double) -> Step {
-        guard !cues.isEmpty, !stale(now) else { return .nothing }
+                                patience: Double, live: Bool = false, now: Double) -> Step {
+        guard !cues.isEmpty, !stale(now), !live || patience > 0 else { return .nothing }
         tickets += 1
-        return submit(Item(ticket: tickets, cues: cues, priority: priority, phases: phases, expires: now + patience), now: now)
+        return submit(Item(ticket: tickets, cues: cues, priority: priority, phases: phases, expires: now + patience, live: live), now: now)
     }
 
     /// The rider tapped "Test voice" on the screen. This is the only way past an unknown speed, and it takes no text,
@@ -111,7 +116,7 @@ public struct SpeechGate: Sendable {
     }
 
     private mutating func next(_ now: Double) -> Item? {
-        waiting = waiting.filter { $0.expires >= now && fits($0) && ($0.isTest || !stale(now)) }
+        waiting = waiting.filter { $0.isFresh(now) && fits($0) && ($0.isTest || !stale(now)) }
         guard !held(now), let best = waiting.indices.min(by: {
             waiting[$0].priority != waiting[$1].priority ? waiting[$0].priority > waiting[$1].priority
                 : waiting[$0].ticket < waiting[$1].ticket

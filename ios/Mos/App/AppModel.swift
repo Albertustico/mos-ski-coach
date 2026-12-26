@@ -782,11 +782,11 @@ final class AppModel {
         announce(result)
     }
 
-    private func announce(_ text: String) {
+    private func announce(_ text: String, live moment: LiveMoment? = nil) {
         lastCue = text
         guard mode != .track, !assistant.listening else { return }
         lastSpeech = Date()
-        voice.say([.speech(text)])
+        voice.say([.speech(text)],live:moment)
     }
 
     private func contextualTip(_ m:TurnMetrics) -> Cue? {
@@ -806,17 +806,17 @@ final class AppModel {
     }
 
     /// The one reaction to a hit. The voice decides whether it may sound now.
-    private func react(_ reward: TurnReward?) {
+    private func react(_ reward: TurnReward?, to m: TurnMetrics) {
         guard let reward, liveAudio, !assistant.listening else { return }
         switch reward {
-        case .tone(let tone): voice.reward(tone)
-        case .spoken(let count): voice.latest("\(count) in a row.")
+        case .tone(let tone): voice.reward(tone,live:.turn(m))
+        case .spoken(let count): voice.latest("\(count) in a row.",live:.turn(m))
         }
     }
     /// Counts the turn for the streak and gives the reward for it. `version`: target that was valid before the turn.
     private func count(_ m: TurnMetrics, hit: Bool?, in context: String, goal: String, version: Int) {
         let number = streak.record(m,hit:hit,scope:StreakScope(run:counter.number,context:context,goal:goal,version:version))
-        react(.after(streak:number,sounds:rewardSounds,speech:streakSpeech))
+        react(.after(streak:number,sounds:rewardSounds,speech:streakSpeech),to:m)
     }
 
     /// What the turns of the running run have changed for good.
@@ -899,7 +899,7 @@ final class AppModel {
             let steep = (m.prediction?.grade ?? 0) >= 18
             if liveAudio, !assistant.listening,
                let event = rideCoach.turn(m, now: now, speed: live.knownSpeed, personal: { agent.profile.risk($0, steep: steep, afternoon: pm) }) {
-                voice.play(event)
+                voice.play(event,live:.turn(m))
             }
         case .active:
             if missing { flowCoach.breakStreak() }
@@ -923,10 +923,10 @@ final class AppModel {
                 Task { @MainActor in
                     // after the tone for the tenth hit
                     try? await Task.sleep(for:.milliseconds(650))
-                    if active && mode == .active && liveAudio && flowCoach.version == raised { announce("Target raised!") }
+                    if active && mode == .active && liveAudio && flowCoach.version == raised { announce("Target raised!",live:LiveMoment(measured:m.end,limit:2)) }
                 }
             } else if let text = flowCoach.announcement {
-                announce(text)
+                announce(text,live:.turn(m))
             }
         case .monitor:
             if targetStyle != .monitor && !monitorIQ {
@@ -950,7 +950,7 @@ final class AppModel {
                 .replacingOccurrences(of:"Sekunden",with:"seconds").replacingOccurrences(of:"Prozent",with:"percent")
                 .replacingOccurrences(of:",",with:".") {
                 lastCue = text
-                if liveAudio && !assistant.listening { voice.latest(text) }
+                if liveAudio && !assistant.listening { voice.latest(text,live:.turn(m)) }
             }
         case .pro:
             if let card {
@@ -997,9 +997,9 @@ final class AppModel {
         case .beat:
             let searching = beat.period == nil
             beat.turn(m.duration)
-            if searching && beat.period != nil && liveAudio && !assistant.listening { voice.play(.beatFound) }
+            if searching && beat.period != nil && liveAudio && !assistant.listening { voice.play(.beatFound,live:.turn(m)) }
             if let period = beat.period, liveAudio && !assistant.listening {
-                voice.beat(after:m.end+period-now)
+                voice.beat(after:m.end+period-MosClock.now)
             }
         case .challenge:
             let clean = (m.edgeReversal ?? 100) < 5 && m.parallelism >= 90 && m.prediction?.kind != .drift
@@ -1026,11 +1026,11 @@ final class AppModel {
                 if !challenge.isOver { challenge = Consistency() }
             } else if let n = challenge.tick(now), countdown != n {
                 countdown = n
-                if liveAudio && !assistant.listening { voice.latest(n == 0 ? "Start" : String(n)) }
+                if liveAudio && !assistant.listening && !l.stale { voice.latest(n == 0 ? "Start" : String(n),live:LiveMoment(measured:now,limit:1)) }
             }
-            if let start = challenge.start, !challenge.isOver, liveAudio, !assistant.listening {
-                if (15..<16).contains(now-start) { voice.play(.challengeHalfway) }
-                if (20..<21).contains(now-start) { voice.play(.challengeTenSeconds) }
+            if let start = challenge.start, !challenge.isOver, liveAudio, !assistant.listening, !l.stale {
+                if (15..<16).contains(now-start) { voice.play(.challengeHalfway,live:LiveMoment(measured:now,limit:1)) }
+                if (20..<21).contains(now-start) { voice.play(.challengeTenSeconds,live:LiveMoment(measured:now,limit:1)) }
             }
             if let result = challenge.score {
                 if result > 0 { earn(.rhythm) }
@@ -1282,6 +1282,7 @@ final class AppModel {
         coachProblem = store.isTemporary ? nil : store.storedMemory.problem
         focus = memory.plan.focus
         crew = d.data(forKey: "crew").flatMap { try? CrewEntry.decode($0) } ?? []
+        voice.clock = { MosClock.now }
         voice.muted = muted
         voice.riderName = userName
         voice.enter(.stopped)
@@ -1307,6 +1308,7 @@ final class AppModel {
             } }
         ski.onLive = { [weak self] l, p in self?.show(l, p) }
         ski.onSay = { [weak self] cues in self?.say(cues) }
+        ski.onCoach = { [weak self] cue, moment in self?.say([cue],live:moment) }
         ski.onRun = { [weak self] r in self?.counted.clear(); self?.save(r) }
         ski.onFocus = { [weak self] f in self?.focus = f }
         ski.onProblem = { [weak self] p in self?.deviceProblem = p }
@@ -1352,9 +1354,9 @@ final class AppModel {
         creditTransfer()
         ski.onBootTurn = { [weak self] turn in self?.evaluate(turn) }
         ski.onTurnsWithdrawn = { [weak self] time in self?.withdraw(from:time) }
-        ski.onPing = { [weak self] _ in
+        ski.onPing = { [weak self] moment in
             guard let self, self.ping, self.active, self.mode == .pro, self.liveAudio, !self.assistant.listening else { return }
-            self.voice.markApex()
+            self.voice.markApex(moment)
         }
         ski.sensors.onRefused = { [weak self] _, command in
             guard command == .sleep else { return }
@@ -1745,13 +1747,13 @@ final class AppModel {
         voice.media(title:"\(score)  ·  \(angle)", mode:mode.rawValue)
     }
 
-    private func say(_ cues: [Cue]) {
+    private func say(_ cues: [Cue], live moment: LiveMoment? = nil) {
         guard mode != .track, !assistant.listening else { return }
         for cue in cues {
             // the battery has its own warnings, see `announceBattery`
             guard cue.id != "battery", let event = VoiceEvent(cue, phone: recordsWithPhone) else { continue }
             if (event == .rideRhythm || event == .praiseRhythm) && !liveAudio { continue }
-            voice.play(event)       // phase, cooldown and choice of the recording are decided there
+            voice.play(event,live:moment)       // phase, cooldown and choice of the recording are decided there
         }
     }
 

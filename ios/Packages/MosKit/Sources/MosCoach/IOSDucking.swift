@@ -84,10 +84,12 @@ final class IOSDucking {
     }
 
     /// The recorded tone for a hit, only made quieter. false: the file cannot be played.
-    func play(_ url: URL, volume: Float) -> Bool {
+    /// `current`: asked again when the audio is ours, because that can take a moment.
+    func play(_ url: URL, volume: Float, while current: () -> Bool) -> Bool {
         if chime?.url != url { chime = try? AVAudioPlayer(contentsOf:url) }
         guard let chime else { return false }
         do { try duck(speech:false) } catch { restore(); return true }        // a call has the audio
+        guard current() else { restore(); return true }
         ticket += 1
         let id = ticket
         bell.stop()
@@ -104,7 +106,7 @@ final class IOSDucking {
     }
 
     /// Always the same pitch: it must not reward more edge angle.
-    func ping() {
+    func ping(while current: () -> Bool) {
         guard let b = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:6174),
               let samples = b.floatChannelData?[0] else { return }
         b.frameLength = b.frameCapacity
@@ -116,6 +118,7 @@ final class IOSDucking {
         do {
             try duck(speech:false)
             if !engine.isRunning { try engine.start() }
+            guard current() else { restore(); return }
             ticket += 1
             let id = ticket
             bell.scheduleBuffer(b,at:nil,options:.interrupts,completionCallbackType:.dataPlayedBack) { [weak self] _ in
