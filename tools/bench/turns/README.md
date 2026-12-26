@@ -39,6 +39,8 @@ Ein verlorener Schwung ist kein Fehler, ein gewerteter falscher schon. Darum zä
 
 `rates.py` schickt dieselben Fahrten durch gedachte Sensoren mit anderer Rate (innen und gesendet getrennt), anderem Messbereich, Rauschen, Zeitversatz und gebündelten Paketen, und vergleicht jede Funktion mit einem Sensor wie dem M5. Einen Ordner je Sensor schreiben, `TurnBenchTests` für jeden einmal laufen lassen (`ALTO_BENCH=<ordner>/<sensor>`, `ALTO_BENCH_OUT=<ergebnis>/<sensor>`, `ALTO_BENCH_GENEROUS=1`), dann `--compare`. Die Zeile `m5` ist der heutige Sensor mit anderem Messzeitpunkt: So groß ist der Zufall. `early` ist derselbe Sensor, 1,5 s früher eingeschaltet: Er lernt den Nullpunkt aus anderen Augenblicken, und allein das verschiebt den Vergleich links/rechts deutlich. `core` ist der Kern aus `firmware/core416` hinter einem nachgebauten Chip, zu vergleichen mit `xiao_early`. `--boots` und `--ski` nehmen statt der erfundenen Fahrten die Aufnahmen, die auch `convert_real.py` nutzt. Kein Sensor daraus wurde gemessen.
 
+`wit.py` macht dasselbe für einen fertigen Sensor wie den WitMotion WT901BLECL (100 oder 200 Werte pro Sekunde, Filter, Werte ohne Zeit und Zähler). Darin steckt auch der Entwurf eines Adapters: `Clock` schätzt die Messzeit aus den Ankunftszeiten. Entwurf, keine Hardwareentscheidung, nichts davon ist in der App.
+
 ## Mit einem Film prüfen
 Für den ersten echten Test auf Schnee (`NATIVE_ABNAHME.md` 5.6). Eine zweite Person filmt vom sicheren Rand, ausgewertet wird später zu Hause. **Film, Export und Marken gehören nicht in dieses Repository.**
 
