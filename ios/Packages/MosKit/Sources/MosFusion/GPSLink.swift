@@ -14,7 +14,14 @@ public enum GPSLink {
         return dt > 0 && dt < maxGap && metres <= maxSpeed * dt + error
     }
 
+    /// Metres between two neighbouring positions, for the rule above and for the length of a way. Whoever measures otherwise gets another
+    /// answer at the limit and another length of the same run.
+    public static func metres(_ lat1: Double, _ lon1: Double, _ lat2: Double, _ lon2: Double) -> Double {
+        hypot((lat2 - lat1) * 111_195, (lon2 - lon1) * 111_195 * cos((lat1 + lat2) * .pi / 360))
+    }
+    static func metres(_ a: LocationFix, _ b: LocationFix) -> Double { metres(a.lat, a.lon, b.lat, b.lon) }
+
     static func connected(_ a: LocationFix, _ b: LocationFix) -> Bool {
-        connected(seconds: b.t - a.t, metres: Geo.distance(a, b), accuracy: a.accuracy, b.accuracy)
+        connected(seconds: b.t - a.t, metres: metres(a, b), accuracy: a.accuracy, b.accuracy)
     }
 }

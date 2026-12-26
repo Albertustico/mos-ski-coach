@@ -4,7 +4,7 @@ import XCTest
 /// The way of a run and of the day from calculated positions: jumps, gaps, repeated and late positions (ASTRA63 P1.1).
 final class GPSLinkTests: XCTestCase {
     private func fix(_ t: Double, _ m: Double, speed: Double = 10, accuracy: Double? = 2) -> LocationFix {
-        LocationFix(t: t, lat: 47 + m / Geo.metersPerDegree, lon: 11, speed: speed, course: 0, accuracy: accuracy)
+        LocationFix(t: t, lat: 47 + m / 111_195, lon: 11, speed: speed, course: 0, accuracy: accuracy)
     }
     private func sample(_ t: Double) -> PhoneSample {
         PhoneSample(t: t, gravity: Vec3(0, -1, 0), rotation: Vec3(), acceleration: Vec3(0, -1, 0))
@@ -64,6 +64,20 @@ final class GPSLinkTests: XCTestCase {
         XCTAssertTrue(GPSLink.connected(seconds: 1, metres: 65, accuracy: nil, -1))
         for dt in [0, -1, 5, Double.nan] { XCTAssertFalse(GPSLink.connected(seconds: dt, metres: 0, accuracy: 2, 2)) }
         XCTAssertFalse(GPSLink.connected(seconds: 1, metres: .nan, accuracy: 2, 2))
+    }
+
+    /// The recording and the map must measure a step alike: 59.03 m in the length of a degree used for curves are 58.96 m here, and the rule
+    /// ends at 59 m (ASTRA 84303a1).
+    func testRecordingUsesTheSharedLengthAtTheLimit() throws {
+        func pair(_ metres: Double) -> [LocationFix] {
+            [0, 1].map { LocationFix(t: 10 + $0, lat: 47 + $0 * metres / 111_320, lon: 11, speed: 10, course: 0, accuracy: 2) }
+        }
+        XCTAssertEqual(try way(pair(59.03)), 59.03 * 111_195 / 111_320, accuracy: 0.001)
+        XCTAssertEqual(try way(pair(59.1)), 0)
+        // east and west at the mean latitude, the same in both directions
+        let there = GPSLink.metres(46, 11, 47, 12), back = GPSLink.metres(47, 12, 46, 11)
+        XCTAssertEqual(there, back, accuracy: 1e-6)
+        XCTAssertEqual(GPSLink.metres(47, 11, 47, 11.001), 111.195 * cos(47 * Double.pi / 180), accuracy: 1e-6)
     }
 
     /// 60 s of recording, 300 s of pause, 60 s of recording (ASTRA63 P2).
