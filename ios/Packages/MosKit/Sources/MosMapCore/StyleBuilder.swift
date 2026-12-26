@@ -28,7 +28,6 @@ public enum StyleBuilder {
 
     private static let paleSki: [String: (opacity: Double, widths: [(zoom: Int, width: Double)])] = [
         "runs": (0.4, [(8, 0.5), (13, 1.6), (16, 3.5)]),
-        "runs_halo": (0.6, [(8, 0.9), (13, 2.8), (16, 5.5)]),
     ]
 
     public static func build(template: Data, files: Files, glyphs: String, daylight: Bool = false, fullPistes: Bool = false) throws -> Data {
@@ -72,6 +71,8 @@ public enum StyleBuilder {
             paint["line-color"] = TrackScale.expression(daylight: daylight)
             layers[i]["paint"] = paint
         }
+        // The white edge makes black pistes visible on the dark map. By day it became dark, and they looked almost twice as wide as the others.
+        if daylight { layers.removeAll { $0["id"] as? String == "runs_halo" } }
         // On the white map the pistes are pale, thin background, as in the reference. Where they are what one looks at
         // (resorts and pistes) they keep their full colour, which tells the difficulty.
         if daylight && !fullPistes {
