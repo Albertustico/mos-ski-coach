@@ -1590,12 +1590,17 @@ final class AppModel {
         guard storage.isSecuredOnly else { return }
         storage.endSecured()
         milestones.expire()
-        // perhaps the database opens by now
-        let saved = repairStorage()
+        // perhaps the database opens by now, or it has taken the runs because the journal could not
+        let saved = repairStorage() || isStored(journalOnly.map(\.id))
         let runs = journalOnly.map(\.summary).filter(\.countsInTotals)
+        if saved, !journalOnly.isEmpty { lastCue = "Ski day saved. Find your runs under Activity." }
         if !saved, !journalOnly.isEmpty { lastCue = "Ski day secured. Alto adds it to your runs as soon as the database opens again." }
         showReport(start:runs.first.map { MosClock.date($0.start) } ?? Date(),
                    totals:(runs.count,runs.map(\.turnCount).reduce(0,+),runs.map(\.descent).reduce(0,+),runs.map(\.topSpeed).max() ?? 0),secured:!saved)
+    }
+    private func isStored(_ ids: [UUID]) -> Bool {
+        guard !ids.isEmpty, !store.isTemporary, let runs = try? store.context.fetch(FetchDescriptor<Run>()) else { return false }
+        return Set(ids).isSubset(of: runs.compactMap(\.mark.id))
     }
     private func finish(_ s: Session) {
         let stored = Set(s.runs.compactMap(\.mark.id)), late = journalOnly.filter { !stored.contains($0.id) }.map(\.summary)
