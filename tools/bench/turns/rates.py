@@ -36,8 +36,15 @@ for ms in (100, 250, 500): SENSORS[f"bundle{ms}"] = dict(bundle=ms / 1000)
 SENSORS["xiao"] = dict(inner=416, sent=104, cut=.5)
 SENSORS["verity104"] = dict(inner=104, sent=104, where="app", cut=.5, bundle=36 / 104)
 SENSORS["verity416"] = dict(inner=416, sent=416, where="app", cut=.5, bundle=36 / 416)
+# switched on 1.5 s earlier than base and xiao, so the offset is learned from other moments of standing. `core` starts like that too.
+SENSORS["early"] = dict(early=1.5)
+SENSORS["xiao_early"] = SENSORS["xiao"] | dict(early=1.5)
+# firmware/core416 itself behind a simulated chip. The oscillators of the two sensors are off by (left, right), the processor is up to `busy` us late.
+for name, off, busy in (("core", (0, 0), 300), ("core_apart", (-.03, .03), 300), ("core_busy", (.01, -.02), 5000)):
+    SENSORS[name] = dict(where="core", cut=208 / 416, inner=416, off=off, busy=busy)
 
 _program = None
+_player = None
 
 
 def fusion(rows, rate):
@@ -47,6 +54,15 @@ def fusion(rows, rate):
         subprocess.run(["g++", "-std=c++17", "-O2", f"-I{FIRMWARE}", str(HERE / "imu.cpp"), "-o", str(_program)], check=True)
     out = subprocess.run([str(_program), str(rate)], input=rows.astype("<f8").tobytes(), stdout=subprocess.PIPE, check=True).stdout
     return np.frombuffer(out, "<f8").reshape(-1, 7)
+
+
+def play(rows, rate, seed, busy):
+    global _player
+    if _player is None:
+        _player = pathlib.Path(tempfile.mkdtemp()) / "play"
+        subprocess.run(["g++", "-std=c++17", "-O2", str(HERE.parents[2] / "firmware/core416/tests/play.cpp"), "-o", str(_player)], check=True)
+    out = subprocess.run([str(_player), repr(rate), str(seed), str(busy)], input=rows.astype("<f8").tobytes(), stdout=subprocess.PIPE, check=True).stdout
+    return [(struct.unpack_from("<d", out, i)[0], out[i + 8:i + 96]) for i in range(0, len(out), 96)]
 
 
 def lowpass(v, hertz):
@@ -69,13 +85,23 @@ def measure(ride, side, c):
     if c["noise"]: v = v + rng.normal(0, 1, v.shape) * np.sqrt(HZ / 2) * c["noise"] * np.array([100e-6 * G] * 3 + [5e-3 * RAD] * 3)
     v = np.clip(v, *(s * np.array([c["acc"] * G] * 3 + [c["gyro"] * RAD] * 3) for s in (-1, 1)))
     if c["cut"]: v = lowpass(v, c["cut"] * c["inner"])
+    if c["where"] == "core":
+        rate = 416 * (1 + c["off"][side])
+        at = np.arange(t[0], t[-1], 1 / rate)
+        m = mode[np.minimum(((at - t[0]) * HZ).astype(int), len(t) - 1)]
+        out, free = [], 0.0
+        for leaves, p in play(np.column_stack([at, between(at, t, v), m]), rate, side + 1, c["busy"]):
+            free = max(free, leaves + rng.uniform(.002, .032)); out.append((free, side + 4, p))
+        return out
     at = np.arange(t[0] + c["late"], t[-1], 1 / c["inner"])
     m = mode[np.minimum(((at - t[0]) * HZ).astype(int), len(t) - 1)]
     if c["inner"] == HZ: at, v, m = t, v, mode
     elif c["cut"]: v = between(at, t, v)
     else: v = v[np.minimum(np.round((at - t[0]) * HZ).astype(int), len(t) - 1)]
     inside = c["where"] == "sensor"
-    if inside: f = fusion(np.column_stack([at, v, m]), c["inner"])
+    if inside:
+        rows = np.column_stack([at, v, m]); n = int(c.get("early", 0) * c["inner"])
+        f = fusion(np.concatenate([rows[n:0:-1], rows]), c["inner"])[n:]
     if c["sent"] != c["inner"]:
         got = np.arange(at[0], at[-1], 1 / c["sent"])
         i = np.minimum(np.ceil((got - at[0]) * c["inner"] - 1e-6).astype(int), len(at) - 1)
@@ -241,7 +267,7 @@ if __name__ == "__main__":
         if a.boots: convert_real.boots(a.boots, None, False)
         if a.ski: convert_real.ski(a.ski, None, False)
     else: rides(a.seed)
-    fusion(np.zeros((1, 8)), 400)       # compile once
+    fusion(np.zeros((1, 8)), 400); play(np.zeros((2, 8)), 416., 1, 0)       # compile once
     with multiprocessing.get_context("fork").Pool() as pool:
         pool.map(work, [(a.folder, i, a.sensors or list(SENSORS)) for i in range(len(RIDES))], chunksize=1)
     print(len(RIDES), "rides", len(a.sensors or SENSORS), "sensors")
