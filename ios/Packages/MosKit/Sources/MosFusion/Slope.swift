@@ -7,6 +7,12 @@ public struct LocationFix: Codable, Equatable, Sendable {
         self.t = t; self.lat = lat; self.lon = lon; self.speed = speed; self.course = course
         self.accuracy = accuracy
     }
+    /// As the system reports it. A good position says nothing about the other two: a negative accuracy means that the speed or the
+    /// course beside it is no measurement, whatever number stands there. Both are -1 then.
+    public init(t: Double, lat: Double, lon: Double, speed: Double, speedAccuracy: Double, course: Double, courseAccuracy: Double, accuracy: Double) {
+        self.init(t: t, lat: lat, lon: lon, speed: speedAccuracy >= 0 && speed >= 0 ? speed : -1,
+                  course: courseAccuracy >= 0 && course >= 0 ? course : -1, accuracy: accuracy)
+    }
 }
 
 public enum Geo {

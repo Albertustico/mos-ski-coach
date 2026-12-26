@@ -149,7 +149,8 @@ public final class SessionEngine {
     private var edgeTimes: [Double] = []
     private var rolls: [RollRow] = []
 
-    private var fix: LocationFix?
+    private var fix: LocationFix?           // last position, with or without a speed
+    private var counted: LocationFix?       // up to here the way is in the distance
     private var speeds: [Double] = []
     private var now = -Double.infinity      // latest time of any input
     private var startedFromStop = false
@@ -354,17 +355,17 @@ public final class SessionEngine {
         guard p.speed >= 0, p.speed <= cfg.maxPlausibleSpeed else {
             speeds = []
             live.knownSpeed = nil
-            return tick(p.t)
+            // an impossible speed makes the position doubtful too, a missing one does not
+            if p.speed < 0 { place(p) }
+            let events = tick(p.t)
+            if p.speed < 0 { trackWithoutBoots(p) }
+            return events
         }
         if let old = fix, p.t - old.t > cfg.speedAge { speeds = [] }     // no median with speeds from before the gap
-        if let old = fix {
-            if live.state == .run {
-                let d = Geo.distance(old, p)
-                run.distance += d
-                live.distance += d
-            }
-            if p.speed > 1 { all.distance += Geo.distance(old, p) }      // standing still the position wanders
+        if let old = counted {
+            count(Geo.distance(old, p), moving: p.speed > 1)      // standing still the position wanders
         }
+        counted = p
         noteStop(p)
         if p.speed < 1 { startedFromStop = true } else if p.speed > 3 { startedFromStop = false }
         fix = p
@@ -384,12 +385,36 @@ public final class SessionEngine {
         }
         slopeNow = slope.update(p, altitude: abs(p.t - altitudeTime) <= cfg.speedAge ? altitude : nil)
         let events = tick(p.t)
-        // the boots add the points as long as they send. Without them the way is still known.
-        if live.stale, live.state == .run, p.t > track.last?.t ?? -.infinity {
-            track.append(TrackPoint(t: p.t, fix: p, speed: live.knownSpeed ?? -1, alt: altitude ?? 0, live: live))
-        }
+        trackWithoutBoots(p)
         return events
     }
+
+    /// A position without a speed. The way goes on, but only as far as it is longer than the error of both positions,
+    /// because nobody knows whether the rider moves.
+    private func place(_ p: LocationFix) {
+        fix = p
+        guard let old = counted else { counted = p; return }
+        guard let a = old.accuracy, let b = p.accuracy, case let d = Geo.distance(old, p), d > a + b else { return }
+        count(d, moving: true)
+        counted = p
+    }
+
+    private func count(_ d: Double, moving: Bool) {
+        if live.state == .run {
+            run.distance += d
+            live.distance += d
+        }
+        if moving { all.distance += d }
+    }
+
+    /// The boots add the points as long as they send. Without them the way is still known.
+    private func trackWithoutBoots(_ p: LocationFix) {
+        guard live.stale, live.state == .run, p.t > track.last?.t ?? -.infinity else { return }
+        track.append(TrackPoint(t: p.t, fix: p, speed: live.knownSpeed ?? -1, alt: height(at: p.t), live: live))
+    }
+
+    /// For the track, where 0 means unknown. The height from before a silence of the barometer belongs to another place.
+    private func height(at t: Double) -> Double { abs(t - altitudeTime) <= HeightSource.maxAge ? altitude ?? 0 : 0 }
 
     public func barometer(altitude a: Double, t: Double) -> [Event] {
         guard !isPaused else { return [] }
@@ -455,7 +480,7 @@ public final class SessionEngine {
         slope = SlopeEstimator(index: index, config: cfg)
         slopeNow = SlopeEstimator.Result()
         buffer = []; edgeTimes = []; rolls = []; torso = []; speeds = []; speedLog = []; stops = []; gaps = []
-        smoothLeft = BootSmoother(); smoothRight = BootSmoother(); fix = nil; stopped = nil; pausedAt = nil
+        smoothLeft = BootSmoother(); smoothRight = BootSmoother(); fix = nil; counted = nil; stopped = nil; pausedAt = nil
         altitude = nil; runAltitude = nil; highest = nil; levelSince = nil; quietSince = nil
         lastPair = nil; lastTick = nil; linkCheck = (-.infinity, false)
         now = -.infinity; altitudeTime = -.infinity; lastEdge = -.infinity; lastMove = -.infinity
@@ -532,7 +557,7 @@ public final class SessionEngine {
         live.roll = s.meanRoll
         live.g = s.g
         if !usesPhone && live.state == .run {
-            let cutoff = pauseGate.sample(t:t,g:s.g,speed:fix.flatMap { t-$0.t < 2 ? live.speed : nil } ?? (stopped == nil ? nil : 0))
+            let cutoff = pauseGate.sample(t:t,g:s.g,speed:speedLog.last.flatMap { t-$0.t < 2 ? $0.v : nil } ?? (stopped == nil ? nil : 0))
             excludedUntil = pauseGate.until
             if let cutoff {
                     let before = turns.count
@@ -555,7 +580,7 @@ public final class SessionEngine {
             rolls.removeAll { t - $0.t > 10 }
             if !usesPhone { live.boots = poses(s); live.bootsTime = t }
             if let f = fix {
-                let p = TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.knownSpeed ?? -1, alt: altitude ?? 0,
+                let p = TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.knownSpeed ?? -1, alt: height(at: t),
                                    edgeLeft: edges.0, edgeRight: edges.1, g: s.g, fixTime: f.t, accuracy: f.accuracy, boots: live.boots)
                 if live.state == .run { track.append(p) }
                 if usesPhone, allTrack.count < 36000 { allTrack.append(p) }     // one hour
@@ -759,7 +784,7 @@ public final class SessionEngine {
     private func advance(_ t: Double) {
         // inputs arrive a little out of order, but one wrong time in the future must not stop this clock
         if t > now || now - t > 1 { now = t }
-        if let fix, abs(now - fix.t) > cfg.speedAge { live.knownSpeed = nil; slopeNow = SlopeEstimator.Result() }
+        if let last = speedLog.last, abs(now - last.t) > cfg.speedAge { live.knownSpeed = nil; slopeNow = SlopeEstimator.Result() }
     }
 
     private func tick(_ t: Double) -> [Event] {

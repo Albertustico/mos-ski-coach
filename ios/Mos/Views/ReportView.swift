@@ -64,7 +64,7 @@ struct ReportView: View {
     }
 
     private func hint(_ c: PhoneCheck) -> String? {
-        if !c.barometer { return "Without the barometer Alto cannot detect a descent. Turn Alto on in Settings, Privacy, Motion & Fitness." }
+        if !c.barometer { return "Without the barometer Alto takes the height from GPS, which is less exact. Turn Alto on in Settings, Privacy, Motion & Fitness." }
         guard let a = c.accuracy else { return "Without location Alto cannot detect a descent. Turn Alto on in Settings, Privacy, Location Services." }
         if a >= 50 { return "The location is too inaccurate. That is normal indoors. Outside, turn on Precise Location in Settings." }
         return nil

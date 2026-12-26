@@ -56,7 +56,6 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private let motion = CMMotionManager()
     private let motionQueue = OperationQueue()
     private var accuracy: Double?         // best of the session in m, on `queue`
-    private var begin = 0.0
     private var phone = false             // main thread only
     private var index: PisteIndex?
     func useAlps(_ value:PisteIndex) { queue.async { self.index = value } }
@@ -105,9 +104,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var info: [Side: SensorInfo] = [:]
     private var calibrated: Set<Side> = []
     private var runOpen = false
-    private var altitudeBase: Double?
-    private var relativeAltitude: Double?
-    private var gpsHeight: (altitude: Double, accuracy: Double)?     // of the last position
+    private var heights = HeightSource(hasBarometer: false, start: 0)
     private var fix: LocationFix?
     private var lastLive = 0.0
     private var saidReady = false
@@ -176,11 +173,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
             e.edgeOffset = offset
             calibrated = []
             runOpen = false
-            altitudeBase = nil
             accuracy = nil
-            begin = MosClock.now
-            relativeAltitude = nil
-            gpsHeight = nil
+            heights = HeightSource(hasBarometer: CMAltimeter.isRelativeAltitudeAvailable(), start: MosClock.now)
             fix = nil
             saidReady = false
             engine = e
@@ -265,7 +259,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             if e.usesPhone {
                 var c = e.phoneCheck
                 c.accuracy = accuracy
-                c.barometer = relativeAltitude != nil
+                c.barometer = heights.barometerWorks
                 let all = e.wholeSession()
                 main { $0.onEnd?(c, all) }
             }
@@ -339,9 +333,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
     }
 
     private func altitude(_ relative: Double, _ t: Double) {
-        relativeAltitude = relative
-        guard let engine, let base = altitudeBase else { return }
-        handle(engine.barometer(altitude: base + relative, t: t))
+        guard let engine, let height = heights.barometer(relative, t: t) else { return }
+        handle(engine.barometer(altitude: height, t: t))
         publish()
     }
 
@@ -370,7 +363,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         let l = engine.live
         if let fix, now-fix.t > 3 { main { $0.onGPS?(false) } }
         let point = fix.map {
-            TrackPoint(t: now, fix: $0, speed: l.knownSpeed ?? -1, alt: trackHeight(base: altitudeBase, relative: relativeAltitude, gps: gpsHeight?.altitude, gpsAccuracy: gpsHeight?.accuracy ?? -1), live: l)
+            TrackPoint(t: now, fix: $0, speed: l.knownSpeed ?? -1, alt: heights.height(at: now), live: l)
         }
         let skew = engine.health.skew
         main { $0.onSkew?(skew); $0.onLive?(l, point) }
@@ -463,6 +456,7 @@ extension SkiSession {
         motion.stopDeviceMotionUpdates()
         main { $0.onProblem?(nil) }         // the simulator has no motion sensor, the calculated run replaces it
         let begin = MosClock.now
+        queue.async { self.heights = HeightSource(hasBarometer: true, start: begin, base: 0) }
         var step = 0
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 0.05)
@@ -473,11 +467,9 @@ extension SkiSession {
                 let right = 45 * sin(Double.pi * s / 1.2) * .pi / 180, pull = 11 * right / 9.81
                 handle(engine.phone(PhoneSample(t: t, gravity: Vec3(0, -1, 0), rotation: Vec3(0, -right, 0), acceleration: Vec3(still ? 0 : pull, -1, 0))))
                 if step % 100 == 0 {
-                    altitudeBase = 0
                     let height = still ? 600 : 1500 - 3 * s
                     accuracy = still ? 14 : 5
-                    relativeAltitude = height
-                    handle(engine.barometer(altitude: height, t: t))
+                    altitude(height, t)
                     let f = still ? LocationFix(t: t, lat: 47.4905, lon: 12.1905, speed: 0, course: -1)
                         : LocationFix(t: t, lat: 47.4905 - s * 9e-5, lon: 12.1905 + sin(Double.pi * s / 1.2) * 1e-4, speed: 11, course: 180)
                     fix = f
@@ -494,29 +486,23 @@ extension SkiSession {
 
 extension SkiSession: CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        let now = MosClock.now
+        // the time of each position now, because the queue may be busy: a wait would move it into the past
+        let now = MosClock.now, wall = Date(), times = locations.map { now - wall.timeIntervalSince($0.timestamp) }
         queue.async { [self] in
             guard let engine else { return }
             for l in locations where l.horizontalAccuracy >= 0 { accuracy = min(accuracy ?? .infinity, l.horizontalAccuracy) }
             let gps = locations.last.map { (0...20).contains($0.horizontalAccuracy) && (0...2).contains($0.speedAccuracy) && abs($0.timestamp.timeIntervalSinceNow) <= 3 } ?? false
             main { $0.onGPS?(gps) }
-            for l in locations where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 && abs(l.timestamp.timeIntervalSinceNow) <= 3 {
-                let t = now + l.timestamp.timeIntervalSinceNow
-                let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, course: l.course, accuracy: l.horizontalAccuracy)
-                if altitudeBase == nil, let r = relativeAltitude, l.verticalAccuracy > 0, l.verticalAccuracy < 20 || now - begin > 20 {
-                    // without a base there is no height and no descent, so after 20 s a rough one has to do
-                    altitudeBase = l.altitude - r
-                }
+            for (l, t) in zip(locations, times) where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 && abs(l.timestamp.timeIntervalSinceNow) <= 3 {
+                let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, speedAccuracy: l.speedAccuracy,
+                                    course: l.course, courseAccuracy: l.courseAccuracy, accuracy: l.horizontalAccuracy)
                 fix = f
-                gpsHeight = (l.altitude, l.verticalAccuracy)
+                let gpsHeight = heights.location(altitude: l.altitude, accuracy: l.verticalAccuracy, t: t)
                 let lve = engine.live
-                if !CMAltimeter.isRelativeAltitudeAvailable(), l.verticalAccuracy > 0, l.verticalAccuracy <= 20 {
-                    handle(engine.barometer(altitude:l.altitude,t:t))
-                }
+                if let gpsHeight { handle(engine.barometer(altitude: gpsHeight, t: t)) }
                 if lve.state == .run {
                     // a negative speed means unknown, also in the journal
-                    let height = trackHeight(base:altitudeBase,relative:relativeAltitude,gps:l.altitude,gpsAccuracy:l.verticalAccuracy)
-                    let point = TrackPoint(t:t,fix:f,speed:f.speed,alt:height,live:lve)
+                    let point = TrackPoint(t:t,fix:f,speed:f.speed,alt:heights.height(at: t),live:lve)
                     persist { try $0.append(.init(point:point)) }
                 }
                 handle(engine.location(f))

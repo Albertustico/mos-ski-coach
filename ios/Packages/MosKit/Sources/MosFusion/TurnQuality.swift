@@ -9,6 +9,9 @@ public struct TurnQuality: Codable, Equatable, Sendable {
     /// With the standard weights, whatever the style. The Alto:IQ of a run is `AltoScore.value`.
     public var iq: Int { ScoreContract.standard.value(self) }
 
+    /// Every part lies where the calculation can put it.
+    var isPossible: Bool { [balance, edging, rotary, rhythm].allSatisfy { (0...100.5).contains($0) } }
+
     /// `previous`: the turns it may be compared with, see `AltoScore.row`. Only for the turn itself, a run is timed by `window`.
     mutating func time(_ m: TurnMetrics, previous: some Collection<TurnMetrics>) {
         rhythm = Self.rhythm(m, reference: median(previous.map(\.duration)))

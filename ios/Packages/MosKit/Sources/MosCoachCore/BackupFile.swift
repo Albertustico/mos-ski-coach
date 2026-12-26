@@ -1,4 +1,5 @@
 import Foundation
+import MosMapCore
 
 /// The file for the move to another iPhone: small records one after the other, so that a season never has to fit into memory.
 ///

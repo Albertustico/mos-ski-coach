@@ -49,7 +49,7 @@ struct PisteProgressView: View {
                         ForEach(PisteMetric.allCases, id: \.self) { Text($0.title).tag($0) }
                     }.pickerStyle(.menu)
                     ForEach(history.groups, id: \.context) { card($0) }
-                    if let text = history.notEnough { note(text) }
+                    if let text = history.notEnough(metric) { note(text) }
                     else {
                         ForEach(PisteExclusion.allCases, id: \.self) { reason in
                             if let count = history.excluded[reason] { note("Not counted. " + reason.text(count)) }
@@ -67,13 +67,16 @@ struct PisteProgressView: View {
         .background(MosColor.background)
         .foregroundStyle(MosColor.text)
         .pageTitle("Your progress")
-        .task(id: runs.count) {
-            guard let matches = await PisteRuns.matches(runs, directory: directory, model: model) else { return }
+        .task(id: Revision(runs: RunKey.of(runs), notes: model.dayBook.revision)) {
+            guard let matches = await PisteRuns.matches(runs, directory: directory, model: model), !Task.isCancelled else { return }
             history = PisteProgress.histories(matches, only: entry.id)[entry.id]
             loaded = true
         }
         .scoreCurtain(.page)
     }
+
+    /// The snow comes from the notes of the day, which can change without a run changing.
+    private struct Revision: Equatable { let runs: [RunKey], notes: UUID }
 
     private func note(_ text: String) -> some View {
         Text(text).font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
@@ -94,7 +97,7 @@ struct PisteProgressView: View {
                 Caps("Latest runs", size: 10)
                 ForEach(comparison.latest.runs) { row($0) }
             } else {
-                note("\(group.samples.count) of \(PisteGroup.runsNeeded) comparable runs. Not enough data to compare.")
+                note("\(group.count(metric)) of \(PisteGroup.runsNeeded) comparable runs. Not enough data to compare.")
                 ForEach(group.samples) { row($0) }
             }
         }

@@ -58,7 +58,7 @@ final class PisteProgressTests: XCTestCase {
     func testSixRunsGiveTwoGroupsThatShareNoRun() throws {
         let h = try XCTUnwrap(history((1...7).map { input($0) }))
         XCTAssertEqual(h.groups.count, 1)
-        XCTAssertNil(h.notEnough)
+        XCTAssertNil(h.notEnough(.iq))
         let c = try XCTUnwrap(h.groups[0].comparison(.iq))
         XCTAssertEqual(c.earlier.runs.map(\.id), ["run1", "run2", "run3"])
         XCTAssertEqual(c.latest.runs.map(\.id), ["run5", "run6", "run7"])
@@ -71,7 +71,7 @@ final class PisteProgressTests: XCTestCase {
         let h = try XCTUnwrap(history((1...5).map { input($0) } + [input(6, id: "run5")]))
         XCTAssertNil(h.groups[0].comparison(.iq))
         XCTAssertEqual(h.groups[0].samples.count, 5)
-        XCTAssertTrue(h.notEnough?.contains("The most you have is 5.") == true)
+        XCTAssertTrue(h.notEnough(.iq)?.contains("The most you have is 5.") == true)
     }
 
     func testSnowStyleAndNoteAreNeverMixed() throws {
@@ -97,7 +97,96 @@ final class PisteProgressTests: XCTestCase {
         let h = try XCTUnwrap(history(old + (4...6).map { input($0) }))
         XCTAssertEqual(h.groups.map(\.samples.count), [3, 3])
         XCTAssertTrue(h.groups[1].context.title.hasSuffix("older score version"))
-        XCTAssertNotNil(h.notEnough)
+        XCTAssertNotNil(h.notEnough(.iq))
+    }
+
+    /// Scored turns 2 to 9 on firm snow (5) and ice (3), then two more on ice. Two of the firm ones cannot be read.
+    func testAnUnreadableTurnDoesNotMoveTheScoredWindow() throws {
+        var all = turns(12)
+        for i in [7, 8, 9, 10, 11] { all[i].prediction = turns(1, surface: .ice)[0].prediction }
+        for i in [0, 1, 10, 11] { all[i].quality?.balance = 0 }
+        let whole = input(1, turns: all)
+        XCTAssertEqual(whole.summary.score?.firstTurn, 2)
+        func damaged(_ at: [Int], noted: Set<SkiDayNote.Snow> = []) -> PisteRunInput {
+            var stored = whole.turns
+            for i in at { stored[i] = Data("{".utf8) }
+            return PisteRunInput(id: whole.id, start: whole.start, summary: whole.summary, turns: stored, track: whole.track, notedSnow: noted)
+        }
+        XCTAssertEqual(try history([whole])?.groups.first?.context.snow, .estimated("Firm snow"))
+        // before the window: the same 8 turns are still there
+        XCTAssertEqual(try history([damaged([0, 1])])?.groups.first?.context.snow, .estimated("Firm snow"))
+        // in the window: turns that were not scored must not take their place
+        let lost = try XCTUnwrap(history([damaged([2, 3])]))
+        XCTAssertTrue(lost.groups.isEmpty)
+        XCTAssertEqual(lost.excluded, [.unknownSnow: 1])
+        // what the rider noted needs no turns
+        XCTAssertEqual(try history([damaged([2, 3], noted: [.ice])])?.groups.first?.context.snow, .noted(.ice))
+    }
+
+    func testDamagedValuesStayOutAndAreNotCounted() throws {
+        let runs = (1...6).map { day -> PisteRunInput in
+            let now = input(day)
+            guard day < 3 else { return now }
+            var json = try! JSONSerialization.jsonObject(with: StoredRun.data(now.summary)) as! [String: Any]
+            var score = json["score"] as! [String: Any], quality = score["quality"] as! [String: Any]
+            quality["edging"] = day == 1 ? 1e100 : -50
+            score["quality"] = quality; json["score"] = score
+            let summary = try! JSONDecoder().decode(RunSummary.self, from: JSONSerialization.data(withJSONObject: json))
+            return PisteRunInput(id: now.id, start: now.start, summary: summary, turns: now.turns, track: now.track, notedSnow: [])
+        }
+        let h = try XCTUnwrap(history(runs))
+        XCTAssertEqual(h.groups[0].samples.count, 6)
+        XCTAssertEqual(h.groups[0].count(.edging), 4)
+        XCTAssertNotNil(h.groups[0].comparison(.iq))
+        XCTAssertNil(h.groups[0].comparison(.edging))
+        XCTAssertNil(h.notEnough(.iq))
+        XCTAssertTrue(h.notEnough(.edging)?.contains("The most you have is 4.") == true)
+        // a run from before the score had a version
+        var old = RunSummary(); old.maxEdge = 40
+        old.quality = TurnQuality(balance: 80, edging: 70, rotary: 60, rhythm: 90)
+        XCTAssertNotNil(old.altoIQ)
+        old.quality?.balance = 1e100
+        XCTAssertNil(old.altoIQ)
+    }
+
+    func testAQuestionAboutOnePisteIsNeverAnsweredWithAnother() throws {
+        let d = try PisteDirectory(json: Data("""
+        {"areas":[{"n":"Berg","lon":12.2,"lat":47.5},{"n":"Tal","lon":13,"lat":47}],
+         "pistes":[{"n":"Panorama","r":"1","k":"easy","a":0,"p":[[12.2,47.5,12.2,47.51]]},
+                   {"n":"Sunshine","r":"2","k":"easy","a":0,"p":[[12.207,47.5,12.207,47.51]]},
+                   {"n":"Panorama Nord","r":"3","k":"easy","a":0,"p":[[12.214,47.5,12.214,47.51]]},
+                   {"n":"Panorama","r":"1","k":"easy","a":1,"p":[[13,47,13,47.01]]},
+                   {"n":"Piste","r":"","k":"easy","a":1,"p":[[13.1,47,13.1,47.01]]},
+                   {"n":"6","r":"6","k":"easy","a":1,"p":[[13.2,47,13.2,47.01]]}],
+         "lifts":[]}
+        """.utf8))
+        let q = PisteQuestion.progress(style: nil, metric: .iq)
+        func ask(_ text: String, _ h: [Int: PisteHistory]) -> String { q.answer(text, histories: h, directory: d) }
+        let one = PisteProgress.histories((1...6).map { input($0) }, directory: d)
+        XCTAssertEqual(Array(one.keys), [0])
+        XCTAssertTrue(ask("Did I improve on the Panorama piste?", one).hasPrefix("1 · Panorama (Berg)"))
+        for text in ["Did I improve on the Sunshine piste?", "Bin ich auf der Piste 2 besser geworden?", "Did I improve on the Panorama Nord piste?",
+                     "Did I improve on the Panorama piste in Tal?", "Did I improve on slope 6?", "Did I improve on piste 99?"] {
+            let answer = ask(text, one)
+            XCTAssertFalse(answer.contains("median"), answer)
+            XCTAssertFalse(answer.contains("Panorama (Berg)"), answer)
+        }
+        XCTAssertTrue(ask("Did I improve on the Sunshine piste?", one).contains("clearly followed 2 · Sunshine (Berg)."))
+        XCTAssertTrue(ask("Did I improve on piste 99?", one).contains("can't find a piste 99"))
+        // a question about all pistes stays one, also with other numbers in it, and a name nobody knows is said to be unknown
+        for text in [PisteQuestion.suggestion, "Auf welcher Piste bin ich besser geworden?", "Did I improve on a piste in my last 6 runs?"] {
+            XCTAssertTrue(ask(text, one).hasPrefix("1 · Panorama (Berg)"), ask(text, one))
+        }
+        XCTAssertTrue(ask("Did I improve on the Moonlight piste?", one).hasPrefix("I found no piste name"))
+        // the same name in two areas: both are listed on their own, or the one that is asked for
+        var two = one
+        let there = track(lon: 13, from: 47.001)
+        two[3] = PisteProgress.histories((11...16).map { input($0, track: there) }, directory: d)[3]
+        XCTAssertNotNil(two[3])
+        let both = ask("Did I improve on the Panorama piste?", two)
+        XCTAssertTrue(both.hasPrefix("2 pistes you skied fit"), both)
+        XCTAssertTrue(both.contains("(Berg)") && both.contains("(Tal)"), both)
+        XCTAssertFalse(ask("Did I improve on the Panorama piste in Tal?", two).contains("(Berg)"))
     }
 
     func testUnknownSnowTerrainAndScoreStayOut() throws {
