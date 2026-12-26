@@ -208,7 +208,7 @@ struct RootView: View {
     private static let stepsProbe = CMPedometer()
 
     private enum ReviewSheet: Int, Identifiable {
-        case history, friends, score, turn, gapScore, dayNote
+        case history, friends, score, turn, gapScore, dayNote, piste
         var id: Int { rawValue }
     }
 
@@ -218,6 +218,7 @@ struct RootView: View {
         case .history: HomeView()
         case .friends: CrewView()
         case .dayNote: DayNoteEditor(date: Date())
+        case .piste: ReviewPiste()
         case .score, .turn, .gapScore:
             if let run {
                 let a = RunAnalysis.of(run)
@@ -248,7 +249,8 @@ struct RootView: View {
     /// 75 to 77 edge build, boot turn angle and distance per turn, 78 to 80 the coaching cards of parallel, short turns and
     /// moguls, 81 and 82 a lesson at its goals, closed and open, 83 Train with its level row before START, 84 several tips,
     /// 85 the last run after STOP, 86 the focus page, 87 the average turn path, 88 a video that shows the 8 scored turns,
-    /// 89 the coaching cards of powder, 90 the panel of the ski screen pulled up with several tips.
+    /// 89 the coaching cards of powder, 90 the panel of the ski screen pulled up with several tips,
+    /// 91 two questions to the coach with their answers, 92 the own progress on one piste.
     private func review() {
         let d = UserDefaults.standard
         if d.bool(forKey: "checkMotion") {
@@ -257,7 +259,7 @@ struct RootView: View {
             Self.stepsProbe.queryPedometerData(from: from, to: Date()) { _, e in print("Step query", e?.localizedDescription ?? "done") }
             return
         }
-        guard let key = d.string(forKey: "review"), let id = Int(key), (0...90).contains(id) else { return }
+        guard let key = d.string(forKey: "review"), let id = Int(key), (0...92).contains(id) else { return }
         if (49...54).contains(id) { ReviewSeed.clear(model) } else if id >= 9 { ReviewSeed.fill(model.store) }
         if id >= 22 { model.mode = .flow }
         func open(_ kind: ReviewSeed.Case? = nil, _ make: (Run) -> [Route]) { if let run = reviewRun(kind) { path = make(run) } }
@@ -355,6 +357,8 @@ struct RootView: View {
         case 86: tab = .ski; skiStart = .focus
         case 87: open { [.metric($0.persistentModelID, 0, .parallel)] } // the metric page scrolls to the path
         case 88: reviewVideo = reviewRun(nil)
+        case 91: tab = .coaching // CoachingTab opens the coach, which asks by itself
+        case 92: reviewSheet = .piste
         default: break
         }
     }
