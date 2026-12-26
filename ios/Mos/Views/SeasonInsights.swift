@@ -31,13 +31,16 @@ enum SkiTime {
     static func skiing(_ runs: [Run]) -> Double {
         TimeSpans.covered(runs.filter { $0.summary.phone?.manual != true }.map { ($0.start, $0.end) })
     }
-    /// From START to END. A recording that was cut off counts up to its last saved run.
+    /// From START to END. A recording that was cut off counts up to its last saved run, one over midnight only with the days of `runs`.
     static func recording(_ runs: [Run]) -> Double {
         var seen = Set<PersistentIdentifier>(), spans: [(start: Date, end: Date)] = []
+        let days = Set(runs.map { Calendar.current.startOfDay(for: $0.shownStart) })
         for run in runs {
             guard let session = run.session, seen.insert(session.persistentModelID).inserted,
                   let end = session.end ?? session.runs.map(\.end).max() else { continue }
-            spans.append((session.start, end))
+            let all = session.runs.filter { $0.summary.countsInTotals }
+            let parts = RecordingDays.parts(start: session.start, end: end, runs: (all.isEmpty ? [run] : all).map { ($0.start, $0.end, $0.shownStart) })
+            spans += parts.filter { days.contains($0.day) }.map { ($0.start, $0.end) }
         }
         return TimeSpans.covered(spans)
     }

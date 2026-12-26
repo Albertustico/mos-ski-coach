@@ -27,7 +27,13 @@ public struct RunMark: Codable, Equatable, Sendable {
         if let id, let theirs = other.id { return id == theirs }
         guard isTimed(with: other) else { return false }
         return abs(start.timeIntervalSince(other.start)) < 0.001
-            || (cutOff && start <= other.start.addingTimeInterval(1) && other.end <= end.addingTimeInterval(1))
+            || (cutOff && (start <= other.start.addingTimeInterval(1) && other.end <= end.addingTimeInterval(1) || isMostly(other)))
+    }
+    /// The single rows go on for some seconds until the engine knows that the run is over, so the end of a rebuilt run may lie behind that of
+    /// the whole one. Nobody skis two runs at once: what shares more than half of its time is the same run.
+    private func isMostly(_ other: RunMark) -> Bool {
+        let shared = min(end, other.end).timeIntervalSince(max(start, other.start))
+        return shared > 0 && shared > 0.5 * min(end.timeIntervalSince(start), other.end.timeIntervalSince(other.start))
     }
 }
 

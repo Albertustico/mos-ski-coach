@@ -8,6 +8,26 @@ final class RunViewsTests: XCTestCase {
     }
     private func day(_ hours: Double) -> Date { Date(timeIntervalSince1970: 1_800_000_000 + hours * 3600) }
 
+    /// 23:50 to 00:10 with a run on each day: both days together are as long as the recording.
+    func testARecordingOverMidnightIsSharedBetweenItsDays() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let midnight = Date(timeIntervalSince1970: 1_772_064_000)
+        XCTAssertEqual(utc.startOfDay(for: midnight), midnight)
+        func at(_ s: Double) -> Date { midnight.addingTimeInterval(s) }
+        func run(_ a: Double, _ b: Double, shift: Double = 0) -> (start: Date, end: Date, shown: Date) { (at(a), at(b), at(a + shift)) }
+        func parts(_ runs: [(start: Date, end: Date, shown: Date)]) -> [RecordingDays.Part] { RecordingDays.parts(start: at(-600), end: at(600), runs: runs, calendar: utc) }
+        func lengths(_ runs: [(start: Date, end: Date, shown: Date)]) -> [Double] { parts(runs).map { $0.end.timeIntervalSince($0.start) } }
+        XCTAssertEqual(lengths([run(200, 300), run(-300, -30)]), [600, 600])
+        XCTAssertEqual(parts([run(-300, -30), run(200, 300)]).map(\.day), [at(-86400), at(0)])
+        XCTAssertEqual(lengths([run(-300, -30)]), [1200], "no other day shows the rest")
+        XCTAssertEqual(lengths([run(200, 300)]), [1200])
+        XCTAssertEqual(lengths([run(-300, 60), run(200, 300)]), [660, 540], "a run over midnight stays whole")
+        // skied one hour further east: midnight was an hour earlier, before the start, so all of it is one day
+        XCTAssertEqual(lengths([run(-300, -30, shift: 3600), run(200, 300, shift: 3600)]), [1200])
+        XCTAssertEqual(lengths([]), [])
+    }
+
     func testAGapIsNotAMeasurement() {
         let track = [0, 0.1, 0.2, 8, 8.1].map(point)
         XCTAssertEqual(ReplayCursor.count(track, through: 0.3), 3)

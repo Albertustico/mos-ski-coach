@@ -66,6 +66,8 @@ public final class RunJournal {
 
     /// Raw records given up because the disk stayed full. Turns, points and runs are never given up.
     public private(set) var droppedRaw = 0
+    /// Whether points, turns or runs still wait for the disk. Whoever lets go of the journal now loses them.
+    public var holdsRecords: Bool { !runRows.isEmpty || waiting.contains { $0.kind != "raw" } }
     /// Records the last `recover()` could not read. They stay in the file.
     public private(set) var unreadable = 0
 
@@ -96,6 +98,7 @@ public final class RunJournal {
     private struct SQLError: LocalizedError {
         let code: Int32, text: String
         var isDamage: Bool { code & 0xFF == SQLITE_CORRUPT || code & 0xFF == SQLITE_NOTADB }
+        var isBusy: Bool { code & 0xFF == SQLITE_BUSY || code & 0xFF == SQLITE_LOCKED }
         var errorDescription: String? { "Journal: \(text) (\(code))" }
     }
 
@@ -229,20 +232,29 @@ public final class RunJournal {
 
     private func write(end: Bool = false) throws {
         guard !waiting.isEmpty || end else { return }
-        do {
-            try sql("BEGIN IMMEDIATE")
-            do {
-                for r in waiting { try insert(r.kind, r.payload) }
-                if end { try insert("end", Data([1])) }
-                try sql("COMMIT")
-            } catch { try? sql("ROLLBACK"); throw error }
-        } catch {
+        do { try commit(waiting, end: end) } catch {
             failedAt = clock()
+            // Raw data is by far the most. A disk that is full for all of it often still has room for what must not get lost, and the
+            // app may be ended before there is more. Raw data has no place in the order, so it can follow later.
+            let records = waiting.filter { $0.kind != "raw" }
+            if !end, !records.isEmpty, records.count < waiting.count, (error as? SQLError)?.isBusy != true, (try? commit(records)) != nil {
+                waiting.removeAll { $0.kind != "raw" }
+            }
             throw error
         }
         waiting.removeAll(keepingCapacity: true)
         failedAt = nil
         wrote?()
+    }
+
+    /// All of them or none.
+    private func commit(_ records: [(kind: String, payload: Data)], end: Bool = false) throws {
+        try sql("BEGIN IMMEDIATE")
+        do {
+            for r in records { try insert(r.kind, r.payload) }
+            if end { try insert("end", Data([1])) }
+            try sql("COMMIT")
+        } catch { try? sql("ROLLBACK"); throw error }
     }
 
     // MARK: deleted runs

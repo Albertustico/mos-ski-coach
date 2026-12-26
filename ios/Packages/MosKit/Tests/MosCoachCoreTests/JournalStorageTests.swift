@@ -480,7 +480,7 @@ final class JournalStorageTests: XCTestCase {
     // MARK: full disk
 
     /// A real write error of the system: files must not grow any more.
-    private func withoutSpace(_ body: () throws -> Void) rethrows {
+    private func withoutSpace(beyond bytes: Int = 4096, _ body: () throws -> Void) rethrows {
         var old = rlimit()
         #if os(Linux)
         let kind = __rlimit_resource_t(RLIMIT_FSIZE.rawValue)
@@ -490,7 +490,7 @@ final class JournalStorageTests: XCTestCase {
         getrlimit(kind, &old)
         let handler = signal(SIGXFSZ, SIG_IGN)
         var small = old
-        small.rlim_cur = 4096
+        small.rlim_cur = rlim_t(bytes)
         setrlimit(kind, &small)
         defer { setrlimit(kind, &old); signal(SIGXFSZ, handler) }
         try body()
@@ -511,6 +511,65 @@ final class JournalStorageTests: XCTestCase {
         let entries = try RunJournal(url).recover()
         XCTAssertEqual(entries.map(\.run.turns.count), [2, 10])
         XCTAssertTrue(entries.allSatisfy { $0.run.summary.interrupted != true })
+    }
+
+    /// What STOP asks before it lets go of the journal.
+    func testAJournalThatCannotWriteHoldsTheRunUntilItCan() throws {
+        let j = try RunJournal(url), id = UUID()
+        try j.begin(epoch: day, phone: false)
+        try j.append(.init(turn: turn(0)))
+        try j.flush()
+        XCTAssertFalse(j.holdsRecords)
+        var other: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &other), SQLITE_OK)
+        defer { sqlite3_close(other) }
+        XCTAssertEqual(sqlite3_exec(other, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK)
+        try j.append(.init(turn: turn(1)))
+        XCTAssertThrowsError(try j.flush(run: finished([turn(0), turn(1)]), epoch: day, id: id))
+        for _ in 0..<2 { XCTAssertThrowsError(try j.flush()); XCTAssertTrue(j.holdsRecords) }
+        // the app is ended now: only the turn from before is left, and it is marked as cut off
+        XCTAssertEqual(try RunJournal(url).recover().map(\.run.summary.interrupted), [true])
+        sqlite3_exec(other, "ROLLBACK", nil, nil, nil)
+        for _ in 0..<3 { try j.flush(); XCTAssertFalse(j.holdsRecords) }
+        for _ in 0..<2 {
+            let entries = try RunJournal(url).recover()
+            XCTAssertEqual(entries.map(\.id), [id])
+            XCTAssertEqual(entries.map(\.run.turns.count), [2])
+        }
+        XCTAssertEqual(try RunJournal(url).finishedRuns().count, 1)
+    }
+
+    /// The disk stays full. Raw data is most of what waits, and without it the run still fits.
+    func testAFullDiskStillTakesTheRunWithoutItsRawData() throws {
+        let j = try RunJournal(url), id = UUID()
+        try j.begin(epoch: day, phone: false)
+        for i in 0..<40 { try j.append(.init(side: .left, packet: Data((0..<2000).map { _ in UInt8.random(in: 0...255) }), arrival: Double(i) / 100)) }
+        try withoutSpace(beyond: 60_000) {
+            XCTAssertThrowsError(try j.flush(run: finished([turn(0), turn(1)]), epoch: day, id: id), "the raw data is still missing")
+            XCTAssertFalse(j.holdsRecords)
+            XCTAssertEqual(try RunJournal(url).recover().map(\.id), [id], "a new start of the app finds the run")
+        }
+        try j.flush()
+        XCTAssertEqual(try RunJournal(url).recover().map(\.id), [id])
+    }
+
+    /// The database has the run, the journal only its rows, and those go on for some seconds after its end.
+    func testARunOfTheDatabaseIsNotRebuiltFromItsRows() throws {
+        let j = try RunJournal(url)
+        try j.begin(epoch: day, phone: false)
+        for i in 0..<40 { try j.append(.init(point: point(i), turn: i % 2 == 0 ? turn(i / 2) : nil)) }
+        try j.flush()
+        let entry = try XCTUnwrap(RunJournal(url).recover().first)
+        XCTAssertTrue(entry.cutOff)
+        func stored(_ from: Double, _ to: Double) -> [RunMark] { [RunMark(id: UUID(), start: day.addingTimeInterval(from), end: day.addingTimeInterval(to))] }
+        XCTAssertTrue(entry.isAmong(stored(0, 35)))
+        XCTAssertTrue(entry.isAmong(stored(-3, 34)))
+        XCTAssertFalse(entry.isAmong(stored(-60, 2)), "the run before, not this one")
+        XCTAssertFalse(entry.isAmong(stored(39, 90)), "the run after")
+        XCTAssertFalse(entry.isAmong(stored(100, 160)))
+        var run = entry.run
+        run.summary.interrupted = nil
+        XCTAssertFalse(RunJournal.Entry(epoch: day, run: run).isAmong(stored(5, 35)), "only a rebuilt run is compared this way")
     }
 
     func testRecordingStartedOnAFullDiskKeepsItsDate() throws {

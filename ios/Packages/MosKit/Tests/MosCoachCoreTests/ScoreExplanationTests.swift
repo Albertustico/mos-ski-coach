@@ -32,11 +32,28 @@ final class ScoreExplanationTests: XCTestCase {
         let all = turns(), run = RunSummary(turns: all)
         var changed = all
         changed[10].quality?.edging = 10
-        for other in [Array(all.dropFirst()), Array(all.dropLast()), changed, []] {
+        for other in [Array(all.dropFirst(9)), Array(all.dropLast()), Array(all[..<10] + all[11...]), changed, []] {
             let e = ScoreExplanation(run, turns: other)
             XCTAssertEqual(e.scope, .scoredTurnsMissing)
             XCTAssertEqual(e.turns, other)
         }
+    }
+
+    /// A turn before the 8 can be lost or unreadable. The 8 are still the same, only their places are others.
+    func testDetailsAndExportFindTheSameTurnsAfterOneBeforeThemIsLost() throws {
+        let all = turns(), run = RunSummary(turns: all), left = Array(all.dropFirst())
+        XCTAssertEqual(ScoreExplanation(run, turns: left).scope, .scored(7..<15))
+        XCTAssertEqual(ScoreExplanation(run, turns: left).turns, Array(all[8...]))
+        func range(_ e: RunExport) throws -> JSONValue? {
+            let file = try JSONDecoder().decode(JSONValue.self, from: e.data("json"))
+            return file["summary"]?["score"]?["turnRange"]
+        }
+        func export(_ rows: [TurnMetrics]) -> RunExport { RunExport(start: Date(timeIntervalSince1970: 0), summary: run, track: [], turns: rows) }
+        XCTAssertEqual(try range(export(all)), .array([.int(8), .int(16)]))
+        XCTAssertEqual(try range(export(left)), .array([.int(7), .int(15)]))
+        XCTAssertEqual(try range(export(Array(all[..<10] + all[11...]))), .null)
+        // cut on purpose: `scope` says so, and the places stay those of the whole run
+        XCTAssertEqual(try range(export(all).section(4...40)), .array([.int(8), .int(16)]))
     }
 
     func testRunsWithoutAScoreOfEightTurnsSaySo() {

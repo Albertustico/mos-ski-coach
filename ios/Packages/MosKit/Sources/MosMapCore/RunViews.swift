@@ -43,6 +43,31 @@ public enum TimeSpans {
     }
 }
 
+/// A recording over midnight belongs to two days. Each of them gets its own part, so that the days add up to the whole.
+public enum RecordingDays {
+    public struct Part: Equatable, Sendable {
+        /// Midnight on the clock of the phone, as in the lists of days.
+        public let day: Date
+        public let start, end: Date
+    }
+
+    /// `runs`: the counted runs of the recording, `shown` is their start as the clock showed it, see `SkiClock`. Only days with a run
+    /// are listed anywhere, so the time before the first and after the last run stays with their days.
+    public static func parts(start: Date, end: Date, runs: [(start: Date, end: Date, shown: Date)], calendar: Calendar = .current) -> [Part] {
+        var days: [(day: Date, from: Date)] = [], reached = start
+        for run in runs.sorted(by: { $0.start < $1.start }) {
+            let day = calendar.startOfDay(for: run.shown)
+            if days.isEmpty { days.append((day, start)) } else if let last = days.last, day > last.day {
+                // a run over midnight counts for the day it began on
+                let midnight = day.addingTimeInterval(run.start.timeIntervalSince(run.shown))
+                days.append((day, min(run.start, max(midnight, reached))))
+            }
+            reached = max(reached, run.end)
+        }
+        return days.indices.map { i in Part(day: days[i].day, start: days[i].from, end: i + 1 < days.count ? days[i + 1].from : end) }
+    }
+}
+
 /// Height between the end of one run and the start of the next. The app detects no lifts, so this is no lift ride.
 public enum HeightBetweenRuns {
     public static let smallest = 30.0       // m

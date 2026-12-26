@@ -222,8 +222,14 @@ extension RunExport {
             if !p.hasPosition { o["lat"] = .null; o["lon"] = .null }
             return o
         }
+        var about = try summary.known()
+        // The positions belong to the turns of this file. A file that was cut or joined on purpose says so in `scope` and keeps those of the run.
+        if scope == nil, summary.altoIQ != nil, let score = summary.score {
+            let range = score.turns(in: turns)
+            about["score", "turnRange"] = try range.map { try JSONValue([$0.lowerBound, $0.upperBound]) } ?? .null
+        }
         var o: [String: JSONValue] = ["version": .int(version), "start": .string(ISO8601DateFormatter().string(from: start)),
-                                      "summary": try summary.known(), "track": .array(points),
+                                      "summary": about, "track": .array(points),
                                       "turns": .array(try turns.map { try $0.known() })]
         if let scope { o["scope"] = try JSONValue(scope) }
         if let joinedRuns { o["joinedRuns"] = try JSONValue(joinedRuns) }

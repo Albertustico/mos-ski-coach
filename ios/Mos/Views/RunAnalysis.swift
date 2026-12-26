@@ -17,6 +17,8 @@ struct RunAnalysis {
     var median: AltoMedian?
     /// False for phone recordings and runs with a data gap. Those get no technique score.
     var technique = false
+    /// The 8 turns behind the score of the run, nil without a score or if they cannot be matched any more.
+    var scored: Range<Int>?
     /// Positions from the GPS fixes. The rows of the track repeat the last fix, so they are no positions of their own.
     var replay = TrackReplay([], rated: false)
 
@@ -51,6 +53,7 @@ struct RunAnalysis {
             // a gap or a missing boot measurement makes every technique value of the run unusable, not only the turns next to it
             for i in a.rows.indices { a.rows[i].reliable = false }
         }
+        if a.technique, case .scored(let range) = ScoreExplanation(summary, turns: a.rows).scope { a.scored = range }
         if cache[id] == nil { order.append(id) }
         if a.technique && summary.altoIQ != nil && summary.scoreVersion == AltoScore.currentVersion { a.median = AltoMedian(a.rows) }
         cache[id] = (revision, a)
@@ -77,6 +80,9 @@ struct RunAnalysis {
         guard let segment, segments.indices.contains(segment) else { return rows.indices }
         return segments[segment].turnRange
     }
+
+    /// The turns that stand out in a chart: those of the segment, or the 8 behind the score of the run. nil if there are none.
+    func marked(_ segment: Int?) -> Range<Int>? { technique ? segment == nil ? scored : range(segment) : nil }
 
     /// The turn at the point of the track that was tapped.
     func turn(_ lat: Double, _ lon: Double, within metres: Double) -> Int? {
@@ -188,11 +194,11 @@ struct DayView: View {
     @State private var dayTrack: [TrackPoint] = []
 
     private var whole: [Run] { runs.counted.filter { !RunAnalysis.of($0).track.isEmpty } }
-    private var current: Run? { runs.first { $0.persistentModelID == spot?.run } ?? runs.first }
-    /// Without a choice the first row of the day is the one on the map.
+    private var current: Run? { runs.first { $0.persistentModelID == spot?.run } ?? whole.first ?? runs.first }
+    /// Without a choice the first run with a track is the one on the map.
     private var chosen: Spot? {
         if let spot { return spot }
-        guard let run = runs.first else { return nil }
+        guard let run = current else { return nil }
         return Spot(run: run.persistentModelID, segment: RunAnalysis.of(run).segments.isEmpty ? nil : 0)
     }
 
@@ -207,8 +213,9 @@ struct DayView: View {
                         Text(runs.countText).font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                     }
                     .padding(.horizontal, 6)
-                    if spot != nil && whole.count > 1 {
-                        Button { withAnimation(.spring(duration: 0.3)) { spot = nil } } label: {
+                    // also the way back to the only track from a run without one
+                    if let spot, whole.contains(where: { $0.persistentModelID != spot.run }) {
+                        Button { withAnimation(.spring(duration: 0.3)) { self.spot = nil } } label: {
                             Label("Show the whole day on the map", systemImage: "map").font(MosFont.of(13, .medium))
                                 .frame(maxWidth: .infinity, minHeight: 44).background(MosColor.tile, in: Capsule())
                         }
@@ -868,7 +875,7 @@ struct MetricView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(21).instrumentCard()
                 VStack(alignment: .leading, spacing: 10) {
                     Caps("Turn-by-turn analysis", size: 12, color: MosColor.text)
-                    TurnBars(rows: a.rows, scored: a.range(segment), series: TurnSeries(metric, a.rows).because(run).aiming(at: model.goal(metric.skill, average: metric.meanValue(scored))), run: run, pick: $pick)
+                    TurnBars(rows: a.rows, marked: a.marked(segment), ofSegment: segment != nil, series: TurnSeries(metric, a.rows).because(run).aiming(at: model.goal(metric.skill, average: metric.meanValue(scored))), run: run, pick: $pick)
                     if metric.meanValue(a.rows) != nil { TurnPick(run: run, rows: a.rows, pick: pick) }
                 }.padding(21).instrumentCard()
                 if metric == .angle && a.technique, let i = pick, a.rows.indices.contains(i) {
@@ -917,8 +924,9 @@ struct MetricView: View {
 /// Bars of all turns of the run. Tap or drag to read one turn.
 struct TurnBars: View {
     let rows: [TurnMetrics]
-    /// Turns that belong to the score. nil if the run has none, for example with the iPhone alone.
-    let scored: Range<Int>?
+    /// See `RunAnalysis.marked`. nil: all bars look the same, and there is no legend.
+    let marked: Range<Int>?
+    let ofSegment: Bool
     let series: TurnSeries
     /// Run of the turns. With it a tap on the bubble opens the turn.
     var run: Run? = nil
@@ -957,10 +965,10 @@ struct TurnBars: View {
                         .frame(width: room).offset(x: axis)
                     }
                 }.frame(height: top + plotHeight + 22)
-                if let scored {
+                if let marked {
                     HStack(spacing: 18) {
-                        key(MosColor.teal, "\(ScoreName.title) turns")
-                        if scored.count < rows.count { key(MosColor.grey, "Other turns") }
+                        key(MosColor.teal, ofSegment ? "Turns of the segment" : "\(ScoreName.title) turns")
+                        if marked.count < rows.count { key(MosColor.grey, "Other turns") }
                     }.frame(maxWidth: .infinity)
                 }
                 if let goal = series.goal {
@@ -1013,7 +1021,7 @@ struct TurnBars: View {
                 if let value = shown[i] {
                     let h = max(2, plotHeight * CGFloat(min(1, max(0, value / limit))))
                     UnevenRoundedRectangle(topLeadingRadius: 2.5, topTrailingRadius: 2.5)
-                        .fill(scored?.contains(i) != false ? MosColor.teal : MosColor.grey)
+                        .fill(marked?.contains(i) != false ? MosColor.teal : MosColor.grey)
                         .frame(width: width, height: h).offset(x: x, y: top + plotHeight - h)
                 } else {
                     // no bar, because a low one would look like a value near 0
