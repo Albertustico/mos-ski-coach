@@ -107,6 +107,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var info: [Side: SensorInfo] = [:]
     private var calibrated: Set<Side> = []
     private var runOpen = false
+    /// The boot sensors that measure for the open or next run. Written to the journal at once, for a run that is cut off.
+    private var used = [SensorUsed]()
     private var heights = HeightSource(hasBarometer: false, start: 0)
     private var fix: LocationFix?
     private var gate = FixGate(from: 0)
@@ -177,6 +179,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             e.edgeOffset = offset
             calibrated = []
             runOpen = false
+            used = []
             accuracy = nil
             heights = HeightSource(hasBarometer: CMAltimeter.isRelativeAltitudeAvailable(), start: MosClock.now)
             fix = nil
@@ -296,6 +299,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             guard let engine, !engine.isPaused else { return }
             handle(engine.pause())
             runOpen = false
+            used = []
             persist { try $0.cut() }
             flushJournal()
             lastLive = 0
@@ -341,6 +345,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private func samples(_ s: [SensorSample], _ side: Side) {
         guard let engine, !engine.usesPhone else { return }
         engine.health.add(s,side:side,arrival:MosClock.now)
+        if let i = info[side], SensorUsed.note(.init(side: side, id: i.identifier, firmware: i.firmware, rate: i.rate), in: &used, running: runOpen) {
+            persist { try $0.append(.init(sensors: used)) }
+        }
         handle(engine.sensor(s, side: side))
         let live = engine.live
         if live.state == .run, !live.stale, let cue = coach.roll(live.roll, apart: live.signedLeft - live.signedRight, t: live.t) { say([cue]) }
@@ -413,7 +420,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
                     runOpen = true
                     if let cue = coach.runStarted(t: t) { say([cue]) }
                 }
-            case .runFinished(let run):
+            case .runFinished(var run):
+                if engine?.usesPhone == false, !used.isEmpty { run.summary.sensors = used }
+                used = []
                 let id = UUID()         // the same in the journal and in the database
                 persist { try $0.flush(run:run,epoch:MosClock.date(0),id:id) }
                 runOpen = false

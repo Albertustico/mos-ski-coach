@@ -48,6 +48,8 @@ public enum MosProtocol {
     public struct ImuPacket: Sendable {
         public var seq: UInt16
         public var still, biasKnown, freefall: Bool
+        /// Readings per second this kind of packet is made for, nil at the low rate of the standby.
+        public var rate: Int?
         public var samples: [SensorSample]
     }
 
@@ -82,7 +84,7 @@ public enum MosProtocol {
             if flags & 128 != 0 { samples[i].vibration = vibration }
         }
         return ImuPacket(seq: u16(b, 0), still: flags & 1 != 0, biasKnown: flags & 2 != 0,
-                         freefall: flags & 4 != 0, samples: samples)
+                         freefall: flags & 4 != 0, rate: flags & 8 != 0 ? nil : Int((1 / period).rounded()), samples: samples)
     }
 
     public static func decodeStatus(_ data: Data) -> Status? {
