@@ -155,7 +155,7 @@ int main() {
     for (auto& g : r.got) for (auto& s : g.p.s) CHECK(s.a[2] == 2049 && !s.a[0] && !s.g[0], "axes %d", s.a[2]);
   }
 
-  // Supply gone for a moment, bus gone for a while: the settings come back, wrong ranges are never sent
+  // Supply gone for a moment, bus gone for a while: the settings come back. A range that changes on its own is noticed within 1 s, until then values are scaled wrongly
   {
     Rig r; r.chip.world = rolling; r.until(1); r.start(); r.until(10);
     r.chip.powerLoss(); r.until(20);
