@@ -1709,7 +1709,7 @@ final class AppModel {
             if challenge.isOver { challenge = Consistency() }
             if beat.phase == .summary { beat = BeatSession() }
         }
-        if active, l.turnsTotal > live.turnsTotal, l.turnsTotal.isMultiple(of:10) { feedbackMotor.tap() }
+        if active, !l.stale, l.turnsTotal > live.turnsTotal, l.turnsTotal.isMultiple(of:10) { feedbackMotor.tap() }
         if active && useRemote && l.t-lastMedia >= 1 {
             lastMedia = l.t
             showMedia(l)

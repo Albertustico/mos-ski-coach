@@ -241,7 +241,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             let g = d.gravity, a = d.userAcceleration, w = d.rotationRate
             self.persist { try $0.append(.init(phone:[t,g.x,g.y,g.z,a.x,a.y,a.z,w.x,w.y,w.z])) }
             self.handle(engine.phone(PhoneSample(t: t, gravity: Vec3(g.x, g.y, g.z), rotation: Vec3(w.x, w.y, w.z),
-                                                 acceleration: Vec3(g.x + a.x, g.y + a.y, g.z + a.z))))
+                                                 acceleration: Vec3(g.x + a.x, g.y + a.y, g.z + a.z)), arrival: MosClock.now))
             self.publish()
         }
     }
@@ -344,13 +344,15 @@ final class SkiSession: NSObject, @unchecked Sendable {
 
     private func samples(_ s: [SensorSample], _ side: Side) {
         guard let engine, !engine.usesPhone else { return }
-        engine.health.add(s,side:side,arrival:MosClock.now)
+        let now = MosClock.now
+        engine.health.add(s,side:side,arrival:now)
         if let i = info[side], SensorUsed.note(.init(side: side, id: i.identifier, firmware: i.firmware, rate: i.rate), in: &used, running: runOpen) {
             persist { try $0.append(.init(sensors: used)) }
         }
-        handle(engine.sensor(s, side: side))
+        handle(engine.sensor(s, side: side, arrival: now))
         let live = engine.live
-        if live.state == .run, !live.stale, let cue = coach.roll(live.roll, apart: live.signedLeft - live.signedRight, t: live.t) { say([cue]) }
+        if live.state == .run, live.stale { coach.interrupt() }
+        else if live.state == .run, let cue = coach.roll(live.roll, apart: live.signedLeft - live.signedRight, t: live.t) { say([cue]) }
         publish()
     }
 
@@ -405,7 +407,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 if engine?.usesPhone == false, engine?.live.state == .run {
                     main { $0.onBootTurn?(m) }
                 }
-                if engine?.live.state == .run, let cue = coach.turn(m, t: t, motion: engine?.live.motion) { say([cue]) }
+                if engine?.live.state == .run, let cue = coach.turn(m, t: t, now: MosClock.now, motion: engine?.live.motion) { say([cue]) }
             case .withdrawn(let from):
                 persist { try $0.append(.init(withdrawn: from)) }
                 coach.withdraw(from: from)

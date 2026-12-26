@@ -93,10 +93,19 @@ public struct Coach: Sendable {
         beforeTurn.removeSubrange(first...)
     }
 
-    /// A turn ended, which is the moment of the edge change.
-    public mutating func turn(_ m: TurnMetrics, t: Double, motion: MotionAnalyzer? = nil) -> Cue? {
+    /// What was measured last says nothing about the moment any more, so no hint may still follow from it.
+    public mutating func interrupt() { recent = []; streak = 0; pendingAFrame = nil; straightSince = nil }
+
+    /// A turn ended, which is the moment of the edge change. `now`: the time of the call. A turn that comes later than a second after its
+    /// end teaches the profile, but nothing is said about it.
+    public mutating func turn(_ m: TurnMetrics, t: Double, now: Double? = nil, motion: MotionAnalyzer? = nil) -> Cue? {
         guard m.reliable != false else {        // no feedback on doubtful data, and no evidence from before it
-            recent = []; streak = 0; pendingAFrame = nil
+            interrupt()
+            return nil
+        }
+        if let now, !m.justEnded(at: now) {
+            interrupt()
+            if !usesPhone { beforeTurn.append((m.end, memory.profile)); memory.profile.add(m) }
             return nil
         }
         // a missing turn is dropped without a word, the turns around it do not follow each other
