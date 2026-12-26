@@ -1464,7 +1464,6 @@ final class AppModel {
         source.end()
         started = nil
         paused = false; pausedAt = nil; pausedSeconds = 0
-        UIApplication.shared.isIdleTimerDisabled = false
         feedbackMotor.tap()
         if useRemote { voice.disableRemoteCommands() }
         ski.stop()      // may still deliver the last run

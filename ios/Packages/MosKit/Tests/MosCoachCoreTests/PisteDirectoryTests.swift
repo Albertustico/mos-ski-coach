@@ -125,6 +125,7 @@ final class PisteDirectoryTests: XCTestCase {
         XCTAssertEqual(area("grossglockner"), area("Großglockner"))
         XCTAssertFalse(area("grossglockner").isEmpty)
         XCTAssertEqual(area("sankt anton"), area("St. Anton"))
+        for text in ["Sa", "San", "Sank", "Sankt", "sankt a", "st", "St."] { XCTAssertTrue(area(text).contains { $0.contains("St. Anton") }, text) }
         XCTAssertEqual(area(" "), [])
         XCTAssertEqual(area("xyzzy"), [])
         // N193: areas without an assigned line are listed too

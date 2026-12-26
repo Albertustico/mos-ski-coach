@@ -150,16 +150,20 @@ public struct PisteDirectory: Sendable {
         })
     }
 
-    /// Both spellings. Only to compare with, a name is always shown as it is written on the map.
+    /// Every spelling. Only to compare with, a name is always shown as it is written on the map.
     private static func searchable(_ s: String) -> String {
-        let name = s.replacingOccurrences(of: "\u{200B}", with: "").replacingOccurrences(of: "Sankt ", with: "St. ")
-        let plain = fold(name), long = spelled(name)
-        return plain == long ? plain : plain + "\n" + long
+        let name = s.replacingOccurrences(of: "\u{200B}", with: "")
+        // St. and Sankt are both kept, so that every letter typed of either finds the place
+        let short = name.replacingOccurrences(of: "Sankt ", with: "St. ")
+        let full = short.replacingOccurrences(of: #"\bSt\. ?"#, with: "Sankt ", options: .regularExpression)
+        var texts = [String]()
+        for text in [short, full].flatMap({ [fold($0), spelled($0)] }) where !texts.contains(text) { texts.append(text) }
+        return texts.joined(separator: "\n")
     }
 
     private static func words(_ text: String) -> [[String]] {
         text.replacingOccurrences(of: "\u{200B}", with: "").split(whereSeparator: \.isWhitespace)
-            .map(String.init).map { fold($0) == "sankt" ? ["st."] : [fold($0), spelled($0)] }
+            .map(String.init).map { [fold($0), spelled($0)] }
     }
 
     private static func has(_ words: [[String]], in text: String) -> Bool { words.allSatisfy { $0.contains { text.contains($0) } } }

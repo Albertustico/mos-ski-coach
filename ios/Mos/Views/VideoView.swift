@@ -110,6 +110,7 @@ struct VideoView: View {
         .padding(.top, 16)
         .background(MosColor.background)
         .interactiveDismissDisabled(progress != nil)
+        .keepsScreenOn(while: progress != nil)
         .onAppear { readTurns() }
         .onChange(of: run.summaryData) { _, _ in readTurns() }
         .fullScreenCover(isPresented: $full) {
