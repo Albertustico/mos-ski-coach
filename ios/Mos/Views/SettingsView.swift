@@ -205,7 +205,7 @@ struct SettingsView: View {
             }
             // the file shows the runs at the time it was made
             Button(export == nil ? "Create export (JSON)" : "Create a new export") {
-                do { export = try model.store.export(); exportError = "" } catch { export = nil; exportError = error.localizedDescription }
+                do { let made = try model.exportRuns(); export = made.file; exportError = made.missing } catch { export = nil; exportError = error.localizedDescription }
             }.buttonStyle(BigButtonStyle())
             if !exportError.isEmpty { Text(exportError).font(MosFont.of(13)).foregroundStyle(MosColor.warning) }
             if !ExportFiles.problemAtLaunch.isEmpty {

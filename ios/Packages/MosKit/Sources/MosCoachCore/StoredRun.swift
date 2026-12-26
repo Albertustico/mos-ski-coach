@@ -44,6 +44,24 @@ public enum StoredRun {
         return s
     }
 
+    /// What to store instead of a summary whose bytes are damaged, from a backup of the same run. The rider's answer here stays. nil: it
+    /// is not damaged, or the other one cannot be read either. What is sound JSON may come from a newer Alto and is never replaced.
+    public static func mended(_ summary: Data, from other: Data) -> Data? {
+        guard self.summary(other) != nil else { return nil }
+        let here = try? JSONDecoder().decode(JSONValue.self, from: summary)
+        if case .object(let o)? = here {
+            guard o["damaged"] != nil, self.summary(summary) == nil else { return nil }
+            if case .bool(let answer)? = o["confirmed"] { return self.summary(other, confirmed: answer) }
+        }
+        return other
+    }
+    /// The same for the track, also for one that is missing.
+    public static func mended(track: Data, from other: Data) -> Data? {
+        let here = StoredTrack(track).status, there = StoredTrack(other).status
+        guard here == .missing || here == .damaged, there == .verified || there == .unverified else { return nil }
+        return other
+    }
+
     /// Reads a value in which numbers can be null.
     static func filled<T: Codable>(_ v: JSONValue, blank: T) throws -> T {
         try JSONDecoder().decode(T.self, from: JSONEncoder().encode(repaired(v, JSONValue(blank)) ?? v))

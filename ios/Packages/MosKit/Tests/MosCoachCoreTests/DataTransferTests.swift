@@ -251,6 +251,51 @@ final class DataTransferTests: XCTestCase {
         XCTAssertFalse(TransferRun.isUnclear(a, turns: 2, a, turns: 9), "the ID decides alone")
     }
 
+    /// The journal was locked at STOP and has the run only as rows, the database has it whole: one run, in the richer version.
+    func testARunRebuiltFromTheJournalIsTheWholeOneInTheOtherFile() throws {
+        var cut = finished(0)
+        cut.summary.interrupted = true; cut.summary.end = 56; cut.summary.turnCount = 1
+        let j = try journal { j in
+            try j.begin(epoch: day, phone: false)
+            try j.flush(run: cut, epoch: day, id: nil, end: true)
+            try j.flush(run: finished(600), epoch: day, id: UUID(), end: true)
+        }
+        let url = file("list.json"), id = UUID()
+        try list([(0, 1, nil, nil), (600, 2, nil, nil)]).write(to: url)
+        for urls in [[url, j], [j, url]] {
+            let t = try DataTransfer(urls)
+            XCTAssertEqual([t.runs.count, t.onlyInJournal, t.onlyInList], [2, 0, 0])
+        }
+        let t = try DataTransfer([j, backup(runs: [run(0, id: id)])])
+        XCTAssertEqual([t.runs.count, t.runs.filter { $0.id == id }.count], [2, 1])
+        // alone it still comes, and beside a run that only touches it as well
+        XCTAssertEqual(try DataTransfer([j]).runs.count, 2)
+        XCTAssertEqual(try DataTransfer([j, backup(runs: [run(50)])]).runs.count, 3)
+        // two whole runs are only the same with the same times
+        let a = RunMark(id: nil, start: day, end: day.addingTimeInterval(60)), b = RunMark(id: nil, start: day, end: day.addingTimeInterval(56))
+        XCTAssertFalse(TransferRun.same(a, b))
+    }
+
+    /// Only what is damaged for certain is replaced from the backup.
+    func testABackupMendsOnlyWhatIsDamaged() throws {
+        let good = run(0), whole = good.summary, cut = Data(whole.dropLast(30))
+        XCTAssertEqual(StoredRun.mended(cut, from: whole), whole)
+        XCTAssertNil(StoredRun.mended(whole, from: run(0).summary), "readable, so it stays")
+        XCTAssertNil(StoredRun.mended(cut, from: cut))
+        XCTAssertNil(StoredRun.mended(Data(#"{"turnCount":"new"}"#.utf8), from: whole), "perhaps from a newer Alto")
+        let answered = try XCTUnwrap(StoredRun.summary(cut, confirmed: false))
+        let mended = try XCTUnwrap(StoredRun.mended(answered, from: whole))
+        XCTAssertEqual(StoredRun.summary(mended)?.confirmed, false, "the answer given here stays")
+        XCTAssertEqual(StoredRun.runID(mended), StoredRun.runID(whole))
+        XCTAssertEqual(StoredRun.summary(mended)?.scoreVersion, StoredRun.summary(whole)?.scoreVersion)
+        let broken = Data(good.track.dropLast(20))
+        XCTAssertEqual(StoredTrack(broken).status, .damaged)
+        XCTAssertEqual(StoredRun.mended(track: broken, from: good.track), good.track)
+        XCTAssertEqual(StoredRun.mended(track: Data(), from: good.track), good.track)
+        XCTAssertNil(StoredRun.mended(track: good.track, from: run(0).track))
+        XCTAssertNil(StoredRun.mended(track: broken, from: broken))
+    }
+
     /// Reading writes nothing, and a database of another app does not become an empty journal.
     func testFilesAreOnlyRead() throws {
         func database(_ name: String, _ sql: String) throws -> URL {
@@ -384,7 +429,17 @@ final class DataTransferTests: XCTestCase {
         let t = try DataTransfer([url]), root = file("DayPhotos"), tracks = ImportedTracks(folder: file("Tracks"))
         XCTAssertEqual(try t.addFiles(photos: root, tracks: tracks), 3)
         let one = root.appendingPathComponent("2027-02-13/1-A.photo")
-        XCTAssertEqual(DataTransfer.Photo.all(root).map(\.lastPathComponent), ["1-A.photo"])
+        var found = [String]()
+        XCTAssertTrue(try DataTransfer.Photo.all(root) { found.append($0.name) })
+        XCTAssertEqual(found, ["1-A.photo"])
+        XCTAssertTrue(try DataTransfer.Photo.all(file("none")) { _ in XCTFail("there is none") })
+        // one that cannot be read is said, and the others still go along
+        let broken = root.appendingPathComponent("2027-02-14/2.photo")
+        try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
+        found = []
+        XCTAssertFalse(try DataTransfer.Photo.all(root) { found.append($0.name) })
+        XCTAssertEqual(found, ["1-A.photo"])
+        try FileManager.default.removeItem(at: broken)
         try Data([9]).write(to: one)
         XCTAssertEqual(try t.addFiles(photos: root, tracks: tracks), 3)
         XCTAssertEqual(try Data(contentsOf: one), Data([9]), "a photo that is here stays")

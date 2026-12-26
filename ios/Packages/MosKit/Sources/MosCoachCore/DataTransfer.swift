@@ -12,7 +12,7 @@ public struct TransferRun: Codable, Sendable {
         }
         init(_ m: TurnMetrics) { self.init(start: m.start, isRight: m.isRight, maxEdge: m.maxEdge, duration: m.duration, metrics: StoredRun.data(m)) }
     }
-    /// The same for all runs between START and STOP.
+    /// The same for all runs between START and STOP. That of a journal is the same in all parts of it.
     public var session: String
     public var sessionStart: Date
     /// nil if it is not known. Then the end of the last run is taken.
@@ -43,6 +43,8 @@ public struct TransferRun: Codable, Sendable {
         if let x = a.id, let y = b.id { return x == y }
         guard a.isTimed(with: b) else { return false }
         return abs(a.start.timeIntervalSince(b.start)) < 1.001 && abs(a.end.timeIntervalSince(b.end)) < 1.001
+            // the database can have a run whole that the journal has only as single rows, see `RunMark.covers`
+            || (a.cutOff || b.cutOff) && a.isMostly(b)
     }
     /// Two runs that are the same only by their times, but not by what was counted. Files of two iPhones may have been mixed up, so
     /// the answers and notes of one do not go to the other.
@@ -98,7 +100,11 @@ public struct DataTransfer: Sendable {
         public var notes: [SegmentNote] = []
         public var equipment: SkiDayNote?
     }
-    enum Source: Sendable { case backup(URL), journal(URL), list([(run: TransferRun, said: Said)]) }
+    enum Source: Sendable {
+        case backup(URL), list([(run: TransferRun, said: Said)])
+        /// `cutOff`: only the runs that were rebuilt after an interruption, or only the others.
+        case journal(URL, cutOff: Bool)
+    }
 
     let sources: [Source]
     /// Every run once.
@@ -131,18 +137,18 @@ public struct DataTransfer: Sendable {
 
     /// `urls`: copies that belong to the app. Reads them completely, so do not call it on the main thread. If this throws, one of them cannot be used.
     public init(_ urls: [URL]) throws {
-        var backups = [Source](), journals = [Source](), lists = [Source]()
+        var backups = [Source](), journals = [URL](), lists = [Source]()
         for url in urls {
             if BackupFile.isBackup(url) { backups.append(.backup(url)) }
             else if RunJournal.isDatabase(url) {
                 try RunJournal.check(url)
-                journals.append(.journal(url))
+                journals.append(url)
             } else { lists.append(.list(try Self.list(Data(contentsOf: url)))) }
         }
-        // the richest first: what comes later only completes it
-        sources = backups + journals + lists
+        // the richest first: what comes later only completes it. A rebuilt run has no score, so a whole one goes before it
+        sources = backups + journals.map { .journal($0, cutOff: false) } + lists + journals.map { .journal($0, cutOff: true) }
         guard !sources.isEmpty else { throw BackupFile.Problem.notABackup }
-        for case .journal(let url) in journals {
+        for url in journals {
             deleted += try RunJournal(reading: url).deletedRuns()
             isInUse = isInUse || RunJournal.isInUse(url)
         }
@@ -151,8 +157,11 @@ public struct DataTransfer: Sendable {
         runs = seen.map(\.mark)
         complete = seen.filter(\.isComplete).count
         if !journals.isEmpty, !lists.isEmpty {
-            func only(_ a: ArraySlice<[RunMark]>, _ b: ArraySlice<[RunMark]>) -> Int { a.joined().filter { x in !b.joined().contains { TransferRun.same($0, x) } }.count }
-            let j = marks[backups.count..<backups.count + journals.count], l = marks[(backups.count + journals.count)...]
+            func only(_ a: [RunMark], _ b: [RunMark]) -> Int { a.filter { x in !b.contains { TransferRun.same($0, x) } }.count }
+            var j = [RunMark](), l = [RunMark]()
+            for (source, found) in zip(sources, marks) {
+                switch source { case .journal: j += found; case .list: l += found; case .backup: break }
+            }
             onlyInJournal = only(j, l); onlyInList = only(l, j)
         }
         guard !runs.isEmpty || settings != nil else { throw BackupFile.Problem.notABackup }
@@ -216,15 +225,15 @@ public struct DataTransfer: Sendable {
     public func reader() -> [RunReader] { sources.map(RunReader.init) }
 
     public struct RunReader {
-        private var backup: BackupFile.Reader?, url: URL?
+        private var backup: BackupFile.Reader?, url: URL?, name = ""
         private var journal: RunJournal?, records = [(recording: Int64, record: Int64)](), first = [Int64: Date](), numbers = [Int64: Int]()
         private var list = [(run: TransferRun, said: Said)]()
-        private var isJournal = false
+        private var cutOff: Bool?
 
         init(_ source: Source) {
             switch source {
             case .backup(let u): url = u
-            case .journal(let u): url = u; isJournal = true
+            case .journal(let u, let c): url = u; cutOff = c
             case .list(let l): list = l.reversed()
             }
         }
@@ -233,7 +242,8 @@ public struct DataTransfer: Sendable {
         public mutating func next() throws -> (run: TransferRun?, said: Said)? {
             if let u = url {
                 url = nil
-                if isJournal { let j = try RunJournal(reading: u); journal = j; records = try j.finishedRuns().reversed() } else { backup = try BackupFile.Reader(u) }
+                name = u.path
+                if cutOff != nil { let j = try RunJournal(reading: u); journal = j; records = try j.finishedRuns().reversed() } else { backup = try BackupFile.Reader(u) }
             }
             if let backup {
                 while let (kind, data) = try backup.next() {
@@ -245,11 +255,13 @@ public struct DataTransfer: Sendable {
                 while let r = records.popLast() {
                     guard let e = try journal.finishedRun(r.record) else {
                         if try journal.isReadable(r.record) { continue }       // the rider has deleted it
+                        if cutOff == true { continue }      // counted among the others
                         return (nil, Said())
                     }
                     let m = e.mark, begun = first[r.recording] ?? m.start, n = (numbers[r.recording] ?? 0) + 1
                     first[r.recording] = begun; numbers[r.recording] = n
-                    return (TransferRun(session: "journal \(r.recording)", sessionStart: begun, sessionEnd: nil, number: n, start: m.start, end: m.end, summary: e.run.summary,
+                    if e.cutOff != cutOff { continue }
+                    return (TransferRun(session: "journal \(name) \(r.recording)", sessionStart: begun, sessionEnd: nil, number: n, start: m.start, end: m.end, summary: e.run.summary,
                                         // a new ID at every reading would make another run of it each time
                                         stored: StoredRun.data(e.run.summary, id: e.id, zone: e.zone), track: StoredRun.data(e.run.track), turns: e.run.turns.map(TransferRun.Turn.init)), Said())
                 }
@@ -293,12 +305,20 @@ public struct DataTransfer: Sendable {
             return parts.map(\.count) == [4, 2, 2] && parts.allSatisfy { $0.allSatisfy { ("0"..."9").contains($0) } }
                 && name.hasSuffix(".photo") && name.dropLast(6).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") } && name.count > 6 && name.count < 100
         }
-        public static func all(_ root: URL = DayPhotos.standard) -> [URL] {
+        /// Hands out every photo of the app. false: some of them cannot be read.
+        public static func all(_ root: URL = DayPhotos.standard, _ use: (Photo) throws -> Void) throws -> Bool {
             let fm = FileManager.default
-            return ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).sorted().flatMap { day in
+            func names(_ folder: URL) -> [String]? { fm.fileExists(atPath: folder.path) ? (try? fm.contentsOfDirectory(atPath: folder.path))?.sorted() : [] }
+            guard let days = names(root) else { return false }
+            var whole = true
+            for day in days where Photo(day: day, name: "1.photo", data: Data()).isSound {
                 let folder = root.appendingPathComponent(day, isDirectory: true)
-                return ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted().map { folder.appendingPathComponent($0) }
+                guard let files = names(folder) else { whole = false; continue }
+                for name in files where Photo(day: day, name: name, data: Data()).isSound {
+                    if let photo = try? Photo(folder.appendingPathComponent(name)) { try use(photo) } else { whole = false }
+                }
             }
+            return whole
         }
         public init(_ url: URL) throws { self.init(day: url.deletingLastPathComponent().lastPathComponent, name: url.lastPathComponent, data: try Data(contentsOf: url)) }
     }

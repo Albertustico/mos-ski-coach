@@ -335,6 +335,7 @@ public final class MosStore {
 
     /// All runs as readable JSON, without the track. Values that were not measured are null. `timeZone` is left out where it is not known.
     public func export() throws -> URL {
+        if let incomplete { throw incomplete }
         struct Recording: Encodable { var start: Date; var skis: String?; var boots: String?; var note: String? }
         struct Row: Encodable { var start: Date; var end: Date; var timeZone: String?; var number: Int; var summary: JSONValue; var riderNotes: [SegmentNote]?; var recording: Recording? }
         let book = SkiDayBook()
