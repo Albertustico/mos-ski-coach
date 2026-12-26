@@ -14,6 +14,18 @@ extension MosStore {
         }
     }
 
+    /// There are runs that this database does not show, so a file made from it would look complete and would not be.
+    public enum Incomplete: LocalizedError {
+        case closed, restoring
+        public var errorDescription: String? {
+            switch self {
+            case .closed: "Alto cannot open your runs right now, so they cannot be written into a file. Close Alto, open it again and try once more."
+            case .restoring: "Alto is still bringing your runs back from the journal. Try again in a moment."
+            }
+        }
+    }
+    var incomplete: Incomplete? { isTemporary ? .closed : isRebuilt ? .restoring : nil }
+
     public struct Taken {
         public var added = [Run]()
         /// Runs that were here and got what they lacked: track and turns, or an answer.
@@ -31,9 +43,9 @@ extension MosStore {
     private func sessions() throws -> [Session] { try context.fetch(FetchDescriptor<Session>(sortBy: [SortDescriptor(\.start)])) }
 
     /// Runs, notes, day photos, imported tracks, the coach's targets and the settings in one file. The raw data, maps, videos and voice recordings are not in it.
-    /// Checked after writing, so what is handed out can be read.
-    public func backup(settings: [String: Any] = UserDefaults.standard.dictionaryRepresentation(), at date: Date = Date()) async throws -> URL {
-        guard !isTemporary, !isRebuilt else { throw CocoaError(.fileReadNoPermission) }
+    /// Checked after writing, so what is handed out can be read. `missing`: what is here but cannot be read, for the rider.
+    public func backup(settings: [String: Any] = UserDefaults.standard.dictionaryRepresentation(), at date: Date = Date()) async throws -> (file: URL, missing: [String]) {
+        if let incomplete { throw incomplete }
         // the runs are read from the file of the database, a few at a time and beside the screen: a season is too much for the memory
         if context.hasChanges { try context.save() }
         let container = context.container
@@ -52,19 +64,20 @@ extension MosStore {
                 }.value
             }
             try out.add(.settings, SettingsTransfer.data(settings))
+            var missing = [String]()
             let known = memory()
+            if storedMemory.problem != nil { missing.append("The coach's targets cannot be read and are not in it.") }
             if case .usable = storedMemory, let data = StoredMemory.data(known) { try out.add(.coach, data) }
             if FileManager.default.fileExists(atPath: SkiDayBook.url.path) { try out.add(.notes, Data(contentsOf: SkiDayBook.url)) }
-            try await Task.detached {
-                for file in DataTransfer.Photo.all() {
-                    let photo = try DataTransfer.Photo(file)
-                    if photo.isSound { try out.add(.photo, e.encode(photo)) }
-                }
+            let photos = try await Task.detached {
+                let photos = try DataTransfer.Photo.all { try out.add(.photo, e.encode($0)) }
                 for track in ImportedTracks.app.all() { try out.add(.track, JSONEncoder().encode(track)) }
                 try out.finish()
                 _ = try DataTransfer([url])
+                return photos
             }.value
-            return url
+            if !photos { missing.append("Some day photos cannot be read and are not in it.") }
+            return (url, missing)
         } catch {
             try? ExportFiles.shared.remove(url)
             throw error
@@ -100,7 +113,7 @@ extension MosStore {
         return (absent.new.count, absent.deleted.count, here.allSatisfy { h in t.runs.contains { TransferRun.same($0, h) } })
     }
 
-    /// Adds what is missing. A run that is already here keeps every value it has. Interrupted, it goes on when the same file is chosen again.
+    /// Adds what is missing. A run that is already here keeps every value that can be read. Interrupted, it goes on when the same file is chosen again.
     public func take(_ t: DataTransfer, waiting: SettingsTransfer.Waiting = .init(), progress: (Int) -> Void = { _ in }) async throws -> Taken {
         guard !isTemporary, !isRebuilt else { throw CocoaError(.fileWriteNoPermission) }
         var taken = Taken(), fresh = [Run](), done = 0
@@ -121,7 +134,7 @@ extension MosStore {
             var reader = source, equipment = [(note: SkiDayNote, session: Session)](), notes = [(note: SegmentNote, run: Run)]()
             while let next = try reader.next() {
                 guard let r = next.run else { continue }
-                let mark = r.mark, group = "\(n) \(r.session)", run: Run
+                let mark = r.mark, group = r.session.hasPrefix("journal ") ? r.session : "\(n) \(r.session)", run: Run
                 if let have = known.first(where: { TransferRun.same($0.mark, mark) })?.run {
                     if TransferRun.isUnclear(have.mark, turns: have.turnCount, mark, turns: r.turnCount) { taken.unclear += 1; continue }
                     if try complete(have, from: r, { try save() }), !taken.added.contains(where: { $0 === have }) { taken.completed += 1 }
@@ -151,26 +164,29 @@ extension MosStore {
             } catch { taken.problems.append("The notes could not be added.") }
         }
         if let data = t.notes { var book = SkiDayBook(); do { try book.add(data) } catch { taken.problems.append("The notes could not be added.") } }
-        let failed = try await Task.detached { try t.addFiles() }.value
-        if failed > 0 { taken.problems.append("\(failed) \(failed == 1 ? "photo or imported track" : "photos or imported tracks") could not be added.") }
+        // from here on the runs are saved: what does not work is said beside them, it must not look as if nothing had been added
+        let failed = try? await Task.detached { try t.addFiles() }.value
+        if failed == nil { taken.problems.append("Not all photos and imported tracks could be added. Check the free storage and choose the file again.") }
+        if let failed, failed > 0 { taken.problems.append("\(failed) \(failed == 1 ? "photo or imported track" : "photos or imported tracks") could not be added.") }
         if let data = t.coach, let theirs = try? JSONDecoder().decode(CoachMemory.self, from: data) {
             _ = memory()
             if replacing || storedMemory == .absent, !self.save(memory: theirs) { taken.problems.append("The coach's targets could not be added.") }
         }
         if let data = t.settings {
-            try waiting.put(data, replacing: replacing)
-            taken.restart = true
+            do { try waiting.put(data, replacing: replacing); taken.restart = true } catch {
+                taken.problems.append("The settings could not be added. Check the free storage and choose the file again.")
+            }
         }
         return taken
     }
 
-    /// Only what the run does not have. A run from the list of the first version has neither track nor turns.
+    /// Only what the run does not have, or what is damaged here. A run from the list of the first version has neither track nor turns.
     private func complete(_ run: Run, from r: TransferRun, _ save: () throws -> Void) throws -> Bool {
         let before = (run.trackData, run.summaryData), lacksTurns = run.turns.isEmpty && !r.turns.isEmpty
-        let lacksTrack = run.storedTrack.status == .missing && !r.track.isEmpty
-        let summary = StoredRun.summary(r.summary).flatMap { StoredRun.completed(before.1, from: $0) }
-        guard lacksTurns || lacksTrack || summary != nil else { return false }
-        if lacksTrack { run.trackData = r.track }
+        let track = StoredRun.mended(track: before.0, from: r.track)
+        let summary = StoredRun.mended(before.1, from: r.summary) ?? StoredRun.summary(r.summary).flatMap { StoredRun.completed(before.1, from: $0) }
+        guard lacksTurns || track != nil || summary != nil else { return false }
+        if let track { run.trackData = track }
         if let summary { run.summaryData = summary }
         if lacksTurns { add(r.turns, to: run) }
         do { try save() } catch {

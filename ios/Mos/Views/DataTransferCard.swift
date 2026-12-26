@@ -80,7 +80,7 @@ struct DataTransferCard: View {
             } else {
                 Text("This iPhone has runs of its own, so its settings stay. Only what is missing here is added.")
             }
-            Text("Runs that are already here stay as they are. Sensors have to be paired again.").foregroundStyle(MosColor.secondary)
+            Text("Runs that are already here keep everything that can be read. Sensors have to be paired again.").foregroundStyle(MosColor.secondary)
             Button("Add to this iPhone") { take(f.transfer) }.buttonStyle(BigButtonStyle(filled: true)).disabled(busy)
             Button("Cancel") { forget() }.buttonStyle(BigButtonStyle()).disabled(!working.isEmpty)
         }.font(MosFont.of(14))
@@ -92,7 +92,7 @@ struct DataTransferCard: View {
         working = "Creating the backup"
         message = ""
         Task {
-            do { backup = try await model.backup() } catch { backup = nil; message = "The backup could not be made. \(error.localizedDescription)" }
+            do { let made = try await model.backup(); backup = made.file; message = made.missing } catch { backup = nil; message = "The backup could not be made. \(error.localizedDescription)" }
             working = ""
         }
     }

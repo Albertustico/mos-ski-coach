@@ -1788,11 +1788,20 @@ final class AppModel {
         if let startWaits { return startWaits }
         return store.isTemporary || store.isRebuilt || restoringRuns ? "Not possible until the database works again." : nil
     }
-    func backup() async throws -> URL {
+    /// `missing`: what the file does not have although the rider expects it, empty if it is complete.
+    func backup() async throws -> (file: URL, missing: String) {
+        let whole = repairStorage()
         isTransferring = true
         defer { isTransferring = false }
-        return try await store.backup()
+        let made = try await store.backup()
+        return (made.file,((whole ? [] : [Self.onlyInJournal]) + made.missing).joined(separator:" "))
     }
+    /// The list of runs. `missing` as in `backup`.
+    func exportRuns() throws -> (file: URL, missing: String) {
+        let whole = active || isTransferring ? storage.isSound : repairStorage()
+        return (try store.export(),whole ? "" : Self.onlyInJournal)
+    }
+    private static let onlyInJournal = "A run may still be only in the journal and missing here. Share “Export journal” as well, or try again later."
     /// Returns what has happened, for the rider.
     func take(_ transfer: DataTransfer, progress: (Int) -> Void) async throws -> String {
         isTransferring = true
