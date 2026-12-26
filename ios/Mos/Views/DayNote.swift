@@ -1,4 +1,5 @@
 import MosCoachCore
+import MosFusion
 import MosStore
 import SwiftUI
 
@@ -176,17 +177,52 @@ struct DayNoteEditor: View {
 
 /// Shown while the rider has paused the recording by hand.
 struct PauseNotice: View {
+    @Environment(AppModel.self) private var model
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "pause.fill").font(.system(size: 22))
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Recording paused").font(MosFont.of(16, .semibold))
-                Text("Nothing is recorded and the coach is silent.").font(MosFont.of(13))
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                Image(systemName: "pause.fill").font(.system(size: 22))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Recording paused").font(MosFont.of(16, .semibold))
+                    Text("Nothing is recorded and the coach is silent.").font(MosFont.of(13))
+                }
+                Spacer(minLength: 0)
+            }.accessibilityElement(children: .combine)
+            // of this recording only, beside the time, turns and vertical below
+            HStack(alignment: .top, spacing: 14) {
+                PauseTopSpeed()
+                PauseBestScore()
             }
-            Spacer(minLength: 0)
         }
-        .foregroundStyle(.white).padding(.horizontal, 20).frame(minHeight: 72)
+        .foregroundStyle(.white).padding(.horizontal, 20).padding(.vertical, 14).frame(minHeight: 72)
         .background(MosColor.navy, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Two views of their own: `model.live` keeps changing in a pause, and only the speed is to be read again with it.
+private struct PauseTopSpeed: View {
+    @Environment(AppModel.self) private var model
+    var body: some View { PauseValue(title: "Top speed", text: model.live.topSpeed > 0 ? Show.speed(model.live.topSpeed) : "--") }
+}
+
+/// Reads all runs of the recording, so it must not read `model.live`.
+private struct PauseBestScore: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if !model.recordsWithPhone && !model.hidesScores {
+            let best = model.pauseBest
+            PauseValue(title: "Best \(ScoreName.title)" + (best?.style.map { ", " + $0.title.lowercased() } ?? ""),
+                       text: best.map { String($0.score) } ?? "--")
+        }
+    }
+}
+
+private struct PauseValue: View {
+    let title: String, text: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(MosFont.of(12))
+            Text(text).font(MosFont.of(18, .semibold)).monospacedDigit()
+        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
 }
