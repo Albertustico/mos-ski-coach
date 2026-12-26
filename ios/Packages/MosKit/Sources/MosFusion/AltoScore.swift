@@ -27,7 +27,30 @@ public struct AltoScore: Codable, Equatable, Sendable {
     public let firstTurn: Int
     /// On the clock of the run.
     public let start, end: Double
-    public var turnRange: Range<Int> { firstTurn..<(firstTurn + Self.turnsNeeded) }
+    /// `TurnMetrics.start` of each of the 8 turns. It stays with a turn from the measurement to the export, while its position changes when
+    /// another turn is lost. nil in scores saved before this existed.
+    public private(set) var turnStarts: [Double]?
+    /// Where the turns were in the complete run. For rows that may have changed since then use `turns(in:)`.
+    public var turnRange: Range<Int> {
+        firstTurn >= 0 && firstTurn <= Int.max - Self.turnsNeeded ? firstTurn..<(firstTurn + Self.turnsNeeded) : 0..<0
+    }
+
+    /// The one answer to which of these turns the score was made from, for the preselection, the charts and every export: their positions in
+    /// `rows`, also if turns before them are missing. nil if one of the 8 is missing, was replaced or changed so that the score does not
+    /// come from it any more. `rows`: turns of one run in order of time.
+    public func turns(in rows: [TurnMetrics]) -> Range<Int>? {
+        guard let first = rows.firstIndex(where: { abs($0.start - start) < 0.01 }), rows.count - first >= Self.turnsNeeded else { return nil }
+        let range = first..<(first + Self.turnsNeeded), window = rows[range]
+        if let ids = turnStarts, ids.count != window.count || zip(ids, window).contains(where: { abs($0 - $1.start) > 1e-6 }) { return nil }
+        guard window.allSatisfy({ $0.reliable == true && $0.quality != nil }), abs(rows[range.upperBound - 1].end - end) < 0.01,
+              let q = Self.quality(of: window, version: version),
+              zip([q.balance, q.edging, q.rotary, q.rhythm], [quality.balance, quality.edging, quality.rotary, quality.rhythm])
+                .allSatisfy({ abs($0 - $1) < 0.01 }) else { return nil }
+        // older versions had other rules for a window
+        guard version == Self.currentVersion else { return range }
+        guard let now = Self.windows(Array(window)).first, now.style == style, now.uneven == uneven, now.contract == contract, now.value == value else { return nil }
+        return range
+    }
 
     /// All turns of one run in order of time, with the rejected ones. nil without 8 in a row that count. Of equal windows
     /// the first one stays, so that the score does not move while nothing gets better.
@@ -51,12 +74,10 @@ public struct AltoScore: Codable, Equatable, Sendable {
             length = follows(i, in: turns, after: length)
             guard length >= turnsNeeded else { continue }
             let first = i + 1 - turnsNeeded, window = turns[first...i]
-            let uneven = window.map { $0.prediction?.uneven }
-            guard Set(uneven.compactMap { $0 }).count <= 1, let style = style(of: window.compactMap { $0.prediction?.style }),
-                  let quality = TurnQuality.window(window) else { continue }
-            let contract = ScoreContract.of(style)
+            guard let style = kind(of: window), let quality = TurnQuality.window(window) else { continue }
+            let uneven = window.map { $0.prediction?.uneven }, contract = ScoreContract.of(style)
             all.append(AltoScore(value: contract.value(quality), contract: contract.id, quality: quality, style: style, uneven: uneven.contains(nil) ? nil : uneven[0],
-                                 firstTurn: first, start: turns[first].start, end: turns[i].end))
+                                 firstTurn: first, start: turns[first].start, end: turns[i].end, turnStarts: window.map(\.start)))
         }
         return all
     }
@@ -75,12 +96,21 @@ public struct AltoScore: Codable, Equatable, Sendable {
         return clear.count >= clearTurns ? first : .medium
     }
 
-    /// How many turns of the open row count, at most 8.
-    public static func warmUp(_ turns: [TurnMetrics]) -> Int {
+    /// The style of a window or of the beginning of one, nil if these turns do not go together: two kinds of terrain, or of style.
+    private static func kind(of turns: ArraySlice<TurnMetrics>) -> TurnStyle? {
+        Set(turns.compactMap { $0.prediction?.uneven }).count <= 1 ? style(of: turns.compactMap { $0.prediction?.style }) : nil
+    }
+
+    /// The last turns that can still become a window or already are one, at most 8. With 8 there is a window that ends here.
+    public static func open(_ turns: [TurnMetrics]) -> Range<Int> {
         var length = 0
         for i in turns.indices { length = follows(i, in: turns, after: length) }
-        return min(length, turnsNeeded)
+        length = min(length, turnsNeeded)
+        while length > 0, kind(of: turns.suffix(length)) == nil { length -= 1 }
+        return (turns.count - length)..<turns.count
     }
+    /// How many turns of the open row count, at most 8.
+    public static func warmUp(_ turns: [TurnMetrics]) -> Int { open(turns).count }
 
     /// Whether two neighbouring turns can belong to one window.
     private static func fits(_ a: TurnStyle, _ b: TurnStyle) -> Bool { a == b || style(of: [a, b]) != nil }

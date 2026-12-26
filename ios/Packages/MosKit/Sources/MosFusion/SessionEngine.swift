@@ -370,7 +370,7 @@ public final class SessionEngine {
         }
         if let old = fix, p.t - old.t > cfg.speedAge { speeds = [] }     // no median with speeds from before the gap
         if let old = counted {
-            count(Geo.distance(old, p), moving: p.speed > 1)      // standing still the position wanders
+            count(GPSLink.metres(old, p), moving: p.speed > 1)      // standing still the position wanders
         }
         counted = p
         noteStop(p)
@@ -401,7 +401,7 @@ public final class SessionEngine {
     private func place(_ p: LocationFix) {
         fix = p
         guard let old = counted else { counted = p; return }
-        guard let a = old.accuracy, let b = p.accuracy, case let d = Geo.distance(old, p), d > a + b else { return }
+        guard let a = old.accuracy, let b = p.accuracy, case let d = GPSLink.metres(old, p), d > a + b else { return }
         count(d, moving: true)
         counted = p
     }
