@@ -175,6 +175,7 @@ extension RunSummary {
         o["altoIQ"] = altoIQ.map { .int($0) } ?? .null
         if let score, altoIQ != nil { o["score", "turnRange"] = try JSONValue([score.turnRange.lowerBound, score.turnRange.upperBound]) }
         if altoIQ == nil { o["score"] = .null }
+        if sensors == nil { o["sensors"] = .null }
         // how the boot brakes, not how the rider stands: no technique value
         o["forwardShare"] = .null
         if !measured {

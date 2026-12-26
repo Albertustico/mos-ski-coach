@@ -182,6 +182,7 @@ struct RunDetailView: View {
                 if a.technique { subScores(summary) }
                 markers(a, summary)
                 tools(a, summary)
+                Text(summary.recordedWith).font(MosFont.of(12)).foregroundStyle(MosColor.secondary).padding(.horizontal, 6)
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.tile).foregroundStyle(MosColor.text)

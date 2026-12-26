@@ -361,7 +361,8 @@ extension SensorManager: CBPeripheralDelegate {
             link.info.link.received(p)
             let now = MosClock.now
             let samples = link.recovery.accept(link.clock.align(p, arrival: now))
-            // both are reported with the next status
+            // these are reported with the next status
+            if let rate = p.rate { link.info.rate = rate }
             if !samples.isEmpty { link.info.packets += 1 }
             if samples.first?.afterTimeGap == true { link.info.timeGaps += 1 }
             // a write without response can get lost, do not wait for the next regular one

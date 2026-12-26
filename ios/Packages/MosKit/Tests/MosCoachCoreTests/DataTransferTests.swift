@@ -276,6 +276,76 @@ final class DataTransferTests: XCTestCase {
         XCTAssertFalse(TransferRun.same(a, b))
     }
 
+    /// The sensors of a run come along in every kind of file, and an earlier file stays unknown.
+    func testWhatARunWasRecordedWithTravels() throws {
+        let left = SensorUsed(side: .left, id: UUID(), firmware: "2.2", rate: 104), right = SensorUsed(side: .right, id: UUID(), firmware: "2.3")
+        var known = finished(0)
+        known.summary.sensors = [left, right]
+        let id = UUID(), old = UUID()
+        let j = try journal { j in
+            try j.begin(epoch: day, phone: false)
+            try j.flush(run: known, epoch: day, id: id, end: true)
+            try j.flush(run: finished(600), epoch: day, id: old, end: true)
+        }
+        var r = run(0, id: id)
+        r.summary = StoredRun.data(known.summary, id: id, zone: "Europe/Vienna")
+        let l = file("list.json"), row: [String: JSONValue] = ["start": .string("2027-02-13T10:00:00Z"), "end": .string("2027-02-13T10:01:00Z"), "number": .int(1), "summary": try known.summary.known()]
+        try JSONEncoder().encode([JSONValue.object(row)]).write(to: l)
+        for url in [j, try backup(runs: [r]), l] {
+            var reader = try DataTransfer([url]).reader()[0], found = [RunSummary]()
+            while let n = try reader.next() { if let d = n.run?.summary, let s = StoredRun.summary(d) { found.append(s) } }
+            XCTAssertEqual(found.filter { $0.sensors == [left, right] }.count, 1, url.lastPathComponent)
+            XCTAssertTrue(found.allSatisfy { $0.sensors == nil || $0.sensors == [left, right] })
+        }
+        XCTAssertEqual(known.summary.recordedWith, "Recorded with boot sensors, firmware 2.2 and 2.3, 104 Hz and unknown rate")
+        XCTAssertEqual(finished(0).summary.recordedWith, "Recorded with boot sensors, firmware and rate unknown")
+        XCTAssertEqual(try finished(0).summary.known()["sensors"], .null)
+        // a run of an earlier version has no such value, and nothing is added to it by another file
+        let plain = StoredRun.data(finished(0).summary)
+        XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("sensors"))
+        XCTAssertNil(StoredRun.summary(plain)?.sensors)
+        XCTAssertNil(StoredRun.completed(plain, from: known.summary))
+    }
+
+    /// Rows before the end of the app hold the sensors too, each run its own, also after the raw data was deleted.
+    func testACutOffRunKeepsItsSensors() throws {
+        let a = SensorUsed(side: .left, firmware: "2.2", rate: 104), b = SensorUsed(side: .left, firmware: "3.0", rate: 208)
+        let url = file("rows")
+        do {
+            let j = try RunJournal(url)
+            try j.begin(epoch: day, phone: false)
+            try j.append(.init(sensors: [a]))
+            try j.append(.init(turn: turn(1)))
+            try j.flush(run: finished(1), epoch: day, id: UUID())
+            for t in [100.0, 102] { try j.append(.init(turn: turn(t))) }
+            try j.append(.init(sensors: [b]))
+            try j.flush()
+        }
+        let runs = try RunJournal(url).recover().map(\.run.summary)
+        XCTAssertEqual(runs.map(\.sensors), [nil, [b]])
+        let j = try RunJournal(url)
+        try j.flush(end: true)
+        try j.removeRawRecords()
+        XCTAssertEqual(try j.recover().count, 0)
+    }
+
+    func testOnlySensorsThatMeasuredInTheRunCount() {
+        let id = UUID(), a = SensorUsed(side: .left, id: id, firmware: "2.2"), full = SensorUsed(side: .left, id: id, firmware: "2.2", rate: 104)
+        let other = SensorUsed(side: .left, id: UUID(), firmware: "2.2", rate: 104), right = SensorUsed(side: .right, id: UUID(), firmware: "2.2", rate: 104)
+        var list = [SensorUsed]()
+        XCTAssertTrue(SensorUsed.note(a, in: &list, running: false))
+        XCTAssertFalse(SensorUsed.note(a, in: &list, running: false))
+        XCTAssertTrue(SensorUsed.note(full, in: &list, running: true), "the rate came later")
+        XCTAssertFalse(SensorUsed.note(a, in: &list, running: true))
+        XCTAssertTrue(SensorUsed.note(right, in: &list, running: false))
+        XCTAssertEqual(list, [full, right])
+        XCTAssertTrue(SensorUsed.note(other, in: &list, running: true))
+        XCTAssertEqual(list, [full, right, other], "changed during the run")
+        list = [full, right]
+        XCTAssertTrue(SensorUsed.note(other, in: &list, running: false))
+        XCTAssertEqual(list, [right, other], "changed on the lift")
+    }
+
     /// Only what is damaged for certain is replaced from the backup.
     func testABackupMendsOnlyWhatIsDamaged() throws {
         let good = run(0), whole = good.summary, cut = Data(whole.dropLast(30))

@@ -87,6 +87,8 @@ public struct SensorInfo: Equatable, Sendable {
     public var battery: Int?
     public var power: BatterySnapshot?
     public var firmware: String?
+    /// See `MosProtocol.ImuPacket.rate`, of the last packet that had one.
+    public var rate: Int?
     public var temperature: Int?
     public var imuError = false
     /// The sensor could not store its calibration or offset.

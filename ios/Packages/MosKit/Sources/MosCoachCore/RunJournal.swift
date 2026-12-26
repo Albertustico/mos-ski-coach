@@ -18,10 +18,12 @@ public final class RunJournal {
         public var pack: RawPack?
         /// Turns written before with `end >= withdrawn` were none, see `SessionEngine.Event.withdrawn`. Earlier versions pass over it.
         public var withdrawn: Double?
+        /// The boot sensors of the run so far, all of them each time. nil in earlier journals, and earlier versions pass over it.
+        public var sensors: [SensorUsed]?
         public init(point: TrackPoint? = nil, turn: TurnMetrics? = nil, side: Side? = nil, packet: Data? = nil, phone: [Double]? = nil,
-                    arrival: Double? = nil, pack: RawPack? = nil, withdrawn: Double? = nil) {
+                    arrival: Double? = nil, pack: RawPack? = nil, withdrawn: Double? = nil, sensors: [SensorUsed]? = nil) {
             self.point = point; self.turn = turn; self.side = side; self.packet = packet; self.phone = phone
-            self.arrival = arrival; self.pack = pack; self.withdrawn = withdrawn
+            self.arrival = arrival; self.pack = pack; self.withdrawn = withdrawn; self.sensors = sensors
         }
     }
     public struct Entry: Codable {
@@ -189,7 +191,7 @@ public final class RunJournal {
     }
 
     public func append(_ row: Row) throws {
-        if row.point != nil || row.turn != nil || row.withdrawn != nil { runRows.append(row) } else { rawRows.append(row) }
+        if row.point != nil || row.turn != nil || row.withdrawn != nil || row.sensors != nil { runRows.append(row) } else { rawRows.append(row) }
         let now = clock()
         // only if nobody calls `flush`, or if it comes late: two clocks at the same pace would write twice as often
         guard now - last >= 2 * Self.flushSeconds || runRows.count + rawRows.count >= 256 else { return }
@@ -330,7 +332,8 @@ public final class RunJournal {
                     if kind == "data" {
                         // what cannot be read may hold a turn, so it stays
                         guard let rows = try? decoder.decode([Row].self, from: payload(id)) else { unread += 1; continue }
-                        kept = rows.filter { $0.point != nil || $0.turn != nil || $0.withdrawn != nil }.map { Row(point: $0.point, turn: $0.turn, withdrawn: $0.withdrawn) }
+                        kept = rows.filter { $0.point != nil || $0.turn != nil || $0.withdrawn != nil || $0.sensors != nil }
+                            .map { Row(point: $0.point, turn: $0.turn, withdrawn: $0.withdrawn, sensors: $0.sensors) }
                     }
                     if kept.isEmpty { try sql("DELETE FROM log WHERE id=\(id)") } else { try replace(id, encoder.encode(kept)) }
                 }
@@ -383,9 +386,10 @@ public final class RunJournal {
         var start: Int64 = 0, dayKnown = true
         var epoch = (try? FileManager.default.attributesOfItem(atPath: file.path)[.creationDate] as? Date) ?? Date(timeIntervalSince1970: 0)
         func partial() throws {
-            var points = [TrackPoint](), turns = [TurnMetrics](), latest: Double?
+            var points = [TrackPoint](), turns = [TurnMetrics](), latest: Double?, sensors: [SensorUsed]?
             for id in tail {
                 for row in try read([Row].self, id) ?? [] {
+                    if let used = row.sensors { sensors = used }
                     if let from = row.withdrawn { turns.removeAll { $0.end >= from } }
                     guard let t = row.point?.t ?? row.turn?.start else { continue }
                     // a descent without turns was dropped by the engine, its points do not belong to the next one
@@ -399,6 +403,7 @@ public final class RunJournal {
             // a single point has no duration and is no run
             guard points.contains(where: { $0.t > points[0].t }) || !turns.isEmpty else { return }
             var run = FinishedRun(interrupted: turns, track: points, phone: phone)
+            if !phone { run.summary.sensors = sensors }
             if !dayKnown {
                 run.summary.dayUnknown = true
                 // the same each time the journal is read, so that it arrives in the database once
