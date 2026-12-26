@@ -704,6 +704,14 @@ final class AppModel {
         didSet { updateCoaching() }
     }
 
+    /// iOS has started its audio again, and everything that played has ended. A beat only comes back when the rider asks for it.
+    private func audioReset() {
+        guard music != 0 || mode == .beat else { return }
+        music = 0
+        if mode == .beat { mode = .flow }        // its clicks are a beat too
+        lastCue = "iOS has restarted the audio, so the beat is off. Choose it again if you want it."
+    }
+
     func rhythmIntro() {
         if live.state != .run { status("Link five even turns to set the beat.") }
     }
@@ -813,6 +821,7 @@ final class AppModel {
         let card: PathSkill?, training: SkillTraining, windows: SkillWindows, window: LevelWindow, windowKey: String
         let levels: SkillLevels, trainingDays: TrainingDays, badges: SeasonBadges, practised: PracticeRun
         let evenBest: Int, symBest: Int, longest: Int, consistent: Int
+        let flowCoach: ActiveCoach, context: TrainingContext
     }
     @ObservationIgnored private var counted = TurnMarks<Counted>()
 
@@ -821,9 +830,14 @@ final class AppModel {
     private func withdraw(from time: Double) {
         let gone = counted.withdraw(from:time)
         guard let first = gone.first else { return }
-        streak.interrupt(); flowCoach.interrupt(); focusTarget.restart(); evenChain = 0
+        streak.interrupt(); focusTarget.restart(); evenChain = 0
         if !challenge.isOver { challenge = Consistency(); countdown = -1 }
-        if let before = gone.first(where: { $0.practised.sameChoice(as:practised) }) { practised = before.practised }
+        if let before = gone.first(where: { $0.practised.sameChoice(as:practised) }) { 
+            practised = before.practised
+            // a target that was raised for one of these turns goes back as well
+            flowCoach = before.flowCoach; context = before.context
+            flowCoach.breakStreak()
+        } else { flowCoach.restart() }
         if let before = gone.first(where: { $0.card == card }) {
             if before.training.level != training.level { lastCue = "" }
             training = before.training
@@ -867,7 +881,8 @@ final class AppModel {
         // level, target and streak count a turn once, also if it is delivered twice
         guard turnOrder.admit(m) else { return }
         counted.keep(Counted(card:card,training:training,windows:windows,window:window,windowKey:windowKey,levels:levels,trainingDays:trainingDays,
-                             badges:badges,practised:practised,evenBest:evenBest,symBest:symBest,longest:longest,consistent:bestConsistency),before:m.end)
+                             badges:badges,practised:practised,evenBest:evenBest,symBest:symBest,longest:longest,consistent:bestConsistency,
+                             flowCoach:flowCoach,context:context),before:m.end)
         let missing = latestTurn.map { m.start - $0.end > AltoScore.maxPause } ?? false      // a turn before this one was not measured
         latestTurn = m
         voice.follow(RideMoment(live, turn: latestTurn))       // the snow of this turn already counts for what is said about it
@@ -884,11 +899,12 @@ final class AppModel {
                 voice.play(event)
             }
         case .active:
+            if missing { flowCoach.breakStreak() }
             guard let q = m.quality else { flowCoach.interrupt(); streak.interrupt(); return }
             switch context.observe(m) {
             case .same: break
             case .changed: flowCoach.restart()
-            case .unclear: streak.interrupt(); return
+            case .unclear: flowCoach.breakStreak(); streak.interrupt(); return
             }
             let d = UserDefaults.standard
             let flex = d.integer(forKey:"bootFlex")
@@ -1271,6 +1287,7 @@ final class AppModel {
             self.remember(text,advice:advice)
         }
         // no tone and no question over the speaker because the headphones are gone
+        voice.onAudioReset = { [weak self] in self?.audioReset() }
         voice.onHeadphonesLost = { [weak self] in self?.assistant.finish(cancel:true) }
         voice.onSpokenEnd = { [weak self] complete in self?.offer.end(completed:complete); self?.tipLog.end(completed:complete); self?.sentences += 1 }
         voice.onMarker = { [weak self] in self?.markRun() }

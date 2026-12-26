@@ -76,6 +76,8 @@ public struct ActiveCoach: Sendable {
         streak = 0
         if target == nil { restart() }
     }
+    /// A turn was missed or fits no style: nobody knows whether it was a hit. The target and the baseline so far stay.
+    public mutating func breakStreak() { streak = 0 }
     /// Another focus or style: a new baseline, and the target after it is a new version.
     public mutating func restart() {
         let next = version + 1, before = axis ?? last

@@ -44,6 +44,8 @@ public final class MosVoice: NSObject {
         onSpokenEnd?(complete)
     }
     public var onHeadphonesLost: (() -> Void)?
+    /// The media services were started again: the beat is off now.
+    public var onAudioReset: (() -> Void)?
     public var onMarker: (() -> Void)?
     public var onMode: (() -> Void)?
     public func media(title: String, mode: String) {
@@ -566,6 +568,7 @@ public final class MosVoice: NSObject {
         engine = AVAudioEngine()
         node = AVAudioPlayerNode()
         mix.rebuild()
+        onAudioReset?()
     }
 
     // MARK: AirPods tap, best effort

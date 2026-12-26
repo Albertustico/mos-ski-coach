@@ -18,7 +18,7 @@ final class IOSDucking {
 
     init() { connect() }
 
-    /// After a restart of the media services all audio objects are dead.
+    /// After a restart of the media services all audio objects are dead. The own beat stays off until somebody chooses it again.
     func rebuild() {
         engine = AVAudioEngine()
         music = AVAudioPlayerNode()
@@ -26,7 +26,7 @@ final class IOSDucking {
         chime = nil
         ticket += 1
         connect()
-        if style > 0 { setMusic(style) }
+        style = 0
     }
 
     private func connect() {
