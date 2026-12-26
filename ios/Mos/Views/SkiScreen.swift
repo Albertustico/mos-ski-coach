@@ -359,6 +359,8 @@ private struct CalibrationNotice: View {
 struct LastRunCard: View {
     @Environment(AppModel.self) private var model
     let recap: RunRecap
+    /// The exercise whose demonstration is open. Looking at it changes nothing.
+    @State private var shown: Exercise?
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 14) {
@@ -376,7 +378,16 @@ struct LastRunCard: View {
                 Button("TRY \(drill.rawValue.uppercased())") { model.acceptDrill(drill) }.buttonStyle(MainPillStyle(outlined: true))
                     .accessibilityHint(drill.instruction)
             }
+            if let drill = recap.drill, model.mode != .restart {
+                Text("\(drill.rawValue): \(drill.instruction)").font(MosFont.of(13)).lineSpacing(3)
+                Button { shown = drill } label: {
+                    Label("How do I do it?", systemImage: "play.circle").font(MosFont.of(15, .medium)).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(MosColor.tile, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .sheet(isPresented: Binding(get: { shown != nil }, set: { if !$0 { shown = nil } })) {
+            if let shown { DrillDetail(exercise: shown) }
+        }
     }
 }
 

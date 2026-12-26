@@ -1592,6 +1592,12 @@ final class AppModel {
     }
     /// nil from START on, and if the runs are not in the database yet. The iPhone mode has its report instead.
     private(set) var closed: Closed?
+    /// For the pause: the best Alto:IQ among the stored runs of this recording, in the style skied last. nil without one.
+    var pauseBest: (score: Int, style: TurnStyle?)? {
+        let runs = (session?.runs ?? []).sorted { $0.start < $1.start }.map(\.summary).filter(\.countsInTotals)
+        guard let best = runs.comparableScores.max() else { return nil }
+        return (best, runs.last { $0.altoIQ != nil }?.score?.style)
+    }
     private func close(_ runs: Set<UUID>) { if ended == nil { closed = Closed(runs: runs) } }
     /// Between STOP and the last run. Nothing may start or read the journal.
     private var isClosing = false
