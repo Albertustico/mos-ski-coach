@@ -47,6 +47,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
     var onInfo: (@MainActor (Side, SensorInfo) -> Void)?
     var onFound: (@MainActor (Side, [SensorPairing.Candidate]) -> Void)?
     var onProblem: (@MainActor (String?) -> Void)?
+    /// Why there is no usable position, nil as soon as the rider has allowed it again.
+    var onLocationProblem: (@MainActor (String?) -> Void)?
     /// After STOP with the phone: what arrived, and the whole session in case no descent was recognised.
     var onEnd: (@MainActor (PhoneCheck, FinishedRun?) -> Void)?
     var onSensorProblem: (@MainActor (String?) -> Void)?
@@ -156,7 +158,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         location.allowsBackgroundLocationUpdates = true
         location.showsBackgroundLocationIndicator = true
         location.startUpdatingLocation()
-        warnAboutAccuracy()
+        checkLocation()
         queue.async { [self] in
             var config = FusionConfig()
             if !phone { config.stillSeconds = 5; config.minTurn = 0.4 }
@@ -467,7 +469,7 @@ extension SkiSession {
     func playDemo(still: Bool) {
         location.stopUpdatingLocation()
         motion.stopDeviceMotionUpdates()
-        main { $0.onProblem?(nil) }         // the simulator has no motion sensor, the calculated run replaces it
+        main { $0.onProblem?(nil); $0.onLocationProblem?(nil) }         // the simulator has no motion sensor, the calculated run replaces it
         let begin = MosClock.now
         queue.async { self.heights = HeightSource(hasBarometer: true, start: begin, base: 0) }
         var step = 0
@@ -528,18 +530,36 @@ extension SkiSession: CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         // the answer to the permission question can come after the start
         if wantsLocation, manager.authorizationStatus != .notDetermined { manager.startUpdatingLocation() }
-        warnAboutAccuracy()
+        checkLocation()
     }
 
+    private static let locationDenied = "Alto may not use your location. Allow it under Settings → Privacy & Security → Location Services."
     /// An approximate location is off by kilometres and gives neither speed nor turns.
-    private func warnAboutAccuracy() {
-        let s = location.authorizationStatus
-        guard wantsLocation, s == .authorizedWhenInUse || s == .authorizedAlways, location.accuracyAuthorization == .reducedAccuracy else { return }
-        main { $0.onProblem?("Precise Location is off. Turn it on under Settings → Privacy & Security → Location Services → Alto.") }
+    private func checkLocation() {
+        let problem: String?
+        switch location.authorizationStatus {
+        case .denied, .restricted: problem = Self.locationDenied
+        case .authorizedWhenInUse, .authorizedAlways:
+            problem = location.accuracyAuthorization == .fullAccuracy ? nil
+                : "Precise Location is off. Turn it on under Settings → Privacy & Security → Location Services → Alto."
+        default: problem = nil
+        }
+        guard wantsLocation || problem == nil else { return }
+        report(location: problem)
+    }
+    /// The last position says nothing about the next one: without the permission GPS is not "OK" any more, and with it only a new one is.
+    private func report(location problem: String?) {
+        // behind the positions that are still waiting on the engine queue
+        queue.async { [self] in
+            main {
+                $0.onLocationProblem?(problem)
+                if problem != nil { $0.onGPS?(false) }
+            }
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard (error as? CLError)?.code == .denied else { return }
-        main { $0.onProblem?("Alto may not use your location. Allow it under Settings → Privacy & Security → Location Services.") }
+        report(location: Self.locationDenied)
     }
 }

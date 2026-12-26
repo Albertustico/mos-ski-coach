@@ -53,7 +53,7 @@ final class AppModel {
         }
     }
     /// What is wrong, the storage first. It stays until it works again; everything else can only change the lines after it.
-    var problem: String? { storageProblem ?? deviceProblem ?? notice ?? coachProblem }
+    var problem: String? { storageProblem ?? deviceProblem ?? locationProblem ?? notice ?? coachProblem }
     /// Why START does not record, or what of a running recording is not saved.
     var storageProblem: String? { waitsForDisk ? Self.notSavedYet : storage.message(recording: active) }
     private var storage = StorageGate()
@@ -66,6 +66,7 @@ final class AppModel {
     }
     /// Location and motion sensors.
     private var deviceProblem: String?
+    private var locationProblem: String?
     /// What has happened to earlier recordings.
     private var notice: String?
     /// Counts how often the database was opened after the start of the app.
@@ -523,6 +524,8 @@ final class AppModel {
     }
     private var absent = [Side:Double]()
     private var gpsSince: Double?
+    /// The last good position. iOS sends one every second, also at a stop.
+    private var gpsGoodAt = 0.0
     private var liftBuilder = LiftBuilder()
     private var pendingReviewID: String?
     private var pendingBrief: String?
@@ -1037,6 +1040,7 @@ final class AppModel {
                 }
             }
         }
+        if gpsOK, now-gpsGoodAt > 10 { gpsOK = false }
         if gpsOK { gpsSince = nil } else if gpsSince == nil { gpsSince = now }
         if !recordsWithPhone {
             for side in Side.allCases {
@@ -1338,7 +1342,11 @@ final class AppModel {
             // indoors there is no speed and so no speech, then it waits for the first measured standstill
             if self.mode != .track, !self.voice.play(.sensorBothReady), !self.voicePhase(self.live).resting { self.afterRun.append(.sensorBothReady) }
         }
-        ski.onGPS = { [weak self] ok in self?.gpsOK = ok }
+        ski.onLocationProblem = { [weak self] p in self?.locationProblem = p }
+        ski.onGPS = { [weak self] ok in
+            self?.gpsOK = ok
+            if ok { self?.gpsGoodAt = MosClock.now }
+        }
         ski.onSkew = { [weak self] value in self?.skew = value }
         loadProfile()
         creditTransfer()
@@ -1467,7 +1475,7 @@ final class AppModel {
     func stage(_ state: StagedRecording, from run: Run?) {
         guard !active else { return }
         staged = true
-        deviceProblem = nil; notice = nil; sensorProblem = nil; report = nil
+        deviceProblem = nil; locationProblem = nil; notice = nil; sensorProblem = nil; report = nil
         for side in Side.allCases {
             var info = SensorInfo()
             info.connected = state != .sensorLost || side == .left

@@ -188,11 +188,11 @@ struct DayView: View {
     @State private var dayTrack: [TrackPoint] = []
 
     private var whole: [Run] { runs.counted.filter { !RunAnalysis.of($0).track.isEmpty } }
-    private var current: Run? { runs.first { $0.persistentModelID == spot?.run } ?? runs.first }
-    /// Without a choice the first row of the day is the one on the map.
+    private var current: Run? { runs.first { $0.persistentModelID == spot?.run } ?? whole.first ?? runs.first }
+    /// Without a choice the first run with a track is the one on the map.
     private var chosen: Spot? {
         if let spot { return spot }
-        guard let run = runs.first else { return nil }
+        guard let run = current else { return nil }
         return Spot(run: run.persistentModelID, segment: RunAnalysis.of(run).segments.isEmpty ? nil : 0)
     }
 
@@ -207,8 +207,9 @@ struct DayView: View {
                         Text(runs.countText).font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
                     }
                     .padding(.horizontal, 6)
-                    if spot != nil && whole.count > 1 {
-                        Button { withAnimation(.spring(duration: 0.3)) { spot = nil } } label: {
+                    // also the way back to the only track from a run without one
+                    if let spot, whole.contains(where: { $0.persistentModelID != spot.run }) {
+                        Button { withAnimation(.spring(duration: 0.3)) { self.spot = nil } } label: {
                             Label("Show the whole day on the map", systemImage: "map").font(MosFont.of(13, .medium))
                                 .frame(maxWidth: .infinity, minHeight: 44).background(MosColor.tile, in: Capsule())
                         }
