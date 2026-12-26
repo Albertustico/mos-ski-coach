@@ -53,12 +53,14 @@ final class AppModel {
         }
     }
     /// What is wrong, the storage first. It stays until it works again; everything else can only change the lines after it.
-    var problem: String? { storageProblem ?? deviceProblem ?? locationProblem ?? notice ?? coachProblem }
+    var problem: String? { storageProblem ?? deviceProblem ?? locationProblem ?? notice ?? settingsProblem ?? coachProblem }
     /// Why START does not record, or what of a running recording is not saved.
     var storageProblem: String? { waitsForDisk ? Self.notSavedYet : storage.message(recording: active) }
     private var storage = StorageGate()
     /// The coach's targets cannot be read or were not saved. It never stands in the way of a recording.
     private var coachProblem: String?
+    /// The settings of another iPhone were not taken over at this start.
+    private let settingsProblem: String?
     private func readMemory() {
         memory = store.memory()
         coachProblem = store.isTemporary ? nil : store.storedMemory.problem      // without the database `storageProblem` says it
@@ -1267,7 +1269,10 @@ final class AppModel {
     @ObservationIgnored private var session: Session?
     @ObservationIgnored private let userID: UUID
 
-    init() {
+    /// `settings`: what became of those from another iPhone, see `SettingsTransfer.Waiting`.
+    init(settings: SettingsTransfer.Waiting.Outcome = .done) {
+        settingsProblem = settings.message
+        settingsWait = settings == .again
         MosClock.prepare()
         let d = UserDefaults.standard
         let resources = Bundle.main.resourceURL ?? Bundle.main.bundleURL
@@ -1413,7 +1418,7 @@ final class AppModel {
             return
         }
         guard source.begin(chosen) else { if let s = begun.session { store.finish(s,at:now) }; storage.endSecured(); return }
-        journalOnly = []; unsaved = []; journalTaken = false
+        journalOnly = []; unsaved = []; journalTaken = false; closed = nil
         recordsWithPhone = chosen == .iPhone
         if recordsWithPhone && mode == .challenge { mode = .flow }      // challenges need both boots
         voice.newSession()
@@ -1577,6 +1582,15 @@ final class AppModel {
         isClosing = true
     }
     @ObservationIgnored private var closing: Session?
+    /// The last recording, once STOP is through and its runs are in the database.
+    struct Closed: Equatable {
+        private let id = UUID()
+        let runs: Set<UUID>
+        init(runs: Set<UUID>) { self.runs = runs }
+    }
+    /// nil from START on, and if the runs are not in the database yet. The iPhone mode has its report instead.
+    private(set) var closed: Closed?
+    private func close(_ runs: Set<UUID>) { if ended == nil { closed = Closed(runs: runs) } }
     /// Between STOP and the last run. Nothing may start or read the journal.
     private var isClosing = false
     /// Runs of the recording that the database did not take. The journal has them, or `unsaved`.
@@ -1594,6 +1608,7 @@ final class AppModel {
         let saved = repairStorage() || isStored(journalOnly.map(\.id))
         let runs = journalOnly.map(\.summary).filter(\.countsInTotals)
         if saved, !journalOnly.isEmpty { lastCue = "Ski day saved. Find your runs under Activity." }
+        if saved { close(Set(journalOnly.map(\.id))) }
         if !saved, !journalOnly.isEmpty { lastCue = "Ski day secured. Alto adds it to your runs as soon as the database opens again." }
         showReport(start:runs.first.map { MosClock.date($0.start) } ?? Date(),
                    totals:(runs.count,runs.map(\.turnCount).reduce(0,+),runs.map(\.descent).reduce(0,+),runs.map(\.topSpeed).max() ?? 0),secured:!saved)
@@ -1615,6 +1630,7 @@ final class AppModel {
         milestones.expire()
         // a run that the database did not take during the day: perhaps it does now
         let saved = late.isEmpty || repairStorage()
+        close(stored.union(saved ? journalOnly.map(\.id) : []))
         showReport(start: start, totals: totals, secured: !saved)
     }
     private func showReport(start: Date, totals: (Int, Int, Double, Double), secured: Bool) {
@@ -1781,7 +1797,7 @@ final class AppModel {
 
     private(set) var isTransferring = false
     /// Settings from another iPhone are used from the next start on. What is recorded until then would mix with them.
-    private(set) var settingsWait = false
+    private(set) var settingsWait: Bool
     /// Why nothing can be handed out or taken over now, nil if it can.
     var transferWaits: String? {
         if active { return "Not possible while recording." }
@@ -1817,10 +1833,10 @@ final class AppModel {
         creditTransfer()
         if taken.completed > 0 { relearn() }
         settingsWait = taken.restart
-        var said = [taken.added.isEmpty ? taken.deleted > 0 ? "No run added." : "All runs were already here." : "\(taken.added.count) \(taken.added.count == 1 ? "run" : "runs") added."]
+        var said = [taken.added.isEmpty ? taken.deleted > 0 || !taken.unclear.isEmpty ? "No run added." : "All runs were already here." : "\(taken.added.count) \(taken.added.count == 1 ? "run" : "runs") added."]
         if taken.completed > 0 { said.append("\(taken.completed) \(taken.completed == 1 ? "run was" : "runs were") completed.") }
         if taken.deleted > 0 { said.append("\(taken.deleted) \(taken.deleted == 1 ? "run stays" : "runs stay") deleted.") }
-        if taken.unclear > 0 { said.append("\(taken.unclear) \(taken.unclear == 1 ? "run was" : "runs were") left out, because another run was recorded at the same time.") }
+        if let left = UnclearRuns.text(taken.unclear,betterThanHere:taken.betterThanHere,was:true) { said.append(left) }
         return (said + taken.problems).joined(separator:" ")
     }
 

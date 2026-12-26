@@ -346,7 +346,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
         guard let engine, !engine.usesPhone else { return }
         let now = MosClock.now
         engine.health.add(s,side:side,arrival:now)
-        if let i = info[side], SensorUsed.note(.init(side: side, id: i.identifier, firmware: i.firmware, rate: i.rate), in: &used, running: runOpen) {
+        // in a pause nothing is measured, a sensor may be changed or charged
+        if !engine.isPaused, let i = info[side], SensorUsed.note(.init(side: side, id: i.identifier, firmware: i.firmware, rate: i.rate), in: &used, running: runOpen) {
             persist { try $0.append(.init(sensors: used)) }
         }
         handle(engine.sensor(s, side: side, arrival: now))

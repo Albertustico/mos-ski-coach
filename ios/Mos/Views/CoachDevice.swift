@@ -8,8 +8,8 @@ import MosFusion
 enum CoachDevice {
     static let model: AppModel = {
         _ = ErasureAtLaunch.failed      // a requested deletion comes before anything is read
-        SettingsTransfer.Waiting().apply()          // then the settings from another iPhone
-        return AppModel()
+        let settings = SettingsTransfer.Waiting().apply()          // then the settings from another iPhone
+        return AppModel(settings: settings)
     }()
 }
 

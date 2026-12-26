@@ -2,13 +2,23 @@
 import Foundation
 import MosCoachCore
 import MosFusion
+import Observation
 import SwiftData
 
-/// The `RunDigest` of every stored run, made once while the app is open. The turns of a stored run never change; with another score
-/// version in its summary the run is read again.
+/// How often an import has given stored runs a track, turns or values they lacked. Neither the summary nor the number of turns has to change
+/// with that, so everything worked out from the content of runs is only valid for one count.
+@MainActor @Observable
+public final class CompletedRuns {
+    public static let shared = CompletedRuns()
+    public private(set) var count = 0
+    func add() { count += 1 }
+}
+
+/// The `RunDigest` of every stored run, made once while the app is open. The turns of a stored run only change when an import completes
+/// it, see `CompletedRuns`; then, and with another score version in its summary, the run is read again.
 @MainActor
 public enum RunDigests {
-    private struct Known: Sendable { let version: String?; let digest: RunDigest }
+    private struct Known: Sendable { let version: String?; let completed: Int; let digest: RunDigest }
     private static var known = [PersistentIdentifier: Known]()
 
     private static let gate = ReadGate()
@@ -17,15 +27,15 @@ public enum RunDigests {
 
     private static func isMissing(_ run: Run) -> Bool {
         guard let k = known[run.persistentModelID] else { return true }
-        return k.version != run.summary.scoreVersion
+        return k.version != run.summary.scoreVersion || k.completed != CompletedRuns.shared.count
     }
 
     /// Reads the turns of the run here and now if `prepare` has not done it.
     public static func of(_ run: Run) -> RunDigest {
         let id = run.persistentModelID, version = run.summary.scoreVersion
-        if let k = known[id], k.version == version { return k.digest }
+        if let k = known[id], k.version == version, k.completed == CompletedRuns.shared.count { return k.digest }
         let digest = RunDigest(stored: run.turns.map { ($0.start, $0.metricsData) }, scoreVersion: version)
-        known[id] = Known(version: version, digest: digest)
+        known[id] = Known(version: version, completed: CompletedRuns.shared.count, digest: digest)
         return digest
     }
 
@@ -40,12 +50,13 @@ public enum RunDigests {
             let s = run.summary
             return s.phone == nil && s.hasGap != true && s.countsInTotals && isMissing(run)
         }
+        let completed = CompletedRuns.shared.count
         // in parts, so that a cancelled task keeps what it has
         for part in parts(missing) {
             if Task.isCancelled { return }
             let made = await read(part, turns: true, into: [PersistentIdentifier: Known]()) { all, run in
                 let version = run.summary.scoreVersion
-                all[run.persistentModelID] = Known(version: version, digest: RunDigest(stored: run.turns.map { ($0.start, $0.metricsData) }, scoreVersion: version))
+                all[run.persistentModelID] = Known(version: version, completed: completed, digest: RunDigest(stored: run.turns.map { ($0.start, $0.metricsData) }, scoreVersion: version))
             }
             for (id, digest) in made ?? [:] { known[id] = digest }
         }

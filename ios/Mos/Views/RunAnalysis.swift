@@ -28,7 +28,7 @@ struct RunAnalysis {
     }
 
     /// What the analysis was made from. A run that has changed is read again.
-    private struct Revision: Equatable { let summary: Data; let turns: Int }
+    private struct Revision: Equatable { let summary: Data; let turns, completed: Int }
     @MainActor private static var cache: [PersistentIdentifier: (revision: Revision, analysis: RunAnalysis)] = [:]
     @MainActor private static var order: [PersistentIdentifier] = []
 
@@ -39,7 +39,7 @@ struct RunAnalysis {
     @MainActor static func of(_ run: Run) -> RunAnalysis {
         _ = warning
         let id = run.persistentModelID
-        let revision = Revision(summary: run.summaryData, turns: run.turnCount)
+        let revision = Revision(summary: run.summaryData, turns: run.turnCount, completed: CompletedRuns.shared.count)
         if let known = cache[id], known.revision == revision { return known.analysis }
         let summary = run.summary
         let decoder = JSONDecoder()

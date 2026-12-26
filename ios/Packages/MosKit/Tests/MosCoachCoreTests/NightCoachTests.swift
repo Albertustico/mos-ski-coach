@@ -4,6 +4,24 @@ import XCTest
 
 /// Answers for the whole day, holds of the sound, uneven snow and turns that are taken back. All values are made up.
 final class NightCoachTests: XCTestCase {
+    /// The fast run was the first one of the day.
+    func testAQuestionAboutTheLastRunIsNotAnsweredWithTheDay() {
+        func run(_ speed: Double, turns: Int) -> RunSummary {
+            var s = RunSummary()
+            s.turnCount = turns; s.topSpeed = speed; s.distance = 500; s.descent = 100
+            return s
+        }
+        let day = [run(20, turns: 20), run(5, turns: 9)]
+        XCTAssertEqual(chat("How fast was my last run?", day), "Top speed on your last run: 18 km/h.")
+        XCTAssertEqual(chat("Wie schnell war mein letzter Lauf?", day), "Top speed on your last run: 18 km/h.")
+        XCTAssertEqual(chat("How fast was I today?", day), "Top speed today: 72 km/h.")
+        XCTAssertTrue(chat("How was my last run?", day).hasPrefix("Last run: 9 turns"), chat("How was my last run?", day))
+        XCTAssertTrue(chat("How was my day?", day).hasPrefix("Today: 2 runs"))
+        let open = run(9, turns: 0)
+        XCTAssertTrue(open.needsConfirmation)
+        XCTAssertTrue(chat("How fast was my last run?", day + [open]).hasPrefix("Your last descent has no recognized turns."))
+        XCTAssertEqual(chat("How fast was I today?", day + [open]), "Top speed today: 72 km/h.")
+    }
     private func chat(_ q: String, _ runs: [RunSummary]) -> String { CoachChat.answer(q, runs: runs, memory: CoachMemory()) }
     private var boots: RunSummary { var r = RunSummary(); r.turnCount = 12; r.descent = 300; r.topSpeed = 10; return r }
     private var phone: RunSummary { var r = RunSummary(); r.turnCount = 20; r.descent = 400; r.topSpeed = 8; r.phone = PhoneSummary(); return r }

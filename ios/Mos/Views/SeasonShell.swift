@@ -372,22 +372,19 @@ struct RootView: View {
 private struct SessionSummary: ViewModifier {
     @Environment(AppModel.self) private var model
     @State private var day: RouteSheet?
-    /// START of the running or last recording. The model forgets it with STOP.
-    @State private var since: Date?
-    /// The phone mode shows its report instead.
-    @State private var withPhone = false
 
     func body(content: Content) -> some View {
         content
             .onChange(of: model.isSaving) { was, saving in
-                guard was, !saving, !model.active else { return }
+                guard was, !saving, !model.active, let closed = model.closed else { return }
                 Task {
                     // the STOP question has to be gone before a sheet can appear
                     try? await Task.sleep(for: .milliseconds(700))
-                    guard !withPhone, !model.active, !model.isSaving, !model.waitsForDisk, model.report == nil, let started = since else { return }
+                    // another recording may have begun and even ended by now
+                    guard model.closed == closed, !model.active, !model.isSaving, !model.waitsForDisk, model.report == nil else { return }
                     // read anew: the last run was stored only just now
                     let runs = (try? model.store.context.fetch(FetchDescriptor<Run>())) ?? []
-                    guard let last = runs.filter({ $0.start >= started.addingTimeInterval(-5) && ($0.summary.countsInTotals || $0.summary.needsConfirmation) })
+                    guard let last = runs.filter({ $0.mark.id.map(closed.runs.contains) == true && ($0.summary.countsInTotals || $0.summary.needsConfirmation) })
                               .max(by: { $0.start < $1.start }) else { return }
                     let date = Calendar.current.startOfDay(for: last.shownStart)
                     // a run that waits for an answer is asked about on the Runs page
@@ -396,7 +393,6 @@ private struct SessionSummary: ViewModifier {
                 }
             }
             // a new recording is never held up by the summary of the one before
-            .onChange(of: model.started, initial: true) { _, started in if let started { since = started; withPhone = model.usesPhone } }
             .onChange(of: model.active) { _, active in if active { day = nil } }
             .sheet(item: $day) { RouteSheetView(route: $0.route) }
     }
@@ -406,5 +402,10 @@ private struct SessionSummary: ViewModifier {
 /// changes the season without changing the number of runs. `turns` is the stored number: counting them would load every turn of the season.
 struct RunKey: Equatable {
     let id: PersistentIdentifier, summary: Data, turns: Int
-    @MainActor static func of(_ runs: [Run]) -> [RunKey] { runs.map { RunKey(id: $0.persistentModelID, summary: $0.summaryData, turns: $0.turnCount) } }
+    /// An import can add a track or turns without any other change.
+    let completed: Int
+    @MainActor static func of(_ runs: [Run]) -> [RunKey] {
+        let completed = CompletedRuns.shared.count
+        return runs.map { RunKey(id: $0.persistentModelID, summary: $0.summaryData, turns: $0.turnCount, completed: completed) }
+    }
 }

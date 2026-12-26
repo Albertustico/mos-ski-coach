@@ -14,7 +14,7 @@ public enum SettingsTransfer {
     static let ownPrefixes = ["base.", "edit.v1.", "levels.v1."]
     /// Belongs to the one iPhone: iOS gives every phone other names for the same sensor, a mounting is only valid for hours, Health asks
     /// for permission on each phone, and the pace was measured with the voice of that phone. The rest is for tests.
-    static let staying: Set<String> = ["storeRebuilt", "exportSkiHealth", "healthResult", "voicePace.v1", "transferCredit", "riderRelearn",
+    static let staying: Set<String> = ["storeRebuilt", "exportSkiHealth", "healthResult", "voicePace.v1", "transferCredit", "restoreDone", "riderRelearn",
                                        "review", "reviewSeeded", "skiDemo", "skiDemoSeconds", "skiStill", "checkMotion", "end"]
     static let stayingPrefixes = ["sensor.", "alto.mount.", "plus2.mount."]
 
@@ -65,21 +65,61 @@ public enum SettingsTransfer {
             file = folder.appendingPathComponent("restore.pending")
         }
         public var isWaiting: Bool { FileManager.default.fileExists(atPath: file.path) }
+        /// Written together with the settings. The file may outlive them, and used once more it would undo what the rider has changed since.
+        private static let doneKey = "restoreDone"
 
-        public func put(_ settings: Data, replacing: Bool) throws {
+        public func put(_ settings: Data, replacing: Bool, defaults: UserDefaults = .standard) throws {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try (Data([replacing ? 1 : 0]) + settings).write(to: file, options: .atomic)
+            defaults.removeObject(forKey: Self.doneKey)
+            try? FileManager.default.removeItem(at: aside)
         }
 
-        /// Call before any setting is read. Interrupted, it is done again at the next start.
-        public func apply(to defaults: UserDefaults = .standard) {
-            guard let data = try? Data(contentsOf: file) else { return }
-            if let first = data.first, let settings = SettingsTransfer.read(Data(data.dropFirst())) {
-                let here = Dictionary(uniqueKeysWithValues: settings.keys.compactMap { k in defaults.object(forKey: k).map { (k, $0) } })
-                for (key, value) in SettingsTransfer.changes(from: settings, to: here, replacing: first == 1) { defaults.set(value, forKey: key) }
-                defaults.synchronize()
+        public enum Outcome: Equatable, Sendable {
+            case done
+            /// Still waiting for the next start.
+            case again
+            /// Nobody can read the file. It was put aside.
+            case damaged
+            /// For the rider.
+            public var message: String? {
+                switch self {
+                case .done: nil
+                case .again: "The settings from the other iPhone are not saved yet. Check the free storage, then close Alto and open it again."
+                case .damaged: "The settings from the other iPhone could not be read. Your runs are not affected. Choose the backup again to add the settings."
+                }
             }
-            try? FileManager.default.removeItem(at: file)
+        }
+
+        /// Where settings that nobody can read are kept.
+        private var aside: URL { file.deletingLastPathComponent().appendingPathComponent("restore.damaged") }
+
+        /// Call before any setting is read. The file only goes when the settings are saved, otherwise it is done again at the next start.
+        /// `synchronize`: only for tests.
+        @discardableResult public func apply(to defaults: UserDefaults = .standard, synchronize: (UserDefaults) -> Bool = { $0.synchronize() }) -> Outcome {
+            guard isWaiting else {
+                defaults.removeObject(forKey: Self.doneKey)
+                return .done
+            }
+            if defaults.bool(forKey: Self.doneKey) {
+                if (try? FileManager.default.removeItem(at: file)) != nil { defaults.removeObject(forKey: Self.doneKey) }
+                return .done
+            }
+            guard let data = try? Data(contentsOf: file) else { return .again }
+            guard let first = data.first, first <= 1, let settings = SettingsTransfer.read(Data(data.dropFirst())) else {
+                try? FileManager.default.removeItem(at: aside)
+                try? FileManager.default.moveItem(at: file, to: aside)
+                return .damaged
+            }
+            let here = Dictionary(uniqueKeysWithValues: settings.keys.compactMap { k in defaults.object(forKey: k).map { (k, $0) } })
+            for (key, value) in SettingsTransfer.changes(from: settings, to: here, replacing: first == 1) { defaults.set(value, forKey: key) }
+            defaults.set(true, forKey: Self.doneKey)
+            guard synchronize(defaults) else {
+                defaults.removeObject(forKey: Self.doneKey)
+                return .again
+            }
+            if (try? FileManager.default.removeItem(at: file)) != nil { defaults.removeObject(forKey: Self.doneKey) }
+            return .done
         }
     }
 }

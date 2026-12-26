@@ -32,8 +32,9 @@ extension MosStore {
         public var completed = 0
         /// Runs of the file that the rider has deleted on this iPhone. They stay deleted.
         public var deleted = 0
-        /// Runs that fit to one here by their times, but not by their turns. Nothing of them was used.
-        public var unclear = 0
+        /// Runs that may be another one by their times. Nothing of them was used, see `TransferPlan`.
+        public var unclear = [RunMark]()
+        public var betterThanHere = 0
         /// Everything else that did not work, for the rider.
         public var problems = [String]()
         /// Settings are waiting for the next start.
@@ -96,30 +97,24 @@ extension MosStore {
         return r
     }
 
-    public func missing(_ t: DataTransfer) throws -> [RunMark] { try sorted(t).new }
+    public func missing(_ t: DataTransfer) throws -> [RunMark] { try plan(t).new }
 
-    /// The runs of the file that are not here, apart from those the rider has deleted on this iPhone.
-    private func sorted(_ t: DataTransfer) throws -> (new: [RunMark], deleted: [RunMark]) {
-        let here = try context.fetch(FetchDescriptor<Run>()).map(\.mark), gone = try RunJournal().deletedRuns()
-        let absent = t.runs.filter { r in !here.contains { TransferRun.same($0, r) } }
-        func isGone(_ r: RunMark) -> Bool { gone.contains { TransferRun.same($0, r) } }
-        return (absent.filter { !isGone($0) }, absent.filter(isGone))
-    }
-
-    /// How many runs of the file are missing here, how many of them were deleted here and stay so, and whether this iPhone has none of its own. Then the settings of the file replace those here.
-    public func compare(_ t: DataTransfer) throws -> (new: Int, deleted: Int, replacing: Bool) {
-        let here = try context.fetch(FetchDescriptor<Run>()).map(\.mark)
-        let absent = try sorted(t)
-        return (absent.new.count, absent.deleted.count, here.allSatisfy { h in t.runs.contains { TransferRun.same($0, h) } })
+    /// The files next to the runs of this iPhone, without those the rider has deleted on it. The settings of the file replace those here if `coversHere`.
+    public func plan(_ t: DataTransfer) throws -> TransferPlan { try plan(t, here: context.fetch(FetchDescriptor<Run>())) }
+    private func plan(_ t: DataTransfer, here: [Run]) throws -> TransferPlan {
+        t.plan(here: here.map { .init($0.mark, turns: $0.turnCount) }, deletedHere: try RunJournal().deletedRuns())
     }
 
     /// Adds what is missing. A run that is already here keeps every value that can be read. Interrupted, it goes on when the same file is chosen again.
     public func take(_ t: DataTransfer, waiting: SettingsTransfer.Waiting = .init(), progress: (Int) -> Void = { _ in }) async throws -> Taken {
         guard !isTemporary, !isRebuilt else { throw CocoaError(.fileWriteNoPermission) }
         var taken = Taken(), fresh = [Run](), done = 0
-        let replacing = try compare(t).replacing, gone = try sorted(t).deleted
-        taken.deleted = gone.count
-        var known = try context.fetch(FetchDescriptor<Run>()).map { (mark: $0.mark, run: $0) }
+        let here = try context.fetch(FetchDescriptor<Run>()), plan = try plan(t, here: here), replacing = plan.coversHere
+        taken.deleted = plan.deleted
+        taken.unclear = plan.unclear
+        taken.betterThanHere = plan.betterThanHere
+        /// The run of each group of the plan, as soon as there is one.
+        var runs = [Int: Run](), entry = -1
         var open = [String: Session]()
         func save() throws {
             do { try context.save() } catch {
@@ -133,21 +128,22 @@ extension MosStore {
         for (n, source) in t.reader().enumerated() {
             var reader = source, equipment = [(note: SkiDayNote, session: Session)](), notes = [(note: SegmentNote, run: Run)]()
             while let next = try reader.next() {
-                guard let r = next.run else { continue }
-                let mark = r.mark, group = r.session.hasPrefix("journal ") ? r.session : "\(n) \(r.session)", run: Run
-                if let have = known.first(where: { TransferRun.same($0.mark, mark) })?.run {
-                    if TransferRun.isUnclear(have.mark, turns: have.turnCount, mark, turns: r.turnCount) { taken.unclear += 1; continue }
+                guard var r = next.run else { continue }
+                entry += 1
+                guard let place = plan.places[entry] else { continue }
+                let group = r.session.hasPrefix("journal ") ? r.session : "\(n) \(r.session)", run: Run
+                if case .here(let n) = plan.groups[place].status { runs[place] = here[n] }
+                if let have = runs[place] {
                     if try complete(have, from: r, { try save() }), !taken.added.contains(where: { $0 === have }) { taken.completed += 1 }
                     run = have
                     if open[group] == nil { open[group] = have.session }
-                } else if t.isDeleted(mark) || gone.contains(where: { TransferRun.same($0, mark) }) {
-                    continue
-                } else {
+                } else if plan.groups[place].status != .new { continue } else {
+                    if let id = plan.groups[place].mark.id { r.summary = StoredRun.identified(r.summary, id) }
                     let s = open[group] ?? Session(start: r.sessionStart)
                     if open[group] == nil { s.end = r.sessionEnd ?? r.end; context.insert(s); open[group] = s }
                     if r.sessionEnd == nil { s.end = max(s.end ?? r.end, r.end) }
                     run = insert(r, into: s)
-                    known.append((mark, run))
+                    runs[place] = run
                     fresh.append(run)
                 }
                 if let note = next.said.equipment, let s = open[group] { equipment.append((note, s)) }
@@ -168,9 +164,10 @@ extension MosStore {
         let failed = try? await Task.detached { try t.addFiles() }.value
         if failed == nil { taken.problems.append("Not all photos and imported tracks could be added. Check the free storage and choose the file again.") }
         if let failed, failed > 0 { taken.problems.append("\(failed) \(failed == 1 ? "photo or imported track" : "photos or imported tracks") could not be added.") }
-        if let data = t.coach, let theirs = try? JSONDecoder().decode(CoachMemory.self, from: data) {
+        if let data = t.coach {
             _ = memory()
-            if replacing || storedMemory == .absent, !self.save(memory: theirs) { taken.problems.append("The coach's targets could not be added.") }
+            let theirs = try? JSONDecoder().decode(CoachMemory.self, from: data)
+            if replacing || storedMemory == .absent, theirs.map({ self.save(memory: $0) }) != true { taken.problems.append("The coach's targets could not be added.") }
         }
         if let data = t.settings {
             do { try waiting.put(data, replacing: replacing); taken.restart = true } catch {
@@ -184,7 +181,7 @@ extension MosStore {
     private func complete(_ run: Run, from r: TransferRun, _ save: () throws -> Void) throws -> Bool {
         let before = (run.trackData, run.summaryData), lacksTurns = run.turns.isEmpty && !r.turns.isEmpty
         let track = StoredRun.mended(track: before.0, from: r.track)
-        let summary = StoredRun.mended(before.1, from: r.summary) ?? StoredRun.summary(r.summary).flatMap { StoredRun.completed(before.1, from: $0) }
+        let summary = StoredRun.mended(before.1, from: r.summary) ?? StoredRun.summary(r.summary).flatMap { StoredRun.completed(before.1, from: $0, sameID: run.mark.id != nil && run.mark.id == r.mark.id) }
         guard lacksTurns || track != nil || summary != nil else { return false }
         if let track { run.trackData = track }
         if let summary { run.summaryData = summary }
@@ -193,6 +190,7 @@ extension MosStore {
             (run.trackData, run.summaryData) = before
             throw error
         }
+        CompletedRuns.shared.add()
         return true
     }
 
