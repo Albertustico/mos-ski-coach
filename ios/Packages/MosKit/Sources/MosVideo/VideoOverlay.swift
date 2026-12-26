@@ -10,9 +10,11 @@ public struct HUDData: Sendable {
     public var track: [TrackPoint]
     public var turnEnds: [Double]       // same clock as the track
     public var turnStarts: [Double] = []
-    /// Score of the turn at each row of the track.
+    /// Score of the turns, the same line as in the preview.
+    public var line: ScoreLine?
+    /// While the app filmed: the score of the window at each row of the track.
     public var scores: [Int?] = []
-    /// What `scores` are: single turns, or the 8-turn window while the app filmed.
+    /// What the score belongs to: single turns, or the 8-turn window while the app filmed.
     public var scoreTitle = VideoLabel.turnQuality.uppercased()
     public var focus: String
     public var focusProgress: Double?   // 0...1, nil if it was not measured
@@ -178,25 +180,28 @@ private enum HUDLayer {
         // two rows of four values at the bottom. What was not measured is a dash and never 0.
         func angle(_ v: Double?) -> String { v.map { "\(Int($0.rounded()))°" } ?? none }
         func measured(_ v: Double?, _ text: (Double) -> String) -> String { v.flatMap { $0.isFinite ? text($0) : nil } ?? none }
-        var values: [(title: String, color: UIColor, text: (VideoTelemetry.Row) -> String)] = []
+        var values: [(title: String, color: UIColor, texts: [String])] = []
+        func texts(_ f: (VideoTelemetry.Row) -> String) -> [String] { rows.map(f) }
         // phone only, no reliable turn or a gap in the data: there are no edge angles at all
         if data.track.contains(where: { $0.strongestEdge() != nil }) {
-            values += [("EDGE LEFT", iceBlue, { angle($0.edges.left) }),
-                       ("EDGE RIGHT", iceBlue, { angle($0.edges.right) })]
+            values += [("EDGE LEFT", iceBlue, texts { angle($0.edges.left) }),
+                       ("EDGE RIGHT", iceBlue, texts { angle($0.edges.right) })]
         }
-        values += [("KM/H", .white, { measured($0.point?.knownSpeed) { "\(Int(($0 * 3.6).rounded()))" } }),
-                   ("G", .white, { measured($0.point?.knownG) { String(format: "%.1f", $0) } })]
-        if !data.scores.isEmpty {
-            values.append((data.scoreTitle, .white, { $0.score(in: data.scores).map(String.init) ?? none }))
+        values += [("KM/H", .white, texts { measured($0.point?.knownSpeed) { "\(Int(($0 * 3.6).rounded()))" } }),
+                   ("G", .white, texts { measured($0.point?.knownG) { String(format: "%.1f", $0) } })]
+        if let line = data.line, !line.isEmpty {
+            values.append((data.scoreTitle, .white, clock.times.map { line.score(at: $0).map(String.init) ?? none }))
+        } else if !data.scores.isEmpty {
+            values.append((data.scoreTitle, .white, texts { $0.score(in: data.scores).map(String.init) ?? none }))
         }
-        values += [("TURNS", .white, { $0.turns.map(String.init) ?? none }), ("DISTANCE M", .white, { measured($0.distance) { "\(Int($0 / 10) * 10)" } })]
+        values += [("TURNS", .white, texts { $0.turns.map(String.init) ?? none }), ("DISTANCE M", .white, texts { measured($0.distance) { "\(Int($0 / 10) * 10)" } })]
         let columns = 4, w = (size.width - 96 * u) / CGFloat(columns), h = 150 * u
         let area = CGRect(x: 48 * u, y: size.height - 48 * u - 2 * h, width: size.width - 96 * u, height: 2 * h)
         root.addSublayer(box(area, radius: 40 * u))
         for (n, v) in values.enumerated() {
             let cell = CGRect(x: area.minX + CGFloat(n % columns) * w, y: area.minY + CGFloat(n / columns) * h, width: w, height: h)
             root.addSublayer(still(v.title, 22 * u, UIColor.white.withAlphaComponent(0.7), CGRect(x: cell.minX + 24 * u, y: cell.minY + 18 * u, width: w - 30 * u, height: 30 * u)))
-            root.addSublayer(animated(rows.map(v.text), 64 * u, v.color,
+            root.addSublayer(animated(v.texts, 64 * u, v.color,
                                       CGRect(x: cell.minX + 24 * u, y: cell.minY + 50 * u, width: w - 30 * u, height: 80 * u), clock))
         }
         return root

@@ -2,7 +2,7 @@ import Foundation
 import MosFusion
 
 /// Scores along the video. Turns without a reliable score leave a gap, nothing is drawn across it.
-public struct ScoreLine {
+public struct ScoreLine: Sendable {
     public struct Point: Identifiable, Equatable, Sendable {
         public let id: Int             // turn in the run
         public let time: Double        // seconds in the video, middle of the turn
@@ -53,7 +53,7 @@ public struct ScoreLine {
         return marks.first { $0.start <= t - uncertainty && $0.end >= t + uncertainty }?.id
     }
 
-    /// Score of that turn.
+    /// Score of that turn. The preview and the exported video both ask here, so that they show the same.
     public func score(at t: Double) -> Int? {
         guard let id = turn(at: t) else { return nil }
         return parts.joined().first { $0.id == id }?.score
@@ -75,16 +75,5 @@ public struct ScoreLine {
     public func point(near t: Double) -> Point? {
         guard let best = parts.joined().min(by: { abs($0.time - t) < abs($1.time - t) }), abs(best.time - t) <= step else { return nil }
         return best
-    }
-
-    /// The score of the turn that runs at each of these moments of the track, for the values burned into a video.
-    /// `times` and `turns` are in order of time. nil between turns and for a turn without a reliable measurement.
-    public static func turnScores(at times: [Double], turns: [TurnMetrics]) -> [Int?] {
-        var i = 0
-        return times.map { t in
-            while i < turns.count && turns[i].end < t { i += 1 }
-            guard i < turns.count, turns[i].start <= t else { return nil }
-            return turns[i].reliable == false ? nil : turns[i].quality?.iq
-        }
     }
 }

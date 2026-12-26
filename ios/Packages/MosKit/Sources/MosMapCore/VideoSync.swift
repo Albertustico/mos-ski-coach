@@ -196,6 +196,10 @@ public struct VideoTelemetry: Sendable {
         func nearest(_ i: inout Int, _ t: Double) {
             while i + 1 < track.count, abs(track[i + 1].t - t) <= abs(track[i].t - t) { i += 1 }
         }
+        /// Near a change the row next to the limit may lie on the other side of it, so the rows around the whole stretch count.
+        func around(_ range: ClosedRange<Double>, _ low: Int, _ high: Int) -> ClosedRange<Int> {
+            max(0, track[low].t > range.lowerBound ? low - 1 : low)...min(track.count - 1, track[high].t < range.upperBound ? high + 1 : high)
+        }
         var out: [Row] = []
         out.reserveCapacity(frames.count)
         var i = 0, low = 0, high = 0, hole = 0, bound = 0, done = 0, sum: Double?, last: Int?
@@ -225,7 +229,7 @@ public struct VideoTelemetry: Sendable {
                   hole == holes.count || holes[hole].from >= range.upperBound else { out.append(Row()); continue }
             let oneTurn = bound == bounds.count || bounds[bound] >= range.upperBound
             out.append(Row(point: track[i], index: i, distance: sum, turns: oneTurn ? max(done - before, 0) : nil,
-                           oneTurn: oneTurn, possible: low...high))
+                           oneTurn: oneTurn, possible: oneTurn ? low...high : around(range, low, high)))
         }
         rows = out
     }

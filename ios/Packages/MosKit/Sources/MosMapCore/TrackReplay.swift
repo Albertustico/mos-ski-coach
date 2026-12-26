@@ -77,9 +77,7 @@ struct TrackReader: Sendable {
 /// A finished track, looked up by time instead of by row. The rows come at 10 Hz but a GPS fix only about once per second,
 /// so most rows repeat an old position. Between two fixes the position is estimated, in a gap there is none.
 public struct TrackReplay: Sendable {
-    public static let maxGap = 5.0          // seconds, same limit as on the map
-    static let maxFixError = 10.0           // m, the most that the error of one fix may add to a step
-    public static let maxSpeed = 55.0       // m/s, a faster step is a GPS jump
+    public static let maxGap = GPSLink.maxGap, maxSpeed = GPSLink.maxSpeed       // the same as in the distance of the run
     static let valueAge = 0.3               // seconds, rows come every 0.1 s
 
     /// Rows in order of time. Unknown values are stored as `knownSpeed`, `height`, `edges()` and `knownG` expect them.
@@ -109,10 +107,7 @@ public struct TrackReplay: Sendable {
 
     /// True if the path between two neighbouring fixes may be drawn or exported. `t` of both is the time of the fix.
     public static func connected(_ a: TrackPoint, _ b: TrackPoint) -> Bool {
-        let dt = b.t - a.t
-        // Fixes in quick succession are further apart than the skier went, but only by their own error.
-        let error = [a, b].reduce(0) { $0 + min(accuracy($1) ?? 5, Self.maxFixError) }
-        return dt > 0 && dt < Self.maxGap && metres(a.lat, a.lon, b.lat, b.lon) <= Self.maxSpeed * dt + error
+        GPSLink.connected(seconds: b.t - a.t, metres: metres(a.lat, a.lon, b.lat, b.lon), accuracy: accuracy(a), accuracy(b))
     }
 
     /// Index of the first row that is later than `t`.
@@ -219,8 +214,10 @@ public struct TrackSection: Equatable, Sendable {
         coverage = duration > 0 ? min(steps.reduce(0) { $0 + $1.to.t - $1.from.t } / duration, 1) : 0
         let rows = replay.points.filter { range.contains($0.t) }
         topSpeed = rows.compactMap(\.knownSpeed).max()
-        let heights = rows.compactMap(\.height)
-        if heights.count > 1 { descent = heights[0] - heights[heights.count - 1] } else { descent = nil }
+        // only the two ends: from inner rows it would be the descent of a shorter part
+        if let a = replay.row(at: range.lowerBound), let b = replay.row(at: range.upperBound), a.t < b.t, let from = a.height, let to = b.height {
+            descent = from - to
+        } else { descent = nil }
         let edges = rows.compactMap { $0.strongestEdge() }
         medianEdge = edges.isEmpty ? nil : median(edges)
     }

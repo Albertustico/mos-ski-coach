@@ -135,6 +135,7 @@ final class TrackReplayTests: XCTestCase {
         let gap = TrackSection(TrackReplay(track(30, without: 10.05...18.95)), 105...125)
         XCTAssertEqual(try XCTUnwrap(gap.distance), 110, accuracy: 1)
         XCTAssertLessThan(gap.coverage, 0.6)
+        XCTAssertNil(TrackSection(TrackReplay(track(30, without: 10.05...18.95)), 105...115).descent)      // ends in the gap
         let phone = TrackSection(TrackReplay(track(5, edge: 0)), 100...105)
         XCTAssertNil(phone.medianEdge)
         XCTAssertNil(TrackSection(TrackReplay(track(5), rated: false), 100...105).medianEdge)
@@ -169,7 +170,8 @@ final class TrackReplayTests: XCTestCase {
         XCTAssertNil(r.points[70].height)
         XCTAssertEqual(r.points[90].knownSpeed, 10)
         XCTAssertNil(r.points[100].knownSpeed)
-        XCTAssertEqual(try XCTUnwrap(TrackSection(r, 105...107).descent), 1.9, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(TrackSection(r, 105...106.9).descent), 1.9, accuracy: 0.01)
+        XCTAssertNil(TrackSection(r, 105...107).descent)        // no height at the end: 1.9 m belong to a shorter part
     }
 
     /// -1 stands for an unknown speed. It must neither shrink the uncertainty nor become the top speed of a section.

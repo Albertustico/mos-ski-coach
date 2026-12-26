@@ -318,9 +318,7 @@ struct VideoView: View {
         var data = HUDData(track: points, turnEnds: turns.map(\.end), focus: focus.title,
                            focusProgress: summary.rated ? share(focus, summary.sub) : phoneRhythm)
         data.turnStarts = turns.map(\.start)
-        if summary.rated, turns.contains(where: { $0.quality != nil }) {
-            data.scores = ScoreLine.turnScores(at: points.map(\.t), turns: turns)
-        }
+        data.line = ScoreLine(turns: turns, rated: summary.rated, sync: measured)
         let made = Rendering(video: video, sync: measured, summary: run.summaryData, turns: run.turns.map(\.metricsData).sorted { $0.lexicographicallyPrecedes($1) },
                              focus: focus.title)
         do {
