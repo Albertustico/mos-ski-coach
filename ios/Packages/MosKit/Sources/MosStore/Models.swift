@@ -99,6 +99,11 @@ public final class TurnRecord {
     }
 }
 
+extension Run {
+    /// False once the run is deleted. After every `await` a list of runs has to be filtered by it: reading a deleted run ends the app.
+    public var isStored: Bool { modelContext != nil && !isDeleted }
+}
+
 /// Targets, focus and averages of the coach.
 @Model
 public final class CoachProfile {

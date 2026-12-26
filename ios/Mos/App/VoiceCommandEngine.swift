@@ -27,8 +27,8 @@ final class VoiceCommandEngine {
     private var deadline:Task<Void,Never>?
     @ObservationIgnored private var bell = AVAudioPlayerNode()
     private let tone = AVAudioFormat(standardFormatWithSampleRate:44100,channels:1)!
+    @ObservationIgnored private var connected = false
     init() {
-        connect()
         // a call stops the microphone, and other headphones have another input format
         for name in [AVAudioSession.interruptionNotification,.AVAudioEngineConfigurationChange,AVAudioSession.mediaServicesWereResetNotification] {
             NotificationCenter.default.addObserver(forName:name,object:nil,queue:.main) { [weak self] n in
@@ -42,14 +42,17 @@ final class VoiceCommandEngine {
                         if name == AVAudioSession.mediaServicesWereResetNotification {
                             self.audio = AVAudioEngine()
                             self.bell = AVAudioPlayerNode()
-                            self.connect()
+                            self.connected = false
                         }
                     }
                 }
             }
         }
     }
+    /// Only when the microphone is needed: it waits for the audio service of iOS, and the start of the app must not depend on that.
     private func connect() {
+        guard !connected else { return }
+        connected = true
         audio.attach(bell)
         audio.connect(bell,to:audio.mainMixerNode,format:tone)
     }
@@ -128,6 +131,7 @@ final class VoiceCommandEngine {
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playAndRecord,mode: .measurement,options: [.allowBluetooth,.defaultToSpeaker,.mixWithOthers])
                 try session.setActive(true)
+                connect()
                 let input = audio.inputNode
                 let format = input.outputFormat(forBus: 0)
                 guard format.sampleRate > 0, format.channelCount > 0 else {
@@ -191,7 +195,7 @@ final class VoiceCommandEngine {
         running = false
         armed = false
         deadline?.cancel()
-        bell.stop()
+        if connected { bell.stop() }
         retry = Date().addingTimeInterval(error == nil ? 1 : 60)
         generation += 1
         listening = false

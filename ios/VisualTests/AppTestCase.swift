@@ -78,7 +78,7 @@ class AppTestCase: XCTestCase {
     /// iOS 26 shows the question of STOP as a bubble without "Cancel", there a tap beside it means the same.
     @MainActor func cancelStop() {
         let stop = app.buttons["Stop"]
-        see(stop, "question before the end")
+        see(stop, "question before the end", timeout: 180)       // the map keeps a slow Mac busy
         let cancel = app.buttons["Cancel"]
         if cancel.waitForExistence(timeout: 2) { cancel.tap() }
         else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: stop.frame.midY > app.frame.midY ? 0.3 : 0.55)).tap() }
@@ -88,7 +88,7 @@ class AppTestCase: XCTestCase {
     /// Ends a recording that stood still in the simulator.
     @MainActor func stopWithoutDescent() {
         button("STOP").tap()
-        see(app.buttons["Stop"], "question before the end")
+        see(app.buttons["Stop"], "question before the end", timeout: 180)
         app.buttons["Stop"].tap()
         see(app.staticTexts["No descent detected"], "report")
     }

@@ -110,10 +110,12 @@ import SwiftData
     /// Takes the made-up days and friends away again for the pictures of empty screens. Recorded days stay.
     static func clear(_ model: AppModel) {
         let days = Set(seeded.map { Int($0.timeIntervalSince1970) })
-        for session in (try? model.store.context.fetch(FetchDescriptor<Session>())) ?? [] where days.contains(Int(session.start.timeIntervalSince1970)) {
-            model.store.context.delete(session)
+        RunDigests.removing {
+            for session in (try? model.store.context.fetch(FetchDescriptor<Session>())) ?? [] where days.contains(Int(session.start.timeIntervalSince1970)) {
+                model.store.context.delete(session)
+            }
+            try? model.store.context.save()
         }
-        try? model.store.context.save()
         seeded = []
         for friend in model.crew where friends.contains(where: { $0.id == friend.id }) { model.removeFromCrew(friend) }
         model.updateCrew()

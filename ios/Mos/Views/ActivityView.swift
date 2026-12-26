@@ -242,9 +242,13 @@ struct RunDetailView: View {
         // first the journal, so that a crash cannot bring the run back from an open recording
         let journal: RunJournal, note: Int64
         do { journal = try RunJournal(); note = try journal.forget(run.mark) } catch { deleteFailed = true; return }
-        session?.runs.removeAll { $0.persistentModelID == run.persistentModelID }
-        context.delete(run)
-        do { try context.save() } catch {
+        do {
+            try RunDigests.removing {
+                session?.runs.removeAll { $0.persistentModelID == run.persistentModelID }
+                context.delete(run)
+                try context.save()
+            }
+        } catch {
             context.rollback()
             try? journal.withdraw(note)
             deleteFailed = true
@@ -376,7 +380,7 @@ struct RunDetailView: View {
             GeometryReader { geo in
                 TraceChart(title: "Altitude", points: altitude, cursor: i).contentShape(Rectangle())
                     .onTapGesture { point in seek(point.x / max(1, geo.size.width), track.count) }
-                    .gesture(DragGesture(minimumDistance: 10).onChanged { seek($0.location.x / max(1, geo.size.width), track.count) })
+                    .sidewaysDrag { seek($0 / max(1, geo.size.width), track.count) }
             }.frame(height: 105)
                 .overlay { if altitude.count < 2 { Text("No altitude recorded").font(MosFont.of(13)).foregroundStyle(MosColor.secondary).allowsHitTesting(false) } }
                 .accessibilityElement().accessibilityLabel("Altitude profile").accessibilityValue(p.shownAltitude.map { Show.int($0) + " metres" } ?? "Not recorded")

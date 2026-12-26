@@ -1360,7 +1360,11 @@ final class AppModel {
         if store.storedMemory == .inaccessible { readMemory() }
         ski.start(memory: memory, phone: recordsWithPhone, journal: begun.journal)
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "skiDemo") { playDemo(still: false, seconds: 50) }
+        if UserDefaults.standard.bool(forKey: "skiDemo") {
+            // a test that taps STOP itself needs longer on a slow Mac
+            let seconds = UserDefaults.standard.double(forKey: "skiDemoSeconds")
+            playDemo(still: false, seconds: seconds > 0 ? seconds : 50)
+        }
         if UserDefaults.standard.bool(forKey: "skiStill") { playDemo(still: true, seconds: 12) }
         #endif
     }

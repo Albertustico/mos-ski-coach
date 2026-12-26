@@ -11,6 +11,10 @@ public enum RunDigests {
     private struct Known: Sendable { let version: String?; let digest: RunDigest }
     private static var known = [PersistentIdentifier: Known]()
 
+    private static let gate = ReadGate()
+    /// Every removal of a stored run together with its `save` belongs in here, otherwise the app ends if the run is being read.
+    public static func removing<T>(_ work: () throws -> T) rethrows -> T { try gate.remove(work) }
+
     private static func isMissing(_ run: Run) -> Bool {
         guard let k = known[run.persistentModelID] else { return true }
         return k.version != run.summary.scoreVersion
@@ -39,13 +43,11 @@ public enum RunDigests {
         // in parts, so that a cancelled task keeps what it has
         for part in parts(missing) {
             if Task.isCancelled { return }
-            let made = await read(part, turns: true) { runs in
-                runs.map { run in
-                    let version = run.summary.scoreVersion
-                    return (run.persistentModelID, Known(version: version, digest: RunDigest(stored: run.turns.map { ($0.start, $0.metricsData) }, scoreVersion: version)))
-                }
+            let made = await read(part, turns: true, into: [PersistentIdentifier: Known]()) { all, run in
+                let version = run.summary.scoreVersion
+                all[run.persistentModelID] = Known(version: version, digest: RunDigest(stored: run.turns.map { ($0.start, $0.metricsData) }, scoreVersion: version))
             }
-            for (id, digest) in made ?? [] { known[id] = digest }
+            for (id, digest) in made ?? [:] { known[id] = digest }
         }
     }
 
@@ -58,11 +60,11 @@ public enum RunDigests {
         var all = [PersistentIdentifier: T]()
         for part in parts(runs) {
             if Task.isCancelled { return nil }
-            for (id, made) in await read(part, turns: turns, { runs in runs.map { ($0.persistentModelID, make($0)) } }) ?? [] { all[id] = made }
+            for (id, made) in await read(part, turns: turns, into: [PersistentIdentifier: T](), { $0[$1.persistentModelID] = make($1) }) ?? [:] { all[id] = made }
         }
         if Task.isCancelled { return nil }
         // a run that is not saved yet
-        for run in runs where all[run.persistentModelID] == nil && run.modelContext != nil && !run.isDeleted { all[run.persistentModelID] = make(run) }
+        for run in runs where all[run.persistentModelID] == nil && run.isStored { all[run.persistentModelID] = make(run) }
         return all
     }
 
@@ -72,12 +74,7 @@ public enum RunDigests {
         var profile = profile
         for part in parts(runs) {
             if Task.isCancelled { return nil }
-            let before = profile
-            guard let after = await read(part, turns: true, { runs in
-                var profile = before
-                for run in runs { learn(run, into: &profile) }
-                return profile
-            }) else { return nil }
+            guard let after = await read(part, turns: true, into: profile, { learn($1, into: &$0) }) else { return nil }
             profile = after
         }
         return Task.isCancelled ? nil : profile
@@ -103,7 +100,7 @@ public enum RunDigests {
 
     /// In order of time. Asks the runs only now, because one of them can be deleted while the parts are being read.
     private static func parts(_ runs: [Run]) -> [Part] {
-        let sorted = runs.filter { $0.modelContext != nil }.sorted { $0.start < $1.start }
+        let sorted = runs.filter(\.isStored).sorted { $0.start < $1.start }
         guard let container = sorted.first?.modelContext?.container else { return [] }
         return stride(from: 0, to: sorted.count, by: block).map { n in
             let part = sorted[n..<min(n + block, sorted.count)]
@@ -111,13 +108,30 @@ public enum RunDigests {
         }
     }
 
-    /// `make` gets the runs of the part in order of time, without one that is not saved yet. nil: the database could not be read.
-    private static func read<T: Sendable>(_ part: Part, turns: Bool, _ make: @escaping @Sendable ([Run]) -> T) async -> T? {
-        await Task.detached(priority: .userInitiated) {
-            let context = ModelContext(part.container), from = part.from, to = part.to
-            var wanted = FetchDescriptor<Run>(predicate: #Predicate { $0.start >= from && $0.start <= to }, sortBy: [SortDescriptor(\.start)])
-            if turns { wanted.relationshipKeyPathsForPrefetching = [\.turns] }
-            return (try? context.fetch(wanted)).map { make($0.filter { part.ids.contains($0.persistentModelID) }) }
+    /// `step` gets the runs of the part one by one in order of time, without one that is not saved yet. nil: the database could not be read.
+    private static func read<T: Sendable>(_ part: Part, turns: Bool, into start: T, _ step: @escaping @Sendable (inout T, Run) -> Void) async -> T? {
+        let gate = gate
+        return await Task.detached(priority: .userInitiated) {
+            let from = part.from, to = part.to
+            var made = start, left = part.ids
+            while !left.isEmpty {
+                let readable = gate.read {
+                    // A new context every time: after a removal the old one still knows the run that is gone.
+                    let context = ModelContext(part.container)
+                    var wanted = FetchDescriptor<Run>(predicate: #Predicate { $0.start >= from && $0.start <= to }, sortBy: [SortDescriptor(\.start)])
+                    if turns { wanted.relationshipKeyPathsForPrefetching = [\.turns] }
+                    guard let found = try? context.fetch(wanted) else { return false }
+                    for run in found where left.contains(run.persistentModelID) {
+                        if gate.isWanted { return true }
+                        step(&made, run)
+                        left.remove(run.persistentModelID)
+                    }
+                    left = []
+                    return true
+                }
+                if !readable { return nil }
+            }
+            return made
         }.value
     }
 }

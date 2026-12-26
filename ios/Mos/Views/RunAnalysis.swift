@@ -1039,10 +1039,8 @@ struct TurnBars: View {
                 detail = Detail(id: pick)
             } else { select(point.x, step, shown.count) }
         }
-        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { drag in
-            guard step * CGFloat(shown.count) <= room + 1, abs(drag.translation.width) > abs(drag.translation.height) else { return }
-            select(drag.location.x, step, shown.count)
-        })
+        // a long run scrolls sideways instead
+        .sidewaysDrag(step * CGFloat(shown.count) <= room + 1) { select($0, step, shown.count) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(series.title) for \(shown.count) turns")
         .accessibilityValue(pick.flatMap { i in shown.indices.contains(i) ? "Turn \(i + 1), \(shown[i].map { series.text(i, $0) } ?? "not measured")" : nil } ?? "No turn selected")
