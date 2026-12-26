@@ -213,9 +213,12 @@ struct ResortsView: View {
     }
 
     @ViewBuilder private func results(_ data: ResortData) -> some View {
-        let hits = data.directory.search(query, limit: 80)
-        if hits.isEmpty {
+        let hits = data.directory.search(query, limit: 80), areas = data.directory.searchAreas(query)
+        if hits.isEmpty && areas.isEmpty {
             Text("Nothing found.").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+        }
+        ForEach(areas, id: \.self) { area in
+            link(data, area, data.directory.pisteCount(area: area) == 0 ? "No named pistes assigned" : "").instrumentCard(26)
         }
         ForEach(hits) { entry in
             let ridden = entry.area.map { data.progress[$0]?.ridden.contains(entry.id) == true } ?? false

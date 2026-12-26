@@ -486,14 +486,14 @@ extension SkiSession {
 
 extension SkiSession: CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        let now = MosClock.now
+        // the time of each position now, because the queue may be busy: a wait would move it into the past
+        let now = MosClock.now, wall = Date(), times = locations.map { now - wall.timeIntervalSince($0.timestamp) }
         queue.async { [self] in
             guard let engine else { return }
             for l in locations where l.horizontalAccuracy >= 0 { accuracy = min(accuracy ?? .infinity, l.horizontalAccuracy) }
             let gps = locations.last.map { (0...20).contains($0.horizontalAccuracy) && (0...2).contains($0.speedAccuracy) && abs($0.timestamp.timeIntervalSinceNow) <= 3 } ?? false
             main { $0.onGPS?(gps) }
-            for l in locations where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 && abs(l.timestamp.timeIntervalSinceNow) <= 3 {
-                let t = now + l.timestamp.timeIntervalSinceNow
+            for (l, t) in zip(locations, times) where l.horizontalAccuracy >= 0 && l.horizontalAccuracy < 50 && abs(l.timestamp.timeIntervalSinceNow) <= 3 {
                 let f = LocationFix(t: t, lat: l.coordinate.latitude, lon: l.coordinate.longitude, speed: l.speed, speedAccuracy: l.speedAccuracy,
                                     course: l.course, courseAccuracy: l.courseAccuracy, accuracy: l.horizontalAccuracy)
                 fix = f

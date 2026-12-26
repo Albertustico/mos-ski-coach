@@ -42,11 +42,35 @@ final class HeightSourceTests: XCTestCase {
         _ = h.barometer(0, t: 1)
         _ = h.location(altitude: 1800, accuracy: 5, t: 1)
         XCTAssertEqual(h.height(at: 6), 1800)
-        // neither the old value nor GPS, which stands some metres beside it
-        XCTAssertNil(h.location(altitude: 1650, accuracy: 5, t: 40))
-        XCTAssertEqual(h.height(at: 40), 0)
-        XCTAssertEqual(h.barometer(-150, t: 41), 1650)
-        XCTAssertEqual(h.height(at: 41), 1650)
+        // neither the old value nor GPS yet
+        XCTAssertNil(h.location(altitude: 1750, accuracy: 5, t: 20))
+        XCTAssertEqual(h.height(at: 20), 0)
+        XCTAssertEqual(h.barometer(-52, t: 21), 1748)
+        XCTAssertEqual(h.height(at: 21), 1748)
+    }
+
+    func testGPSGoesOnWhereTheBarometerFellSilent() {
+        var h = HeightSource(hasBarometer: true, start: 0)
+        _ = h.barometer(0, t: 1)
+        _ = h.location(altitude: 1800, accuracy: 5, t: 1)
+        for t in 2...20 { _ = h.barometer(0, t: Double(t)); XCTAssertNil(h.location(altitude: 1830, accuracy: 5, t: Double(t))) }
+        XCTAssertNil(h.location(altitude: 1790, accuracy: 5, t: 40))
+        // 60 m lower than beside the last value of the barometer, however far off GPS is
+        XCTAssertEqual(h.location(altitude: 1770, accuracy: 5, t: 41) ?? 0, 1740, accuracy: 4)
+        XCTAssertNil(h.location(altitude: 1500, accuracy: 30, t: 42))
+        XCTAssertEqual(h.height(at: 42), 1740, accuracy: 4)
+        XCTAssertEqual(h.height(at: 48), 0)
+        let last = h.location(altitude: 1760, accuracy: 5, t: 50)
+        XCTAssertEqual(h.barometer(-55, t: 51), last)
+        XCTAssertEqual(h.barometer(-58, t: 52) ?? 0, (last ?? 0) - 3, accuracy: 1e-9)
+        XCTAssertNil(h.location(altitude: 1700, accuracy: 5, t: 53))
+        // GPS is lost as well: the barometer still knows how far it has come
+        XCTAssertEqual(h.barometer(-108, t: 200) ?? 0, (last ?? 0) - 53, accuracy: 1e-9)
+
+        var never = HeightSource(hasBarometer: true, start: 0, base: 0)
+        _ = never.barometer(1800, t: 1)
+        XCTAssertEqual(never.location(altitude: 1700, accuracy: 5, t: 60), 1800)
+        XCTAssertEqual(never.location(altitude: 1690, accuracy: 5, t: 61), 1790)
     }
 
     func testOneValueWithoutABaseDoesNotBlockGPS() {
@@ -112,5 +136,48 @@ final class HeightSourceTests: XCTestCase {
         XCTAssertTrue(track.filter { (20.0...70).contains($0.t) }.allSatisfy { $0.alt > 1700 })
         XCTAssertTrue(track.filter { $0.t > 76 }.allSatisfy { $0.alt == 0 })
         XCTAssertFalse(track.filter { $0.t > 76 }.isEmpty)
+    }
+
+    /// Two runs of 120 s with a lift of 300 s between them, heights as the app passes them on. The barometer works outside `silent`.
+    /// GPS stands 35 m too high and wavers by some metres.
+    private func day(silent: Range<Double>?) -> (runs: [FinishedRun], descent: Double) {
+        let e = SessionEngine(phone: true)
+        var h = HeightSource(hasBarometer: true, start: 0), runs: [FinishedRun] = []
+        func pass(_ a: Double?, _ t: Double) -> [SessionEngine.Event] {
+            guard let a else { return [] }
+            return e.barometer(altitude: a, t: t)
+        }
+        func keep(_ events: [SessionEngine.Event]) { for case .runFinished(let r) in events { runs.append(r) } }
+        for i in 0..<62_000 {
+            let t = Double(i) / 100, down = t < 120 || (430..<550).contains(t), up = (125..<425).contains(t)
+            let s = down ? sin(.pi * t / 1.2) : 0
+            keep(e.phone(PhoneSample(t: t, gravity: Vec3(0, -1, 0), rotation: Vec3(0, -0.8 * s, 0), acceleration: Vec3(0.9 * s, -1, 0))))
+            guard i % 100 == 0 else { continue }
+            let first = min(t, 120), lift = min(max(t - 125, 0), 300), second = min(max(t - 430, 0), 120)
+            let real = 2000 - 3 * first + 1.2 * lift - 3 * second, way = 10 * first - 4 * lift + 10 * second
+            if silent?.contains(t) != true { keep(pass(h.barometer(real - 2000, t: t), t)) }
+            let gps = real + 35 + 4 * sin(t / 25) + 1.5 * sin(t * 2.1)
+            keep(pass(h.location(altitude: gps, accuracy: 6, t: t), t))
+            keep(e.location(LocationFix(t: t, lat: 47 - way / Geo.metersPerDegree, lon: 12, speed: down ? 10 : up ? 4 : 0,
+                                        course: up ? 0 : 180, accuracy: 4)))
+        }
+        keep(e.finish())
+        return (runs, e.wholeSession()?.summary.descent ?? 0)
+    }
+
+    func testABarometerThatFailsDuringTheDayLosesNoRun() throws {
+        let known = day(silent: nil)
+        XCTAssertEqual(known.runs.count, 2)
+        // for good in the first run, in the lift, in the second run; and for a while in a run, over the lift
+        for silent in [60..<1e9, 200..<1e9, 470..<1e9, 40..<90, 100..<450, 200..<300] as [Range<Double>] {
+            let r = day(silent: silent)
+            XCTAssertEqual(r.runs.count, 2, "\(silent)")
+            XCTAssertEqual(r.descent, known.descent, accuracy: 15, "\(silent)")
+            for (a, b) in zip(r.runs, known.runs) {
+                XCTAssertEqual(a.summary.descent, b.summary.descent, accuracy: 15, "\(silent)")
+                XCTAssertEqual(a.summary.end, b.summary.end, accuracy: 5, "\(silent)")
+                XCTAssertEqual(a.turns.count, b.turns.count, accuracy: 2, "\(silent)")
+            }
+        }
     }
 }
