@@ -17,6 +17,8 @@ struct RunAnalysis {
     var median: AltoMedian?
     /// False for phone recordings and runs with a data gap. Those get no technique score.
     var technique = false
+    /// The 8 turns behind the score of the run, nil without a score or if they cannot be matched any more.
+    var scored: Range<Int>?
     /// Positions from the GPS fixes. The rows of the track repeat the last fix, so they are no positions of their own.
     var replay = TrackReplay([], rated: false)
 

@@ -14,9 +14,9 @@ private extension TrackPoint {
     }
 }
 
-/// Metres between two coordinates. Flat approximation, fine for the length of a run.
+/// Metres between two coordinates, measured like the length of a run and the limit for a GPS jump.
 public func metres(_ lat1: Double, _ lon1: Double, _ lat2: Double, _ lon2: Double) -> Double {
-    hypot((lat2 - lat1) * 111_195, (lon2 - lon1) * 111_195 * cos((lat1 + lat2) * .pi / 360))
+    GPSLink.metres(lat1, lon1, lat2, lon2)
 }
 
 /// Where the skier was at one moment of the replay.

@@ -35,8 +35,7 @@ public struct ScoreExplanation: Sendable {
         style = score.style
         let own = ScoreContract.of(score.style)
         contract = score.version == AltoScore.currentVersion && score.contract == own.id ? own : nil
-        let range = score.turnRange
-        if range.lowerBound >= 0, range.upperBound <= all.count, Self.made(score, of: all[range]) {
+        if let range = score.turns(in: all) {
             scope = .scored(range); turns = Array(all[range])
         } else {
             scope = .scoredTurnsMissing; turns = all
@@ -49,15 +48,6 @@ public struct ScoreExplanation: Sendable {
         self.version = version
         quality = turn.reliable == true ? turn.quality : nil
         contract = quality != nil && version == AltoScore.currentVersion ? .standard : nil
-    }
-
-    /// Whether these are still the turns the score was made from.
-    private static func made(_ score: AltoScore, of turns: ArraySlice<TurnMetrics>) -> Bool {
-        guard let first = turns.first, let last = turns.last, turns.allSatisfy({ $0.reliable == true && $0.quality != nil }),
-              abs(first.start - score.start) < 0.01, abs(last.end - score.end) < 0.01,
-              let q = AltoScore.quality(of: turns, version: score.version) else { return false }
-        return zip([q.balance, q.edging, q.rotary, q.rhythm], [score.quality.balance, score.quality.edging, score.quality.rotary, score.quality.rhythm])
-            .allSatisfy { abs($0 - $1) < 0.01 }
     }
 
     /// "Turns 5 to 12 of the run, the 8 behind the score. Short turns, score version best8.4."
