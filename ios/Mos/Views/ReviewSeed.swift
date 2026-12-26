@@ -3,8 +3,10 @@ import AVFoundation
 import Foundation
 import MosCoachCore
 import MosFusion
+import MosMapCore
 import MosStore
 import SwiftData
+import SwiftUI
 
 /// Made-up ski days for the simulator pictures. Not part of release builds, so no measured value can come from here.
 @MainActor enum ReviewSeed {
@@ -329,6 +331,30 @@ import SwiftData
             z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
             z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
             return (Double((z ^ (z >> 31)) >> 11) / Double(1 << 53) * 2 - 1) * range
+        }
+    }
+}
+
+/// The progress page of the piste that the review runs tell most about. The page itself is the real one: if no made-up run
+/// followed a piste with its scored turns, it shows what a rider would then see.
+struct ReviewPiste: View {
+    @Environment(AppModel.self) private var model
+    @Query(sort: \Run.start) private var runs: [Run]
+    @State private var page: (directory: PisteDirectory, entry: PisteDirectory.Entry)?
+
+    var body: some View {
+        RouteStack {
+            if let page { PisteProgressView(directory: page.directory, entry: page.entry) } else { ProgressView() }
+        }
+        .task {
+            guard let directory = await ResortData.directory(),
+                  let matches = await PisteRuns.matches(runs, directory: directory, model: model) else { return }
+            let told = PisteProgress.histories(matches).values.max {
+                $0.groups.reduce(0) { $0 + $1.samples.count } < $1.groups.reduce(0) { $0 + $1.samples.count }
+            }?.piste
+            let skied = runs.lazy.compactMap { StoredRun.track($0.trackData).flatMap { directory.visit($0).pistes.min() } }.first
+            let id = told ?? skied ?? directory.entries.indices.first { !directory.entries[$0].isLift && directory.entries[$0].isNamed }
+            if let id { page = (directory, directory.entries[id]) }
         }
     }
 }
