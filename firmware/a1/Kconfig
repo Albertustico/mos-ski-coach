@@ -1,0 +1,6 @@
+config ALTO_RIGHT
+	bool "Sensor for the right boot"
+	help
+	  Otherwise for the left one. Decides about the name and the status, as in firmware 2.x.
+
+source "Kconfig.zephyr"
