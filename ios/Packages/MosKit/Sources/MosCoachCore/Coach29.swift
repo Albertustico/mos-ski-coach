@@ -15,24 +15,34 @@ public struct RecentCueHistory {
 
 public enum Ask:String,CaseIterable {
     case symmetry, improvement,remaining,edging,beat,vertical,turns,runs,streak,best,speed,duration,angle,tempo,musicOff
+    /// The coach speaks and listens in English. The older German phrases still work.
     public static func parse(_ s:String) -> Self? {
         let q = s.lowercased()
-        if q.contains("symmetr") { return .symmetry }
-        if q.contains("gestern") { return .improvement }
-        if q.contains("ziel") || q.contains("fehlen") { return .remaining }
-        if q.contains("active coach") || q.contains("aktiv") && q.contains("edging") { return .edging }
-        if q.contains("musik aus") || q.contains("stoppe die musik") { return .musicOff }
-        if q.contains("beat") || q.contains("musik wechseln") { return .beat }
-        if q.contains("höhenmeter") { return .vertical }
-        if q.contains("wie viele") && (q.contains("schwünge") || q.contains("kurven")) { return .turns }
-        if q.contains("wie viele") && (q.contains("abfahrten") || q.contains("runs")) { return .runs }
-        if q.contains("serie") || q.contains("streak") { return .streak }
-        if q.contains("bestwert") || q.contains("rekord") { return .best }
-        if q.contains("wie schnell") || q.contains("geschwindigkeit") { return .speed }
-        if q.contains("wie lange") || q.contains("dauer") { return .duration }
-        if q.contains("maximal") && q.contains("winkel") { return .angle }
-        if q.contains("tempo") || q.contains("pro minute") { return .tempo }
+        func has(_ parts:String...) -> Bool { parts.contains { q.contains($0) } }
+        let many = has("wie viele","how many")
+        if has("symmetr") { return .symmetry }
+        if has("gestern","yesterday") { return .improvement }
+        if has("ziel","fehlen","vertical goal","my goal","to my goal","left to go") { return .remaining }
+        if has("active coach") || has("aktiv") && has("edging") { return .edging }
+        if has("musik aus","stoppe die musik","music off","stop the music","turn off the music") { return .musicOff }
+        if has("beat","musik wechseln","change the music","change music") { return .beat }
+        if has("höhenmeter","vertical") { return .vertical }
+        if has("serie","streak","in a row") { return .streak }
+        if has("tempo","pro minute","per minute") { return .tempo }
+        if many && has("schwünge","kurven","turns") { return .turns }
+        if many && has("abfahrten","runs") { return .runs }
+        if has("bestwert","rekord","record","personal best","my best") { return .best }
+        if has("wie schnell","geschwindigkeit","how fast","top speed","max speed","maximum speed") { return .speed }
+        if has("wie lange","dauer","how long") { return .duration }
+        if has("maximal") && has("winkel") || has("max edge","maximum edge","peak edge","highest edge") { return .angle }
         return nil
+    }
+}
+/// The answer to an offer such as "Tap to accept."
+public enum Agreement {
+    public static func given(_ phrase:String) -> Bool {
+        let words = phrase.lowercased().split { !$0.isLetter }.joined(separator:" ")
+        return ["yes","yes please","yeah","yep","sure","okay","ok","ja"].contains(words)
     }
 }
 public enum Wake {
@@ -41,13 +51,16 @@ public enum Wake {
         guard let i = words.indices.last(where:{ $0+1 < words.count && ["hey","hei","hi"].contains(words[$0]) && words[$0+1]=="coach" }) else { return nil }
         return words.dropFirst(i+2).joined(separator:" ")
     }
-    public static func allowed(speed:Double,lift:Bool,wind:Bool)->Bool {
-        !wind && speed.isFinite && speed >= 0 && (lift || speed < 2)
+    /// An unknown speed is not standing still, so then only the lift allows questions.
+    public static func allowed(speed:Double?,lift:Bool,wind:Bool)->Bool {
+        !wind && (lift || RideSafety.known(speed).map { $0 < 2 } == true)
     }
 }
 
 public struct Trophy:Identifiable,Equatable {
+    /// Stored in "awards29", so it never changes. Show `title`.
     public let name:String
+    public var title:String { name.replacingOccurrences(of:"Ski:IQ",with:ScoreName.title) }
     public let goal:Int
     public let value:Int
     public var id:String { name }

@@ -1,15 +1,20 @@
 import MosCoachCore
+import MosFusion
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// Local ranking. Friends exchange a small JSON file over AirDrop, there is no server.
 struct CrewView: View {
-    enum Board: String, CaseIterable { case msi = "Ski:IQ", edges = "KANTEN", moguls = "BUCKEL" }
+    enum Board: String, CaseIterable { case msi, edges, moguls
+        var title: String { self == .msi ? ScoreName.title : self == .edges ? "Edge" : "Rough" }
+    }
     @Environment(AppModel.self) private var model
     @State private var board = Board.msi
     @State private var importing = false
     @State private var file: URL?
     @State private var message: String?
+    @State private var open: UUID?
+    @State private var leaving: CrewEntry?
 
     private func score(_ e: CrewEntry) -> Int {
         switch board {
@@ -21,39 +26,44 @@ struct CrewView: View {
 
     private func scoreText(_ e: CrewEntry) -> String {
         let s = score(e)
-        return s == 0 ? "–" : board == .edges ? "\(s)°" : "\(s)"
+        return s == 0 ? "--" : board == .edges ? "\(s)°" : "\(s)"
     }
 
     var body: some View {
         @Bindable var model = model
-        Screen(title: "Crew") {
-            Text("Alte Austauschdateien können noch den früheren Index enthalten. Für vergleichbare Werte ab Version 2.5 neu teilen.").font(.footnote)
+        Screen(title: "Friends") {
+            Text("Files shared before version 2.5 may contain an older score. Share again to compare.").font(.footnote)
             HStack(spacing: 8) {
                 ForEach(Board.allCases, id: \.self) { b in
-                    Button(b.rawValue) { board = b }.buttonStyle(BigButtonStyle(filled: board == b))
+                    Button(b.title) { board = b }.buttonStyle(BigButtonStyle(filled: board == b))
                 }
             }
             ranking
             Card {
-                Text("Dein Name").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
+                Text("Your name").font(MosFont.of(14)).foregroundStyle(MosColor.secondary)
                 TextField("Name", text: $model.userName)
                     .font(MosFont.of(20, .semibold))
                     .frame(minHeight: 64)
                     .onSubmit { refresh() }
             }
             if let file {
-                ShareLink(item: file) { Text("Meine Werte per AirDrop teilen") }.buttonStyle(BigButtonStyle(filled: true))
+                ShareLink(item: file) { Text("Share my scores over AirDrop") }.buttonStyle(BigButtonStyle(filled: true))
             }
-            Button("Werte von Freunden importieren") { importing = true }.buttonStyle(BigButtonStyle())
+            Button("Import scores from friends") { importing = true }.buttonStyle(BigButtonStyle())
             if let message { Text(message).font(MosFont.of(15)).foregroundStyle(MosColor.secondary) }
         }
+        .padding(.top, 16).background(MosColor.background).presentationDragIndicator(.visible)
         .onAppear { refresh() }
+        .confirmationDialog("Remove \(leaving?.name ?? "this friend")? You can import the file again.",
+                            isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { if let leaving { model.removeFromCrew(leaving) }; leaving = nil }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             do {
                 try model.importCrew(result.get())
-                message = "Import fertig."
+                message = "Import finished."
             } catch {
-                message = "Diese Datei enthält keine Crew-Werte."
+                message = "This file contains no friend scores."
             }
         }
     }
@@ -62,24 +72,39 @@ struct CrewView: View {
         let sorted = model.crew.sorted { score($0) > score($1) }
         return Card {
             ForEach(sorted) { e in
-                row(e, place: (sorted.firstIndex(of: e) ?? 0) + 1)
+                // without a value there is no place
+                row(e, place: score(e) > 0 ? (sorted.firstIndex(of: e) ?? 0) + 1 : nil)
+                if open == e.id { details(e) }
             }
         }
     }
 
-    private func row(_ e: CrewEntry, place: Int) -> some View {
+    private func row(_ e: CrewEntry, place: Int?) -> some View {
         HStack {
-            Text("\(place)").font(MosFont.number(20)).foregroundStyle(MosColor.secondary).frame(width: 34)
+            Button { withAnimation(.spring(duration: 0.3)) { open = open == e.id ? nil : e.id } } label: { HStack {
+            Text(place.map(String.init) ?? "--").font(MosFont.number(20)).foregroundStyle(MosColor.secondary).frame(width: 34)
             Text(e.name).font(MosFont.of(18, model.isMe(e) ? .bold : .regular))
             Spacer()
             Text(scoreText(e)).font(MosFont.number(26)).foregroundStyle(MosColor.text)
+            }.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Shows all values")
             if !model.isMe(e) {
-                Button { model.removeFromCrew(e) } label: { Image(systemName: "xmark").frame(width: 64, height: 64) }
+                Button { leaving = e } label: { Image(systemName: "xmark").frame(width: 64, height: 64) }
                     .foregroundStyle(MosColor.secondary)
-                    .accessibilityLabel("\(e.name) entfernen")
+                    .accessibilityLabel("Remove \(e.name)")
             }
         }
         .frame(minHeight: 64)
+    }
+
+    private func details(_ e: CrewEntry) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Stat(title: "\(ScoreName.title), best run", value: e.msi > 0 ? String(e.msi) : "--")
+                Stat(title: "Edge median", value: e.edge > 0 ? "\(e.edge)°" : "--")
+                Stat(title: "Rough snow", value: e.moguls > 0 ? String(e.moguls) : "--")
+            }
+            Text("From \(Show.shortDay(e.updated)). Unknown values show --.").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
+        }.padding(.bottom, 10)
     }
 
     private func refresh() {

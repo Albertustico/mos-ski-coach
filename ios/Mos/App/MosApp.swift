@@ -12,7 +12,7 @@ struct MosApp: App {
                 .environment(model)
                 .modelContainer(model.store.container)
                 .preferredColorScheme(.light)
-                .tint(Color(hex:0x096CCA))
+                .tint(MosColor.iceBlue)
         }
     }
 }

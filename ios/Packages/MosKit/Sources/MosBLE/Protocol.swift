@@ -89,8 +89,8 @@ public enum MosProtocol {
         guard b.count == 40 else { return nil }
         let f = (0..<10).map { Double(Float(bitPattern: u32(b, $0 * 4))) }
         guard f.allSatisfy({ $0.isFinite }), let m = Mat3(array: Array(f[0..<9])), m != .identity else { return nil }
-        guard abs(m.r0.norm - 1) < 0.01, abs(m.r2.norm - 1) < 0.01, abs(m.r0.dot(m.r2)) < 0.01 else { return nil }
-        return MountCalibration(rBS: m, theta0: f[9])
+        let c = MountCalibration(rBS: m, theta0: f[9])
+        return c.isValid ? c : nil
     }
 
     public static func encode(_ c: MountCalibration) -> Data {
@@ -106,7 +106,7 @@ public enum MosProtocol {
     private static func u32(_ b: [UInt8], _ o: Int) -> UInt32 { UInt32(u16(b, o)) | UInt32(u16(b, o + 2)) << 16 }
 }
 
-/// One instance per connected boot. Never bridge a rate switch or clock reset.
+/// One instance per connected boot. Never bridge a rate switch, a clock reset or a time that is not reliable.
 struct PacketRecovery {
     private var previous: MosProtocol.ImuPacket?
 
@@ -116,10 +116,15 @@ struct PacketRecovery {
             return packet.samples
         }
         let distance = packet.seq &- old.seq
-        guard distance > 0, distance < 32768 else { return [] }
+        guard distance > 0, distance < 32768 else {
+            // A late or repeated packet is older. A lower number with a newer time is a sensor that started again.
+            guard b.t > a.t + 0.5 else { return [] }
+            previous = packet
+            return packet.samples
+        }
         previous = packet
         let dt = b.t - a.t
-        guard distance == 2, !a.lowRate, !b.lowRate,
+        guard distance == 2, !a.lowRate, !b.lowRate, !a.clockUncertain, !b.clockUncertain, a.q.isUnit, b.q.isUnit,
               abs(dt - 5.0/104) < 0.009 else { return packet.samples }
         let x = a.q, y = b.q
         let dot = x.w*y.w + x.x*y.x + x.y*y.y + x.z*y.z

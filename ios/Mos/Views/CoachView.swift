@@ -8,7 +8,7 @@ struct CoachView: View {
     struct Message: Identifiable { let id = UUID(); var mine: Bool; var text: String }
     @Environment(AppModel.self) private var model
     @Query(sort: \Run.start) private var runs: [Run]
-    @State private var messages = [Message(mine: false, text: "Servus. Frag mich etwas zu deinem Skitag.")]
+    @State private var messages = [Message(mine: false, text: "Ask me something about your ski day.")]
     @State private var input = ""
 
     var body: some View {
@@ -16,7 +16,7 @@ struct CoachView: View {
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        Text("Coach").font(MosFont.of(34, .bold)).frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Ask the coach").font(MosFont.of(28, .semibold)).frame(maxWidth: .infinity, alignment: .leading)
                         ForEach(messages) { m in bubble(m).id(m.id) }
                     }
                     .padding(.horizontal, 16)
@@ -41,7 +41,7 @@ struct CoachView: View {
 
     private var inputRow: some View {
         HStack {
-            TextField("Deine Frage", text: $input)
+            TextField("Your question", text: $input)
                 .font(MosFont.of(18))
                 .padding(.horizontal, 16)
                 .frame(minHeight: 64)
@@ -49,11 +49,11 @@ struct CoachView: View {
                 .onSubmit { ask(input) }
             Button { ask(input) } label: {
                 Image(systemName: "arrow.up").font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(MosColor.background)
+                    .foregroundStyle(.white)
                     .frame(width: 64, height: 64)
-                    .background(MosColor.text, in: Circle())
+                    .background(MosColor.iceBlue, in: Circle())
             }
-            .accessibilityLabel("Senden")
+            .accessibilityLabel("Send")
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
@@ -62,9 +62,9 @@ struct CoachView: View {
     private func bubble(_ m: Message) -> some View {
         Text(m.text)
             .font(MosFont.of(17))
-            .foregroundStyle(m.mine ? MosColor.background : MosColor.text)
+            .foregroundStyle(m.mine ? Color.white : MosColor.text)
             .padding(14)
-            .background(m.mine ? MosColor.text : MosColor.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(m.mine ? MosColor.iceBlue : MosColor.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .frame(maxWidth: .infinity, alignment: m.mine ? .trailing : .leading)
     }
 
@@ -73,7 +73,7 @@ struct CoachView: View {
         guard !q.isEmpty else { return }
         input = ""
         messages.append(Message(mine: true, text: q))
-        let today = runs.filter { Calendar.current.isDateInToday($0.start) }.map(\.summary)
+        let today = runs.filter { Calendar.current.isDateInToday($0.start) }.map(\.summary).filter(\.countsInTotals)
         messages.append(Message(mine: false, text: CoachChat.answer(q, runs: today, memory: model.memory)))
     }
 }

@@ -120,6 +120,10 @@ final class EndToEndTests: XCTestCase {
             return c.turnFinished()
         }
         XCTAssertNil(turn(axis: Vec3(cos(5 * rad), sin(5 * rad), 0)))
+        for _ in 0..<2 {
+            XCTAssertNil(turn(axis: Vec3(cos(15 * rad), sin(15 * rad), 0)))
+            XCTAssertTrue(c.slipSuspected)
+        }
         XCTAssertEqual(turn(axis: Vec3(cos(15 * rad), sin(15 * rad), 0)), .slipped)
         XCTAssertEqual(c.phase, .stand)
     }

@@ -2,6 +2,15 @@ import Foundation
 
 public enum Snow: String, Sendable {
     case unknown = "–", hard = "Eis / hart", grip = "Griffig", soft = "Tief / Sulz"
+    /// Shown in the app.
+    public var title: String {
+        switch self {
+        case .unknown: return "–"
+        case .hard: return "Ice / hard"
+        case .grip: return "Grippy"
+        case .soft: return "Powder / slush"
+        }
+    }
 }
 
 public struct MotionAnalyzer: Sendable {

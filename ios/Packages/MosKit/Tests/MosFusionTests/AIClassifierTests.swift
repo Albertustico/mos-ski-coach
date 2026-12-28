@@ -13,7 +13,7 @@ final class AIClassifierTests: XCTestCase {
         XCTAssertEqual(AISwingClassifier.spectrum(Array(repeating: 3,count: 120)),0)
     }
     func testFourTurnsAndSurfaces() throws {
-        var classifier = AISwingClassifier()
+        let classifier = AISwingClassifier()
         let examples: [(Double,Double,Double,Double,Double,Double,SwingKind,Surface)] = [
             (0.8,5,30,2,190,192,.short,.ice),
             (2,10,46,3,128,134,.medium,.hard),
@@ -28,7 +28,7 @@ final class AIClassifierTests: XCTestCase {
                 foot.linY = y
                 return PairedSample(t: Double(i)/104,left: foot,right: foot,slopePitch: 22)
             }
-            let p = classifier.classify(m,rows: rows,rms: rms,zcr: zcr)
+            let p = classifier.classify(AISwingClassifier.features(m,rows: rows,rms: rms,zcr: zcr))
             XCTAssertEqual(p.kind,kind)
             XCTAssertEqual(p.surface,surface)
             XCTAssertEqual(p.grade,22)
@@ -40,12 +40,11 @@ final class AIClassifierTests: XCTestCase {
         }
     }
     func testNoFabricatedSurfaceAndBoundedLearning() {
-        var classifier = AISwingClassifier()
-        let p = classifier.classify(TurnMetrics(),rows: [],rms: nil,zcr: nil)
+        let p = AISwingClassifier().classify(AISwingClassifier.features(TurnMetrics(),rows: [],rms: nil,zcr: nil))
         XCTAssertNil(p.surface)
         XCTAssertNil(p.surfaceConfidence)
         var bank = PrototypeBank([[1],[5]])
-        for _ in 0..<150 { _ = bank.predict([1.7]) }
+        for _ in 0..<150 { bank.learn([1.7]) }
         XCTAssertGreaterThan(bank.centers[0][0],1)
         XCTAssertLessThanOrEqual(bank.centers[0][0],1.45)
         XCTAssertEqual(bank.centers[1],[5])

@@ -22,7 +22,6 @@ public enum SkiIndex {
         guard !turns.isEmpty else { return SubScores() }
         let n = Double(turns.count)
         let backseat = Double(turns.filter { $0.backseat }.count) / n
-        let forward = Double(turns.filter { $0.forwardMove }.count) / n
         let durations = turns.map(\.duration)
         let cv = standardDeviation(durations) / max(mean(durations), 1e-9)
         return SubScores(
@@ -30,7 +29,8 @@ public enum SkiIndex {
             early: median(turns.map(\.earlyEdging)),
             similarity: median(turns.map(\.edgeSimilarity)),
             parallel: median(turns.map(\.parallelism)),
-            balance: 100 * clamp(1 - backseat / 0.5) * (0.5 + 0.5 * forward),
+            // without `forwardMove`: it shows how the boots slow down, not where the body is
+            balance: 100 * clamp(1 - backseat / 0.5),
             dynamics: 100 * clamp((median(turns.map(\.gPeak)) - 1.0) / 1.2),
             rhythm: 100 * clamp(1 - cv / 0.5))
     }
@@ -48,10 +48,12 @@ public enum SkiIndex {
         return sum / total
     }
 
-    /// Longest chain of consecutive turns, nil if shorter than the minimum.
+    /// Longest chain of consecutive turns that were not rejected, nil if shorter than the minimum.
     public static func scoredSegment(_ turns: [TurnMetrics], config: FusionConfig = FusionConfig()) -> [TurnMetrics]? {
         var best: [TurnMetrics] = [], current: [TurnMetrics] = []
         for t in turns {
+            // a rejected turn ends the chain, the turns around it do not follow each other
+            guard t.reliable != false else { current = []; continue }
             if let l = current.last, t.start - l.end > config.maxTurnGap { current = [] }
             current.append(t)
             if current.count > best.count { best = current }
@@ -61,10 +63,31 @@ public enum SkiIndex {
 }
 
 public struct RunSummary: Codable, Equatable, Sendable {
+    /// Alto:IQ of the run. nil in new runs without 8 consecutive reliable turns, and in all runs of older versions.
+    public var score: AltoScore?
+    /// How the score of this run was made, also if there is none. nil: older version, its stored values stay as they are.
+    public var scoreVersion: String?
+    /// The one Alto:IQ of a run for every view, record, comparison and export. Compare only runs with the same `scoreVersion`.
+    public var altoIQ: Int? {
+        guard measured, hasGap != true else { return nil }
+        return scoreVersion == nil ? moIQ ?? quality?.iq : score?.value
+    }
+    /// The four parts that belong to `altoIQ`. `quality` is the mean of the whole run and no score.
+    public var scoredQuality: TurnQuality? {
+        guard measured, hasGap != true else { return nil }
+        return scoreVersion == nil ? quality : score?.quality
+    }
     public var baselineIQ: Int?
     public var moIQ: Int?
     public var hasGap: Bool?
     public var interrupted: Bool?
+    /// The rider's answer to whether this was a ski run. nil: not answered. Runs saved before this existed have none.
+    public var confirmed: Bool?
+    /// Whether height, distance, speed and the run itself count in totals, records, trophies and Health. A descent
+    /// without recognised turns may as well have been a gondola or a bus, so it counts only when the rider says so.
+    public var countsInTotals: Bool { confirmed ?? (turnCount > 0 || phone != nil) }
+    /// The rider should be asked. Not true any more after a no.
+    public var needsConfirmation: Bool { confirmed == nil && !countsInTotals }
     public var start = 0.0, end = 0.0
     public var turnCount = 0
     public var medianEdge = 0.0, maxEdge = 0.0
@@ -79,13 +102,22 @@ public struct RunSummary: Codable, Equatable, Sendable {
     public var topSpeed = 0.0, distance = 0.0, descent = 0.0
     /// Set if the run was recorded with the phone in the pocket: edges, technique and index are then not measured.
     public var phone: PhoneSummary?
+    /// False if no turn was measured reliably or the phone recorded the run. The edge and technique values are then 0
+    /// because they are unknown, so they must not be shown, spoken, compared or learned from. `hasGap` alone does not
+    /// say this: a run with a gap can still have measured turns.
+    public var measured: Bool { phone == nil && maxEdge > 0 }
     public init() {}
 
     public init(turns: [TurnMetrics], config: FusionConfig = FusionConfig()) {
+        scoreVersion = AltoScore.currentVersion
         guard !turns.isEmpty else { return }
-        let n = Double(turns.count)
         turnCount = turns.count
+        score = AltoScore.best(turns)
+        let scored = SkiIndex.scoredSegment(turns, config: config)
         quality = TurnQuality.average(turns.compactMap(\.quality))
+        // Rejected turns are counted, but their numbers are not shown as measurements.
+        let turns = turns.filter { $0.reliable != false }
+        guard !turns.isEmpty else { hasGap = true; return }
         medianEdge = median(turns.map(\.maxEdge))
         maxEdge = turns.map(\.maxEdge).max() ?? 0
         medianEdgeLeftTurns = median(turns.filter { !$0.isRight }.map(\.maxEdge))
@@ -95,10 +127,11 @@ public struct RunSummary: Codable, Equatable, Sendable {
         parallelism = median(turns.map(\.parallelism))
         rollRate = median(turns.map(\.rollRate))
         gPeak = median(turns.map(\.gPeak))
+        let n = Double(turns.count)
         backseatShare = Double(turns.filter { $0.backseat }.count) / n
         forwardShare = Double(turns.filter { $0.forwardMove }.count) / n
-        rough = standardDeviation(turns.map(\.gPeak)) > config.roughGStd && mean(turns.map(\.speed)) < config.roughSpeed
-        let scored = SkiIndex.scoredSegment(turns, config: config)
+        let speeds = turns.compactMap(\.knownSpeed)
+        rough = standardDeviation(turns.map(\.gPeak)) > config.roughGStd && !speeds.isEmpty && mean(speeds) < config.roughSpeed
         sub = SkiIndex.subScores(scored ?? turns)
         msi = scored == nil ? nil : SkiIndex.index(score: SkiIndex.score(sub, rough: rough))
     }

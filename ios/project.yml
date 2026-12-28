@@ -70,17 +70,17 @@ targets:
         UIBackgroundModes: [bluetooth-central, audio, location]
         UIAppFonts: [Fonts/Outfit.ttf]
         MosMapDownloadBase: ""      # set by .github/workflows/ios.yml
-        NSBluetoothAlwaysUsageDescription: "Alto verbindet sich per Bluetooth mit den beiden Sensoren am Skischuh."
-        NSLocationWhenInUseUsageDescription: "Alto zeichnet während der Abfahrt Strecke und Geschwindigkeit auf."
-        NSLocationAlwaysAndWhenInUseUsageDescription: "Alto zeichnet die Abfahrt weiter auf, wenn das iPhone in der Tasche steckt."
-        NSHealthShareUsageDescription: "Für den optionalen Health-Export verwendet Alto nur deine freigegebenen Trainingsdaten."
-        NSHealthUpdateUsageDescription: "Abgeschlossene Skitage als Abfahrtsski-Training sichern."
-        NSMotionUsageDescription: "Alto nutzt Bewegungssensor und Barometer für Schwünge, Höhenmeter und zum Erkennen von Liften."
-        NSMicrophoneUsageDescription: "Für deine Sprachfrage oder den Ton eines aufgenommenen Skivideos."
-        NSSpeechRecognitionUsageDescription: "Alto erkennt deutsche Trainingsbefehle nur auf diesem Gerät."
-        NSCameraUsageDescription: "Nimm ein Skivideo zur lokalen Bewegungsanalyse auf."
-        NSPhotoLibraryUsageDescription: "Alto liest die Aufnahmezeit deines Skivideos, damit die Messwerte passen."
-        NSPhotoLibraryAddUsageDescription: "Alto speichert das fertige Video mit den Messwerten in Fotos."
+        NSBluetoothAlwaysUsageDescription: "Alto connects to the two sensors on your ski boots over Bluetooth."
+        NSLocationWhenInUseUsageDescription: "Alto records your track and speed while you ski."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Alto keeps recording your run while the iPhone is in your pocket."
+        NSHealthShareUsageDescription: "Alto looks up the ski days it saved before, so that a corrected day does not appear twice."
+        NSHealthUpdateUsageDescription: "Saves finished ski days as downhill skiing workouts."
+        NSMotionUsageDescription: "Alto uses the motion sensor and barometer for turns, vertical meters and lift detection."
+        NSMicrophoneUsageDescription: "For your spoken questions and the sound of ski videos you record."
+        NSSpeechRecognitionUsageDescription: "Alto recognizes your training commands on this device only."
+        NSCameraUsageDescription: "Record a ski video that is analyzed on this device."
+        NSPhotoLibraryUsageDescription: "Alto reads when your ski video was recorded so that the measurements match."
+        NSPhotoLibraryAddUsageDescription: "Alto saves the finished video with its measurements to Photos."
 schemes:
   Mos:
     build:

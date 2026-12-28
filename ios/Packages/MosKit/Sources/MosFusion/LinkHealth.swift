@@ -8,10 +8,11 @@ public struct LinkHealth {
     public init() {}
     public mutating func add(_ samples: [SensorSample], side: Side, arrival: Double) {
         guard let last = samples.last else { return }
-        if last.lowRate { frames[side] = []; return }
+        if last.lowRate || last.clockUncertain { frames[side] = []; return }
         var a = frames.removeValue(forKey:side) ?? []
+        if let old = a.last, last.t < old.t - 1 { a = [] }     // one wrong time stamp must not block the side for good
         for s in samples where s.t > (a.last?.t ?? -.infinity) {
-            let valid = !s.reconstructed && s.acc.norm < 15.9*9.81 && s.gyro.norm < 34.8
+            let valid = !s.reconstructed && s.q.isUnit && s.acc.norm < 15.9*9.81 && s.gyro.norm < 34.8
             a.append(Frame(t:s.t,delay:arrival-last.t,valid:valid))
         }
         if let n = a.firstIndex(where:{ $0.t >= last.t-10 }), n > 0 { a.removeFirst(n) }
@@ -35,6 +36,14 @@ public enum SideCheck: String, Sendable {
     case unknown = "Nicht eindeutig. Seitenprüfung wiederholen."
     case correct = "Linker Sensor bestätigt."
     case swapped = "Seiten vertauscht. Sensoren tauschen und erneut prüfen. Coaching pausiert."
+    /// Shown in the app.
+    public var title: String {
+        switch self {
+        case .unknown: return "Not clear. Repeat the side check."
+        case .correct: return "Left sensor confirmed."
+        case .swapped: return "Sides are swapped. Swap the sensors and check again. Coaching is paused."
+        }
+    }
     public static func resolve(left: Double, right: Double) -> Self {
         guard max(left,right) > 0.45, max(left,right) > 2.5*min(left,right) else { return .unknown }
         return left > right ? .correct : .swapped

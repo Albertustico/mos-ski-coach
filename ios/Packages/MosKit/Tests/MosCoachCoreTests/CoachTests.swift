@@ -30,7 +30,7 @@ final class CoachTests: XCTestCase {
         let text = book.text(for: cue)
         XCTAssertTrue(text.contains("links 52 Grad"))
         XCTAssertTrue(text.contains("Rücklage bei Linksschwüngen"))
-        XCTAssertTrue(text.contains("Ski:IQ"))
+        XCTAssertTrue(text.contains(ScoreName.title))
         XCTAssertNil(Coach.liftCue(run([])))
     }
 
@@ -69,6 +69,85 @@ final class CoachTests: XCTestCase {
         (t0..<(t0 + count)).compactMap { t in c.turn(turn(t, change), t: Double(t)).map { (t, $0) } }
     }
 
+    func testRejectedTurnsAreNeitherJudgedNorLearned() {
+        let bad = run((0..<12).map { turn($0) { $0.reliable = false } })
+        XCTAssertFalse(bad.summary.measured)
+        XCTAssertEqual(bad.summary.turnCount, 12)
+        var c = Coach()
+        let targets = c.memory.targets, plan = c.memory.plan
+        XCTAssertEqual(c.runFinished(bad, battery: [.left: 10]), [Cue("battery", side: .left)])
+        XCTAssertEqual(c.findings(bad), [])
+        XCTAssertEqual(c.memory.targets, targets)
+        XCTAssertEqual(c.memory.plan, plan)
+        XCTAssertNil(Coach.liftCue(bad))
+        XCTAssertFalse(CoachChat.answer("Wie war mein Kantenwinkel?", runs: [bad.summary], memory: c.memory).contains("0 degrees"))
+        for q in ["How good are my edges?", "Am I in the backseat?", "Are my skis parallel?"] {
+            XCTAssertTrue(CoachChat.answer(q, runs: [bad.summary], memory: c.memory).contains("isn't good enough"), q)
+        }
+        _ = c.runStarted(t: 0)
+        for t in 20..<60 { XCTAssertNil(c.turn(turn(t) { $0.reliable = false }, t: Double(t))) }
+
+        // one rejected turn does not hide the others
+        let mixed = run((0..<12).map { i in turn(i) { if i == 3 { $0.reliable = false; $0.maxEdge = 89 } } })
+        XCTAssertTrue(mixed.summary.measured)
+        XCTAssertEqual(mixed.summary.maxEdge, 40)
+
+        // both numbers of the summary count the same turns
+        var fresh = Coach()
+        let steep = run((0..<12).map { i in turn(i) { $0.maxEdge = 50; if i == 3 { $0.reliable = false } } })
+        let numbers = fresh.runFinished(steep).first { $0.id.hasPrefix("run_summary") }?.numbers
+        XCTAssertEqual(numbers?[1], 11)
+        XCTAssertEqual(numbers?[2], 11)
+
+        // a few good turns, or a run with a gap, do not decide focus, targets or findings
+        let wedge: (inout TurnMetrics) -> Void = { $0.parallelism = 40; $0.maxEdge = 12 }
+        let few = run((0..<12).map { i in turn(i) { wedge(&$0); $0.reliable = i < 3 } })
+        var gap = run((0..<12).map { turn($0, wedge) })
+        XCTAssertFalse(c.findings(gap).isEmpty)
+        gap.summary.hasGap = true
+        // one reliable turn is no basis for an answer about the whole run; the session marks such a run with a gap
+        var one = run((0..<12).map { i in turn(i) { $0.backseat = true; $0.reliable = i == 0 } })
+        one.summary.hasGap = true
+        XCTAssertTrue(one.summary.measured)
+        for q in ["How good are my edges?", "Am I in the backseat?", "Are my skis parallel?"] {
+            XCTAssertTrue(CoachChat.answer(q, runs: [one.summary], memory: c.memory).contains("isn't good enough"), q)
+            XCTAssertFalse(CoachChat.answer(q, runs: [mixed.summary], memory: c.memory).contains("isn't good enough"), q)
+        }
+        for r in [few, gap] {
+            XCTAssertTrue(r.summary.measured)
+            XCTAssertEqual(c.findings(r), [])
+            _ = c.runFinished(r)
+            XCTAssertEqual(c.memory.plan, plan)
+            XCTAssertEqual(c.memory.targets, targets)
+        }
+
+        // the first rated run still sets the targets
+        let good = run((0..<12).map { turn($0) })
+        let msi = try! XCTUnwrap(good.summary.msi)
+        var expected = CoachTargets(msi: msi)
+        expected.record(good.turns)
+        _ = c.runFinished(good)
+        XCTAssertEqual(c.memory.targets, expected)
+    }
+
+    func testRecordsAndDrillsSkipRejectedData() {
+        var ok = RunSummary(turns: (0..<12).map { turn($0) }), gap = ok
+        ok.moIQ = 101
+        gap.maxEdge = 80; gap.hasGap = true
+        let best = PersonalRecords([ok, gap])
+        XCTAssertEqual(best.edge, 40)
+        XCTAssertEqual(best.iq, 101)
+
+        var a = AdaptiveCoachAgent()
+        _ = a.start(steep: false, afternoon: false, challenge: false, focus: .rhythm)
+        _ = a.observe(turn(0), afternoon: false)
+        let before = a.profile.risk(.rhythm, steep: false, afternoon: false)
+        XCTAssertEqual(a.observe(turn(1) { $0.reliable = false; $0.duration = 5 }, afternoon: false)?.attempts, 0)
+        XCTAssertEqual(a.observe(turn(2) { $0.duration = 3 }, afternoon: false)?.attempts, 0, "nothing to compare with")
+        XCTAssertEqual(a.profile.risk(.rhythm, steep: false, afternoon: false), before)
+        XCTAssertEqual(a.observe(turn(3) { $0.duration = 3 }, afternoon: false)?.hits, 1)
+    }
+
     func testBackseatCueAndCooldown() {
         let back: (inout TurnMetrics) -> Void = { $0.lean = -6; $0.backseat = true; $0.forwardMove = false }
         var c = coach(back)
@@ -76,6 +155,35 @@ final class CoachTests: XCTestCase {
         let cues = play(&c, from: 1, count: 60, back)
         XCTAssertEqual(cues.map(\.1.id), ["backseat_run", "backseat_run", "backseat_run"])
         XCTAssertEqual(cues.map(\.0), [20, 40, 60])
+    }
+
+    /// `forwardMove` only says that the boots slowed down against the skis early in the turn. Without it nobody leans back.
+    func testNoBrakingBootIsNoBackseat() {
+        let calm: (inout TurnMetrics) -> Void = { $0.lean = 3; $0.forwardMove = false }
+        let r = run((0..<12).map { turn($0, calm) })
+        XCTAssertEqual(r.summary.backseatShare, 0)
+        XCTAssertFalse(Coach().findings(r).contains(Cue("backseat")))
+
+        // the focus of the next runs does not depend on it either
+        let moving = run((0..<12).map { turn($0) { $0.lean = 3 } })
+        var a = Coach(), b = Coach()
+        _ = a.runFinished(r)
+        _ = b.runFinished(moving)
+        XCTAssertEqual(a.focus, b.focus)
+
+        // while skiing, with balance as the focus
+        var c = coach { $0.lean = -6; $0.backseat = true }
+        XCTAssertEqual(c.focus, .balance)
+        XCTAssertFalse(play(&c, from: 1, count: 60, calm).map(\.1.id).contains("backseat_run"))
+
+        let text = CoachChat.answer("Am I in the backseat?", runs: [r.summary], memory: CoachMemory())
+        XCTAssertFalse(text.lowercased().contains("moving forward"), text)
+        XCTAssertTrue(text.contains("0%"), text)
+    }
+
+    func testRealBackseatIsStillFound() {
+        let r = run((0..<12).map { i in turn(i) { if i < 6 { $0.lean = -6; $0.backseat = true } } })
+        XCTAssertTrue(Coach().findings(r).contains(Cue("backseat")))
     }
 
     func testAFrameWaitsForStraightSection() {
@@ -161,10 +269,17 @@ final class CoachTests: XCTestCase {
     }
 
     func testChatAndMemory() throws {
-        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [], memory: CoachMemory()).contains("noch keinen Lauf"))
+        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [], memory: CoachMemory()).contains("No runs yet"))
         let s = RunSummary(turns: (0..<12).map { turn($0) })
-        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: CoachMemory()).contains("12 Schwünge"))
-        XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()).contains("40 Grad"))
+        XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: CoachMemory()).contains("12 turns"))
+        XCTAssertTrue(CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()).contains("40 degrees"))
+        var scored = s
+        scored.moIQ = 104
+        XCTAssertTrue(CoachChat.answer("How did I ski today?", runs: [scored], memory: CoachMemory()).contains("\(ScoreName.title) 104"))
+        let answers = CoachChat.suggestions.map { CoachChat.answer($0, runs: [s], memory: CoachMemory()) }
+        XCTAssertEqual(Set(answers).count, CoachChat.suggestions.count, "every suggested question has its own answer")
+        XCTAssertEqual(CoachChat.answer("How good are my edges?", runs: [s], memory: CoachMemory()),
+                       CoachChat.answer("Wie gut sind meine Kanten?", runs: [s], memory: CoachMemory()))
         var m = CoachMemory()
         m.profile.add(turn())
         XCTAssertEqual(try JSONDecoder().decode(CoachMemory.self, from: JSONEncoder().encode(m)), m)

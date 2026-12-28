@@ -1,6 +1,14 @@
 import Foundation
 import MosFusion
 
+/// Writing for the system voice.
+public enum SpokenText {
+    /// "Alto:IQ 99" is read as "Alto I Q 99", not as one word and without a pause at the colon.
+    public static func prepare(_ text: String) -> String {
+        text.replacingOccurrences(of: "[: ]IQ\\b", with: " I Q", options: .regularExpression)
+    }
+}
+
 /// manifest.json of the voice pack: turns a cue into a list of clips and a readable sentence.
 public struct PhraseBook: Decodable, Sendable {
     struct Segment: Decodable, Sendable { var clip, slot, left, right: String? }
@@ -47,7 +55,7 @@ public struct PhraseBook: Decodable, Sendable {
                         "Achte auf Rücklage.", "Bleib mittig.", "Kante früher auf.", "Führe die Ski parallel.", "Halte den Takt."]
             guard cue.numbers.count == 3, tips.indices.contains(cue.numbers[2]) else { return "" }
             let ski = cue.side == .left ? "links" : "rechts"
-            return "Abfahrt beendet. Ski:IQ \(cue.numbers[0]). Beste Kante \(ski) \(cue.numbers[1]) Grad. \(tips[cue.numbers[2]])"
+            return "Abfahrt beendet. \(ScoreName.title) \(cue.numbers[0]). Beste Kante \(ski) \(cue.numbers[1]) Grad. \(tips[cue.numbers[2]])"
         case "angle_result": return "Kante \(cue.side == .left ? "links" : "rechts"), \(cue.numbers.first ?? 0) Grad."
         case "parallel_ok": return "Sehr schön parallel geführt!"
         case "parallel_fix": return "Führe beide Knie gleichmäßig in die Kurve."
@@ -67,7 +75,15 @@ public struct PhraseBook: Decodable, Sendable {
         let side = cue.side == .left ? "Links" : "Rechts"
         t = t.replacingOccurrences(of: "{side} Sensor", with: cue.side == .left ? "Linker Sensor" : "Rechter Sensor")
         t = t.replacingOccurrences(of: "{side}", with: side)
-        return t.replacingOccurrences(of: "{focus}", with: cue.focus?.title ?? "")
+        return t.replacingOccurrences(of: "{focus}", with: cue.focus.map(Self.german) ?? "")
+    }
+    private static func german(_ focus: Focus) -> String {
+        switch focus {
+        case .edges: return "Kanten"
+        case .balance: return "Balance"
+        case .parallel: return "Parallelität"
+        case .rhythm: return "Rhythmus"
+        }
     }
 }
 

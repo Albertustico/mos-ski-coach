@@ -27,12 +27,12 @@ public final class Run {
     public var descent: Double      // m
     public var rough: Bool
     public var summaryData: Data
-    /// TrackCodec data, LZFSE compressed, 10 Hz.
+    /// TrackCodec data, LZFSE compressed, 10 Hz. Also holds the orientation of the boots, so the schema stays the same.
     @Attribute(.externalStorage) public var trackData: Data
     @Relationship(deleteRule: .cascade, inverse: \TurnRecord.run) public var turns: [TurnRecord] = []
     public var session: Session?
 
-    public init(number: Int, start: Date, end: Date, finished f: FinishedRun) {
+    public init(number: Int, start: Date, end: Date, finished f: FinishedRun, id: UUID = UUID()) {
         let s = f.summary
         self.number = number
         self.start = start
@@ -45,16 +45,22 @@ public final class Run {
         distance = s.distance
         descent = s.descent
         rough = s.rough
-        summaryData = (try? JSONEncoder().encode(s)) ?? Data()
-        let raw = TrackCodec.encode(f.track)
-        trackData = (try? (raw as NSData).compressed(using: .lzfse)).map { $0 as Data } ?? Data()
+        summaryData = StoredRun.data(s, id: id)
+        trackData = StoredRun.data(f.track)
     }
 
-    public var summary: RunSummary { (try? JSONDecoder().decode(RunSummary.self, from: summaryData)) ?? RunSummary() }
-    public var track: [TrackPoint] {
-        guard let raw = try? (trackData as NSData).decompressed(using: .lzfse) else { return [] }
-        return TrackCodec.decode(raw as Data) ?? []
+    public var summary: RunSummary {
+        if let s = try? JSONDecoder().decode(RunSummary.self, from: summaryData) { return s }
+        // the columns are what is left of a damaged summary
+        var s = RunSummary()
+        s.msi = msi; s.turnCount = turnCount; s.medianEdge = medianEdge; s.maxEdge = maxEdge
+        s.topSpeed = topSpeed; s.distance = distance; s.descent = descent; s.rough = rough
+        s.end = end.timeIntervalSince(start)
+        s.hasGap = true
+        return s
     }
+    public var track: [TrackPoint] { StoredRun.track(trackData) ?? [] }
+    public var mark: RunMark { RunMark(id: StoredRun.runID(summaryData), start: start, end: end) }
 }
 
 @Model
@@ -70,7 +76,7 @@ public final class TurnRecord {
         isRight = m.isRight
         maxEdge = m.maxEdge
         duration = m.duration
-        metricsData = (try? JSONEncoder().encode(m)) ?? Data()
+        metricsData = StoredRun.data(m)
     }
 }
 
@@ -113,6 +119,17 @@ public final class MosStore {
             container = try! ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
             isTemporary = true
         }
+        closeInterruptedSessions()
+    }
+
+    /// A crash or an empty battery leaves the session open. Its saved runs are complete, only its end is missing.
+    private func closeInterruptedSessions() {
+        let open = (try? context.fetch(FetchDescriptor<Session>(predicate: #Predicate { $0.end == nil }))) ?? []
+        guard !open.isEmpty else { return }
+        for s in open {
+            if let last = s.runs.map(\.end).max() { s.end = last } else { context.delete(s) }
+        }
+        try? context.save()
     }
 
     public func memory() -> CoachMemory {
@@ -135,8 +152,32 @@ public final class MosStore {
         return s
     }
 
-    @discardableResult public func add(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session) -> Bool {
-        let r = Run(number: number, start: start, end: end, finished: f)
+    @discardableResult public func add(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session, id: UUID = UUID()) -> Bool {
+        let r = insert(f, number: number, start: start, end: end, to: session, id: id)
+        do { try context.save(); return !isTemporary } catch {
+            // Left in memory, the run would look saved and the recovery from the journal would pass over it.
+            context.delete(r)
+            return false
+        }
+    }
+
+    /// A finished run together with a session of its own, in one step: either both are on disk or neither is.
+    /// false: nothing was saved, the caller keeps its copy and can try again.
+    public func keep(_ f: FinishedRun, id: UUID = UUID(), start: Date, end: Date, sessionStart: Date) -> Bool {
+        guard !isTemporary else { return false }
+        try? context.save()         // what was pending before must not be lost by the rollback
+        let s = Session(start: sessionStart)
+        s.end = end
+        context.insert(s)
+        _ = insert(f, number: 1, start: start, end: end, to: s, id: id)
+        do { try context.save(); return true } catch {
+            context.rollback()
+            return false
+        }
+    }
+
+    private func insert(_ f: FinishedRun, number: Int, start: Date, end: Date, to session: Session, id: UUID) -> Run {
+        let r = Run(number: number, start: start, end: end, finished: f, id: id)
         context.insert(r)
         r.session = session
         for t in f.turns {
@@ -144,7 +185,19 @@ public final class MosStore {
             context.insert(rec)
             rec.run = r
         }
-        do { try context.save(); return !isTemporary } catch { return false }
+        return r
+    }
+
+    /// Keeps the rider's answer whether this was a ski run: true counts, false does not, nil is undecided again.
+    /// `RunSummary.countsInTotals` follows it. If this returns false, nothing has changed.
+    @discardableResult public func setConfirmed(_ confirmed: Bool?, for run: Run) -> Bool {
+        let before = run.summaryData
+        guard !isTemporary, let data = StoredRun.summary(before, confirmed: confirmed) else { return false }
+        run.summaryData = data
+        do { try context.save(); return true } catch {
+            run.summaryData = before
+            return false
+        }
     }
 
     /// Closes the session. A session without runs is removed again.
@@ -166,15 +219,15 @@ public final class MosStore {
         try? context.save()
     }
 
-    /// All runs as readable JSON, without the track.
+    /// All runs as readable JSON, without the track. Values that were not measured are null.
     public func export() throws -> URL {
-        struct Row: Encodable { var start: Date; var end: Date; var number: Int; var summary: RunSummary }
+        struct Row: Encodable { var start: Date; var end: Date; var number: Int; var summary: JSONValue }
         let runs = try context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start)]))
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("mos_export.json")
-        try e.encode(runs.map { Row(start: $0.start, end: $0.end, number: $0.number, summary: $0.summary) }).write(to: url, options: .atomic)
+        try e.encode(runs.map { Row(start: $0.start, end: $0.end, number: $0.number, summary: try $0.summary.known()) }).write(to: url, options: .atomic)
         return url
     }
 }

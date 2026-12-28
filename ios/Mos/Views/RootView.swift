@@ -2,7 +2,7 @@ import MosFusion
 import MosMap
 import SwiftUI
 
-/// Map with the licence line that the data sources require.
+/// Map with its licence line.
 struct CreditedMap: View {
     @Environment(AppModel.self) private var model
     var track: [TrackPoint] = []
@@ -12,29 +12,19 @@ struct CreditedMap: View {
     var turnPins: [MapPin] = []
     var onTurn: ((String) -> Void)?
     @State private var tilted = false
+    @AppStorage("lightMap") private var light = true
 
     var body: some View {
         MosMapView(track: track, tilted: tilted, follow: follow, fitTrack: fit, styleVersion: model.maps.version)
-            .colour(colour).pins(turnPins).onSelection(onTurn)
+            .dayStyle(light).colour(colour).pins(turnPins).onSelection(onTurn)
             .overlay(alignment: .topTrailing) {
                 Button { tilted.toggle() } label: {
-                    Text(tilted ? "2D" : "3D").font(MosFont.of(18, .bold))
-                        .foregroundStyle(MosColor.text)
-                        .frame(width: 64, height: 64)
-                        .background(MosColor.card.opacity(0.9), in: Circle())
+                    Text(tilted ? "2D" : "3D").font(MosFont.of(14, .semibold)).foregroundStyle(MosColor.text)
+                        .frame(width: 46, height: 46).floatingGlass(Circle())
                 }
-                .padding(10)
-                .accessibilityLabel(tilted ? "Karte flach zeigen" : "Karte neigen")
+                .buttonStyle(.plain).padding(10)
+                .accessibilityLabel(tilted ? "Show flat map" : "Tilt map")
             }
-            .overlay(alignment: .bottomTrailing) {
-                Text(MosMapView.attribution)
-                    .font(.system(size: 8))
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(MosColor.text.opacity(0.85))
-                    .padding(4)
-                    .background(MosColor.background.opacity(0.6))
-                    .frame(maxWidth: 260, alignment: .trailing)
-                    .allowsHitTesting(false)
-            }
+            .overlay(alignment: .bottomLeading) { MapCredit() }
     }
 }
