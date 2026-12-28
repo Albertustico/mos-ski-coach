@@ -1,0 +1,58 @@
+final class CoachHost {
+    enum Mode { case flow, track }
+    enum Phase { case ride, lift }
+    enum Output { case speech(String) }
+    enum Moment { case turn(TurnMetrics) }
+    var voice: CoachHost { self }
+    var assistant: CoachHost { self }
+    var active=true, recordsWithPhone=true, paused=false, gpsOK=true, liveAudio=true
+    var liftOnly=false, muted=false, listening=false, speaking=false, hasPrivateOutput=true
+    var mode=Mode.flow, currentPhase=Phase.ride, locationProblem:String?
+    var phonePractice=PhonePractice(), phoneExercise=PhoneExercise.steady
+    var gpsGoodAt=0.0, now=0.0, count=0
+    func say(_ cues:[Output], live:Moment) { count += cues.count }
+    // APP_METHOD
+    func check(_ scenario:Int) {
+        for i in 0..<8 {
+            var t=TurnMetrics()
+            t.start=100+Double(i); t.duration=1; t.speed=8; t.isRight=i%2==0
+            now=t.end; gpsGoodAt=now
+            var l=LiveState()
+            l.t=now; l.knownSpeed=8; l.state = .run
+            gpsOK = !(scenario==1 && i==4)
+            if scenario==2 && i==4 { gpsGoodAt-=60 }
+            if i==7 {
+                switch scenario {
+                case 3: locationProblem="reduced"
+                case 4: hasPrivateOutput=false
+                case 5: muted=true
+                case 6: listening=true
+                case 7: speaking=true
+                case 8: liftOnly=true
+                case 9: liveAudio=false
+                case 10: currentPhase = .lift
+                case 11: mode = .track
+                case 12: paused=true
+                case 13: active=false
+                case 14: recordsWithPhone=false
+                case 15: l.stale=true
+                case 16: gpsGoodAt=now+10
+                default:break
+                }
+            }
+            phoneTurn(t,l)
+        }
+        if count != (scenario==0 ? 1:0) { print("FAIL app route",scenario,count) }
+    }
+}
+func checkRoutes() {
+    var failed=0
+    for i in 0...16 {
+        let host=CoachHost()
+        host.check(i)
+        if host.count != (i==0 ? 1:0) { failed+=1 }
+    }
+    print("app routes failed",failed)
+    precondition(failed == 0)
+}
+checkRoutes()

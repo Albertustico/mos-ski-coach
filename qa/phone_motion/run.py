@@ -46,6 +46,9 @@ if '--coach' in sys.argv:
         if name=='RideSafety': swift=swift.split('/// What one live state')[0]
         pieces.append(swift)
     pieces.append(read(here/'coach.swift.txt'))
+    app = read(repo/'ios/Mos/App/AppModel.swift')
+    method = app[app.index('    private func phoneTurn('):app.index('    /// Summary after STOP')]
+    pieces.append(read(here/'route.swift.txt').replace('// APP_METHOD', method.replace('MosClock.now','self.now')))
 with tempfile.TemporaryDirectory() as d:
     script=Path(d)/'main.swift'
     script.write_bytes('\n'.join(pieces).encode())

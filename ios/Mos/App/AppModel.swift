@@ -100,7 +100,7 @@ final class AppModel {
     private func phoneTurn(_ turn: TurnMetrics, _ snapshot: LiveState) {
         guard active, recordsWithPhone, !paused, mode != .track else { return }
         let now = MosClock.now
-        guard gpsOK, now - gpsGoodAt <= FusionConfig().speedAge, locationProblem == nil else {
+        guard hasFreshPhoneGPS(at: now) else {
             phonePractice.interrupt(at: now)
             return
         }
@@ -109,6 +109,11 @@ final class AppModel {
         if let message = phonePractice.turn(turn, live:snapshot, now:now, exercise:phoneExercise, audio:canSpeak) {
             voice.say([.speech(message)], live:.turn(turn))
         }
+    }
+
+    private func hasFreshPhoneGPS(at now: Double) -> Bool {
+        let age = now - gpsGoodAt
+        return gpsOK && locationProblem == nil && age >= 0 && age <= FusionConfig().speedAge
     }
 
     /// Summary after STOP in the phone mode.
@@ -570,9 +575,7 @@ final class AppModel {
     /// The last good position. iOS sends one every second, also at a stop.
     private var gpsGoodAt = 0.0
     var phoneSpeedAvailable: Bool {
-        let age = MosClock.now - gpsGoodAt
-        return active && !paused && gpsOK && locationProblem == nil &&
-            age >= 0 && age <= FusionConfig().speedAge && live.knownSpeed != nil
+        active && !paused && hasFreshPhoneGPS(at: MosClock.now) && live.knownSpeed != nil
     }
     var phoneLeanAvailable: Bool {
         phoneSpeedAvailable && !live.stale && live.state == .run
@@ -1139,7 +1142,7 @@ final class AppModel {
         }
         let phase = voicePhase(l)
         guard phase.resting else { return }
-        if recordsWithPhone && (paused || l.stale || !gpsOK || locationProblem != nil || now - gpsGoodAt > FusionConfig().speedAge) { return }
+        if recordsWithPhone && (paused || l.stale || !hasFreshPhoneGPS(at: now)) { return }
         if !recordsWithPhone {
             for side in Side.allCases {
                 let name = side == .left ? "left" : "right"
@@ -1154,7 +1157,7 @@ final class AppModel {
         if recordsWithPhone, let brief = phoneBrief {
             if now - brief.at > 90 || mode == .track || muted || paused { phoneBrief = nil }
             else if !assistant.listening, !voice.speaking, !liftOnly || l.state == .lift,
-                    !l.stale, gpsOK, locationProblem == nil, now - gpsGoodAt <= FusionConfig().speedAge {
+                    !l.stale, hasFreshPhoneGPS(at: now) {
                 phoneBrief = nil
                 announce(brief.line)
             }
@@ -1863,7 +1866,7 @@ final class AppModel {
         guard active else { return }
         if l.state == .run && l.mountDoubt { runHadDoubt = true }
         liveAt = Date()
-        if recordsWithPhone && (paused || l.stale || !gpsOK || locationProblem != nil || MosClock.now - gpsGoodAt > FusionConfig().speedAge) {
+        if recordsWithPhone && (paused || l.stale || !hasFreshPhoneGPS(at: MosClock.now)) {
             voice.enter(.uncertain)
         } else {
             voice.follow(RideMoment(l, turn: latestTurn))
