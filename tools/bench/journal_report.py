@@ -100,7 +100,7 @@ def report(path):
     sides={s:Side() for s in ("left","right")}
     counts={k:0 for k in ("records","boots_markers","phone_markers","end_markers","manual_pauses","deleted_run_notes","raw_records","legacy_data_records",
                         "unreadable_records","oversized_records","unknown_record_kind","invalid_rows","invalid_packet","missing_side",
-                        "packet_outside_boot_marker","phone_rows","non_packet_rows","valid_packet_rows")}
+                        "packet_outside_boot_marker","phone_rows","notes","dropped_raw_records","non_packet_rows","valid_packet_rows")}
     scope=None
     def reset():
         for s in sides.values():s.break_chain()
@@ -135,6 +135,11 @@ def report(path):
             for row in single(rows):
                 if not isinstance(row,dict):
                     counts["invalid_rows"]+=1;reset();continue
+                note=row.get("note")
+                if isinstance(note,dict):
+                    counts["notes"]+=1
+                    if note.get("kind")=="droppedRaw" and type(note.get("count")) is int:counts["dropped_raw_records"]+=note["count"]
+                    continue
                 if "packet" not in row:
                     counts["phone_rows" if "phone" in row else "non_packet_rows"]+=1;continue
                 side=row.get("side")

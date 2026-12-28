@@ -243,7 +243,7 @@ final class AppModel {
     private func newTarget() {
         streak.interrupt()
         practised.choose(at:MosClock.now)
-        afterRun.removeAll { [.drillHits5,.drillHits10,.drillHits15].contains($0) }
+        afterRun.removeAll { Self.results.contains($0) }
     }
     var window = LevelWindow()
     var beat = BeatSession()
@@ -826,7 +826,7 @@ final class AppModel {
         let card: PathSkill?, training: SkillTraining, windows: SkillWindows, window: LevelWindow, windowKey: String
         let levels: SkillLevels, trainingDays: TrainingDays, badges: SeasonBadges, practised: PracticeRun
         let evenBest: Int, symBest: Int, longest: Int, consistent: Int
-        let flowCoach: ActiveCoach, context: TrainingContext
+        let flowCoach: ActiveCoach, context: TrainingContext, beat: BeatSession
     }
     @ObservationIgnored private var counted = TurnMarks<Counted>()
 
@@ -836,7 +836,9 @@ final class AppModel {
         let gone = counted.withdraw(from:time)
         guard let first = gone.first else { return }
         streak.interrupt(); focusTarget.restart(); evenChain = 0
-        if !challenge.isOver { challenge = Consistency(); countdown = -1 }
+        // also a result that is out already, otherwise the next live values would earn it again
+        if !challenge.isOver || challenge.lastTurn.map({ $0 >= time }) == true { challenge = Consistency(); countdown = -1 }
+        if mode == .beat { beat = first.beat; beat.pause(); voice.stopBeat() }
         if let before = gone.first(where: { $0.practised.sameChoice(as:practised) }) { 
             practised = before.practised
             // a target that was raised for one of these turns goes back as well
@@ -880,14 +882,14 @@ final class AppModel {
             streak.interrupt(); focusTarget.restart(); flowCoach.interrupt(); rideCoach.interrupt(); evenChain = 0
             beat.pause(); voice.stopBeat()
             if mode == .pro, card != nil, m.reliable != true { training.skip(.unreliable) }
-            if mode == .challenge { challenge = Consistency(); countdown = -1 }
+            if mode == .challenge, !challenge.isSettling(m.end) { challenge = Consistency(); countdown = -1 }
             return
         }
         // level, target and streak count a turn once, also if it is delivered twice
         guard turnOrder.admit(m) else { return }
         counted.keep(Counted(card:card,training:training,windows:windows,window:window,windowKey:windowKey,levels:levels,trainingDays:trainingDays,
                              badges:badges,practised:practised,evenBest:evenBest,symBest:symBest,longest:longest,consistent:bestConsistency,
-                             flowCoach:flowCoach,context:context),before:m.end)
+                             flowCoach:flowCoach,context:context,beat:beat),before:m.end)
         let missing = latestTurn.map { m.start - $0.end > AltoScore.maxPause } ?? false      // a turn before this one was not measured
         latestTurn = m
         voice.follow(RideMoment(live, turn: latestTurn))       // the snow of this turn already counts for what is said about it
@@ -911,11 +913,13 @@ final class AppModel {
             case .changed: flowCoach.restart()
             case .unclear: flowCoach.breakStreak(); streak.interrupt(); return
             }
+            // the first turn after a stop or a gap may have a rhythm that nobody knows: 50 stands for it and is no value to start from
+            if focusMetric == nil, q.rhythmKnown == false, [nil,.rhythm].contains(flowCoach.axis ?? axis) { flowCoach.breakStreak(); streak.interrupt(); return }
             let d = UserDefaults.standard
             let flex = d.integer(forKey:"bootFlex")
             let offset = Double(d.integer(forKey:"riderLevel")) + Double(d.integer(forKey:"skiStyle")) * 0.5
                 + (flex == 0 ? 0 : Double(flex-100)/40)
-            let version = flowCoach.version
+            let version = flowCoach.version, before = flowCoach.count
             let event = focusMetric.map { flowCoach.turn(m,focus:$0,adjustment:offset) } ?? flowCoach.turn(q.axes,duration:m.duration,selected:axis,usual:review?.focus,adjustment:offset)
             if event.streak > longest, keepsResults { longest = event.streak; d.set(longest,forKey:"longest") }
             count(m,hit:event.ping,in:String(context.version),goal:"active."+(flowCoach.focusName ?? ""),version:version)
@@ -927,7 +931,7 @@ final class AppModel {
                     try? await Task.sleep(for:.milliseconds(650))
                     if active && mode == .active && liveAudio && flowCoach.version == raised { announce("Target raised!",live:LiveMoment(measured:m.end,limit:2)) }
                 }
-            } else if let text = flowCoach.announcement {
+            } else if before == 9, let text = flowCoach.announcement {       // turns without a reading leave the count at 10
                 announce(text,live:.turn(m))
             }
         case .monitor:
@@ -985,7 +989,7 @@ final class AppModel {
             let level = window.level, hits = window.hits
             if storage.keepsTurns { window.record(pass) }
             if window.level > level { afterRun = [.levelUp] }
-            else if window.hits > hits, let event = [5: VoiceEvent.drillHits5, 10: .drillHits10, 15: .drillHits15][window.hits] { afterRun = [event] }
+            else if !afterRun.contains(.levelUp), window.hits > hits, let event = [5: VoiceEvent.drillHits5, 10: .drillHits10, 15: .drillHits15][window.hits] { afterRun = [event] }
             practised.record(practice,hit:pass)
             if keepsResults {
                 UserDefaults.standard.set(try? PropertyListEncoder().encode(window),forKey:windowKey)
@@ -997,24 +1001,30 @@ final class AppModel {
             if context.observe(m) == .unclear { streak.interrupt(); return }
             count(m,hit:pass,in:String(context.version),goal:"drill."+exercise.rawValue,version:level)
         case .beat:
+            if missing { beat.pause(); voice.stopBeat() }
             let searching = beat.period == nil
             beat.turn(m.duration)
+            if !searching && beat.period == nil { voice.stopBeat() }
             if searching && beat.period != nil && liveAudio && !assistant.listening { voice.play(.beatFound,live:.turn(m)) }
             if let period = beat.period, liveAudio && !assistant.listening {
                 voice.beat(after:m.end+period-MosClock.now)
             }
         case .challenge:
             let clean = (m.edgeReversal ?? 100) < 5 && m.parallelism >= 90 && m.prediction?.kind != .drift
-            if missing { evenChain = 0; challenge = Consistency(); countdown = -1 }
+            let settling = challenge.isSettling(m.end)      // began or ended after the 30 s, only the result is still to come
+            if missing { evenChain = 0 }
+            if missing, !settling { challenge = Consistency(); countdown = -1 }
             evenChain = clean && m.evenEdges ? evenChain+1 : 0
             if evenChain > evenBest, keepsResults { evenBest = evenChain; UserDefaults.standard.set(evenBest,forKey:"evenChain") }
             if evenChain >= 10 { earn(.evenTurns) }
             let similarity = Int(m.edgeSimilarity.rounded(.down))
             if similarity > symBest, keepsResults { symBest = similarity; UserDefaults.standard.set(similarity,forKey:"symBest") }
             if similarity >= 98 { earn(.symmetry) }
+            if settling { return }
             guard clean else { challenge = Consistency(); countdown = -1; return }
             if challenge.start == nil { challenge.begin(now); countdown = -1 }
-            _ = challenge.tick(now,duration:m.duration,similarity:m.edgeSimilarity)
+            // the turn counts by its own time, however late it arrives
+            _ = challenge.tick(m.end,duration:m.duration,similarity:m.edgeSimilarity,settle:SessionEngine.maxDelay)
         }
     }
 
@@ -1024,7 +1034,9 @@ final class AppModel {
             beat.pause(); voice.stopBeat()
         }
         if mode == .challenge && challenge.start != nil {
-            if l.state != .run || now-lastTurn > 6 || (skew ?? 1) > 0.03 {
+            if challenge.isSettling(now) {
+                _ = challenge.tick(now,settle:SessionEngine.maxDelay)
+            } else if l.state != .run || now-lastTurn > 6 || (skew ?? 1) > 0.03 {
                 if !challenge.isOver { challenge = Consistency() }
             } else if let n = challenge.tick(now), countdown != n {
                 countdown = n
@@ -1914,8 +1926,9 @@ final class AppModel {
                     right:valid.map { $0.isRight ? $0.maxEdgeInside : $0.maxEdge }.max(),scores:q.axes)
                 item.context = ScoreContext(run.summary,chosen:chosenStyle,conditions:reference?.context)
                 item.analyze(valid,prior:review,chosen:mode == .active && focusMetric == nil ? axis : nil)
-                if let value = metric.meanValue(valid) {
-                    item.focusReading = metric.rawValue + " " + String(format:"%.1f",value) + metric.unit
+                // the Active Coach has a focus of its own, `metric` is the choice of the monitor
+                if let shown = mode == .active ? focusMetric : metric, let value = shown.meanValue(valid) {
+                    item.focusReading = shown.rawValue + " " + String(format:"%.1f",value) + shown.unit
                 }
                 let styles = valid.compactMap { Discipline($0,chosen:chosenStyle) }
                 if styles.count >= 3, let style = Dictionary(grouping:styles,by:{ $0 }).first(where:{ $0.value.count > styles.count/2 })?.key {

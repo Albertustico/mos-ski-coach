@@ -94,4 +94,6 @@ Was der Bericht **nicht** sagt: wie viel Funk verloren ging und wie genau beide 
 
 Seit dem 24.12. liegen die Rohdaten gebündelt im Journal (`RawPack`), damit weniger geschrieben wird. Der Bericht liest beide Formen. Die Sensorpakete bleiben Byte für Byte gleich, die Bewegungswerte des iPhones werden mit 7 statt 15 Stellen gespeichert, ihre Zeit ungekürzt. Nach einem Absturz der App oder plötzlichem Stromausfall fehlen höchstens rund 0,75 Sekunden einer laufenden Abfahrt. Fertige Läufe sind sofort sicher.
 
+Seit dem 28.12. stehen neben den Paketen kurze Vermerke (`JournalNote`), damit eine Fahrt später neu gerechnet werden kann: Kalibrierung je Seite (neu, aus dem Speicher geladen, verrutscht), gesendeter Uhrabgleich, Neubeginn der Verbindung und verlorene Rohdatensätze. Der Bericht zählt sie unter `notes` und `dropped_raw_records`. Weiter nicht enthalten: die Bewegung des iPhones an der Brust und der Uhrstand während einer Pause von Hand.
+
 Geprüft: 24 Tests des Berichts, dazu Journale, die der echte `RunJournal`-Code unter Linux geschrieben hat. Ein Export vom iPhone lag noch nicht vor.

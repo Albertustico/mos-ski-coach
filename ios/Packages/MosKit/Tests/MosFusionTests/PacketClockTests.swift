@@ -44,6 +44,30 @@ final class PacketClockTests: XCTestCase {
         zip(l, r).map { (time($0) - $0.truth) - (time($1) - $1.truth) }
     }
 
+    /// The sensor counts milliseconds in 32 bits, that is 49.7 days. The clock of the phone goes on.
+    func testTheClockGoesOnWhenTheMillisecondsStartAgain() throws {
+        let wrap = 4_294_967.296
+        for turns in [0.0, 1, 2] {
+            var clock = PacketClock(), recovery = PacketRecovery(), last = -Double.infinity, trusted = 0
+            for k in -60..<120 {
+                let start = max(turns, 0.001) * wrap + Double(k) * 4 / 104, arrival = start + 3.0 / 104 + 0.02
+                let stamp = UInt32(truncatingIfNeeded: Int64((start * 1000).rounded()))
+                var bytes = Data(count: 88), seq = UInt16(truncatingIfNeeded: k)
+                withUnsafeBytes(of: &seq) { bytes.replaceSubrange(0..<2, with: $0) }
+                withUnsafeBytes(of: stamp.littleEndian) { bytes.replaceSubrange(2..<6, with: $0) }
+                bytes[6] = 130; bytes[7] = 4
+                for i in 0..<4 { bytes[9 + 20 * i] = 64 }       // upright
+                let rows = recovery.accept(clock.align(try XCTUnwrap(MosProtocol.decodeImu(bytes)), arrival: arrival))
+                XCTAssertEqual(rows.count, 4)
+                XCTAssertGreaterThan(rows[0].t, last)
+                last = rows[3].t
+                XCTAssertEqual(last, arrival, accuracy: 0.003)
+                if k >= 0, !clock.needsSync, !rows.contains(where: \.clockUncertain) { trusted += 1 }
+            }
+            XCTAssertEqual(trusted, 120, "\(turns)")
+        }
+    }
+
     func testBothSidesShareOneClock() {
         var before: [Double] = [], after: [Double] = []
         for seed in 1...20 as ClosedRange<UInt64> {

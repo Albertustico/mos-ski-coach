@@ -112,6 +112,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var runOpen = false
     /// The boot sensors that measure for the open or next run. Written to the journal at once, for a run that is cut off.
     private var used = [SensorUsed]()
+    /// Packets of each boot in the journal of this recording.
+    private var noted = [Side: Int]()
     private var heights = HeightSource(hasBarometer: false, start: 0)
     private var fix: LocationFix?
     private var gate = FixGate(from: 0)
@@ -131,7 +133,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
         sensors.onPacket = { [weak self] side,data in
             guard let self, let e = self.engine, !e.usesPhone, !e.isPaused else { return }
             self.persist { try $0.append(.init(side:side,packet:data,arrival:self.sensors.packetArrival)) }
+            self.noted[side,default:0] += 1
         }
+        sensors.onClock = { [weak self] side, t, began in self?.note(began ? .linkStarted : .syncSent, side, at: t) }
         sensors.onSamples = { [weak self] samples, side in self?.samples(samples, side) }
         sensors.onInfo = { [weak self] side, info in self?.update(side, info) }
         sensors.onFound = { [weak self] side, found in self?.main { $0.onFound?(side, found) } }
@@ -183,6 +187,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             calibrated = []
             runOpen = false
             used = []
+            noted = [:]
             accuracy = nil
             heights = HeightSource(hasBarometer: CMAltimeter.isRelativeAltitudeAvailable(), start: MosClock.now)
             fix = nil
@@ -450,6 +455,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 // also when a stored mounting was confirmed, and again after the sensor was away for a while
                 let new = calibrated.insert(side).inserted
                 announceReady()
+                note(.calibrated, side, at: MosClock.now, mount: m)      // the time of the engine stands still until then
                 sensors.store(m, side: side)
                 if let i = info[side], let id = i.identifier, let firmware = i.firmware {
                     mounts.save(m, side: side, sensor: id.uuidString, firmware: firmware)
@@ -457,6 +463,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 if new, calibrated.count == 2 { say([Cue("calib_done")]) }
             case .slipped(let side):
                 calibrated.remove(side)
+                note(.slipped, side, at: MosClock.now)
                 mounts.remounted(side)
                 say([coach.slipped(side, t: t)])
             }
@@ -476,7 +483,16 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private func restoreMount(_ side: Side) {
         guard let engine, !engine.usesPhone, let i = info[side], i.connected, !i.imuError,
               let id = i.identifier, let firmware = i.firmware, restored.insert(side).inserted, !calibrated.contains(side) else { return }
-        if let m = mounts.mount(side: side, sensor: id.uuidString, firmware: firmware) { engine.restoreCalibration(m, side: side) }
+        if let m = mounts.mount(side: side, sensor: id.uuidString, firmware: firmware) {
+            engine.restoreCalibration(m, side: side)
+            note(.restored, side, at: MosClock.now, mount: m)
+        }
+    }
+
+    /// For whoever calculates the recording again, see `JournalNote`.
+    private func note(_ kind: JournalNote.Kind, _ side: Side, at t: Double, mount: MountCalibration? = nil) {
+        guard let engine, !engine.usesPhone else { return }
+        persist { try $0.append(.init(note: JournalNote(kind, side: side, t: t, after: noted[side] ?? 0, mount: mount))) }
     }
 }
 

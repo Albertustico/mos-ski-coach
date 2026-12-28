@@ -553,6 +553,69 @@ final class JournalStorageTests: XCTestCase {
         XCTAssertEqual(try RunJournal(url).recover().map(\.id), [id])
     }
 
+    // MARK: notes for whoever calculates a recording again
+
+    /// All rows of the file in their order.
+    private func rows() throws -> [RunJournal.Row] {
+        var db: OpaquePointer?, stmt: OpaquePointer?, out = [RunJournal.Row]()
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_finalize(stmt); sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT payload FROM log WHERE kind IN ('data','raw') ORDER BY id", -1, &stmt, nil), SQLITE_OK)
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let data = Data(bytes: sqlite3_column_blob(stmt, 0), count: Int(sqlite3_column_bytes(stmt, 0)))
+            out += try PropertyListDecoder().decode([RunJournal.Row].self, from: data)
+        }
+        return out
+    }
+
+    func testNotesStayWhenTheRawDataIsDeleted() throws {
+        let mount = MountCalibration(rBS: Mat3(Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, 1)), theta0: 3.25)
+        let notes = [JournalNote(.restored, side: .left, t: 1.5, after: 0, mount: mount), JournalNote(.syncSent, side: .right, t: 2, after: 26),
+                     JournalNote(.calibrated, side: .left, t: 9.123456789, after: 210, mount: mount), JournalNote(.init(rawValue: "of a later version"))]
+        let j = try RunJournal(url), id = UUID()
+        try j.begin(epoch: day, phone: false)
+        for n in notes { try j.append(.init(note: n)); try j.append(.init(side: .left, packet: Data(count: 88), arrival: 1)) }
+        try j.append(.init(turn: turn(0)))
+        try j.flush(run: finished([turn(0), turn(1)]), epoch: day, id: id, end: true)
+        XCTAssertEqual(try rows().compactMap(\.note), notes)
+        XCTAssertEqual(try RunJournal(url).recover().count, 0, "closed")
+        XCTAssertEqual(try RunJournal(url).finishedRuns().count, 1)
+        _ = try j.removeRawRecords()
+        XCTAssertEqual(try rows().compactMap(\.note), notes)
+        XCTAssertTrue(try rows().allSatisfy { $0.pack == nil })
+        // none of them is taken for raw data that could still be deleted
+        execute("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);", on: url)
+        XCTAssertEqual(try j.rawDataSize(), 0)
+        // up to 727d881 a row did not know them
+        let old = try PropertyListDecoder().decode([RowBeforeArrival].self, from: PropertyListEncoder().encode(notes.map { RunJournal.Row(note: $0) }))
+        XCTAssertEqual(old.count, notes.count)
+    }
+
+    func testANoteAloneIsNoRun() throws {
+        let j = try RunJournal(url)
+        try j.begin(epoch: day, phone: false)
+        try j.append(.init(note: JournalNote(.linkStarted, side: .left, t: 0, after: 0)))
+        try j.flush()
+        XCTAssertEqual(try RunJournal(url).recover().count, 0)
+    }
+
+    func testTheFileTellsHowMuchRawDataIsMissing() throws {
+        let j = try RunJournal(url)
+        try j.begin(epoch: day, phone: false)
+        func fill(_ megabytes: Int) {
+            for _ in 0..<megabytes { try? j.append(.init(side: .left, packet: Data((0..<1 << 20).map { _ in UInt8.random(in: 0...255) }))); try? j.flush() }
+        }
+        var first = 0
+        withoutSpace(beyond: 60_000) { fill(20); first = j.droppedRaw }
+        XCTAssertGreaterThan(first, 0)
+        try j.flush()
+        XCTAssertEqual(try rows().compactMap(\.note), [JournalNote(.droppedRaw, count: first)])
+        try j.flush(); try j.append(.init(turn: turn(0))); try j.flush()
+        XCTAssertEqual(try rows().compactMap(\.note).count, 1, "told once")
+        XCTAssertEqual(try rows().filter { $0.packet != nil }.count, 20 - first)
+        XCTAssertEqual(try RunJournal(url).recover().map(\.run.turns.count), [1])
+    }
+
     /// The database has the run, the journal only its rows, and those go on for some seconds after its end.
     func testARunOfTheDatabaseIsNotRebuiltFromItsRows() throws {
         let j = try RunJournal(url)

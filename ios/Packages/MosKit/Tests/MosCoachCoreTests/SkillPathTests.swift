@@ -271,6 +271,27 @@ final class SkillPathTests: XCTestCase {
         XCTAssertEqual(easy.target, 3, "never asks for more than this")
     }
 
+    /// Level, ski and boots move the target by parts of a point. Whoever reaches what is shown and said has a hit.
+    func testTheTargetThatIsShownIsAHit() throws {
+        func number(_ text: String?) throws -> Double {
+            try XCTUnwrap(XCTUnwrap(text).split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }.last)
+        }
+        for i in 0...60 {
+            let adjustment = -1.5 + Double(i) / 20
+            var c = ActiveCoach()
+            for _ in 0..<10 { _ = c.turn([60, 75, 82, 88], selected: .balance, adjustment: adjustment) }
+            let shown = try number(c.targetText)
+            XCTAssertEqual(shown, try number(c.announcement))
+            XCTAssertLessThan(shown - (c.target ?? 0), 1)
+            XCTAssertTrue(c.turn([shown, 75, 82, 88]).ping, "\(adjustment): \(shown) for \(c.target ?? 0)")
+            var d = ActiveCoach()
+            for k in 1...10 { _ = d.turn(turn(k) { $0.syncRMS = 5.48 }, focus: .sync, adjustment: adjustment) }
+            let degrees = try number(d.targetText)
+            XCTAssertLessThan((d.target ?? 0) - degrees, 0.1)
+            XCTAssertTrue(d.turn(turn(1) { $0.syncRMS = degrees }, focus: .sync).ping, "\(adjustment): \(degrees) for \(d.target ?? 0)")
+        }
+    }
+
     func testAMissingReadingBreaksTheStreakOnly() {
         var c = ActiveCoach()
         for i in 1...4 { _ = c.turn(turn(i), focus: .parallel) }

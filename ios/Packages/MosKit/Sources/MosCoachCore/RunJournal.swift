@@ -20,11 +20,17 @@ public final class RunJournal {
         public var withdrawn: Double?
         /// The boot sensors of the run so far, all of them each time. nil in earlier journals, and earlier versions pass over it.
         public var sensors: [SensorUsed]?
+        /// nil in earlier journals, and earlier versions pass over it.
+        public var note: JournalNote?
         public init(point: TrackPoint? = nil, turn: TurnMetrics? = nil, side: Side? = nil, packet: Data? = nil, phone: [Double]? = nil,
-                    arrival: Double? = nil, pack: RawPack? = nil, withdrawn: Double? = nil, sensors: [SensorUsed]? = nil) {
+                    arrival: Double? = nil, pack: RawPack? = nil, withdrawn: Double? = nil, sensors: [SensorUsed]? = nil,
+                    note: JournalNote? = nil) {
             self.point = point; self.turn = turn; self.side = side; self.packet = packet; self.phone = phone
             self.arrival = arrival; self.pack = pack; self.withdrawn = withdrawn; self.sensors = sensors
+            self.note = note
         }
+        /// Stays when raw data is given up or deleted.
+        var isKept: Bool { point != nil || turn != nil || withdrawn != nil || sensors != nil || note != nil }
     }
     public struct Entry: Codable {
         public let epoch: Date
@@ -71,6 +77,8 @@ public final class RunJournal {
 
     /// Raw records given up because the disk stayed full. Turns, points and runs are never given up.
     public private(set) var droppedRaw = 0
+    /// Those that the file does not mention yet.
+    private var unnoted = 0
     /// Whether points, turns or runs still wait for the disk. Whoever lets go of the journal now loses them.
     public var holdsRecords: Bool { !runRows.isEmpty || waiting.contains { $0.kind != "raw" } }
     /// Records the last `recover()` could not read. They stay in the file.
@@ -196,7 +204,7 @@ public final class RunJournal {
     }
 
     public func append(_ row: Row) throws {
-        if row.point != nil || row.turn != nil || row.withdrawn != nil || row.sensors != nil { runRows.append(row) } else { rawRows.append(row) }
+        if row.isKept { runRows.append(row) } else { rawRows.append(row) }
         let now = clock()
         // only if nobody calls `flush`, or if it comes late: two clocks at the same pace would write twice as often
         guard now - last >= 2 * Self.flushSeconds || runRows.count + rawRows.count >= 256 else { return }
@@ -234,6 +242,7 @@ public final class RunJournal {
         while size > Self.rawLimit, let i = waiting.firstIndex(where: { $0.kind == "raw" }) {
             size -= waiting.remove(at: i).payload.count
             droppedRaw += 1
+            unnoted += 1
         }
     }
 
@@ -256,12 +265,15 @@ public final class RunJournal {
 
     /// All of them or none.
     private func commit(_ records: [(kind: String, payload: Data)], end: Bool = false) throws {
+        let lost = unnoted == 0 ? nil : try encoder.encode([Row(note: JournalNote(.droppedRaw, count: unnoted))])
         try sql("BEGIN IMMEDIATE")
         do {
             for r in records { try insert(r.kind, r.payload) }
+            if let lost { try insert("data", lost) }        // last: a START may be among the others
             if end { try insert("end", Data([1])) }
             try sql("COMMIT")
         } catch { try? sql("ROLLBACK"); throw error }
+        unnoted = 0
     }
 
     // MARK: deleted runs
@@ -337,8 +349,8 @@ public final class RunJournal {
                     if kind == "data" {
                         // what cannot be read may hold a turn, so it stays
                         guard let rows = try? decoder.decode([Row].self, from: payload(id)) else { unread += 1; continue }
-                        kept = rows.filter { $0.point != nil || $0.turn != nil || $0.withdrawn != nil || $0.sensors != nil }
-                            .map { Row(point: $0.point, turn: $0.turn, withdrawn: $0.withdrawn, sensors: $0.sensors) }
+                        kept = rows.filter(\.isKept)
+                            .map { Row(point: $0.point, turn: $0.turn, withdrawn: $0.withdrawn, sensors: $0.sensors, note: $0.note) }
                     }
                     if kept.isEmpty { try sql("DELETE FROM log WHERE id=\(id)") } else { try replace(id, encoder.encode(kept)) }
                 }
