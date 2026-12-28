@@ -2,6 +2,7 @@ import MosCoach
 import MosCoachCore
 import MosBLE
 import MosFusion
+import MosMap
 import SwiftUI
 
 /// Live screen: large numbers, usable with gloves.
@@ -20,7 +21,7 @@ struct SkiView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     if !model.active {
-                        CreditedMap(track:model.track,fit:true)
+                        CreditedMap(track:model.track,fit:true,colour:model.usesPhone ? .speed : .edge)
                             .frame(height:210)
                             .overlay(alignment:.topLeading) {
                                 Button { overview = true } label: { RiderPortrait(size:52) }
@@ -39,7 +40,7 @@ struct SkiView: View {
                             }
                         }
                     }
-                    coachCard
+                    if model.usesPhone { PhoneCoach() } else { coachCard }
                     if !model.assistant.message.isEmpty || !model.lastCue.isEmpty {
                         Text(model.assistant.message.isEmpty ? model.lastCue : model.assistant.message)
                             .font(MosFont.of(16,.medium)).frame(maxWidth: .infinity,alignment: .leading)
@@ -55,7 +56,7 @@ struct SkiView: View {
                         if model.usesPhone {
                             VStack(spacing: 0) {
                                 ZStack {
-                                    CurveTrail(rolls: model.rolls)
+                                    if model.phoneLeanAvailable { CurveTrail(rolls: model.rolls) }
                                     SkierFigure(left: nil, right: nil).frame(width: 290,height: 160)
                                 }
                                 Text("The line is your estimated lean. Skis and body are not measured with the iPhone.")
@@ -173,8 +174,8 @@ struct SkiView: View {
         let l = model.live
         return VStack(spacing: 12) {
             HStack {
-                Value(title: "Lean (est.)", value: model.active ? "\(Show.int(abs(l.roll)))°" : "--", size: 44, color: MosColor.text)
-                Value(title: "km/h", value: l.knownSpeed.map { Show.int($0 * 3.6) } ?? "--", size: 44)
+                Value(title: "Lean (est.)", value: model.phoneLeanAvailable ? "\(Show.int(abs(l.roll)))°" : "--", size: 44, color: MosColor.text)
+                Value(title: "km/h", value: (model.phoneSpeedAvailable ? l.knownSpeed : nil).map { Show.int($0 * 3.6) } ?? "--", size: 44)
                 Value(title: "Turns", value: "\(l.turnsTotal)", size: 44)
             }
             HStack {
@@ -182,7 +183,7 @@ struct SkiView: View {
                     Value(title: "Time", value: Show.time(model.recordingTime(at: c.date)), size: 20)
                 }
                 .frame(height: 44)
-                Value(title: "G", value: model.active ? Show.decimal(l.g) : "--", size: 20)
+                Value(title: "G", value: model.active && !model.paused && !l.stale ? Show.decimal(l.g) : "--", size: 20)
                 Value(title: "Vert", value: Show.height(l.descent), size: 20)
                 Value(title: "Distance", value: Show.distance(l.distance), size: 20)
             }

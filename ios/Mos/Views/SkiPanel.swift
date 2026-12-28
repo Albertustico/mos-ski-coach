@@ -85,8 +85,8 @@ struct SkiPanel: View {
                 }
             }.background { Capsule().fill(MosColor.background).padding(.vertical, 4) }.sensoryFeedback(.selection, trigger: section)
             switch section {
-            case .activity: if model.hidesScores { FocusNote() } else { activity }
-            case .coaching: coaching
+            case .activity: if model.usesPhone { PhoneProgress() } else if model.hidesScores { FocusNote() } else { activity }
+            case .coaching: if model.usesPhone { PhoneCoach() } else { coaching }
             case .friends: if model.hidesScores { FocusNote() } else { friends }
             }
         }

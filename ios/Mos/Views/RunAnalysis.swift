@@ -16,6 +16,7 @@ struct RunAnalysis {
     /// The usual level of the run next to its best 8 turns. No score: never used for records or trophies.
     var median: AltoMedian?
     /// False for phone recordings and runs with a data gap. Those get no technique score.
+    var phoneTiming: PhoneRunTiming?
     var technique = false
     /// The 8 turns behind the score of the run, nil without a score or if they cannot be matched any more.
     var scored: Range<Int>?
@@ -47,6 +48,7 @@ struct RunAnalysis {
         a.rows = run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
         let stored = run.storedTrack
         (a.track, a.trackStatus) = (stored.points, stored.status)
+        a.phoneTiming = PhoneRunTiming(summary, turns: a.rows)
         a.technique = summary.rated
         a.replay = TrackReplay(a.track, rated: a.technique)
         if a.technique { a.segments = SkillSegment.split(a.rows, scoreVersion: summary.scoreVersion) } else {

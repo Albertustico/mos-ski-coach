@@ -36,6 +36,7 @@ final class AppModel {
         #endif
         feedbackMotor.tap()
         let now = Date()
+        if recordsWithPhone { resetPhoneFeedback() }
         if paused {
             if let pausedAt { pausedSeconds += now.timeIntervalSince(pausedAt) }
             pausedAt = nil
@@ -77,6 +78,39 @@ final class AppModel {
     private(set) var sensorProblem: String?
     /// The running session uses the iPhone in the pocket.
     private(set) var recordsWithPhone = false
+    private(set) var phoneExercise = PhoneExercise(rawValue: UserDefaults.standard.string(forKey:"phoneExercise") ?? "") ?? .steady
+    private(set) var phonePractice = PhonePractice()
+    private(set) var phoneLast: PhoneRunTiming?
+    @ObservationIgnored private var phoneBrief: (line: String, at: Double)?
+    var phoneCanChoose: Bool { !active || paused || currentPhase.resting }
+    func choosePhone(_ choice: PhoneExercise?, liveHints: Bool = false) {
+        guard usesPhone, phoneCanChoose else { return }
+        resetPhoneFeedback()
+        guard let choice else { mode = .track; return }
+        phoneExercise = choice
+        UserDefaults.standard.set(choice.rawValue, forKey:"phoneExercise")
+        mode = .flow
+        liveAudio = liveHints
+    }
+    private func resetPhoneFeedback() {
+        phoneBrief = nil
+        phonePractice.interrupt(at: MosClock.now)
+        if active && recordsWithPhone { voice.stop() }
+    }
+    private func phoneTurn(_ turn: TurnMetrics, _ snapshot: LiveState) {
+        guard active, recordsWithPhone, !paused, mode != .track else { return }
+        let now = MosClock.now
+        guard gpsOK, now - gpsGoodAt <= FusionConfig().speedAge, locationProblem == nil else {
+            phonePractice.interrupt(at: now)
+            return
+        }
+        let canSpeak = liveAudio && !liftOnly && !muted && !assistant.listening &&
+            !voice.speaking && voice.hasPrivateOutput && currentPhase == .ride
+        if let message = phonePractice.turn(turn, live:snapshot, now:now, exercise:phoneExercise, audio:canSpeak) {
+            voice.say([.speech(message)], live:.turn(turn))
+        }
+    }
+
     /// Summary after STOP in the phone mode.
     struct Report: Identifiable {
         let id = UUID()
@@ -230,7 +264,14 @@ final class AppModel {
         feedbackMotor.tap()
     }
     func nextMode() {
-        let options = SkiMode.primary.filter { !usesPhone || $0 != .challenge }
+        if usesPhone {
+            guard phoneCanChoose else { return }
+            if mode == .track { choosePhone(.steady) }
+            else if phoneExercise == .steady { choosePhone(.pairs, liveHints: liveAudio) }
+            else { choosePhone(nil) }
+            return
+        }
+        let options = SkiMode.primary
         let index = options.firstIndex(of:mode) ?? 0
         mode = options[(index+1)%options.count]
     }
@@ -528,6 +569,14 @@ final class AppModel {
     private var gpsSince: Double?
     /// The last good position. iOS sends one every second, also at a stop.
     private var gpsGoodAt = 0.0
+    var phoneSpeedAvailable: Bool {
+        let age = MosClock.now - gpsGoodAt
+        return active && !paused && gpsOK && locationProblem == nil &&
+            age >= 0 && age <= FusionConfig().speedAge && live.knownSpeed != nil
+    }
+    var phoneLeanAvailable: Bool {
+        phoneSpeedAvailable && !live.stale && live.state == .run
+    }
     private var liftBuilder = LiftBuilder()
     private var pendingReviewID: String?
     private var pendingBrief: String?
@@ -768,6 +817,7 @@ final class AppModel {
     }
     private func handlePhrase(_ phrase:String) {
             if let intent = Ask.parse(phrase) { answer(intent); return }
+            if usesPhone { respond(to:CoachCommand(phrase)); return }
             if let event = CoachQuestion.parse(phrase) { voice.play(event); return }
             if Agreement.given(phrase), self.offered != nil {
                 self.acceptDrill()
@@ -777,6 +827,16 @@ final class AppModel {
     }
 
     func respond(to command: CoachCommand) {
+        if usesPhone {
+            guard phoneCanChoose else { return }
+            switch command {
+            case .lastRun: announce(phoneLast?.debrief(phoneExercise) ?? "No complete set of eight turns yet.")
+            case .focus(.rhythm), .mode(.flow): choosePhone(.steady, liveHints:liveAudio); announce("Steady eight selected.")
+            case .mode(.track): choosePhone(nil)
+            default: announce("The iPhone coach measures turn timing.")
+            }
+            return
+        }
         let result: String
         switch command {
         case .mode(let choice):
@@ -1079,6 +1139,7 @@ final class AppModel {
         }
         let phase = voicePhase(l)
         guard phase.resting else { return }
+        if recordsWithPhone && (paused || l.stale || !gpsOK || locationProblem != nil || now - gpsGoodAt > FusionConfig().speedAge) { return }
         if !recordsWithPhone {
             for side in Side.allCases {
                 let name = side == .left ? "left" : "right"
@@ -1089,7 +1150,15 @@ final class AppModel {
             }
             announceBattery(now)
         }
-        if let since = gpsSince, now-since > 10 { status("GPS accuracy is low.") }
+        if !recordsWithPhone, let since = gpsSince, now-since > 10 { status("GPS accuracy is low.") }
+        if recordsWithPhone, let brief = phoneBrief {
+            if now - brief.at > 90 || mode == .track || muted || paused { phoneBrief = nil }
+            else if !assistant.listening, !voice.speaking, !liftOnly || l.state == .lift,
+                    !l.stale, gpsOK, locationProblem == nil, now - gpsGoodAt <= FusionConfig().speedAge {
+                phoneBrief = nil
+                announce(brief.line)
+            }
+        }
         if let brief = pendingBrief, mode != .track, !assistant.listening, !liftOnly || l.state == .lift {
             lastBrief = Date()
             pendingBrief = nil
@@ -1241,6 +1310,10 @@ final class AppModel {
     /// One map file, or the files of a ski pack together with its alto_pack.json.
     func installMap(_ urls:[URL]) {
         guard !active,!importing,!urls.isEmpty else { return }
+        guard urls.count == 1 || urls.contains(where: { $0.lastPathComponent == MapPack.manifest }) else {
+            mapNotice = "Choose one map file at a time, or select the whole ski pack including alto_pack.json."
+            return
+        }
         importing = true
         Task {
             defer { importing = false }
@@ -1261,7 +1334,7 @@ final class AppModel {
                             switch copy.lastPathComponent {
                             case "ski_lines_at.json": map = try lines(copy)
                             case "ski_index_at.json": _ = try PisteDirectory(json:Data(contentsOf:copy))
-                            default: _ = try PMTilesFile(contentsOf:copy)
+                            default: _ = try PMTilesFile(contentsOf:copy, role:copy.lastPathComponent)
                             }
                         }
                         return (map, "Ski data \(pack.revision) installed")
@@ -1274,7 +1347,7 @@ final class AppModel {
                         guard let limit = limits[name] else { throw CocoaError(.fileReadUnknown) }
                         let read = try MapImport.install(url, as:folder.appendingPathComponent(name), limit:limit) { copy -> PisteIndex? in
                             if name.hasSuffix("json") { return try lines(copy) }
-                            _ = try PMTilesFile(contentsOf:copy); return nil
+                            _ = try PMTilesFile(contentsOf:copy, role:name); return nil
                         }
                         // a single ski file must not stay hidden behind an older pack
                         if name.hasPrefix("ski_") { MapPack.deactivate(in: folder) }
@@ -1320,12 +1393,13 @@ final class AppModel {
         voice.enter(.stopped)
         voice.onSpoken = { [weak self] text, advice in
             guard let self else { return }
-            self.offer.begin(text,drill:self.review?.drill)
+            self.offer.begin(text,drill:self.usesPhone ? nil : self.review?.drill)
             self.remember(text,advice:advice)
         }
         // no tone and no question over the speaker because the headphones are gone
         voice.onAudioReset = { [weak self] in self?.audioReset() }
         voice.onHeadphonesLost = { [weak self] in self?.assistant.finish(cancel:true) }
+        voice.onPhoneInterrupted = { [weak self] in self?.resetPhoneFeedback() }
         voice.onSpokenEnd = { [weak self] complete in self?.offer.end(completed:complete); self?.tipLog.end(completed:complete); self?.sentences += 1 }
         voice.onMarker = { [weak self] in self?.markRun() }
         voice.onMode = { [weak self] in self?.nextMode() }
@@ -1338,6 +1412,8 @@ final class AppModel {
             case .accept: self.acceptDrill()
             case .listen: self.listen()
             } }
+        ski.onPhoneTurn = { [weak self] turn, state in self?.phoneTurn(turn, state) }
+        ski.onPhoneWithdrawal = { [weak self] _ in self?.resetPhoneFeedback() }
         ski.onLive = { [weak self] l, p in self?.show(l, p) }
         ski.onSay = { [weak self] cues in self?.say(cues) }
         ski.onCoach = { [weak self] cue, moment in self?.say([cue],live:moment) }
@@ -1378,6 +1454,10 @@ final class AppModel {
         }
         ski.onLocationProblem = { [weak self] p in self?.locationProblem = p }
         ski.onGPS = { [weak self] ok in
+            if !ok, let self, self.recordsWithPhone && self.active && self.gpsOK {
+                self.resetPhoneFeedback()
+                self.voice.enter(.uncertain)
+            }
             self?.gpsOK = ok
             if ok { self?.gpsGoodAt = MosClock.now }
         }
@@ -1450,13 +1530,17 @@ final class AppModel {
         journalOnly = []; unsaved = []; journalTaken = false; closed = nil
         recordsWithPhone = chosen == .iPhone
         if recordsWithPhone && mode == .challenge { mode = .flow }      // challenges need both boots
+        phonePractice = PhonePractice()
+        phoneBrief = nil
+        phoneLast = nil
+        voice.phoneSession = recordsWithPhone
         voice.newSession()
         voice.enter(.uncertain)         // START is no proof of a standstill, the first measurement decides
         stoppedPhase = .uncertain
         rideCoach = RideCoach(); afterRun = []
         turnOrder = TurnOrder(); counted.clear(); lastRun = nil
         streak.newClock(); context = TrainingContext(); counter = RunCounter(); milestones.expire()
-        if mode != .track {
+        if mode != .track && !recordsWithPhone {
             let hour = Calendar.current.component(.hour,from: Date())
             // the morning lines talk about setting up the boots
             // it waits for the first measured standstill, because until then nobody knows whether the rider moves
@@ -1595,6 +1679,8 @@ final class AppModel {
         assistant.finish(cancel: true)
         voice.stop()
         voice.enter(stoppedPhase)
+        phoneBrief = nil
+        voice.phoneSession = false
         active = false
         source.end()
         started = nil
@@ -1747,6 +1833,12 @@ final class AppModel {
     // MARK: callbacks
 
     private func show(_ l: LiveState, _ p: TrackPoint?) {
+        if active, recordsWithPhone {
+            if l.state == .run && live.state != .run { phoneBrief = nil; phoneLast = nil }
+            if live.state != l.state || l.stale && !live.stale {
+                phonePractice.interrupt(at: l.t)
+            }
+        }
         if live.state == .run && l.state != .run {
             evenChain = 0
             flowCoach.interrupt(); streak.interrupt()
@@ -1771,8 +1863,12 @@ final class AppModel {
         guard active else { return }
         if l.state == .run && l.mountDoubt { runHadDoubt = true }
         liveAt = Date()
-        voice.follow(RideMoment(l, turn: latestTurn))      // a debrief ends here when the descent begins
-        if boarding && pendingBrief == nil && mode != .track && !assistant.listening {
+        if recordsWithPhone && (paused || l.stale || !gpsOK || locationProblem != nil || MosClock.now - gpsGoodAt > FusionConfig().speedAge) {
+            voice.enter(.uncertain)
+        } else {
+            voice.follow(RideMoment(l, turn: latestTurn))
+        }
+        if boarding && !recordsWithPhone && pendingBrief == nil && mode != .track && !assistant.listening {
             if !voice.play(.liftStarted), liveAudio, let turn = latestTurn, Date().timeIntervalSince(lastSpeech) >= 90, let tip = contextualTip(turn) {
                 lastSpeech = Date()
                 voice.say([tip])
@@ -1791,6 +1887,10 @@ final class AppModel {
     /// The line on the lock screen.
     private func showMedia(_ l: LiveState) {
         guard active && useRemote else { return }
+        if recordsWithPhone {
+            voice.media(title:"iPhone · \(l.turnsTotal) turns", mode:mode == .track ? "Track" : phoneExercise.title)
+            return
+        }
         let score = hidesScores ? "Recording" : "\(ScoreName.title) " + (l.score.map { String($0.value) } ?? "–")
         let angle = recordsWithPhone ? "iPhone" : l.stale ? "L –  R –" : "L \(Show.int(l.edgeLeft))°  R \(Show.int(l.edgeRight))°"
         voice.media(title:"\(score)  ·  \(angle)", mode:mode.rawValue)
@@ -1798,6 +1898,7 @@ final class AppModel {
 
     private func say(_ cues: [Cue], live moment: LiveMoment? = nil) {
         guard mode != .track, !assistant.listening else { return }
+        guard !recordsWithPhone else { return } // phone practice owns the live and lift messages
         for cue in cues {
             // the battery has its own warnings, see `announceBattery`
             guard cue.id != "battery", let event = VoiceEvent(cue, phone: recordsWithPhone) else { continue }
@@ -1981,7 +2082,13 @@ final class AppModel {
                 if !silent, let mark = milestones.announce(in:stoppedPhase) { announce(mark.spoken) }
             }
         }
-        else if active, mode != .track, afterRun.isEmpty { afterRun = [.runSaved] }
+        else {
+            phoneLast = PhoneRunTiming(run.summary, turns: run.turns)
+            phoneBrief = nil
+            if active, !paused, !muted, mode != .track, let text = phoneLast?.debrief(phoneExercise) {
+                phoneBrief = (text, MosClock.now)
+            }
+        }
         updateCrew()
     }
 
@@ -2048,12 +2155,21 @@ final class AppModel {
 
 extension AppModel {
     private func answer(_ intent:Ask) {
+        if usesPhone {
+            guard phoneCanChoose else { return }
+            switch intent {
+            case .symmetry, .improvement, .edging, .streak, .best, .angle:
+                announce("The iPhone coach measures turn timing."); return
+            case .trainingOff: choosePhone(nil); return
+            default: break
+            }
+        }
         let saved = savedRuns
         switch intent {
         case .edging, .beat, .musicOff, .streak: break
         default: if saved == nil { announce("I can't read your runs right now."); return }
         }
-        let runs = (saved ?? []).filter { $0.summary.countsInTotals }.sorted { $0.start > $1.start }
+        let runs = (saved ?? []).filter { $0.summary.countsInTotals && (!usesPhone || $0.summary.phone != nil && $0.summary.phone?.manual != true) }.sorted { $0.start > $1.start }
         let cal = Calendar.current
         let today = runs.filter { cal.isDateInToday($0.shownStart) }
         let vertical = Int(today.reduce(0.0){ $0+$1.descent })

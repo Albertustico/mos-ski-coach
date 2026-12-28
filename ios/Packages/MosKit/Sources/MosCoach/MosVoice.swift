@@ -44,6 +44,11 @@ public final class MosVoice: NSObject {
         onSpokenEnd?(complete)
     }
     public var onHeadphonesLost: (() -> Void)?
+    public var phoneSession = false
+    public var onPhoneInterrupted: (() -> Void)?
+    public var hasPrivateOutput: Bool {
+        !waitsForHeadphones && Self.isPrivate(AVAudioSession.sharedInstance().currentRoute)
+    }
     /// The media services were started again: the beat is off now.
     public var onAudioReset: (() -> Void)?
     public var onMarker: (() -> Void)?
@@ -85,7 +90,7 @@ public final class MosVoice: NSObject {
     public func newSession() {
         history = RecentCueHistory()
         nameDue = true; addressed = nil
-        headphonesBack()
+        if Self.isPrivate(AVAudioSession.sharedInstance().currentRoute) { headphonesBack() }
     }
     public func contextual(_ themes:[String])->Cue? {
         for theme in themes.shuffled() {
@@ -371,6 +376,7 @@ public final class MosVoice: NSObject {
         generation += 1
         let g = generation
         sentenceEnds()
+        if phoneSession && gate.phase == .ride && !hasPrivateOutput { rest = [] }
         if !gate.mayStart(now) { rest = [] }        // getting the audio took too long
         guard !rest.isEmpty else {
             if let ticket = gate.active?.ticket {
@@ -534,6 +540,7 @@ public final class MosVoice: NSObject {
     /// Nothing is repeated after a call: it was about a turn or a lift ride that is long over.
     private func interrupted(_ began: Bool) {
         if began {
+            if phoneSession { onPhoneInterrupted?() }
             endBeat()
             mix.blocked = true
             perform(gate.hold(.interruption, now: now))
@@ -547,6 +554,7 @@ public final class MosVoice: NSObject {
 
     private func routeChanged(lostHeadphones: Bool) {
         let here = Self.isPrivate(AVAudioSession.sharedInstance().currentRoute)
+        if phoneSession && lostHeadphones { onPhoneInterrupted?() }
         if lostHeadphones && !here {
             waitsForHeadphones = true
             endBeat()
@@ -568,6 +576,7 @@ public final class MosVoice: NSObject {
     }
 
     private func rebuild() {
+        if phoneSession { onPhoneInterrupted?() }
         silence()
         _ = gate.cancel()
         speaking = false

@@ -449,6 +449,15 @@
   "summit": "Summit"
  },
  "sentences": {
+  "Eight steady turns.": "Acht gleichmäßige Schwünge.",
+  "Turn times varied.": "Die Schwünge waren unterschiedlich lang.",
+  "Four even pairs.": "Vier gleichmäßige Schwungpaare.",
+  "Pair timing varied.": "Die Schwungpaare waren unterschiedlich lang.",
+  "On your next run, count one beat per turn when the slope allows.": "Wenn die Piste es zulässt, zähle bei der nächsten Abfahrt einen Takt pro Schwung.",
+  "On your next run, count one, two at a comfortable pace.": "Zähle bei der nächsten Abfahrt eins, zwei in deinem Wohlfühltempo.",
+  "No complete set of eight turns yet.": "Noch keine vollständige Folge von acht Schwüngen.",
+  "Steady eight selected.": "Acht gleichmäßige Schwünge ausgewählt.",
+  "The iPhone coach measures turn timing.": "Der iPhone-Coach misst die Schwungdauer.",
   "{name} selected.": "{name} ausgewählt.",
   "Connect both boot sensors for this focus.": "Verbinde für diesen Schwerpunkt beide Schuhsensoren.",
   "Focus selected.": "Schwerpunkt ausgewählt.",

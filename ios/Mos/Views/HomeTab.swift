@@ -41,6 +41,7 @@ struct HomeTab: View {
                     Section {
                         VStack(spacing: 15) {
                             hero
+                            if model.usesPhone { PhoneComparison(runs: season) }
                             if season.isEmpty { empty }
                             ForEach(months) { month in card(month) }
                             if !season.isEmpty {
@@ -68,14 +69,14 @@ struct HomeTab: View {
             NavigationLink(value: Route.profile) {
                 HStack(spacing: 14) {
                     RiderPortrait(size: 58).overlay(alignment: .bottomTrailing) {
-                        Text(index.best.map { String($0.iq) } ?? "--").font(MosFont.of(12, .medium)).monospacedDigit().foregroundStyle(GradientText.color(contrast))
+                        if !model.usesPhone { Text(index.best.map { String($0.iq) } ?? "--").font(MosFont.of(12, .medium)).monospacedDigit().foregroundStyle(GradientText.color(contrast))
                             .frame(width: 37, height: 37)
                             .background(LinearGradient(colors: [Color(hex: 0x7F8BE8), MosColor.glacier], startPoint: .top, endPoint: .bottom), in: Circle())
-                            .overlay(Circle().stroke(MosColor.background, lineWidth: 1.5)).offset(x: 11, y: 3)
+                            .overlay(Circle().stroke(MosColor.background, lineWidth: 1.5)).offset(x: 11, y: 3) }
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(model.riderName).font(MosFont.of(20, .medium)).lineLimit(1).minimumScaleFactor(0.7)
-                        Caps(index.best.map { "Best in \($0.discipline.rawValue)" } ?? "No score yet", size: 12)
+                        Caps(model.usesPhone ? "iPhone" : index.best.map { "Best in \($0.discipline.rawValue)" } ?? "No score yet", size: 12)
                     }.padding(.leading, 8)
                 }
             }.accessibilityHint("Opens your profile")
@@ -116,7 +117,16 @@ struct HomeTab: View {
                 .padding(.trailing, 10).accessibilityHidden(true)
         }.contentShape(Rectangle())
         return VStack(alignment: .leading, spacing: 14) {
-            if let best { NavigationLink(value: best.route) { banner }.accessibilityHint("Opens the segment") } else { banner }
+            if model.usesPhone {
+                HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Caps("Season · all recordings", size: 12, color: GradientText.color(contrast))
+                        Text(Show.distance(counted.reduce(0.0) { $0 + $1.distance })).font(MosFont.of(34, .medium)).foregroundStyle(GradientText.color(contrast))
+                    }
+                    Spacer()
+                    Image(systemName: "figure.skiing.downhill").font(.system(size: 48, weight: .light)).foregroundStyle(.white)
+                }.padding(.horizontal, 10)
+            } else if let best { NavigationLink(value: best.route) { banner }.accessibilityHint("Opens the segment") } else { banner }
             HStack {
                 StatLink(title: "Days", value: counted.isEmpty ? "--" : String(days), route: .season(year, .runs), strong: true)
                 StatLink(title: "Turns", value: Show.turns(counted.reduce(0) { $0 + $1.turnCount }), route: .season(year, .turns), strong: true)

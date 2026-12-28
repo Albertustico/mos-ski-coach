@@ -49,7 +49,10 @@ struct SkiScreen: View {
                 if UserDefaults.standard.string(forKey: "review") == "90" { tall = true }
                 #endif
             }
-            .fullScreenCover(isPresented: page(.modes)) { ModePicker(report: SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline)) }
+            .fullScreenCover(isPresented: page(.modes)) {
+                if model.usesPhone { PhoneOptions() }
+                else { ModePicker(report: SkillReport(newestFirst: index.segments(SeasonIndex.year(of: Date())), discipline: model.discipline)) }
+            }
             .fullScreenCover(isPresented: page(.focus)) { FocusPicker(index: index) }
             .sheet(item: Binding(get: { sheet == .modes || sheet == .focus ? nil : sheet }, set: { sheet = $0 })) { item in
                 switch item {
@@ -112,7 +115,7 @@ struct SkiScreen: View {
                     .accessibilityLabel(model.active ? "Film with live values" : "Video studio")
                 Menu {
                     Button("Live cockpit", systemImage: "gauge.with.needle") { sheet = .cockpit }
-                    Button("Training and challenges", systemImage: "medal") { sheet = .programs }
+                    Button(model.usesPhone ? "Timing exercises" : "Training and challenges", systemImage: "medal") { sheet = model.usesPhone ? .modes : .programs }
                     Button("Audio coaching", systemImage: "waveform") { leave(.audio) }
                     Button(model.muted ? "Unmute coach" : "Mute coach", systemImage: model.muted ? "speaker.wave.2" : "speaker.slash") { model.muted.toggle() }
                     FocusModeButton()
@@ -122,10 +125,14 @@ struct SkiScreen: View {
                 Button { leave(.hardware) } label: { equipment }.accessibilityLabel("Equipment, " + SensorPair.status(model))
             }
             HStack(spacing: 8) {
+                if model.usesPhone {
+                    pill(model.mode == .track ? "Track · iPhone" : model.phoneExercise.title) { sheet = .modes }
+                } else {
                 pill(model.mode.menuTitle, mode: model.mode) { sheet = .modes }
                 if model.mode == .pro { pill(model.discipline.rawValue, discipline: model.discipline) { sheet = .focus }.frame(width: 125) }
                 if model.mode == .active { pill(model.axis?.rawValue.capitalized ?? "Recommended") { sheet = .metric }.frame(width: 125) }
                 if model.mode == .monitor { pill(model.monitorIQ ? ScoreName.title : model.metric.label) { sheet = .metric }.frame(width: 125) }
+                }
             }
         }
         .padding(.horizontal, 14).padding(.top, 21).padding(.bottom, 20)
@@ -169,6 +176,7 @@ struct SkiScreen: View {
 
     /// The focus of the current mode, as in its header pill. Modes without a focus have none.
     private var focus: (text: String, sheet: Sheet)? {
+        if model.usesPhone { return nil }
         switch model.mode {
         case .pro: return (model.discipline.rawValue, .focus)
         case .active: return (model.focusMetric?.label ?? model.axis?.rawValue.capitalized ?? "Recommended", .metric)
@@ -260,6 +268,9 @@ struct SkiScreen: View {
                     if let problem = model.problem ?? (model.usesPhone ? nil : model.sensorProblem ?? (model.active ? model.batteryNotice : nil)) {
                         Text(problem).font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    if model.active && !model.paused && model.usesPhone && !model.gpsOK {
+                        Text("Waiting for precise GPS. Live timing is paused.").font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning)
+                    }
                     if model.active && !model.paused && model.usesPhone && model.live.stale {
                         Text("No motion data from the iPhone. Turns are not detected.").font(MosFont.of(13, .medium)).foregroundStyle(MosColor.warning).frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -325,7 +336,7 @@ private struct LiveNumbers: View {
             }
             Stat(title: "Turns", value: String(model.live.turnsTotal))
             Stat(title: "Vert", value: Show.height(model.live.descent))
-            Stat(title: "Speed", value: (model.paused ? nil : model.live.knownSpeed).map { Show.speed($0) } ?? "--")
+            Stat(title: "Speed", value: (model.paused || model.usesPhone && !model.gpsOK ? nil : model.live.knownSpeed).map { Show.speed($0) } ?? "--")
         }.padding(.horizontal, 20).frame(minHeight: 62).background(MosColor.tile, in: Capsule())
     }
 }

@@ -86,7 +86,20 @@ struct RootView: View {
             switch tab {
             case .home: HomeTab(runs: runs, index: index, path: $path).scoreCurtain(.tab)
             case .coaching:
-                CoachingTab(entries: index.entries(SeasonIndex.year(of: Date())), lesson: $lesson) { tab = .ski }
+                if model.usesPhone {
+                    NavigationStack {
+                        ScrollView {
+                            VStack(spacing: 16) {
+                                PhoneCoach()
+                                Button("OPEN SKI") { tab = .ski }.buttonStyle(MainPillStyle())
+                                if !model.hidesScores { PhoneComparison(runs: runs) }
+                            }.padding(16).frame(maxWidth: 620)
+                        }.navigationTitle("Coach")
+                        .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
+                    }
+                } else {
+                    CoachingTab(entries: index.entries(SeasonIndex.year(of: Date())), lesson: $lesson) { tab = .ski }
+                }
             case .ski:
                 SkiScreen(index: index, start: skiStart) { page in
                     skiStart = .none
