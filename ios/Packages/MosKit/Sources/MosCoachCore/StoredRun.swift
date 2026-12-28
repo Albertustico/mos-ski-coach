@@ -77,7 +77,11 @@ public enum StoredRun {
         case .object(let o):
             var result = [String: JSONValue]()
             for (key, item) in o {
-                if let r = repaired(item, blank?[key]) { result[key] = r } else if blank == nil { return nil }
+                // Keep the source marker on writes AND imported summaries. All fields of
+                // PhoneSummary are optional. A null phone object is still no phone.
+                var fallback = blank?[key]
+                if key == "phone", case .object = item { fallback = .object([:]) }
+                if let r = repaired(item, fallback) { result[key] = r } else if blank == nil { return nil }
             }
             return .object(result)
         default: return v

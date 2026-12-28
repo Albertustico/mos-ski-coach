@@ -27,9 +27,9 @@ final class DataTransferTests: XCTestCase {
         return TransferRun(session: "1", sessionStart: day, sessionEnd: nil, number: 1, start: day.addingTimeInterval(t), end: day.addingTimeInterval(t + 60), summary: f.summary,
                            stored: StoredRun.data(f.summary, id: id), track: StoredRun.data(f.track), turns: f.turns.map(TransferRun.Turn.init))
     }
-    private func backup(_ name: String = "a", runs: [TransferRun], version: Int = 1, more: (BackupFile.Writer) throws -> Void = { _ in }) throws -> URL {
+    private func backup(_ name: String = "a", runs: [TransferRun], version: Int = 1, created: Date? = nil, more: (BackupFile.Writer) throws -> Void = { _ in }) throws -> URL {
         let url = file(name), w = try BackupFile.Writer(url), e = PropertyListEncoder()
-        var h = DataTransfer.Header(created: day)
+        var h = DataTransfer.Header(created: created ?? day)
         h.version = version
         try w.add(.header, e.encode(h))
         for r in runs { try w.add(.run, e.encode(r)) }
@@ -42,6 +42,25 @@ final class DataTransferTests: XCTestCase {
     }
 
     // MARK: the backup
+
+    func testNewestMetadataPerFieldRegardlessOfSelectionOrder() throws {
+        let old = try backup("old", runs: [run(0)]) {
+            try $0.add(.settings, SettingsTransfer.data(["name": "old"]))
+            try $0.add(.coach, Data([1]))
+            try $0.add(.notes, Data([2]))
+        }
+        let new = try backup("new", runs: [run(600)], created: day.addingTimeInterval(60)) {
+            try $0.add(.settings, SettingsTransfer.data(["name": "new"]))
+            try $0.add(.coach, Data([3]))
+        }
+        for urls in [[old, new], [new, old]] {
+            let t = try DataTransfer(urls)
+            XCTAssertEqual(SettingsTransfer.read(try XCTUnwrap(t.settings))?["name"] as? String, "new")
+            XCTAssertEqual(t.coach, Data([3]))
+            XCTAssertEqual(t.notes, Data([2]))
+            XCTAssertEqual(t.runs.count, 2)
+        }
+    }
 
     func testABackupIsReadCompletely() throws {
         let runs = [run(0), run(600)]

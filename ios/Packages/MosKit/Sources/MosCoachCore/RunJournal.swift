@@ -88,15 +88,35 @@ public final class RunJournal {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Piste-v1.sqlite")
     }
 
-    public init(_ url: URL = RunJournal.url) throws {
+    public init(_ url: URL = RunJournal.url, rebuilding: Bool = false) throws {
         file = url
         isCopy = false
         encoder.outputFormat = .binary
+        if rebuilding {
+            // Validate before opening a writer. Damaged or missing history must never
+            // become an empty substitute, including if the path disappears after validation.
+            _ = try Self.historyForRebuild(url)
+            try check(sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil))
+            sqlite3_busy_timeout(db, 500)
+            try sql("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")
+            return
+        }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         do { try open() } catch let e as SQLError where e.isDamage {
             try setAside()
             try open()
         }
+    }
+
+    /// Database reconstruction must never replace a missing or damaged history with a new file.
+    public static func historyForRebuild(_ url: URL = RunJournal.url) throws -> RunJournal {
+        try check(url)
+        let journal = try RunJournal(reading: url)
+        var found = false
+        try journal.query("SELECT 1 FROM log WHERE kind IN ('phone','boots','run') LIMIT 1") { _ in found = true }
+        guard found else { throw CocoaError(.fileReadCorruptFile) }
+        _ = try journal.deletedRuns()
+        return journal
     }
 
     /// A copy from another iPhone, only for reading: no table is made in it, and a damaged one is not set aside.
@@ -293,8 +313,8 @@ public final class RunJournal {
         let decoder = PropertyListDecoder()
         var gone = [RunMark]()
         try query("SELECT payload FROM log WHERE kind='gone'") { s in
-            guard let bytes = sqlite3_column_blob(s, 0) else { return }
-            if let m = try? decoder.decode(RunMark.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(s, 0)))) { gone.append(m) }
+            guard let bytes = sqlite3_column_blob(s, 0) else { throw CocoaError(.fileReadCorruptFile) }
+            gone.append(try decoder.decode(RunMark.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(s, 0)))))
         }
         return gone
     }
@@ -374,13 +394,13 @@ public final class RunJournal {
 
     /// Return the unindexed tail. An interrupted recording never receives a technique score.
     /// Damaged records are passed over and counted in `unreadable`.
-    public func recover() throws -> [Entry] {
+    public func recover(strict: Bool = false) throws -> [Entry] {
         unreadable = 0
         unfinished = []
         var records = [(id: Int64, kind: String)](), damaged = false
         /// nil if the pages of the file are damaged; any other error, for example a locked file, is passed on.
         func reading<T>(_ f: () throws -> T) throws -> T? {
-            do { return try f() } catch let e as SQLError where e.isDamage { damaged = true; return nil }
+            do { return try f() } catch let e as SQLError where e.isDamage && !strict { damaged = true; return nil }
         }
         var after: Int64 = 0
         try reading { try query("SELECT COALESCE(max(id),0) FROM log WHERE kind='end'") { after = sqlite3_column_int64($0, 0) } }
@@ -463,7 +483,10 @@ public final class RunJournal {
 
         var gone = [Int64]()
         try reading { try query("SELECT id FROM log WHERE kind='gone'") { gone.append(sqlite3_column_int64($0, 0)) } }
-        let deleted = try gone.compactMap { try read(RunMark.self, $0) }
+        let deleted = try gone.map { id -> RunMark in
+            guard let mark = try read(RunMark.self, id) else { throw CocoaError(.fileReadCorruptFile) }
+            return mark
+        }
         func isDeleted(_ e: Entry) -> Bool { e.isAmong(deleted) }
         entries.removeAll(where: isDeleted)
         rebuilt = damaged ? [] : loose.filter { !isDeleted($0) }
@@ -475,7 +498,7 @@ public final class RunJournal {
             try open()
             for d in deleted { waiting.append(("gone", try encoder.encode(d))) }
             for e in entries {
-                waiting.append(("boots", try encoder.encode([e.epoch])))
+                waiting.append((e.run.summary.phone == nil ? "boots" : "phone", try encoder.encode([e.epoch])))
                 waiting.append(("run", try encoder.encode(e)))
             }
             try write()
@@ -490,14 +513,14 @@ public final class RunJournal {
 
     /// The records of all finished runs of all days, the oldest first, for a database that has to be made again. Read them one after
     /// the other with `finishedRun`: a season does not fit into memory. `recording` is the same for the runs between START and STOP.
-    public func finishedRuns() throws -> [(recording: Int64, record: Int64)] {
+    public func finishedRuns(strict: Bool = false) throws -> [(recording: Int64, record: Int64)] {
         var found = [(recording: Int64, record: Int64)](), recording: Int64 = 0
         do {
             try query("SELECT id,kind FROM log WHERE kind IN ('run','boots','phone') ORDER BY id") { s in
                 let id = sqlite3_column_int64(s, 0)
                 if sqlite3_column_text(s, 1).map({ String(cString: $0) }) == "run" { found.append((recording, id)) } else { recording = id }
             }
-        } catch let e as SQLError where e.isDamage {}
+        } catch let e as SQLError where e.isDamage && !strict {}
         return found
     }
 
@@ -540,6 +563,13 @@ public final class RunJournal {
         sqlite3_finalize(stmt)
         stmt = nil
         guard sqlite3_prepare_v2(db, "SELECT id,kind,payload FROM log LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { throw BackupFile.Problem.notABackup }
+    }
+
+    /// For rebuilding the database. Only a verified deletion can be skipped as success.
+    /// Load deletedRuns first. A broken deletion history must stop the entire rebuild.
+    public func rebuilding(_ record: Int64, excluding deleted: [RunMark]) throws -> Entry? {
+        let entry = try PropertyListDecoder().decode(Entry.self, from: payload(record))
+        return entry.isAmong(deleted) ? nil : entry
     }
 
     /// nil if the record is damaged or the rider has deleted the run.

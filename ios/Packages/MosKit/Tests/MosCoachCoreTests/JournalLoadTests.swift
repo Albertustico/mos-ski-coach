@@ -190,6 +190,15 @@ final class JournalLoadTests: XCTestCase {
 
     // MARK: a database that is damaged
 
+    func testRebuildWillNotCreateOrReplaceHistory() throws {
+        XCTAssertThrowsError(try RunJournal(url, rebuilding: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let broken = Data([1, 2, 3])
+        try broken.write(to: url)
+        XCTAssertThrowsError(try RunJournal(url, rebuilding: true))
+        XCTAssertEqual(try Data(contentsOf: url), broken)
+    }
+
     func testEveryRunOfTheSeasonIsStillInTheJournal() throws {
         let ids = (0..<30).map { _ in UUID() }
         do {
@@ -225,6 +234,19 @@ final class JournalLoadTests: XCTestCase {
         XCTAssertEqual(all.last?.mark.start, found[0].mark.start)
         try next.forget(RunMark(id: UUID(), start: found[0].mark.start, end: found[0].mark.end))
         XCTAssertEqual(try j.finishedRuns().compactMap { try j.finishedRun($0.record) }.count, 29)
+        let history = try RunJournal(reading: url)
+        let deleted = try history.deletedRuns()
+        let strict = try history.finishedRuns(strict: true)
+        XCTAssertEqual(try strict.compactMap { try history.rebuilding($0.record, excluding: deleted) }.count, 29)
+        XCTAssertThrowsError(try history.rebuilding(-1, excluding: deleted))
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "UPDATE log SET payload=x'01' WHERE kind='gone'", nil, nil, nil), SQLITE_OK)
+        XCTAssertThrowsError(try history.deletedRuns())
+        XCTAssertThrowsError(try RunJournal.historyForRebuild(url))
+        XCTAssertThrowsError(try RunJournal(url, rebuilding: true))
+        XCTAssertThrowsError(try j.recover(strict: true))
     }
 
     /// Found again before the end mark was written: no second record of the same run.

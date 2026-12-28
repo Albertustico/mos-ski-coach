@@ -201,6 +201,7 @@ public struct DataTransfer: Sendable {
         func add(_ r: TransferRun) { entries.append(.init(source: number, run: .init(r.mark, turns: r.turnCount), isComplete: !r.track.isEmpty || !r.turns.isEmpty)) }
         if case .backup(let url) = source {
             var first = true, header = false
+            var sourceSettings: Data?, sourceCoach: Data?, sourceNotes: Data?
             let decoder = PropertyListDecoder()
             try BackupFile.read(url) { kind, data in
                 if first {
@@ -213,15 +214,19 @@ public struct DataTransfer: Sendable {
                 case .run:
                     guard let r = try? decoder.decode(TransferRun.self, from: data) else { throw BackupFile.Problem.damaged }
                     add(r)
-                case .settings: guard SettingsTransfer.read(data) != nil else { throw BackupFile.Problem.damaged }; settings = data
-                case .coach: coach = data
-                case .notes: notes = data
+                case .settings: guard SettingsTransfer.read(data) != nil else { throw BackupFile.Problem.damaged }; sourceSettings = data
+                case .coach: sourceCoach = data
+                case .notes: sourceNotes = data
                 case .photo: photos += 1
                 case .track: tracks += 1
                 case .header, .end: break
                 }
             }
             guard header else { throw BackupFile.Problem.damaged }
+            // Sources are newest first. Keep last-record semantics within a single file.
+            settings = settings ?? sourceSettings
+            coach = coach ?? sourceCoach
+            notes = notes ?? sourceNotes
         } else {
             unreadable += try each(source) { r, _ in add(r) }
         }

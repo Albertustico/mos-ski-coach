@@ -44,6 +44,20 @@ final class StoredRunTests: XCTestCase {
         XCTAssertNil(m.reliable)
     }
 
+    func testDamagedPhoneRhythmKeepsSourceAndManualFlag() throws {
+        var summary = RunSummary(), phone = PhoneSummary()
+        phone.manual = true
+        phone.leftSeconds = 1.7
+        phone.rhythm = .nan
+        summary.phone = phone
+        let restored = try JSONDecoder().decode(RunSummary.self, from: StoredRun.data(summary))
+        XCTAssertEqual(restored.hasGap, true)
+        XCTAssertEqual(restored.phone?.manual, true)
+        XCTAssertEqual(restored.phone?.leftSeconds, 1.7)
+        XCTAssertNil(restored.phone?.rhythm)
+        XCTAssertNil(restored.altoIQ)
+    }
+
     func testOneBrokenNumberDoesNotEraseTheRun() throws {
         var s = RunSummary()
         s.turnCount = 12; s.maxEdge = 50; s.topSpeed = 14; s.medianEdge = .nan

@@ -547,10 +547,19 @@ final class AppModel {
     @ObservationIgnored private var restoringRuns = false
     private func restoreRuns() async {
         do {
-            let journal = try RunJournal()
+            let journal = try RunJournal.historyForRebuild()
             var known = try store.context.fetch(FetchDescriptor<Run>()).map(\.mark), sessions = [Int64:Session](), count = 0
-            for (recording,record) in try journal.finishedRuns() {
-                guard let entry = try journal.finishedRun(record) else { continue }
+            let deleted = try journal.deletedRuns()
+            var unreadable = 0
+            for (recording,record) in try journal.finishedRuns(strict: true) {
+                let entry: RunJournal.Entry
+                do {
+                    guard let checked = try journal.rebuilding(record, excluding: deleted) else { continue }
+                    entry = checked
+                } catch is DecodingError {
+                    unreadable += 1
+                    continue
+                }
                 let mark = entry.mark
                 if entry.isAmong(known) { continue }
                 guard let s = store.restore(entry.run,id:entry.id ?? UUID(),start:mark.start,end:mark.end,zone:entry.zone,into:sessions[recording]) else {
@@ -561,6 +570,10 @@ final class AppModel {
                 count += 1
                 await Task.yield()          // a season takes a while, and the app has to stay usable
             }
+            guard unreadable == 0 else {
+                notice = "Restored \(count) runs. \(unreadable) journal records are unreadable. Recovery remains incomplete."
+                return
+            }
             store.restored()
             updateCrew()
             notice = "The run database was damaged. \(count) \(count == 1 ? "run was" : "runs were") restored from the journal. The damaged file is kept."
@@ -570,8 +583,10 @@ final class AppModel {
     private func recover() -> Bool {
         guard !store.isTemporary else { return false }
         do {
-            let journal = try RunJournal()
-            let entries = try journal.recover()
+            // The normal writer can create an empty log or set a damaged log aside.
+            // Neither is a valid source of history for a newly rebuilt database.
+            let journal = try RunJournal(rebuilding: store.isRebuilt)
+            let entries = try journal.recover(strict: store.isRebuilt)
             // behind the runs from below, so that it finds them in the database
             defer { if store.isRebuilt, !restoringRuns { restoringRuns = true; Task { await restoreRuns(); restoringRuns = false } } }
             guard !entries.isEmpty else { return true }
@@ -623,7 +638,7 @@ final class AppModel {
     private func beginStorage(phone: Bool, at now: Date, secured: Bool) -> (journal: RunJournal, session: Session?)? {
         let zone = TimeZone.current.identifier
         func journal() throws -> RunJournal {
-            let journal = try RunJournal()
+            let journal = try RunJournal(rebuilding: store.isRebuilt)
             try journal.begin(epoch:MosClock.date(0),phone:phone,zone:zone)
             return journal
         }
@@ -664,7 +679,7 @@ final class AppModel {
         // the next START brings what is missing from the journal into the database first
         if journalTaken, storage.isSound {
             do {
-                try RunJournal().flush(end:true)
+                try RunJournal(rebuilding: store.isRebuilt).flush(end:true)
                 lastCue = "Ski day saved. Find your runs under Activity."
                 voice.play(.sessionSaved, otherwise: "Ski day saved. Find your runs under Activity.")
             } catch { storage.report(.recovery) }
@@ -1678,7 +1693,7 @@ final class AppModel {
     /// Writes a run into the journal, from where it reaches the database later.
     private func secure(_ f: FinishedRun, id: UUID) -> Bool {
         do {
-            let journal = try RunJournal()
+            let journal = try RunJournal(rebuilding: store.isRebuilt)
             try journal.begin(epoch: MosClock.date(0), phone: f.summary.phone != nil, zone: recordingZone)
             try journal.flush(run: f, epoch: MosClock.date(0), id: id)
             storage.report(.recovery)
