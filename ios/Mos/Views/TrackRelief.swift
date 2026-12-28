@@ -6,6 +6,7 @@ import SwiftUI
 struct TrackRelief: View {
     let points: [TrackPoint]
     let shown: Int
+    var showCursor = true
     let speed: Bool
     /// Highlighted part of the track, in track time.
     var section: ClosedRange<Double>?
@@ -110,8 +111,9 @@ struct TrackRelief: View {
             context.stroke(Path(ellipseIn: CGRect(x: p.x - 10, y: p.y - 10, width: 20, height: 20)), with: .color(MosColor.iceBlue), lineWidth: 1.5)
             context.draw(Text("\(mark.turn + 1)").font(MosFont.of(10, .semibold)).foregroundColor(MosColor.text), at: p)
         }
-        for (row, color) in [(current, MosColor.text), (tapped ?? -1, MosColor.iceBlue)] {
-            guard points.indices.contains(row), let p = shape.places[...row].last(where: { $0 != nil })?.map(screen) else { continue }
+        for (row, color) in [(showCursor ? current : -1, MosColor.text), (tapped ?? -1, MosColor.iceBlue)] {
+            guard points.indices.contains(row), shape.stretches[row] != nil,
+                  let p = shape.places[row].map(screen) else { continue }
             context.fill(Path(ellipseIn: CGRect(x: p.x - 8, y: p.y - 8, width: 16, height: 16)), with: .color(MosColor.card))
             context.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(color))
         }

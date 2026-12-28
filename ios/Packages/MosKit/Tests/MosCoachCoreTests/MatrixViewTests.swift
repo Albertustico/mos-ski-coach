@@ -203,6 +203,16 @@ final class MatrixViewTests: XCTestCase {
         let line = [ImportedTrack.Point(lat: 47, lon: 12), .init(lat: 47.1, lon: 12)]
         let first = ImportedTrack(name: "a", date: Date(timeIntervalSince1970: 1), segments: [line])
         try store.add(first)
+        var conflict = first
+        conflict.segments[0][0].lat = 48
+        XCTAssertThrowsError(try store.add(conflict))
+        XCTAssertEqual(store.all(), [first])
+        XCTAssertThrowsError(try store.add(ImportedTrack(name: "bad", date: nil, segments: [[]])))
+        let corrupt = folder.appendingPathComponent(UUID().uuidString + ".json")
+        try Data("broken".utf8).write(to: corrupt)
+        conflict.id = try XCTUnwrap(UUID(uuidString: corrupt.deletingPathExtension().lastPathComponent))
+        XCTAssertThrowsError(try store.add(conflict))
+        XCTAssertEqual(try Data(contentsOf: corrupt), Data("broken".utf8))
         XCTAssertThrowsError(try store.add(ImportedTrack(name: "again", date: nil, segments: [line]))) { XCTAssertEqual($0 as? ImportedTracks.Refusal, .known) }
         try Data("broken".utf8).write(to: folder.appendingPathComponent("x.json"))
         XCTAssertEqual(store.all(), [first])

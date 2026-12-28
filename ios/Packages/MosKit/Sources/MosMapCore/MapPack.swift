@@ -42,10 +42,29 @@ public struct MapPack: Codable, Equatable, Sendable {
         return folder(maps).appendingPathComponent(name, isDirectory: true)
     }
 
+    // Older installs contain exactly three members. New folders have a reserved prefix
+    // (legacy revisions could not contain "_") so a lost manifest cannot turn them into legacy.
+    private static let installedPrefix = "v1_"
+    private static func expectedSizes(_ folder: URL) -> [String: Int]? {
+        guard folder.lastPathComponent.hasPrefix(installedPrefix) else { return [:] }
+        let url = folder.appendingPathComponent(manifest)
+        guard let data = try? Data(contentsOf: url), let pack = try? read(data) else { return nil }
+        return Dictionary(uniqueKeysWithValues: pack.files.map { ($0.name, $0.size) })
+    }
+
     /// A file of the active pack, nil without one.
     public static func file(_ name: String, in maps: URL) -> URL? {
-        guard let url = activeFolder(maps)?.appendingPathComponent(name), FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
+        guard names.contains(name), let folder = activeFolder(maps),
+              let expected = expectedSizes(folder) else { return nil }
+        // Reject the whole pack if a file vanished or shrank. The expensive hash
+        // check is performed at installation, not at every map style change.
+        for member in names {
+            let item = folder.appendingPathComponent(member)
+            guard let info = try? item.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  info.isRegularFile == true, let size = info.fileSize, size > 0,
+                  expected[member].map({ $0 == size }) ?? true else { return nil }
+        }
+        return folder.appendingPathComponent(name)
     }
 
     /// Back to the maps of the app, for an import of a single file that would otherwise stay hidden behind the pack.
@@ -61,7 +80,7 @@ public struct MapPack: Codable, Equatable, Sendable {
         let pack = try read(Data(contentsOf: list))
         let root = folder(maps)
         // a new folder every time, so nothing that is in use is written to
-        let name = pack.revision + "-" + UUID().uuidString.prefix(8)
+        let name = installedPrefix + pack.revision + "-" + UUID().uuidString.prefix(8)
         let new = root.appendingPathComponent(name, isDirectory: true)
         try fm.createDirectory(at: new, withIntermediateDirectories: true)
         var done = false
@@ -75,6 +94,8 @@ public struct MapPack: Codable, Equatable, Sendable {
             do { try check(copy) } catch { throw Problem.damaged(file.name) }
             try Task.checkCancellation()
         }
+        try JSONEncoder().encode(pack).write(to: new.appendingPathComponent(manifest))
+        try Task.checkCancellation()
         let old = activeFolder(maps)
         try Data(name.utf8).write(to: pointer(maps), options: .atomic)     // the one step that switches
         done = true

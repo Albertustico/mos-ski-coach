@@ -47,11 +47,38 @@ public struct PMTilesFile: Equatable, Sendable {
               west >= -180, east <= 180, south >= -90, north <= 90 else { throw Problem.notAMap }
     }
 
-    public init(contentsOf url: URL) throws {
+    // Layer names used by maps/mos_style.json. A valid vector archive can still serve the wrong role.
+    static func fits(_ role: String, _ layers: Set<String>) -> Bool {
+        let needed: Set<String>
+        switch role {
+        case "ski_at.pmtiles", "ski_alps.pmtiles": needed = ["runs", "lifts", "ski_areas"]
+        case "contours_at.pmtiles", "contours_skiwelt.pmtiles": needed = ["contours"]
+        case "at_base.pmtiles", "skiwelt_base.pmtiles": needed = ["landcover", "landuse", "places", "water", "roads", "boundaries", "pois", "buildings"]
+        default: return false
+        }
+        return needed.isSubset(of: layers)
+    }
+
+    public init(contentsOf url: URL, role: String? = nil) throws {
         guard let file = try? FileHandle(forReadingFrom: url), let size = try? file.seekToEnd() else { throw Problem.unreadable }
         defer { try? file.close() }
         try file.seek(toOffset: 0)
-        try self.init(header: file.read(upToCount: Self.headerLength) ?? Data(), size: Int(size))
+        let header = try file.read(upToCount: Self.headerLength) ?? Data()
+        try self.init(header: header, size: Int(size))
+        if let role {
+            func u64(_ i: Int) -> UInt64 { header.dropFirst(i).prefix(8).reversed().reduce(0) { ($0 << 8) | UInt64($1) } }
+            let count = u64(32)
+            guard count > 0, count <= UInt64(Self.rootRoom) else { throw Problem.damaged }
+            try file.seek(toOffset: u64(24))
+            struct Metadata: Decodable {
+                struct Layer: Decodable { let id: String }
+                let vector_layers: [Layer]
+            }
+            guard let stored = try file.read(upToCount: Int(count)), stored.count == Int(count),
+                  let bytes = rootIsGzip ? Gzip.unpack(stored, limit: Self.rootRoom) : stored,
+                  let info = try? JSONDecoder().decode(Metadata.self, from: bytes),
+                  Self.fits(role, Set(info.vector_layers.map(\.id))) else { throw Problem.wrongTiles }
+        }
         try file.seek(toOffset: UInt64(root.lowerBound))
         guard let stored = try file.read(upToCount: root.count), stored.count == root.count,
               let directory = rootIsGzip ? Gzip.unpack(stored, limit: Self.rootRoom) : stored, isDirectory([UInt8](directory)) else { throw Problem.damaged }

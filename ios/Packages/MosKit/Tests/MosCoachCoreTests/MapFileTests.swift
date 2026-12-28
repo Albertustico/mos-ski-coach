@@ -17,6 +17,22 @@ final class MapFileTests: XCTestCase {
         XCTAssertFalse(try PMTilesFile(contentsOf: maps.appendingPathComponent("skiwelt_base.pmtiles")).covers(lat: 45.9, lon: 7.7))
     }
 
+    func testWrongLayerRoleCannotReplaceAnotherMap() throws {
+        let pairs = [("ski_at", "ski_alps"), ("contours_skiwelt", "contours_at"), ("skiwelt_base", "at_base")]
+        for (file, alias) in pairs {
+            let url = maps.appendingPathComponent(file + ".pmtiles")
+            for role in pairs.flatMap({ [$0.0, $0.1] }) {
+                if role == file || role == alias {
+                    XCTAssertNoThrow(try PMTilesFile(contentsOf: url, role: role + ".pmtiles"))
+                } else {
+                    XCTAssertThrowsError(try PMTilesFile(contentsOf: url, role: role + ".pmtiles")) {
+                        XCTAssertEqual($0 as? PMTilesFile.Problem, .wrongTiles)
+                    }
+                }
+            }
+        }
+    }
+
     /// The start of the root directory is right in all of them, which used to be enough.
     func testADamagedRootOfARealMapIsRejected() throws {
         let file = try Data(contentsOf: maps.appendingPathComponent("contours_skiwelt.pmtiles"))

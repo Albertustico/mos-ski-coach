@@ -38,11 +38,12 @@ public struct TrackProjection: Sendable {
     private static func stretches(_ points: [TrackPoint]) -> [Int?] {
         var reader = TrackReader(rated: false, noSpeed: false), last: TrackPoint?, number = 0, hole = false
         return points.map { p in
-            guard p.hasPosition else { hole = true; return nil }
-            if let fix = reader.read(p)?.fix {
-                if let last, hole || !TrackReplay.connected(last, fix) { number += 1 }
+            guard let row = reader.read(p) else { return nil }
+            if !p.hasPosition { hole = true; return nil }
+            if let fix = row.fix {
+                if last != nil, hole || !reader.joined { number += 1 }
                 last = fix
-                hole = false
+                hole = reader.firstHole != nil
             }
             guard let last, !hole, p.t - last.t < TrackReplay.maxGap else { return nil }
             return number
@@ -60,7 +61,7 @@ public struct TrackProjection: Sendable {
     /// itself in the picture, the pass closest to `current` wins.
     public func nearest(x: Double, y: Double, azimuth: Double, elevation: Double, within limit: Double, current: Int) -> Int? {
         let near = places.indices.compactMap { i -> (i: Int, d: Double)? in
-            guard let p = places[i].map({ Self.project($0, azimuth: azimuth, elevation: elevation) }) else { return nil }
+            guard stretches[i] != nil, let p = places[i].map({ Self.project($0, azimuth: azimuth, elevation: elevation) }) else { return nil }
             let d = hypot(p.x - x, p.y - y)
             return d <= limit ? (i, d) : nil
         }

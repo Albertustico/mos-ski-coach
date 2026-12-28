@@ -19,6 +19,12 @@ public struct ImportedTrack: Codable, Equatable, Identifiable, Sendable {
     public init(id: UUID = UUID(), name: String, date: Date?, segments: [[Point]]) {
         self.id = id; self.name = name; self.date = date; self.segments = segments
     }
+    public var validForImport: Bool {
+        guard name.count <= 60, !segments.isEmpty, pointCount <= GPXImport.mostPoints else { return false }
+        return segments.allSatisfy { line in
+            line.count >= 2 && line.allSatisfy { (-90...90).contains($0.lat) && (-180...180).contains($0.lon) && ($0.lat != 0 || $0.lon != 0) }
+        }
+    }
     public var pointCount: Int { segments.reduce(0) { $0 + $1.count } }
 }
 
@@ -125,15 +131,22 @@ public struct ImportedTracks: Sendable {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" }
             .compactMap { (try? Data(contentsOf: $0)).flatMap { try? JSONDecoder().decode(ImportedTrack.self, from: $0) } }
+            .filter { $0.validForImport }
             .sorted { ($0.date ?? .distantPast, $0.name) > ($1.date ?? .distantPast, $1.name) }
     }
 
     public func add(_ track: ImportedTrack) throws {
+        guard track.validForImport else { throw CocoaError(.fileReadCorruptFile) }
         let have = all()
         guard have.count < Self.most else { throw Refusal.full }
         guard !have.contains(where: { $0.segments == track.segments }) else { throw Refusal.known }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try JSONEncoder().encode(track).write(to: file(track.id), options: .atomic)
+        guard !have.contains(where: { $0.id == track.id }) else { throw CocoaError(.fileWriteFileExists) }
+        // Publish only the completed file. A simultaneous import or an unreadable old file wins.
+        let staged = folder.appendingPathComponent(UUID().uuidString + ".pending")
+        try JSONEncoder().encode(track).write(to: staged, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: staged) }
+        try FileManager.default.linkItem(at: staged, to: file(track.id))
     }
 
     public func remove(_ id: UUID) throws { try FileManager.default.removeItem(at: file(id)) }

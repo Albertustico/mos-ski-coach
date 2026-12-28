@@ -15,7 +15,12 @@ public final class MapDownloader: NSObject {
     public private(set) var state = State.idle
     /// Changes when new files are there. Pass it to MosMapView.styleVersion.
     public private(set) var version = 0
-    public func refreshImported() { version += 1 }
+    public func refreshImported() {
+        version += 1
+        // Manual imports can complete a pair even without a download URL.
+        if case .loading = state { return }
+        state = Self.missing.isEmpty ? .done : .idle
+    }
 
     @ObservationIgnored private let baseURL: URL?
     @ObservationIgnored private var session: URLSession?
@@ -43,7 +48,7 @@ public final class MapDownloader: NSObject {
     private static func adoptOldFiles() {
         let fm = FileManager.default
         let old = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("maps", isDirectory: true)
-        for name in missing where (try? PMTilesFile(contentsOf: old.appendingPathComponent(name))) != nil {
+        for name in missing where (try? PMTilesFile(contentsOf: old.appendingPathComponent(name), role: name)) != nil {
             try? fm.createDirectory(at: MapStyleLoader.downloads, withIntermediateDirectories: true)
             var target = MapStyleLoader.downloads.appendingPathComponent(name)
             guard (try? MapImport.swap(old.appendingPathComponent(name), into: target)) != nil else { continue }
@@ -54,7 +59,7 @@ public final class MapDownloader: NSObject {
     }
 
     private static var missing: [String] {
-        files.filter { (try? PMTilesFile(contentsOf: MapStyleLoader.downloads.appendingPathComponent($0))) == nil }
+        files.filter { (try? PMTilesFile(contentsOf: MapStyleLoader.downloads.appendingPathComponent($0), role: $0)) == nil }
     }
 
     public var sizeOnDisk: Double {
@@ -126,7 +131,7 @@ private final class Relay: NSObject, URLSessionDownloadDelegate, @unchecked Send
             failure[downloadTask.taskIdentifier] = "The server answered with \(code)."
             return
         }
-        do { _ = try PMTilesFile(contentsOf: location) } catch {
+        do { _ = try PMTilesFile(contentsOf: location, role: name) } catch {
             failure[downloadTask.taskIdentifier] = [.cutOff, .damaged].contains(error as? PMTilesFile.Problem)
                 ? "The downloaded map is incomplete or damaged. The old map stays in place." : "The downloaded file is not a map. The old map stays in place."
             return

@@ -84,6 +84,35 @@ final class MapPackTests: XCTestCase {
         #endif
     }
 
+    func testOfflineMissingOrEmptyMemberHidesWholePack() throws {
+        for empty in [true, false] {
+            try MapPack.install(files("a1", "one"), in: maps) { _ in }
+            let tile = try XCTUnwrap(MapPack.file("ski_at.pmtiles", in: maps))
+            if empty { try Data().write(to: tile) } else { try FileManager.default.removeItem(at: tile) }
+            for name in MapPack.names { XCTAssertNil(MapPack.file(name, in: maps)) }
+        }
+    }
+
+    func testTruncatedMembersOrLostManifestHideNewInstall() throws {
+        for member in MapPack.names.union([MapPack.manifest]) {
+            try MapPack.install(files("original", "whole"), in: maps) { _ in }
+            let tile = try XCTUnwrap(MapPack.file("ski_at.pmtiles", in: maps))
+            let path = tile.deletingLastPathComponent().appendingPathComponent(member)
+            if member == MapPack.manifest { try FileManager.default.removeItem(at: path) }
+            else { try Data("w".utf8).write(to: path) }
+            for name in MapPack.names { XCTAssertNil(MapPack.file(name, in: maps)) }
+        }
+    }
+
+    func testLegacyFolderWithoutManifestKeepsItsMaps() throws {
+        let root = maps.appendingPathComponent("pack")
+        let folder = root.appendingPathComponent("legacy-12345678")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in MapPack.names { try Data("legacy".utf8).write(to: folder.appendingPathComponent(name)) }
+        try Data(folder.lastPathComponent.utf8).write(to: root.appendingPathComponent("active"))
+        XCTAssertEqual(try active(), "legacy")
+    }
+
     func testAnyFailureKeepsTheOldPack() throws {
         try MapPack.install(files("a1", "one"), in: maps) { _ in }
         let wrongSize = try files("a2", "two", size: 99)

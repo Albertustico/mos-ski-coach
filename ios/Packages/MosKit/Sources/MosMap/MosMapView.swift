@@ -19,7 +19,7 @@ public enum MapStyleLoader {
     /// Map file by name: the imported or downloaded one if it is intact, otherwise the one in the app. nil if none can be read.
     public static func file(_ name: String, bundled: String? = nil, bundle: Bundle = .main) -> URL? {
         let own = MapPack.file(name == "ski_alps.pmtiles" ? "ski_at.pmtiles" : name, in: downloads) ?? downloads.appendingPathComponent(name)
-        if (try? PMTilesFile(contentsOf: own)) != nil { return own }
+        if (try? PMTilesFile(contentsOf: own, role: name)) != nil { return own }
         guard let bundled, let url = bundle.resourceURL?.appendingPathComponent("Maps").appendingPathComponent(bundled),
               (try? PMTilesFile(contentsOf: url)) != nil else { return nil }
         return url

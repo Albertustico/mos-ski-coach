@@ -5,14 +5,15 @@ import MosFusion
 public enum SkiedLines {
     /// Lines of one recorded run: broken where the replay would not connect two fixes.
     public static func of(_ track: [TrackPoint]) -> [[ImportedTrack.Point]] {
-        var lines = [[ImportedTrack.Point]](), open = [ImportedTrack.Point](), last: TrackPoint?
-        for p in TrackReplay(track).fixes {
-            if let a = last, !TrackReplay.connected(a, p) {
+        var lines = [[ImportedTrack.Point]](), open = [ImportedTrack.Point]()
+        var reader = TrackReader(rated: false, noSpeed: true)
+        for row in track {
+            guard let p = reader.read(row)?.fix else { continue }
+            if !reader.joined {
                 if open.count > 1 { lines.append(open) }
                 open = []
             }
             open.append(.init(lat: p.lat, lon: p.lon))
-            last = p
         }
         if open.count > 1 { lines.append(open) }
         return lines

@@ -41,6 +41,11 @@ struct TrackReader: Sendable {
     let noSpeed: Bool
     private var last: Double?
     private var fix: TrackPoint?
+    // Explicit holes are in row time. A late fix may still precede one or more
+    // of them. Consume a hole only when fix time reaches it, as in GPX export.
+    private var holes: ArraySlice<Double> = []
+    private(set) var joined = false
+    var firstHole: Double? { holes.first }
 
     init(rated: Bool, noSpeed: Bool) { self.rated = rated; self.noSpeed = noSpeed }
 
@@ -56,7 +61,10 @@ struct TrackReader: Sendable {
         p.alt = raw.height ?? 0
         if !rated { p.edgeLeft = 0; p.edgeRight = 0 }
         last = p.t
-        guard p.hasPosition else { return (p, nil) }
+        guard p.hasPosition else {
+            if fix != nil { holes.append(p.t) }
+            return (p, nil)
+        }
         let measuredAt = p.fixTime.flatMap { $0.isFinite ? $0 : nil }
         if let a = fix {
             if let measuredAt, let old = a.fixTime, old.isFinite {
@@ -69,6 +77,11 @@ struct TrackReader: Sendable {
         var new = p
         new.t = min(measuredAt ?? p.t, p.t)
         if let a = fix, new.t <= a.t { return (p, nil) }
+        joined = false
+        if let a = fix, !(holes.first.map { $0 < new.t } ?? false) {
+            joined = TrackReplay.connected(a, new)
+        }
+        holes = holes.drop { $0 <= new.t }
         fix = new
         return (p, new)
     }
@@ -86,18 +99,51 @@ public struct TrackReplay: Sendable {
     public let rated: Bool
     /// The first row of every new position. Its `t` is the time of the fix, in older tracks without it the time of the row.
     public let fixes: [TrackPoint]
+    /// Missing GPS path intervals for the timeline. The fixes at either end still count.
+    public let gaps: [ClosedRange<Double>]
+    private let breaks: Set<Int>
+    private let missingAfterLast: Double?
 
     public init(_ track: [TrackPoint], rated: Bool = true) {
         var reader = TrackReader(rated: rated, noSpeed: TrackReader.hasNoSpeed(track[...]))
         var rows: [TrackPoint] = [], fixes: [TrackPoint] = []
+        var breaks = Set<Int>()
         for raw in track {
             guard let (row, fix) = reader.read(raw) else { continue }
             rows.append(row)
-            if let fix { fixes.append(fix) }
+            if let fix {
+                if !fixes.isEmpty && !reader.joined { breaks.insert(fixes.count) }
+                fixes.append(fix)
+            }
         }
         points = rows
         self.fixes = fixes
         self.rated = rated
+        self.breaks = breaks
+        missingAfterLast = reader.firstHole
+        var gaps = [ClosedRange<Double>]()
+        if let start = rows.first?.t, let end = rows.last?.t {
+            func gap(_ from: Double, _ to: Double) {
+                let lo = max(start, from), hi = min(end, to)
+                if lo < hi { gaps.append(lo...hi) }
+            }
+            gap(start, fixes.first?.t ?? end)
+            for i in breaks.sorted() { gap(fixes[i - 1].t, fixes[i].t) }
+            // The final fraction of a normal 10 Hz row stream often trails
+            // the last GPS fix. Only announce a real outage, not this tail.
+            if let last = fixes.last, reader.firstHole != nil || end - last.t >= Self.maxGap {
+                gap(last.t, end)
+            }
+        }
+        self.gaps = gaps
+    }
+
+    /// The next measured position within the selected playback interval.
+    public func nextFix(after t: Double, in selection: ClosedRange<Double>) -> Double? {
+        guard t.isFinite, selection.contains(t) else { return nil }
+        let i = after(t, in: fixes)
+        guard i < fixes.count, selection.contains(fixes[i].t) else { return nil }
+        return fixes[i].t
     }
 
     public var range: ClosedRange<Double>? {
@@ -139,11 +185,11 @@ public struct TrackReplay: Sendable {
         guard n < fixes.count else {
             // after the last fix only the distance covered since then is known
             let age = t - a.t
-            return age < Self.maxGap
+            return age < Self.maxGap && t < (missingAfterLast ?? .infinity)
                 ? ReplayPosition(lat: a.lat, lon: a.lon, spread: fastest(a, nil, until: t) * age, accuracy: known, isFix: false) : nil
         }
         let b = fixes[n]
-        guard Self.connected(a, b) else { return nil }
+        guard !breaks.contains(n) else { return nil }
         let dt = b.t - a.t, f = (t - a.t) / dt
         let d = metres(a.lat, a.lon, b.lat, b.lon), s = max(fastest(a, b, until: b.t) * dt, d)
         // The skier was at most s·f away from the first fix and s·(1-f) from the second. The farthest point of that
@@ -173,9 +219,11 @@ public struct TrackReplay: Sendable {
 
     /// Steps between neighbouring fixes that lie completely inside `range`. Gaps and GPS jumps are left out.
     public func steps(in range: ClosedRange<Double>? = nil) -> [(from: TrackPoint, to: TrackPoint)] {
-        zip(fixes, fixes.dropFirst()).compactMap { a, b in
+        fixes.indices.dropFirst().compactMap { i in
+            guard !breaks.contains(i) else { return nil }
+            let a = fixes[i - 1], b = fixes[i]
             if let range, a.t < range.lowerBound || b.t > range.upperBound { return nil }
-            return Self.connected(a, b) ? (a, b) : nil
+            return (a, b)
         }
     }
 

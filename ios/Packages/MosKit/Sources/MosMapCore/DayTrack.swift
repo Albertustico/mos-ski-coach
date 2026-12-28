@@ -16,8 +16,17 @@ public enum DayTrack {
         var all: [TrackPoint] = []
         for part in parts.sorted(by: { $0.start < $1.start }) {
             guard let first = part.points.first?.t, first.isFinite else { continue }
+            guard part.start.isFinite else { continue }
             var base = part.start
-            if let last = all.last?.t { base = max(base, last + TrackReplay.maxGap + 1) }
+            if let last = all.last?.t {
+                // A position in the first rows can predate the first row itself. The gap
+                // must separate fix times too, otherwise a line joins unrelated runs.
+                let earliest = part.points.reduce(first) { time, p in
+                    guard p.hasPosition, let fix = p.fixTime, fix.isFinite else { return time }
+                    return min(time, fix)
+                }
+                base = max(base, last + TrackReplay.maxGap + 1 + (first - earliest))
+            }
             for var point in part.points where point.t.isFinite {
                 point.fixTime = point.fixTime.map { base + ($0 - first) }
                 point.t = base + (point.t - first)

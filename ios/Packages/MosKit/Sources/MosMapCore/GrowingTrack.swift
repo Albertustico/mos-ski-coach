@@ -46,7 +46,7 @@ public struct GrowingTrack: Sendable {
         }
         for raw in track[count...] {
             guard let new = reader.read(raw)?.fix else { continue }
-            if let fix, TrackReplay.connected(fix, new) { open.append(Step(fix, new)) }
+            if let fix, reader.joined { open.append(Step(fix, new)) }
             fix = new
         }
         count = track.count

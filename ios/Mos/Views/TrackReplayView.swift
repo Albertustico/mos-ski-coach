@@ -7,6 +7,7 @@ import SwiftUI
 /// Replay of a finished run with the place, its uncertainty and a section that can be selected on the track.
 struct TrackReplayView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @AppStorage("lightMap") private var light = true
     let replay: TrackReplay
     /// Recorded with the phone only: the track is coloured by speed.
@@ -38,7 +39,17 @@ struct TrackReplayView: View {
                 .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             values
             Text(place).font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
-            SectionBar(bounds: bounds, section: $section, cursor: $cursor)
+            if !replay.gaps.isEmpty {
+                Text("Grey breaks on the timeline show missing GPS paths.")
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                if replay.position(at: cursor) == nil, let next = replay.nextFix(after: cursor, in: section) {
+                    Button("Next GPS fix at \(Show.time(next - bounds.lowerBound))") {
+                        playing = false
+                        cursor = next
+                    }.buttonStyle(BigButtonStyle())
+                }
+            }
+            SectionBar(bounds: bounds, gaps: replay.gaps, section: $section, cursor: $cursor)
             HStack {
                 Button { toggle() } label: { Image(systemName: playing ? "pause.fill" : "play.fill") }
                     .buttonStyle(BigButtonStyle(filled: true)).accessibilityLabel(playing ? "Pause" : "Play section")
@@ -56,19 +67,22 @@ struct TrackReplayView: View {
         .task(id: playing) {
             var last = ContinuousClock.now
             while playing, !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(50))
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                guard playing, !Task.isCancelled, phase == .active else { return }
                 let now = ContinuousClock.now, d = last.duration(to: now).components
                 last = now
                 cursor = min(max(cursor, section.lowerBound) + (Double(d.seconds) + Double(d.attoseconds) * 1e-18) * rate, section.upperBound)
                 if cursor >= section.upperBound { playing = false }
             }
         }
+        .onChange(of: phase) { _, value in if value != .active { playing = false } }
         .onDisappear { playing = false }
     }
 
     @ViewBuilder private var track: some View {
         if relief {
-            TrackRelief(points: replay.points, shown: (replay.points.firstIndex { $0.t > cursor } ?? replay.points.count),
+            TrackRelief(points: replay.points, shown: ReplayCursor.count(replay.points, through: cursor),
+                        showCursor: replay.position(at: cursor) != nil,
                         speed: showsSpeed, section: section, onPick: { playing = false; cursor = $0 })
         } else {
             MosMapView(track: replay.points, fitTrack: true, styleVersion: model.maps.version)
@@ -98,7 +112,11 @@ struct TrackReplayView: View {
                     Value(title: "Left", value: edges?.left.map { Show.int($0) + "°" } ?? "--", size: 22)
                     Value(title: "Right", value: edges?.right.map { Show.int($0) + "°" } ?? "--", size: 22)
                 }
-                Value(title: "G", value: row?.knownG.map { Show.decimal($0) } ?? "--", size: 22)
+                if phone {
+                    Value(title: "Altitude", value: row?.height.map { Show.grouped($0) + " m" } ?? "--", size: 22)
+                } else {
+                    Value(title: "G", value: row?.knownG.map { Show.decimal($0) } ?? "--", size: 22)
+                }
             }
         }
     }
@@ -106,7 +124,8 @@ struct TrackReplayView: View {
     private var place: String {
         guard let p = replay.position(at: cursor) else { return "No GPS position at this moment." }
         // worked out from the speeds at a few moments, so it is no limit
-        let between = "Estimated between GPS positions, about \(Show.int(max(p.spread, 1))) m of doubt"
+        let source = cursor > (replay.fixes.last?.t ?? cursor) ? "Last GPS fix" : "Estimated between GPS positions"
+        let between = source + ", about \(Show.int(max(p.spread, 1))) m of doubt"
         guard let accuracy = p.accuracy else {
             return (p.isFix ? "Measured GPS position." : between + ".") + " The error of the GPS itself was not recorded."
         }
@@ -123,6 +142,7 @@ struct TrackReplayView: View {
 /// Time line with two handles for the section and a line for the replay.
 private struct SectionBar: View {
     let bounds: ClosedRange<Double>
+    let gaps: [ClosedRange<Double>]
     @Binding var section: ClosedRange<Double>
     @Binding var cursor: Double
 
@@ -140,6 +160,14 @@ private struct SectionBar: View {
                 Capsule().fill(MosColor.text.opacity(0.15)).frame(width: width, height: 8).position(x: geo.size.width / 2, y: 28)
                 Capsule().fill(Color(hex: 0x3BE6CD)).frame(width: max(x(section.upperBound) - x(section.lowerBound), 2), height: 8)
                     .position(x: (x(section.lowerBound) + x(section.upperBound)) / 2, y: 28)
+                Canvas { context, _ in
+                    for gap in gaps {
+                        let left = x(gap.lowerBound), right = x(gap.upperBound)
+                        let bar = CGRect(x: left, y: 24, width: max(right - left, 1), height: 8)
+                        context.fill(Path(bar), with: .color(MosColor.secondary))
+                    }
+                }
+                .allowsHitTesting(false).accessibilityHidden(true)
                 Rectangle().fill(MosColor.text).frame(width: 3, height: 34).position(x: x(cursor), y: 28)
                     .accessibilityHidden(true)
                 Color.clear.contentShape(Rectangle())
