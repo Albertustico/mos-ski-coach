@@ -116,6 +116,7 @@ public final class SessionEngine {
     private var motion: PhoneMotion
     private var glide = 0.0
     private var lowest = (t: 0.0, distance: 0.0)        // last time the run still went down
+    private var phonePeakAtLow = 0.0
     private var calLeft: Calibrator
     private var calRight: Calibrator
     public var iceSensitivity = 1.0
@@ -329,7 +330,10 @@ public final class SessionEngine {
 
     /// Motion of the iPhone, only with `phone: true`.
     public func phone(_ s: PhoneSample, arrival: Double? = nil) -> [Event] {
-        guard !isPaused else { return [] }
+        // A duplicate or corrupt sample must not update filter state, elapsed time or the diagnostic counter.
+        guard usesPhone, !isPaused, s.t.isFinite, samples == 0 || s.t > all.end,
+              (0.5...1.5).contains(s.gravity.norm), s.rotation.norm.isFinite, s.acceleration.norm.isFinite else { return [] }
+        if skippedFrom != nil || s.t - all.end > Self.maxHole { motion.breakContinuity() }
         delay = arrival.map { $0 - s.t }
         if let from = skippedFrom { skipped += max(0, s.t - from); skippedFrom = nil }
         let b = motion.push(s, speed: phoneSpeed(at: s.t) ?? 0)
@@ -365,8 +369,31 @@ public final class SessionEngine {
         return FinishedRun(summary: s, turns: allTurns, jumps: [], track: allTrack)
     }
 
+    /// An explicit Core Location interruption invalidates the last fix immediately,
+    /// even when the next valid point will arrive inside the normal freshness window.
+    public func phoneLocationLost() {
+        guard usesPhone else { return }
+        fix = nil
+        counted = nil
+        speeds.removeAll(keepingCapacity: true)
+        speedLog.removeAll(keepingCapacity: true)
+        live.knownSpeed = nil
+        slopeNow = SlopeEstimator.Result()
+        slope = SlopeEstimator(index: index, config: cfg)
+        motion.breakContinuity()
+        segmenter.reset()
+        edgeTimes.removeAll(keepingCapacity: true)
+        glide = 0
+    }
+
     public func location(_ p: LocationFix) -> [Event] {
         guard !isPaused else { return [] }
+        if usesPhone {
+            // A phone recording uses one monotonic clock. Rewinding it would revive
+            // an old speed and make a stale callback appear to be a new descent.
+            guard p.t.isFinite, p.t > (fix?.t ?? -.infinity), (-90...90).contains(p.lat),
+                  (-180...180).contains(p.lon) else { return [] }
+        }
         if let old = fix {
             // Repeated or overtaken by a later one. Further back than any delay it is another clock, and everything after it still counts.
             guard p.t > old.t || old.t - p.t >= GPSLink.maxGap else { return [] }
@@ -375,6 +402,7 @@ public final class SessionEngine {
         }
         guard p.speed >= 0, p.speed <= cfg.maxPlausibleSpeed else {
             speeds = []
+            if usesPhone { speedLog.removeAll(keepingCapacity: true) }
             live.knownSpeed = nil
             // an impossible speed makes the position doubtful too, a missing one does not
             if p.speed < 0 { place(p) }
@@ -421,7 +449,7 @@ public final class SessionEngine {
     }
 
     private func count(_ d: Double, moving: Bool) {
-        if live.state == .run {
+        if live.state == .run, !usesPhone || moving {
             run.distance += d
             live.distance += d
         }
@@ -440,6 +468,10 @@ public final class SessionEngine {
 
     public func barometer(altitude a: Double, t: Double) -> [Event] {
         guard !isPaused else { return [] }
+        if usesPhone {
+            guard a.isFinite, t.isFinite, t > altitudeTime else { return [] }
+            if t - altitudeTime > HeightSource.maxAge { lift.forgetHeight(); glide = 0 }
+        }
         altitude = a
         altitudeTime = t
         if live.knownSpeed == nil, let s = stopped {
@@ -454,6 +486,7 @@ public final class SessionEngine {
                 run.descent += old - a
                 live.descent += old - a
                 lowest = (t, run.distance)
+                if usesPhone { phonePeakAtLow = run.topSpeed }
             }
             runAltitude = min(old, a)
         }
@@ -558,7 +591,10 @@ public final class SessionEngine {
         let edges = usesPhone ? (0, 0) : (s.edgeLeft, s.edgeRight)     // the phone knows nothing about the edges
         buffer.append(s)
         let before = segmenter.lastEdgeChange
-        let span = segmenter.push(t: t, phi: upright ? s.meanRoll : .nan)
+        // The display filter can fade over a longer interval, but a GPS speed held
+        // through a hole cannot turn pocket movement into measured ski turns.
+        let moving = !usesPhone || (speedLog.last { $0.t <= t }.map { t - $0.t <= cfg.speedAge && $0.v > cfg.runSpeed } ?? false)
+        let span = segmenter.push(t: t, phi: upright && moving ? s.meanRoll : .nan)
         if segmenter.lastEdgeChange != before {
             edgeTimes.append(t)
             lastEdge = t
@@ -602,7 +638,7 @@ public final class SessionEngine {
             rolls.removeAll { t - $0.t > 10 }
             let boots = usesPhone ? nil : poses(s)
             if !live.stale, let boots { live.boots = boots; live.bootsTime = t }
-            if let f = fix {
+            if let f = fix, !usesPhone || (0...cfg.speedAge).contains(t - f.t) {
                 let p = TrackPoint(t: t, lat: f.lat, lon: f.lon, speed: live.knownSpeed ?? -1, alt: height(at: t),
                                    edgeLeft: edges.0, edgeRight: edges.1, g: s.g, fixTime: f.t, accuracy: f.accuracy, boots: boots)
                 if live.state == .run {
@@ -647,7 +683,7 @@ public final class SessionEngine {
         buffer.removeAll { $0.t < span.end - 1.5 }
         if usesPhone {
             // the lift is recognised after half a minute, leg movements on the chair are no turns
-            if lift.climbRate > 0 { return [] }
+            if lift.climbRate > 0 || live.state == .lift { return [] }
             var p = TurnMetrics()
             p.start = m.start; p.duration = m.duration; p.isRight = m.isRight
             p.gPeak = m.gPeak; p.gIntegral = m.gIntegral
@@ -830,7 +866,10 @@ public final class SessionEngine {
         var changes = edgeTimes.count, variance = sd * sd
         if usesPhone {
             // a leg moves on the chair as well, but nobody skis uphill for half a minute
-            if lift.climbRate > cfg.liftClimb { changes = 0; variance = 0 }
+            if t - altitudeTime > HeightSource.maxAge { lift.forgetHeight(); glide = 0 }
+            // An already identified cabin may go downhill. A swinging phone there
+            // cannot restart a run while the mapped lift line and course still match.
+            if lift.climbRate > cfg.liftClimb || (old == .lift && onLift) { changes = 0; variance = 0 }
         }
         if usesPhone || live.stale {
             // Straight gliding is a run too, riding a lift down is not. Without boot data nobody knows about the turns.
@@ -843,15 +882,17 @@ public final class SessionEngine {
         // Whoever stood when the speed got lost still stands. That ends the run, but `phase` stays uncertain.
         let speed = walking ? 0 : live.knownSpeed ?? (stopped == nil ? nil : 0)
         let quietEnd = quietEnd(t, still: variance < 4 && changes == 0)
-        let new = lift.step(altitude: walking ? nil : altitude, speed: speed, rollVariance: variance,
+        let currentHeight = usesPhone && t - altitudeTime > HeightSource.maxAge ? nil : altitude
+        let new = lift.step(altitude: walking ? nil : currentHeight, speed: speed, rollVariance: variance,
                             edgeChanges: walking ? 0 : changes, onLiftLine: !walking && onLift, dt: min(t - last, 5), quickLift: !usesPhone,
                             quiet: quietEnd != nil)
         let over = new == .pause && old == .run && quietEnd != nil
-        if over { pausedAt = nil } else if new == .pause, !usesPhone, run.start > 0 {
+        if over { pausedAt = nil } else if new == .pause, run.start > 0 {
             if pausedAt == nil { pausedAt = t }
             if let pausedAt, t-pausedAt >= 30 {
                 var events: [Event] = []
-                finishRun(at: pausedAt, &events)
+                let end = usesPhone ? min(pausedAt, stopped?.from ?? pausedAt) : pausedAt
+                finishRun(at: max(run.start, end), &events)
                 return events
             }
         } else { pausedAt = nil }
@@ -870,8 +911,9 @@ public final class SessionEngine {
         if new == .run, run.start == 0 {
             run.start = t
             topBefore = live.topSpeed
-            runAltitude = altitude
+            runAltitude = currentHeight
             lowest = (t, 0)
+            if usesPhone { phonePeakAtLow = 0 }
         }
         events.append(.state(new, previous: old))
         return events
@@ -906,7 +948,7 @@ public final class SessionEngine {
     /// Without a speed the barometer tells that a run is over, faster if the boots are still or silent.
     /// Returns the time of the last movement, nil while the run goes on or nobody can tell.
     private func quietEnd(_ t: Double, still: Bool) -> Double? {
-        guard !usesPhone, live.state == .run, live.knownSpeed == nil, t - altitudeTime < 3,
+        guard live.state == .run, live.knownSpeed == nil, t - altitudeTime < 3,
               abs(lift.climbRate) < cfg.quietClimb else { levelSince = nil; quietSince = nil; return nil }
         let level = levelSince ?? t
         levelSince = level
@@ -944,14 +986,20 @@ public final class SessionEngine {
             if let peak = track.compactMap(\.knownSpeed).max() { run.topSpeed = peak }
         }
         if usesPhone, run.start > 0 {
-            // the way to the lift and its first half minute do not belong to the run
+            // STOP on a traverse or after a height outage must keep the GPS and turns
+            // beyond the last low point. Trim only when there is evidence of ascent.
+            let ascending = lift.climbRate > cfg.liftClimb && (altitude ?? 0) > (runAltitude ?? .infinity) + cfg.leftStop
+            if (live.state == .lift || ascending), lowest.t > run.start, lowest.t <= t {
+                end = min(t, lowest.t + 2)
+                live.distance -= run.distance - lowest.distance
+                run.distance = lowest.distance
+                run.topSpeed = phonePeakAtLow
+                live.topSpeed = max(topBefore, run.topSpeed)
+            }
             let before = turns.count
-            end = min(t, lowest.t + 2)
             withdraw(from: end.nextUp, &events)
             track.removeAll { $0.t > end }
             live.turnsTotal -= before - turns.count
-            live.distance -= run.distance - lowest.distance
-            run.distance = lowest.distance
         }
         if !usesPhone {
             let count = turns.count

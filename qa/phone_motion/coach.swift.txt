@@ -1,0 +1,79 @@
+// Real phone engine, fixed inputs. Do not equate duration consistency with technique.
+func exerciseChecks() {
+    var n=0
+    func expect(_ yes:Bool) { precondition(yes,"coach check \(n+1)"); n+=1 }
+    func series(_ d:[Double]) -> [TurnMetrics] {
+        var time=100.0
+        return d.enumerated().map { i,x in
+            var m=TurnMetrics()
+            m.start=time; m.duration=x; m.speed=8; m.isRight=i%2==0
+            time=m.end
+            return m
+        }
+    }
+    let plain=series(Array(repeating:1.0,count:8))
+    let s=RunSummary.phone(turns:plain,config:FusionConfig())
+    let a=PhoneRunTiming(s,turns:plain)!
+    expect(a.successes(.steady)==1 && a.successes(.pairs)==1)
+    let alternating=series([1,1,2,2,1,1,2,2])
+    let b=PhoneRunTiming(s,turns:alternating)!
+    expect(b.successes(.pairs)==1 && b.successes(.steady)==0)
+    let exact=PhoneRunTiming(s,turns:series([0.8,1,1,1,1,1,1,1.2]))!
+    expect(exact.successes(.steady)==1 && exact.successes(.pairs)==1)
+    for i in 0..<8 {
+        for kind in 0..<5 {
+            var broken=plain
+            switch kind {
+            case 0: broken[i].duration = .nan
+            case 1: broken[i].speed = -1
+            case 2: broken[i].reliable=false
+            case 3: broken[i].start+=0.3
+            default: broken[i].isRight.toggle()
+            }
+            expect(PhoneRunTiming(s,turns:broken)?.blocks.isEmpty==true)
+        }
+    }
+    for i in 0..<6 {
+        var bad=s
+        switch i {
+        case 0: bad.hasGap=true
+        case 1: bad.interrupted=true
+        case 2: bad.confirmed=false
+        case 3: bad.phone?.manual=true
+        case 4: bad.turnCount=9
+        default: bad.phone=nil
+        }
+        expect(PhoneRunTiming(bad,turns:plain)==nil)
+    }
+    for mode in 0..<11 {
+        var p=PhonePractice(), spoken=[String]()
+        for (i,m) in plain.enumerated() {
+            var l=LiveState(); l.state = .run; l.t=m.end; l.knownSpeed=9
+            var now=m.end
+            if i==4 {
+                switch mode {
+                case 1:l.knownSpeed=nil
+                case 2:l.knownSpeed=18
+                case 3:l.stale=true
+                case 4:now+=1
+                case 5:now-=0.02
+                case 6:l.state = .lift
+                case 7:p.interrupt(at:m.end)
+                case 8:l.state = .pause
+                case 9:l.knownSpeed = .nan
+                default:break
+                }
+            }
+            if let text=p.turn(m,live:l,now:now,exercise:.steady,audio:mode != 10){spoken.append(text)}
+        }
+        expect(spoken.count==(mode==0 ? 1:0))
+    }
+    var trace=Trace()
+    trace.pass(70); trace.stop()
+    let actual=trace.runs[0]
+    let timing=PhoneRunTiming(actual.summary,turns:actual.turns)
+    expect((timing?.blocks.count ?? 0)>0 && timing?.debrief(.steady) != nil)
+    expect(actual.summary.altoIQ==nil)
+    print("PASS phone coach",n,"checks; engine sets",timing!.blocks.count)
+}
+exerciseChecks()

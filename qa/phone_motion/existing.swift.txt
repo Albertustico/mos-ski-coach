@@ -1,0 +1,31 @@
+    func verify() {
+        let phases = [Phase(seconds:20,speed:0,climb:0,turn:0),Phase(seconds:60,speed:10,climb:-3,turn:45),
+                      Phase(seconds:70,speed:5,climb:2,turn:0,fidget:8)]
+        for (name,mount) in pockets {
+            let stream=ride(phases,mount:mount)
+            let summary=runs(stream).first?.summary
+            check("existing moving thigh "+name,states(stream)==[.run,.lift] && runs(stream).count==1 &&
+                  (40...61).contains(summary?.turnCount ?? 0) && (summary?.phone?.rhythm ?? -1)>70 &&
+                  abs((summary?.end ?? 0)-81)<3 && summary?.msi==nil)
+        }
+        let whole=phone(nil)
+        check("unbroken turn durations",whole.allSatisfy{ abs($0.duration-1.2)<0.1 } && whole.count>20)
+        for length in [0.5, 1.2, 2.4, 3.0] {
+            let turns=phone(20.3..<(20.3+length))
+            check("existing motion gap \(length)",!turns.contains{$0.start<20.3 && $0.end>20.3+length} &&
+                  turns.allSatisfy{abs($0.duration-1.2)<0.15} && turns.count>whole.count-6)
+        }
+        check("short motion jitter",phone(20.3..<20.34).count==whole.count)
+        let broken=phone(holes:stride(from: 5.5,to:40,by:6).map { $0..<($0+0.1) })
+        check("separated turns cannot make rhythm",broken.count>8 && RunSummary.phone(turns:broken,config:FusionConfig()).phone?.rhythm==nil)
+        let reference=day(silent:nil)
+        check("existing two runs",reference.runs.count==2)
+        for outage in [60..<1e9,200..<1e9,470..<1e9,40..<90,100..<450,200..<300] as [Range<Double>] {
+            let measured=day(silent:outage)
+            let aligned=zip(reference.runs,measured.runs).allSatisfy{ a,b in
+                abs(a.summary.end-b.summary.end)<=5 && abs(a.summary.descent-b.summary.descent)<=15 && abs(a.turns.count-b.turns.count)<=2
+            }
+            check("existing fallback \(outage.lowerBound)",measured.runs.count==2 && aligned && abs(reference.descent-measured.descent)<=15)
+        }
+    }
+}

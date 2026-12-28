@@ -69,6 +69,14 @@ struct PhoneMotion: Sendable {
 
     init(config: FusionConfig) { cfg = config }
 
+    /// Do not blend rotations across a pause, a pocket change during a stop or a motion outage.
+    /// The diagnostic counts already observed in this session remain valid.
+    mutating func breakContinuity() {
+        // Keep only the previous timestamp. A long gap gives the new sample
+        // full weight instead of a fabricated zero at the next turn boundary.
+        a = 0; b = 0; side = 0
+    }
+
     /// Roll is the inclination that keeps the balance in a turn with this speed and turn rate: atan(v * w / g).
     mutating func push(_ s: PhoneSample, speed: Double) -> BodySample {
         let down = s.gravity.unit

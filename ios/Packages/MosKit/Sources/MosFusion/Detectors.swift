@@ -25,6 +25,16 @@ public struct LiftDetector: Sendable {
 
     public init(config: FusionConfig = FusionConfig()) { cfg = config }
 
+    /// Drop vertical-rate evidence across a phone height outage. The current phase and
+    /// independent GPS stop/line evidence survive. The next valid height is a new anchor.
+    mutating func forgetHeight() {
+        altitude = nil
+        hasRate = false
+        climbRate = 0
+        climb = 0
+        quietAscent = 0
+    }
+
     /// `speed` nil: unknown. It is neither standing nor moving then.
     /// `quiet`: other sensors have shown for long enough that the run is over.
     public mutating func step(altitude alt: Double?, speed: Double? = 0, rollVariance: Double = 0,

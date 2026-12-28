@@ -1,0 +1,146 @@
+// All inputs are symbolic test trajectories, not field measurements.
+struct Trace {
+    let e:SessionEngine
+    var runs=[FinishedRun]()
+    var states=[SkiState]()
+    var way=0.0
+    var alt=1700.0
+    var t=0
+    init(index:PisteIndex?=nil) {e=SessionEngine(index:index,phone:true)}
+    mutating func record(_ events:[SessionEngine.Event]){
+        for evt in events {
+            if case let .runFinished(r)=evt { runs.append(r) }
+            if case let .state(s,_)=evt { states.append(s) }
+        }
+    }
+    mutating func pass(_ seconds:Int,_ speed:Double=10,_ dz:Double = -3,
+                       gps:Bool=true, height:Bool=true, validSpeed:Bool=true,
+                       hz:Int=100, turn:Bool=true, direction:Vec3=Vec3(0,-1,0)) {
+        for _ in 0..<seconds {
+            let at=Double(t)
+            if height {record(e.barometer(altitude:alt,t:at))}
+            if gps {record(e.location(LocationFix(t:at,lat:47-way/111195,lon:12,speed:validSpeed ? speed:-1,course:180,accuracy:3)))}
+            for j in 0..<hz {
+                let ts=at+Double(j)/Double(hz)
+                let w=turn ? 0.8*sin(Double.pi*ts/1.2) : 0
+                record(e.phone(PhoneSample(t:ts,gravity:direction,rotation:direction*w,acceleration:direction)))
+            }
+            way+=speed;alt+=dz;t+=1
+        }
+    }
+    mutating func stop(){record(e.finish())}
+}
+var failed=0
+func check(_ name:String,_ ok:Bool) {
+    print(ok ? "PASS":"FAIL",name)
+    if !ok { failed+=1 }
+}
+
+var tail=Trace()
+tail.pass(40);tail.pass(40,height:false);tail.stop()
+let r=tail.runs[0]
+print("height loss end/distance/turns",r.summary.end,r.summary.distance,r.turns.count)
+check("height loss keeps measured GPS tail",r.summary.end>=78 && r.summary.distance>680 && r.turns.last!.end>77 && r.summary.descent<120)
+check("height loss no stale heights",r.track.contains{$0.t>50} && r.track.filter{$0.t>50}.allSatisfy{$0.alt==0})
+
+var gap=Trace()
+gap.pass(30); gap.pass(20,gps:false)
+check("GPS gap no live speed",gap.e.live.knownSpeed==nil)
+gap.pass(25);gap.stop()
+let missing=gap.runs[0]
+let frozen=missing.track.filter{$0.t>33 && $0.t<50}
+let ghost=missing.turns.filter{$0.end>33 && $0.start<50}
+print("GPS outage stale points/turns",frozen.count,ghost.count)
+check("GPS outage leaves track break",frozen.isEmpty)
+check("GPS outage no stale or bridging turns",ghost.isEmpty && missing.turns.last!.end>70)
+check("GPS outage no distance bridge",missing.summary.distance<550)
+var invalid=Trace()
+invalid.pass(30);invalid.pass(20,validSpeed:false);invalid.pass(20);invalid.stop()
+check("invalid speed cancels turns immediately",invalid.runs[0].turns.filter{$0.start>30 && $0.start<50}.isEmpty)
+
+var pause=Trace()
+pause.pass(45);pause.pass(150,0,0,turn:false);pause.pass(60);pause.stop()
+print("auto pause runs",pause.runs.count)
+check("long stop splits runs",pause.runs.count==2 && pause.runs[0].summary.end<=46 && pause.runs[1].summary.start>=195)
+var jitter=Trace()
+jitter.pass(35);jitter.pass(30,0,0,turn:false);jitter.pass(40);jitter.stop()
+check("short rest preserves run",jitter.runs.count==1 && jitter.runs[0].summary.end>=103)
+var silent=Trace()
+silent.pass(50);silent.pass(150,0,0,gps:false,turn:false)
+check("level barometer with no GPS ends run",silent.e.live.state == .pause && silent.runs.count==1)
+var stale=Trace()
+stale.pass(2);stale.pass(50,10,0,height:false,turn:false)
+check("old height trend never starts run",stale.runs.isEmpty && stale.e.live.state != .run)
+
+var walk=Trace()
+walk.e.onFoot=true;walk.pass(90,1.3,-0.4);walk.stop()
+check("walking",walk.runs.isEmpty && !walk.states.contains(.run))
+var chair=Trace()
+chair.pass(60);chair.pass(85,7,2);chair.pass(80);chair.stop()
+check("chair lift and two runs",chair.runs.count==2 && chair.states==[.run,.lift,.run] && abs(chair.runs[0].summary.end-60)<4)
+var fastLift=Trace()
+fastLift.pass(40); fastLift.pass(75,16,2,turn:false); fastLift.stop()
+check("excluded lift cannot set top speed",fastLift.runs[0].summary.topSpeed==10 && fastLift.e.live.topSpeed==10)
+var tow=Trace()
+tow.pass(80,3,0.8)
+check("surface lift",tow.e.live.state == .lift && !tow.states.contains(.run))
+var straight=Trace()
+straight.pass(70,12,-2,turn:false);straight.stop()
+check("straight descent",straight.runs.count==1 && straight.runs[0].turns.isEmpty)
+var sample=Trace()
+sample.pass(2)
+let bad=sample.e
+for t in [1.50,1.99,2.0] { _ = bad.phone(PhoneSample(t:t,gravity:Vec3(0,-1,0),rotation:Vec3(0,t==2 ? Double.nan:0,0),acceleration:Vec3())) }
+check("invalid motion and regressions ignored",bad.phoneCheck.samples==200 && bad.live.roll.isFinite)
+for hz in [50,100] {
+    var counts=[Int]()
+    for direction in [Vec3(0,1,0),Vec3(0,-1,0),Vec3(0.3,0.4,0.5).unit] {
+        var p=Trace()
+        p.pass(80,hz:hz,direction:direction)
+        p.stop()
+        let run=p.runs[0]
+        counts.append(run.turns.count)
+        check("orientation \(hz) Hz #\(counts.count)",run.summary.phone?.rhythm != nil && run.summary.msi==nil && run.summary.score==nil && run.turns.allSatisfy{$0.maxEdge==0 && $0.quality==nil})
+    }
+    check("rotation invariance \(hz) Hz",counts.min()==counts.max() && counts[0]>50)
+}
+let line=PisteIndex(file:.init(runs:[],lifts:[[12,47,1900,12,46.98,1600]]))
+var gondola=Trace(index:line)
+gondola.pass(25,6,-2,turn:false)
+gondola.pass(50,6,-2,turn:true)
+gondola.stop()
+check("established mapped downhill gondola with pocket movement",gondola.states==[.lift] && gondola.runs.isEmpty)
+var rough=Trace()
+rough.pass(2,10,-16,turn:false)
+rough.pass(40,10,0,height:false,turn:false)
+check("two transient heights cannot sustain glide",!rough.states.contains(.run))
+var manual=Trace()
+manual.pass(40);manual.record(manual.e.pause());manual.pass(300);manual.e.resume();manual.pass(40);manual.stop()
+check("manual pause and restart",manual.runs.count==2 && abs(manual.e.phoneCheck.seconds-80)<1)
+var staleMotion=Trace()
+staleMotion.pass(35);staleMotion.pass(35,hz:0);staleMotion.stop()
+check("motion missing retains GPS",staleMotion.runs[0].track.contains{$0.t>60} && !staleMotion.runs[0].turns.contains{$0.start>35})
+var rewind=Trace()
+rewind.pass(30)
+let validDistance=rewind.e.live.distance
+_ = rewind.e.location(LocationFix(t:5,lat:47,lon:12,speed:-1,course:180))
+check("phone rejects late GPS clock rewind",rewind.e.live.knownSpeed==10 && rewind.e.live.distance==validDistance)
+var corrupt=Trace()
+corrupt.pass(30)
+_ = corrupt.e.location(LocationFix(t:30,lat:Double.nan,lon:Double.infinity,speed:-1,course:180))
+check("phone rejects invalid position",corrupt.e.live.knownSpeed==10 && corrupt.e.live.distance==validDistance)
+var loss=Trace()
+loss.pass(40)
+let beforeLoss=loss.e.live.distance
+// GREYOUT
+check("revoked location drops speed immediately",loss.e.live.knownSpeed==nil)
+loss.pass(2,gps:false)
+loss.pass(1)
+check("no distance across a short loss",loss.e.live.distance==beforeLoss)
+loss.pass(15);loss.stop()
+let recovered=loss.runs[0]
+check("no turn across a short loss",!recovered.turns.contains{$0.end>40 && $0.start<42} && recovered.turns.last!.end>55)
+check("no map points during a short loss",!recovered.track.contains{$0.t>=40 && $0.t<42})
+Existing().verify()
+print("failed",failed)
+if !baseline && failed != 0 {exit(1)}
