@@ -38,7 +38,7 @@ struct CLLocation {
     var coordinate=(latitude:47.0,longitude:10.0)
 }
 struct CLError: Error {enum Code { case denied, transient }; var code:Code }
-struct CLLocationManager {
+final class CLLocationManager {
     enum Status { case authorizedWhenInUse,authorizedAlways,denied,restricted,notDetermined }
     enum Accuracy { case fullAccuracy,reducedAccuracy }
     var authorizationStatus=Status.authorizedWhenInUse,accuracyAuthorization=Accuracy.fullAccuracy
@@ -76,13 +76,19 @@ final class Adapter {
     var engine:Engine?=Engine(),wantsLocation=true,queue=Queue(),accuracy:Double?,fix:LocationFix?
     var heights=HeightSource(hasBarometer:false,start:99),gate=FixGate(from:99)
     private var phoneGate=PhoneObservationGate(from:99)
-    var onGPS:((Bool)->Void)?,onPhoneTurn:((TurnMetrics,LiveState)->Void)?,onBootTurn:((TurnMetrics)->Void)?
+    var onGPS:((Bool,Double?)->Void)?,onPhoneTurn:((TurnMetrics,LiveState)->Void)?,onBootTurn:((TurnMetrics)->Void)?
     var onPhoneWithdrawal:((Double)->Void)?,onTurnsWithdrawn:((Double)->Void)?
     var phone=true
+    var location=CLLocationManager()
+    var capture:Int?=1,locationToken:Int?=1,lastPhoneSource:Date?
+    var pending=[()->Void](),delayMain=false
     var onLocationProblem:((String?)->Void)?
     static let locationDenied="denied"
     func checkLocation(){}
-    func main(_ f:(Adapter)->Void){f(self)}
+    func main(_ f:@escaping (Adapter)->Void){
+        if delayMain { pending.append{f(self)} } else {f(self)}
+    }
+    func drain(){delayMain=false; pending.forEach{$0()};pending=[]}
     func publish(){}
     func say(_ i:Int,about:Moment){}
     func persist(_ f:(Journal)throws->Void){try! f(journal)}
@@ -119,8 +125,9 @@ q.locationLost(at:104)
 check(q.position(103.9,received:105,processing:105,precise:true,lat:47,lon:10,accuracy:3,speed:5,speedError:1,course:1,courseError:1)==nil)
 let a=Adapter(),e=a.engine!
 var good=false
-a.onGPS={good=$0}
-var manager=CLLocationManager()
+var lastSource:Double?
+a.onGPS={good=$0;lastSource=$1}
+var manager=a.location
 func send(_ f:CLLocation) {a.locationManager(manager,didUpdateLocations:[f])}
 var f=CLLocation(timestamp:Date())
 manager.accuracyAuthorization = .reducedAccuracy
@@ -150,7 +157,7 @@ check(!good && e.points.isEmpty && a.accuracy==nil)
 send(f)
 check(good && e.points.count==1 && a.journal.rows.count==1 && a.accuracy==5)
 send(f)
-check(!good && e.points.count==1)
+check(good && e.points.count==1 && lastSource==100)
 for x in [Double.nan,-1,2.01] {
     MosClock.now+=1
     var bad=CLLocation(timestamp:Date())
@@ -224,9 +231,50 @@ check(!good && a.fix==nil)
 MosClock.now+=1
 send(CLLocation(timestamp:Date()))
 check(good && a.fix != nil)
+let prev=e.points.count
+let saved=MosClock.now
+MosClock.now+=1
+a.locationManager(manager,didUpdateLocations:[])
+check(good && lastSource==saved)
+send(CLLocation(timestamp:Date(value:saved-0.1)))
+check(good && lastSource==saved && e.points.count==prev)
+send(CLLocation(timestamp:Date(value:saved)))
+check(good && lastSource==saved && e.points.count==prev)
+let near=CLLocation(timestamp:Date(value:saved+0.2))
+var broken=CLLocation(timestamp:Date());broken.horizontalAccuracy=80
+a.locationManager(manager,didUpdateLocations:[near,broken])
+check(!good && a.fix==nil && e.points.count==prev+1)
+MosClock.now+=1
+send(CLLocation(timestamp:Date()))
+check(good && lastSource==MosClock.now)
+let old=manager
+manager=CLLocationManager()
+a.location=manager
+let loss=e.lost
+a.locationManager(old,didFailWithError:CLError(code:.transient))
+a.locationManagerDidChangeAuthorization(old)
+check(good && e.lost==loss)
+MosClock.now+=1
+a.locationManager(old,didUpdateLocations:[CLLocation(timestamp:Date())])
+check(lastSource==MosClock.now-1 && e.points.count==prev+2)
+a.delayMain=true
+send(CLLocation(timestamp:Date()))
+a.locationManager(manager,didFailWithError:CLError(code:.denied))
+a.handle([turn])
+a.locationToken=2; a.capture=2
+a.drain()
+check(good && lastSource==MosClock.now-1 && events.count==4)
+MosClock.now+=1
+a.delayMain=true
+send(CLLocation(timestamp:Date()))
+MosClock.now+=3.1
+a.drain()
+check(!good)
+send(CLLocation(timestamp:Date()))
+check(good && lastSource==MosClock.now)
 print("PASS phone tracking \(n) Swift host checks (synthetic inputs, no device)")
 """
-code = '\n'.join([config,location,height,track,fix,gate,harness.replace('POSITION',position).replace('EVENTS',events),checks])
+code = '\n'.join([config,location,height,track,fix,gate,harness.replace('POSITION',position.replace('@MainActor (SkiSession)', '(Adapter)')).replace('EVENTS',events),checks])
 with tempfile.TemporaryDirectory() as tmp:
     swift = Path(tmp)/'main.swift'
     swift.write_bytes(code.encode())

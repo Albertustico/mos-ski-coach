@@ -1132,7 +1132,7 @@ final class AppModel {
                 }
             }
         }
-        if gpsOK, now-gpsGoodAt > 10 { gpsOK = false }
+        if gpsOK, recordsWithPhone ? !hasFreshPhoneGPS(at: now) : now-gpsGoodAt > 10 { gpsOK = false }
         if gpsOK { gpsSince = nil } else if gpsSince == nil { gpsSince = now }
         if !recordsWithPhone {
             for side in Side.allCases {
@@ -1456,13 +1456,13 @@ final class AppModel {
             if self.mode != .track, !self.voice.play(.sensorBothReady), !self.voicePhase(self.live).resting { self.afterRun.append(.sensorBothReady) }
         }
         ski.onLocationProblem = { [weak self] p in self?.locationProblem = p }
-        ski.onGPS = { [weak self] ok in
+        ski.onGPS = { [weak self] ok, measured in
             if !ok, let self, self.recordsWithPhone && self.active && self.gpsOK {
                 self.resetPhoneFeedback()
                 self.voice.enter(.uncertain)
             }
             self?.gpsOK = ok
-            if ok { self?.gpsGoodAt = MosClock.now }
+            if ok { self?.gpsGoodAt = measured ?? MosClock.now }
         }
         ski.onSkew = { [weak self] value in self?.skew = value }
         loadProfile()

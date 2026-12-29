@@ -26,7 +26,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     /// Whether the journal takes what is recorded. Told only when that changes.
     var onJournal: (@MainActor (Bool) -> Void)?
     var onReady: (@MainActor () -> Void)?
-    var onGPS: (@MainActor (Bool) -> Void)?
+    var onGPS: (@MainActor (Bool, Double?) -> Void)?
     var onSkew: (@MainActor (Double?) -> Void)?
     private func persist(_ block: (RunJournal) throws -> Void) {
         do {
@@ -56,7 +56,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
     var onEnd: (@MainActor (PhoneCheck, FinishedRun?) -> Void)?
     var onSensorProblem: (@MainActor (String?) -> Void)?
 
-    private let location = CLLocationManager()
+    private var location = CLLocationManager()
+    private var locationToken: UUID?     // main only
+    private var lastPhoneSource: Date?   // engine queue only
     private let activity = CMMotionActivityManager()
     private let altimeter = CMAltimeter()
     private let motion = CMMotionManager()
@@ -131,10 +133,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
         sensors = SensorManager(queue: queue)
         super.init()
         motionQueue.underlyingQueue = queue
-        location.delegate = self
-        location.desiredAccuracy = kCLLocationAccuracyBest
-        location.activityType = .otherNavigation
-        location.pausesLocationUpdatesAutomatically = false
+        configureLocation()
         sensors.onPacket = { [weak self] side,data in
             guard let self, let e = self.engine, !e.usesPhone, !e.isPaused else { return }
             self.persist { try $0.append(.init(side:side,packet:data,arrival:self.sensors.packetArrival)) }
@@ -157,6 +156,13 @@ final class SkiSession: NSObject, @unchecked Sendable {
         }
     }
 
+    private func configureLocation() {
+        location.delegate = self
+        location.desiredAccuracy = kCLLocationAccuracyBest
+        location.activityType = .otherNavigation
+        location.pausesLocationUpdatesAutomatically = false
+    }
+
     private func main(_ f: @escaping @MainActor (SkiSession) -> Void) {
         DispatchQueue.main.async { MainActor.assumeIsolated { f(self) } }
     }
@@ -168,6 +174,12 @@ final class SkiSession: NSObject, @unchecked Sendable {
     func start(memory: CoachMemory, phone: Bool, journal: RunJournal) {
         let token = UUID()
         self.phone = phone
+        // CLLocation callbacks carry no recording ID. Retire the previous
+        // manager so that even a queued authorization/error has an identity.
+        location.delegate = nil
+        location = CLLocationManager()
+        configureLocation()
+        locationToken = token
         wantsLocation = true
         setLocationBudget(paused: false)
         if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
@@ -202,6 +214,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             heights = HeightSource(hasBarometer: CMAltimeter.isRelativeAltitudeAvailable(), start: MosClock.now)
             fix = nil
             gate = FixGate(from: MosClock.now)
+            lastPhoneSource = nil
             phoneGate = PhoneObservationGate(from: MosClock.now)
             lastLive = 0
             saidReady = false
@@ -283,6 +296,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     func stop() {
         motion.stopDeviceMotionUpdates()
         wantsLocation = false
+        locationToken = nil
         location.stopUpdatingLocation()
         location.allowsBackgroundLocationUpdates = false
         activity.stopActivityUpdates()
@@ -307,7 +321,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             capture = nil
             engine = nil
             let live = LiveState()
-            main { $0.onLive?(live, nil) }
+            main { if $0.locationToken == nil { $0.onLive?(live, nil) } }
         }
     }
 
@@ -338,7 +352,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             handle(engine.pause())
             if engine.usesPhone {
                 fix = nil
-                main { $0.onGPS?(false) }
+                recordingMain { $0.onGPS?(false, nil) }
             }
             runOpen = false
             used = []
@@ -356,6 +370,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
             // the position from before the pause must not become the first one after it
             fix = nil
             gate = FixGate(from: MosClock.now)
+            lastPhoneSource = nil
             phoneGate = PhoneObservationGate(from: MosClock.now)
             engine.resume()
         }
@@ -434,14 +449,14 @@ final class SkiSession: NSObject, @unchecked Sendable {
         let l = engine.live
         if let fix, now - fix.t > PhoneObservationGate.maxAge {
             if engine.usesPhone { self.fix = nil }
-            main { $0.onGPS?(false) }
+            recordingMain { $0.onGPS?(false, nil) }
         }
         let point = fix.map {
             let time = engine.usesPhone ? $0.t : now
             return TrackPoint(t: time, fix: $0, speed: l.knownSpeed ?? -1, alt: heights.height(at: time), live: l)
         }
         let skew = engine.health.skew
-        main { $0.onSkew?(skew); $0.onLive?(l, point) }
+        recordingMain { $0.onSkew?(skew); $0.onLive?(l, point) }
     }
 
     // MARK: events
@@ -458,14 +473,14 @@ final class SkiSession: NSObject, @unchecked Sendable {
                 if let engine, engine.live.state == .run {
                     if engine.usesPhone {
                         let snapshot = engine.live
-                        main { $0.onPhoneTurn?(m, snapshot) }
+                        recordingMain { $0.onPhoneTurn?(m, snapshot) }
                     } else { main { $0.onBootTurn?(m) } }
                 }
                 if engine?.live.state == .run, let cue = coach.turn(m, t: t, now: MosClock.now, motion: engine?.live.motion) { say(cue, about: .turn(m)) }
             case .withdrawn(let from):
                 persist { try $0.append(.init(withdrawn: from)) }
                 coach.withdraw(from: from)
-                if engine?.usesPhone == true { main { $0.onPhoneWithdrawal?(from) } }
+                if engine?.usesPhone == true { recordingMain { $0.onPhoneWithdrawal?(from) } }
                 else if engine != nil { main { $0.onTurnsWithdrawn?(from) } }
             case .jump:
                 break       // an estimate that was never checked with real jumps: it is stored, but nobody is praised for it
@@ -579,36 +594,44 @@ extension SkiSession {
 
 extension SkiSession: CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard wantsLocation else { return }
+        guard manager === location, wantsLocation else { return }
         let precise = (manager.authorizationStatus == .authorizedAlways || manager.authorizationStatus == .authorizedWhenInUse)
             && manager.accuracyAuthorization == .fullAccuracy
         // the time of each position now, because the queue may be busy: a wait would move it into the past
         let now = MosClock.now, wall = Date(), times = locations.map { now - wall.timeIntervalSince($0.timestamp) }
         queue.async { [self] in
             guard let engine else { return }
-            var phoneGPS = false
             if !engine.usesPhone {
                 for l in locations where l.horizontalAccuracy >= 0 { accuracy = min(accuracy ?? .infinity, l.horizontalAccuracy) }
                 let gps = locations.last.map { (0...20).contains($0.horizontalAccuracy) && (0...2).contains($0.speedAccuracy) && abs($0.timestamp.timeIntervalSinceNow) <= 3 } ?? false
-                main { $0.onGPS?(gps) }
+                recordingMain { $0.onGPS?(gps, nil) }
             } else if engine.isPaused { return }
             else if !precise {
                 // A reduced-accuracy callback can arrive before the authorization delegate.
                 // Do not keep counting with the last precise speed in that interval.
                 losePhoneLocation(at: now)
-                main { $0.onGPS?(false) }
+                recordingMain { $0.onGPS?(false, nil) }
                 publish()
                 return
             }
             for (l, stamp) in zip(locations, times) {
                 let f: LocationFix
                 if engine.usesPhone {
+                    // Compare the unmodified measurement time. Mapping the same
+                    // CLLocation twice via Date() can differ by microseconds.
+                    if let previous = lastPhoneSource, l.timestamp.timeIntervalSince(previous) <= 0 { continue }
                     guard let checked = phoneGate.position(stamp, received: now, processing: MosClock.now, precise: precise,
                         lat: l.coordinate.latitude, lon: l.coordinate.longitude, accuracy: l.horizontalAccuracy,
-                        speed: l.speed, speedError: l.speedAccuracy, course: l.course, courseError: l.courseAccuracy) else { continue }
+                        speed: l.speed, speedError: l.speedAccuracy, course: l.course, courseError: l.courseAccuracy) else {
+                        // Only a newer plausible observation can cancel a fresh fix.
+                        if let current = fix, stamp > current.t, stamp <= now {
+                            losePhoneLocation(at: stamp)
+                        }
+                        continue
+                    }
+                    lastPhoneSource = l.timestamp
                     f = checked
                     accuracy = min(accuracy ?? .infinity, l.horizontalAccuracy)
-                    phoneGPS = f.speed >= 0
                 } else {
                     guard l.horizontalAccuracy >= 0, l.horizontalAccuracy < 50, abs(l.timestamp.timeIntervalSinceNow) <= 3,
                           let t = gate.accept(stamp, now: now) else { continue }
@@ -629,10 +652,23 @@ extension SkiSession: CLLocationManagerDelegate {
                 handle(engine.location(f))
             }
             if engine.usesPhone {
-                let ok = phoneGPS
-                main { $0.onGPS?(ok) }
+                let measured = fix.flatMap { $0.speed >= 0 ? $0.t : nil }
+                recordingMain {
+                    let age = measured.map { MosClock.now - $0 } ?? .infinity
+                    $0.onGPS?((0...PhoneObservationGate.maxAge).contains(age), measured)
+                }
             }
             publish()
+        }
+    }
+
+    // From the serial engine queue. Do not suppress completion/journal
+    // callbacks, only live state from a recording that has already stopped.
+    private func recordingMain(_ f: @escaping @MainActor (SkiSession) -> Void) {
+        guard let token = capture else { return }
+        main {
+            guard $0.locationToken == token else { return }
+            f($0)
         }
     }
 
@@ -645,13 +681,14 @@ extension SkiSession: CLLocationManagerDelegate {
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard manager === location else { return }
         // Only a new fix can re-establish tracking after permission changes.
         if wantsLocation, phone {
             let boundary = MosClock.now
             queue.async { [self] in
                 guard engine?.usesPhone == true else { return }
                 losePhoneLocation(at: boundary)
-                main { $0.onGPS?(false) }
+                recordingMain { $0.onGPS?(false, nil) }
             }
         }
         if wantsLocation {
@@ -680,6 +717,7 @@ extension SkiSession: CLLocationManagerDelegate {
     }
     /// The last position says nothing about the next one: without the permission GPS is not "OK" any more, and with it only a new one is.
     private func report(location problem: String?) {
+        let token = locationToken
         // behind the positions that are still waiting on the engine queue
         let boundary = MosClock.now
         queue.async { [self] in
@@ -687,14 +725,15 @@ extension SkiSession: CLLocationManagerDelegate {
                 losePhoneLocation(at: boundary)
             }
             main {
+                guard $0.locationToken == token else { return }
                 $0.onLocationProblem?(problem)
-                if problem != nil { $0.onGPS?(false) }
+                if problem != nil { $0.onGPS?(false, nil) }
             }
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard wantsLocation else { return }
+        guard manager === location, wantsLocation else { return }
         if (error as? CLError)?.code == .denied {
             report(location: Self.locationDenied)
         } else if phone {
@@ -702,7 +741,7 @@ extension SkiSession: CLLocationManagerDelegate {
             queue.async { [self] in
                 guard engine?.usesPhone == true else { return }
                 losePhoneLocation(at: boundary)
-                main { $0.onGPS?(false) }
+                recordingMain { $0.onGPS?(false, nil) }
             }
         }
     }
