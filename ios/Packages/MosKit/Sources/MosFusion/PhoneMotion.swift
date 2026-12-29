@@ -47,7 +47,11 @@ public struct PhoneSummary: Codable, Equatable, Sendable {
     public var rhythm: Double?
     /// The user saved the whole recording, because no descent was recognised.
     public var manual: Bool?
-    /// Completed lift observations preceding this run in the same recording.
+    /// Standalone phone-only activity, excluded from downhill performance totals at capture.
+    public var isLift: Bool?
+    /// Duration supported by connected positions only, excluding GPS holes.
+    public var liftSeconds: Double?
+    /// Legacy observations preceding this run in the same recording.
     public var liftsBefore: [PhoneLift]?
     public init() {}
 
@@ -67,6 +71,9 @@ public struct PhoneSummary: Codable, Equatable, Sendable {
         rightSeconds = try c.decodeIfPresent(Double.self, forKey: .rightSeconds)
         rhythm = try c.decodeIfPresent(Double.self, forKey: .rhythm)
         manual = try c.decodeIfPresent(Bool.self, forKey: .manual)
+        isLift = try c.decodeIfPresent(Bool.self, forKey: .isLift)
+        liftSeconds = try c.decodeIfPresent(Double.self, forKey: .liftSeconds)
+        liftsBefore = try c.decodeIfPresent([PhoneLift].self, forKey: .liftsBefore)
     }
 }
 

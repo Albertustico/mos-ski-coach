@@ -180,14 +180,44 @@ public final class SessionEngine {
     // the whole session with the phone, in case no descent is recognised
     private var all = RunSummary(), allTurns: [TurnMetrics] = [], allTrack: [TrackPoint] = []
     private var samples = 0, highest: Double?
-    private var priorLifts = [PhoneLift]()
+    private var finishedLifts = [FinishedRun]()
+    private var liftTrack = [TrackPoint]()
     private var liftObservation: PhoneLift?
     private var previousLiftFix: LocationFix?
 
+    /// Drain after processing events and after finish(), including days ending on a lift.
+    /// No .runFinished event: a transport segment must never enter the downhill coach.
+    public func takePhoneLifts() -> [FinishedRun] {
+        let ready = finishedLifts
+        finishedLifts = []
+        return ready
+    }
+
+    private func observeLift(_ p: LocationFix) {
+        guard usesPhone, live.state == .lift, isPosition(lat: p.lat, lon: p.lon),
+              p.t > (liftObservation?.end ?? -.infinity) else { return }
+        if liftObservation == nil { liftObservation = PhoneLift(p) }
+        else { liftObservation?.record(p, after: previousLiftFix) }
+        previousLiftFix = p
+        // Track the GPS clock once per fix. Do not copy motion values or an older filtered speed.
+        liftTrack.append(TrackPoint(t: p.t, lat: p.lat, lon: p.lon, speed: p.speed >= 0 ? p.speed : -1,
+                                    alt: height(at: p.t), edgeLeft: 0, edgeRight: 0, g: 0,
+                                    fixTime: p.t, accuracy: p.accuracy))
+    }
+
     private func closeLiftObservation() {
-        if let liftObservation, liftObservation.seconds > 0 { priorLifts.append(liftObservation) }
-        liftObservation = nil
-        previousLiftFix = nil
+        defer { liftObservation = nil; previousLiftFix = nil; liftTrack = [] }
+        guard let ride = liftObservation, ride.seconds > 0 else { return }
+        var s = RunSummary()
+        s.phone = PhoneSummary()
+        s.phone?.isLift = true
+        s.phone?.liftSeconds = ride.seconds
+        s.confirmed = false
+        s.start = ride.start
+        s.end = ride.end
+        s.distance = ride.distance
+        s.topSpeed = liftTrack.compactMap(\.knownSpeed).max() ?? 0
+        finishedLifts.append(FinishedRun(summary: s, turns: [], jumps: [], track: liftTrack))
     }
 
     /// The rider has paused the recording. Inputs are ignored until `resume()`.
@@ -375,9 +405,6 @@ public final class SessionEngine {
         if skipped > 0 { s.paused = skipped }
         s.topSpeed = all.topSpeed; s.distance = all.distance; s.descent = all.descent
         s.phone?.manual = true
-        var observed = priorLifts
-        if let liftObservation, liftObservation.seconds > 0 { observed.append(liftObservation) }
-        if !observed.isEmpty { s.phone?.liftsBefore = observed }
         return FinishedRun(summary: s, turns: allTurns, jumps: [], track: allTrack)
     }
 
@@ -385,7 +412,8 @@ public final class SessionEngine {
     /// even when the next valid point will arrive inside the normal freshness window.
     public func phoneLocationLost() {
         guard usesPhone else { return }
-        previousLiftFix = nil
+        // An explicit interruption must split a trace even inside GPSLink.maxGap.
+        closeLiftObservation()
         fix = nil
         counted = nil
         speeds.removeAll(keepingCapacity: true)
@@ -420,7 +448,7 @@ public final class SessionEngine {
             // an impossible speed makes the position doubtful too, a missing one does not
             if p.speed < 0 { place(p) }
             let events = tick(p.t)
-            if p.speed < 0 { trackWithoutBoots(p) }
+            if p.speed < 0 { observeLift(p); trackWithoutBoots(p) }
             return events
         }
         if let old = fix, p.t - old.t > cfg.speedAge { speeds = [] }     // no median with speeds from before the gap
@@ -447,11 +475,7 @@ public final class SessionEngine {
         }
         slopeNow = slope.update(p, altitude: abs(p.t - altitudeTime) <= cfg.speedAge ? altitude : nil)
         let events = tick(p.t)
-        if usesPhone && live.state == .lift {
-            if liftObservation == nil { liftObservation = PhoneLift(p) }
-            else { liftObservation?.record(p, after: previousLiftFix) }
-            previousLiftFix = p
-        }
+        observeLift(p)
         trackWithoutBoots(p)
         return events
     }
@@ -513,6 +537,7 @@ public final class SessionEngine {
 
     /// Ends the session: closes the open turn and run.
     public func finish() -> [Event] {
+        if usesPhone { closeLiftObservation() }
         var events: [Event] = []
         if let span = segmenter.finish() { events += closeTurn(span) }
         finishRun(at: max(run.start, turns.last?.end ?? 0, min(lastMotion, max(live.t, now))), &events)
@@ -530,7 +555,6 @@ public final class SessionEngine {
         if samples > 0, skippedFrom == nil { skippedFrom = all.end }
         cancelSideCheck()
         let old = live.state
-        if usesPhone { closeLiftObservation() }
         live.state = .pause
         live.knownSpeed = nil; live.speed = 0
         live.prediction = nil; live.quality = nil
@@ -1047,10 +1071,6 @@ public final class SessionEngine {
         }
         if enforceQuality && !usesPhone && (wrongSide || missingData || !enoughRated) {
             s.quality = nil; s.msi = nil; s.score = nil; s.hasGap = true
-        }
-        if usesPhone && !priorLifts.isEmpty {
-            s.phone?.liftsBefore = priorLifts
-            priorLifts.removeAll(keepingCapacity: true)
         }
         s.start = run.start
         s.end = end

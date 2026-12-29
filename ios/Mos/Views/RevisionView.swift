@@ -96,29 +96,45 @@ struct RevisionView: View {
         do { sectionURLs = try files(part,"Run-\(run.number)-section") } catch { self.error = error.localizedDescription }
     }
 
-    private func propose(_ decision: PhoneDecision) {
-        guard let original, let data = PhoneRevision.apply(decision, to: run.summaryData,
-                  track: original.track, turns: original.turns, cursor: cursor) else {
-            preview = nil
-            error = "Cannot edit this recording here. For a cut, choose a point after connected GPS fixes and before the end. Paused or incomplete recordings cannot be cut."
+    private func propose(_ kind: PhoneDecision?, whole: Bool = false) {
+        guard let source = run.timelineSource, let id = run.mark.id else { return }
+        let s = run.summary
+        let range: ClosedRange<Double>
+        if kind == nil { range = cursor...cursor }
+        else if whole { range = s.start...s.end }
+        else {
+            // The first and last track row need not coincide with START and STOP.
+            let lo = section.lowerBound == replay?.range?.lowerBound ? s.start : max(s.start, section.lowerBound)
+            let hi = section.upperBound == replay?.range?.upperBound ? s.end : min(s.end, section.upperBound)
+            guard lo < hi else { error = "Choose a longer section."; return }
+            range = lo...hi
+        }
+        let turns = source.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }
+            .sorted { $0.start < $1.start }
+        guard let data = PhoneRevision.update(source.summaryData,part:id,range:range,kind:kind,
+                    track:StoredTrack(source.trackData).points,turns:turns) else {
+            error = "Choose a boundary inside the recording. Each ski section needs connected fixes or complete turns. A recording with unknown pause boundaries can only be relabelled as a whole."
             return
         }
         error = ""
-        preview = (run.summaryData, data, decision.rawValue)
+        preview = (source.summaryData,data,kind?.rawValue ?? "Split at cursor")
     }
 
-    private func impact(_ s: RunSummary) -> String {
-        guard s.countsInTotals else { return "Excluded from ski totals" }
-        return "\(Show.distance(s.distance)) · \(Show.height(s.descent)) · \(Show.time(s.activeSeconds)) · \(Show.topSpeed(s.topSpeed)) · \(s.turnCount) turns"
+    private func impact(_ data: Data) -> String {
+        guard let s = StoredRun.summary(data) else { return "Unavailable" }
+        let all = PhoneRevision.read(data)?.sections?.map(\.summary) ?? [s]
+        let ski = all.filter(\.countsInTotals)
+        return "\(ski.count) ski sections · \(Show.distance(ski.reduce(0){ $0+$1.distance })) · \(Show.height(ski.reduce(0){ $0+$1.descent })) · \(Show.time(ski.reduce(0){ $0+$1.activeSeconds })) · \(Show.topSpeed(ski.map(\.topSpeed).max() ?? 0))"
     }
 
     private func commitPreview() {
-        guard let change = preview, model.revisePhone(run, from: change.before, to: change.after) else {
-            error = "Could not save this decision. Reopen the recording and try again."
+        guard let change = preview, let source = run.timelineSource,
+              model.revisePhone(source, from: change.before, to: change.after) else {
+            error = "Could not save this decision. Reopen the recording before trying again."
             preview = nil
             return
         }
-        if let session = run.session { HealthExport.decided(session, counts: run.summary.countsInTotals) }
+        if let session = source.session { HealthExport.decided(session, counts: session.runs.contains { $0.summary.countsInTotals }) }
         preview = nil
         original = nil
         replay = nil
@@ -127,41 +143,63 @@ struct RevisionView: View {
         load()
     }
 
+    private func choices(whole: Bool) -> some View {
+        Menu(whole ? "Change entire activity" : "Change selected section") {
+            ForEach(PhoneDecision.allCases.filter { $0 != .trim }, id: \.self) { kind in
+                Button(kind.rawValue) { propose(kind,whole:whole) }
+            }
+        }.frame(minHeight: 44)
+    }
+
     private var corrections: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Correct recording", systemImage: "slider.horizontal.3").font(MosFont.of(19,.semibold))
-            if let change = preview, let after = StoredRun.summary(change.after) {
+            if let change = preview {
                 Text(change.title).font(MosFont.of(16,.medium))
-                Text("Before · " + impact(run.summary))
-                Text("After · " + impact(after))
-                Text("This changes the contribution to day and season totals. The original recording is kept.")
+                Text("Before · " + impact(change.before))
+                Text("After · " + impact(change.after))
+                if let pieces = PhoneRevision.read(change.after)?.sections {
+                    ForEach(pieces,id:\.id) { piece in
+                        HStack {
+                            Text(piece.kind.rawValue)
+                            Spacer()
+                            Text(Show.time(piece.summary.activeSeconds)).monospacedDigit()
+                        }
+                    }
+                }
+                Text("Only ski sections count toward day and season totals. The original measurements are kept.")
                 Button("Save correction") { commitPreview() }.buttonStyle(BigButtonStyle(filled:true))
-                Button("Cancel") { preview = nil }
-            } else if let edit = run.phoneRevision {
-                Text(edit.decision.rawValue)
-                Button("Undo correction") {
-                    preview = (run.summaryData, edit.original, "Restore recorded values")
-                }.buttonStyle(BigButtonStyle())
+                Button("Cancel") { preview = nil }.frame(minHeight:44)
             } else if run.mark.id == nil || run.summary.damaged == true || run.summary.dayUnknown == true {
                 Text("The original recording cannot be identified safely.")
             } else {
-                if run.summary.turnCount == 0 || (replay?.fixes.count ?? 0) < 2 {
-                    Text("Uncertain recording. Check the route and time before counting it.")
+                if let source = run.timelineSource, let edit = source.phoneRevision {
+                    if run.phoneParent == nil {
+                        Button("Undo last correction") {
+                            if let data = edit.undo() { preview = (source.summaryData,data,"Undo") }
+                        }.buttonStyle(BigButtonStyle())
+                        if edit.sections != nil {
+                            Button("Restore entire recording") {
+                                preview = (source.summaryData,edit.original,"Restore recorded values")
+                            }.frame(minHeight:44)
+                        }
+                    } else { Text("Undo from the first section at \(Show.clock(source.shownStart)).") }
                 }
-                Text("Choose the activity for this whole recording. Lift, pause and drive stay available for review.")
-                Menu("Change activity") {
-                    ForEach(PhoneDecision.allCases.filter { $0 != .trim }, id: \.self) { kind in
-                        Button(kind.rawValue) { propose(kind) }
+                if run.timelineSource?.phoneRevision?.decision != .trim {
+                    if (replay?.fixes.count ?? 0) < 2 { Text("Uncertain recording. Check the original time and track.") }
+                    choices(whole:true)
+                    if replay != nil {
+                        Text("On a continuous track, cuts use the nearest GPS fix. Review the times before saving. Excluded sections stay in the timeline.")
+                        choices(whole:false)
+                        Button("Split at \(Show.time(max(0,cursor-run.summary.start)))") { propose(nil) }
+                            .buttonStyle(BigButtonStyle())
+                        Button("Exclude selected section") { propose(.removed) }.frame(minHeight:44)
                     }
-                }
-                if replay != nil {
-                    Button("End skiing at \(Show.time(max(0,cursor-run.summary.start)))") { propose(.trim) }
-                    Text("Keeps the first part up to the cursor. Distance uses connected GPS fixes. Vertical is the height difference at the endpoints.")
                 }
             }
         }
-        .font(MosFont.of(14)).frame(maxWidth:.infinity,alignment:.leading)
-        .padding(18).instrumentCard(26).disabled(model.active || model.isTransferring)
+        .font(MosFont.of(15)).frame(maxWidth:.infinity,alignment:.leading)
+        .padding(18).instrumentCard(26).disabled(model.active || model.isSaving || model.isTransferring)
     }
 
     var body: some View {
@@ -175,14 +213,14 @@ struct RevisionView: View {
                 Text(original?.trackStatus?.note ?? "This run has no recorded track.")
             }
             if phone { corrections }
-            Text("Split or join").font(MosFont.of(20,.semibold))
-            Text("Your own version for maps and export. Split and join only affect export.")
+            Text("Export options").font(MosFont.of(20,.semibold))
+            Text("The options below split or join export files only.")
             if let original, let i = original.track.firstIndex(where:{ $0.t >= cursor }), i > 0, !merged, parts.count == 1 {
-                Button("Split at \(Show.time(cursor-original.track[0].t))") { apply(i) }.buttonStyle(BigButtonStyle())
+                Button("Split export at \(Show.time(cursor-original.track[0].t))") { apply(i) }.buttonStyle(BigButtonStyle())
             }
             if next != nil, !merged { Button("Join with the next run") { apply(-1) }.buttonStyle(BigButtonStyle()) }
             if merged || parts.count > 1 {
-                Button("Restore the original") { apply(0) }.buttonStyle(BigButtonStyle())
+                Button("Reset export") { apply(0) }.buttonStyle(BigButtonStyle())
                 ForEach(parts.indices,id:\.self) { i in
                     Text(merged ? "Joined run · \(parts[i].turns.count) turns" : "Part \(i+1) · \(parts[i].turns.count) turns")
                     if !parts[i].track.isEmpty {

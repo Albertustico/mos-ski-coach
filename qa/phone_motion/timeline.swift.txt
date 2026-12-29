@@ -38,3 +38,81 @@ func timelineChecks() {
     print("PASS timeline",count)
 }
 timelineChecks()
+
+func partitionChecks() {
+    var count=0
+    func expect(_ good:Bool){ count+=1; if !good { print("FAIL partition",count); exit(1) } }
+    var n=0
+    func fresh()->UUID {
+        n+=1
+        #if os(Windows)
+        return "section\(n)"
+        #else
+        return UUID()
+        #endif
+    }
+    let id=fresh()
+    var s=RunSummary.phone(turns:[],config:FusionConfig())
+    s.start=10; s.end=40; s.distance=300
+    var rows=[TrackPoint]()
+    for x in 10...40 {
+        let t=Double(x)
+        rows.append(TrackPoint(t:t,lat:47+t/11119,lon:12,speed:(20...29).contains(x) ? 25:8,
+                                alt:1500-t,edgeLeft:0,edgeRight:0,g:1,fixTime:t,accuracy:4))
+    }
+    let src=[PhoneSection(id:id,kind:.ski,summary:s)]
+    func apply(_ a:[PhoneSection],_ k:Int,_ range:ClosedRange<Double>,_ kind:PhoneDecision?)->[PhoneSection]? {
+        PhoneSection.change(a,id:a[k].id,range:range,kind:kind,track:rows,turns:[],newID:fresh)
+    }
+    let finger=apply(src,0,20.35...20.35,nil)!
+    let length=TrackSection(TrackReplay(rows,rated:false),10...40).distance!
+    let total=finger.reduce(0){ $0+$1.summary.distance }
+    print("Subsecond cut, connected distance before and after",length,total)
+    expect(abs(length-total)<0.001)
+    expect(finger[0].summary.end==20 && finger[1].summary.start==20)
+    let fingerRange=apply(src,0,19.8...30.2,.lift)!
+    expect(fingerRange.map(\.kind)==[.ski,.lift,.ski] && fingerRange[1].summary.start==20 && fingerRange[1].summary.end==30)
+    expect(apply(src,0,20.1...20.2,.removed)==nil)
+    var delayed=rows
+    delayed[10].t=20.15
+    let late=PhoneSection.change(src,id:id,range:20.3...20.3,kind:nil,track:delayed,turns:[],newID:fresh)!
+    expect(abs(late.reduce(0){ $0+$1.summary.distance }-length)<0.001)
+    expect(late[0].summary.topSpeed==8 && late[1].summary.topSpeed==25)
+    expect(delayed[10].t==20.15 && delayed[10].speed==25)
+    let parts=apply(src,0,20...30,.lift)!
+    expect(parts.map(\.kind)==[.ski,.lift,.ski])
+    expect(parts.map(\.summary.countsInTotals)==[true,false,true])
+    expect(parts[1].summary.phone?.liftSeconds==10)
+    expect(parts[0].id==id && Set(parts.map(\.id)).count==3)
+    let ski=parts.map(\.summary).filter(\.countsInTotals)
+    expect(ski.reduce(0){$0+$1.activeSeconds}==20)
+    expect(ski.reduce(0){$0+$1.descent}==20)
+    expect(ski.map(\.topSpeed).max()==8)
+    expect(parts[1].summary.topSpeed==25)
+    let cutRows = PhoneSection.rows(rows,from:10,through:20,sourceEnd:40)
+    expect(cutRows.last?.knownSpeed==nil && cutRows.last?.t==20 && rows[10].speed==25)
+    expect(abs(ski.reduce(0){$0+$1.distance}-200)<1)
+    let split=apply(parts,2,35...35,nil)!
+    expect(split.count==4 && split[2].id==parts[2].id && split[3].summary.start==35)
+    expect(split.prefix(2).elementsEqual(parts.prefix(2)))
+    let car=apply(split,3,36...40,.drive)!
+    expect(car.last!.summary.confirmed==false && car.count==5)
+    let back=apply(car,1,20...30,.ski)!
+    expect(back[1].summary.phone?.isLift != true && back[1].summary.countsInTotals)
+    expect(apply(src,0,25...25,.lift)==nil)
+    expect(apply(src,0,9...20,.lift)==nil)
+    expect(apply(src,0,10...10,nil)==nil)
+    expect(apply(src,0,15...18,.pause)![1].summary.confirmed==false)
+    expect(apply(src,0,15...18,.removed)![1].summary.countsInTotals==false)
+    expect(PhoneSection.change(src,id:id,range:13...15,kind:.drive,track:rows,turns:[],newID:{id})==nil)
+    var boot=s;boot.phone=nil
+    expect(apply([PhoneSection(id:id,kind:.ski,summary:boot)],0,20...30,.pause)==nil)
+    rows.removeAll{ $0.t>15 && $0.t<35 }
+    let gapped=apply(src,0,15...35,.removed)!
+    expect(gapped[1].summary.distance==0)
+    expect(gapped[0].summary.distance+gapped[2].summary.distance<101)
+    expect(apply(src,0,15...35,.ski)==nil)
+    expect(src.count==1 && src[0].summary==s)
+    print("PASS partition",count)
+}
+partitionChecks()

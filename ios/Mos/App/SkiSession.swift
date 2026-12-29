@@ -53,6 +53,7 @@ final class SkiSession: NSObject, @unchecked Sendable {
     /// Why there is no usable position, nil as soon as the rider has allowed it again.
     var onLocationProblem: (@MainActor (String?) -> Void)?
     /// After STOP with the phone: what arrived, and the whole session in case no descent was recognised.
+    var onLift: (@MainActor (RunResult) -> Void)?
     var onEnd: (@MainActor (PhoneCheck, FinishedRun?) -> Void)?
     var onSensorProblem: (@MainActor (String?) -> Void)?
 
@@ -122,6 +123,9 @@ final class SkiSession: NSObject, @unchecked Sendable {
     private var fix: LocationFix?
     private var gate = FixGate(from: 0)
     private var phoneGate = PhoneObservationGate(from: 0)
+    // Only motion accepted by fusion can refresh the live phone state. GPS and
+    // barometer can change live.t without supplying a new motion observation.
+    private var acceptedMotion = -Double.infinity
     // An old Core Motion callback can already be in flight when a new recording starts.
     private var capture: UUID?            // engine queue only
     private var lastLive = 0.0
@@ -215,7 +219,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
             fix = nil
             gate = FixGate(from: MosClock.now)
             lastPhoneSource = nil
-            phoneGate = PhoneObservationGate(from: MosClock.now)
+            phoneGate = PhoneObservationGate(from: MosClock.now, uptime: ProcessInfo.processInfo.systemUptime)
+            acceptedMotion = -.infinity
             lastLive = 0
             saidReady = false
             engine = e
@@ -283,8 +288,11 @@ final class SkiSession: NSObject, @unchecked Sendable {
                   w.x.isFinite, w.y.isFinite, w.z.isFinite,
                   let t = self.phoneGate.motionTime(d.timestamp, uptime: ProcessInfo.processInfo.systemUptime, now: MosClock.now) else { return }
             self.persist { try $0.append(.init(phone:[t,g.x,g.y,g.z,a.x,a.y,a.z,w.x,w.y,w.z])) }
-            self.handle(engine.phone(PhoneSample(t: t, gravity: Vec3(g.x, g.y, g.z), rotation: Vec3(w.x, w.y, w.z),
-                                                 acceleration: Vec3(g.x + a.x, g.y + a.y, g.z + a.z)), arrival: MosClock.now))
+            let before = engine.phoneCheck.samples
+            let events = engine.phone(PhoneSample(t: t, gravity: Vec3(g.x, g.y, g.z), rotation: Vec3(w.x, w.y, w.z),
+                                                 acceleration: Vec3(g.x + a.x, g.y + a.y, g.z + a.z)), arrival: MosClock.now)
+            if engine.phoneCheck.samples > before { self.acceptedMotion = t }
+            self.handle(events)
             self.publish()
         }
     }
@@ -371,7 +379,8 @@ final class SkiSession: NSObject, @unchecked Sendable {
             fix = nil
             gate = FixGate(from: MosClock.now)
             lastPhoneSource = nil
-            phoneGate = PhoneObservationGate(from: MosClock.now)
+            phoneGate = PhoneObservationGate(from: MosClock.now, uptime: ProcessInfo.processInfo.systemUptime)
+            acceptedMotion = -.infinity
             engine.resume()
         }
     }
@@ -456,12 +465,31 @@ final class SkiSession: NSObject, @unchecked Sendable {
             return TrackPoint(t: time, fix: $0, speed: l.knownSpeed ?? -1, alt: heights.height(at: time), live: l)
         }
         let skew = engine.health.skew
-        recordingMain { $0.onSkew?(skew); $0.onLive?(l, point) }
+        let measured = engine.usesPhone ? acceptedMotion : nil
+        recordingMain {
+            // The main queue may have stalled since fusion produced this state.
+            // Expire only the UI/feedback copy, retaining measurements for replay.
+            var delivered = l
+            if let measured, !(0..<SessionEngine.maxDelay).contains(MosClock.now - measured) {
+                delivered.stale = true
+            }
+            $0.onSkew?(skew)
+            $0.onLive?(delivered, point)
+        }
     }
 
     // MARK: events
 
     private func handle(_ events: [SessionEngine.Event]) {
+        // Drain before any row of the next descent. Completion must survive STOP.
+        if let engine, engine.usesPhone {
+            for lift in engine.takePhoneLifts() {
+                let id = UUID()
+                persist { try $0.flush(run: lift, epoch: MosClock.date(0), id: id) }
+                let result = RunResult(run: lift, id: id, number: 0, memory: coach.memory)
+                main { $0.onLift?(result) }
+            }
+        }
         for e in events {
             let t = engine?.live.t ?? 0
             switch e {
@@ -755,13 +783,15 @@ private struct PhoneObservationGate {
     private static let maxSpeed = FusionConfig().maxPlausibleSpeed
     private var positions: FixGate
     private let from: Double
+    private let startUptime: Double
     private var lastMotion = -Double.infinity
     private var lastHeight = -Double.infinity
     private var lastStamp = -Double.infinity
     private var lastHeightStamp = -Double.infinity
 
-    init(from: Double) {
+    init(from: Double, uptime: Double = 0) {
         self.from = from
+        startUptime = uptime
         positions = FixGate(from: from)
     }
 
@@ -783,7 +813,7 @@ private struct PhoneObservationGate {
     // during sleep. Reject duplicates on both clocks even if delivery is delayed.
     mutating func motionTime(_ stamp: Double, uptime: Double, now: Double) -> Double? {
         let t = now - (uptime - stamp)
-        guard stamp >= 0, stamp > lastStamp, stamp <= uptime, t.isFinite, t >= from, t > lastMotion else { return nil }
+        guard stamp >= startUptime, stamp > lastStamp, stamp <= uptime, t.isFinite, t >= from, t > lastMotion else { return nil }
         lastMotion = t
         lastStamp = stamp
         return t
@@ -793,7 +823,7 @@ private struct PhoneObservationGate {
 
     mutating func heightTime(_ stamp: Double, uptime: Double, now: Double, processing: Double) -> Double? {
         let t = now - (uptime - stamp)
-        guard stamp >= 0, stamp > lastHeightStamp, stamp <= uptime, t.isFinite, t >= from, t > lastHeight,
+        guard stamp >= startUptime, stamp > lastHeightStamp, stamp <= uptime, t.isFinite, t >= from, t > lastHeight,
               processing >= now, processing - t <= HeightSource.maxAge else { return nil }
         lastHeightStamp = stamp
         lastHeight = t

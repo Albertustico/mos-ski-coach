@@ -8,8 +8,12 @@ struct ReportView: View {
     @State private var day: RouteSheet?
 
     var body: some View {
-        Screen(title: report.runs == 0 ? "No descent detected" : report.secured ? "Secured" : "Saved") {
-            if report.runs == 0 {
+        Screen(title: report.runs == 0 && report.lifts == 0 ? "No descent detected" : report.secured ? "Secured" : "Saved") {
+            if report.lifts > 0 {
+                Label("\(report.lifts) lift rides · separate from ski totals", systemImage: "cablecar")
+                    .font(MosFont.of(16,.medium)).padding(16).instrumentCard(26)
+            }
+            if report.runs == 0 && report.lifts == 0 {
                 Card {
                     Text("A run counts once you ski downhill faster than about 9 km/h. Standing, walking or testing at home saves nothing.")
                         .font(MosFont.of(16))

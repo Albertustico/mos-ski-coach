@@ -198,7 +198,7 @@ struct VideoView: View {
 
     /// A mark names a turn of this revision of the run. Where the turns have changed, it and the confirmation are void.
     private func readTurns() {
-        turns = run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
+        turns = run.effectiveTurns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
         turn = min(turn, max(turns.count - 1, 0))
         let kept = anchors.filter { a in turns.contains { $0.start == a.track } }
         if kept.count != anchors.count { anchors = kept; runConfirmed = false }
@@ -319,7 +319,7 @@ struct VideoView: View {
                            focusProgress: summary.rated ? share(focus, summary.sub) : phoneRhythm)
         data.turnStarts = turns.map(\.start)
         data.line = ScoreLine(turns: turns, rated: summary.rated, sync: measured)
-        let made = Rendering(video: video, sync: measured, summary: run.summaryData, turns: run.turns.map(\.metricsData).sorted { $0.lexicographicallyPrecedes($1) },
+        let made = Rendering(video: video, sync: measured, summary: run.summaryData, turns: run.effectiveTurns.map(\.metricsData).sorted { $0.lexicographicallyPrecedes($1) },
                              focus: focus.title)
         do {
             let file: KeptFile<Rendering>

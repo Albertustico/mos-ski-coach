@@ -1,0 +1,9 @@
+// Legacy 4c26aa3 only. A finished lift had no independent record at STOP.
+var terminal=Trace()
+terminal.pass(60); terminal.pass(85,7,2); terminal.stop()
+precondition(terminal.states == [.run,.lift] && terminal.runs.count==1)
+precondition(terminal.runs[0].summary.phone?.liftsBefore == nil)
+precondition(terminal.e.wholeSession()?.summary.phone?.liftsBefore?.count == 1)
+tow.stop()
+precondition(tow.runs.isEmpty && tow.e.wholeSession()?.summary.phone?.liftsBefore?.count==1)
+print("Reproduced 4c26aa3: terminal lift available only in the manual fallback, 0 standalone lift records")

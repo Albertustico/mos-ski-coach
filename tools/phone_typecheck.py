@@ -18,6 +18,10 @@ with tempfile.TemporaryDirectory() as d:
                 body = body.replace('import '+dep+'\n','')
             f.write_bytes(body.encode())
             files.append(str(f))
+    from phone_store_types import fixture
+    f=Path(d)/'StorageFixture.swift'
+    f.write_bytes(fixture(src).encode())
+    files.append(str(f))
     job = subprocess.run(['swiftc','-typecheck','-whole-module-optimization','-swift-version','5','-module-cache-path',d,*files])
     if job.returncode: raise SystemExit(job.returncode)
-    print(f'PASS Swift frontend typecheck ({len(files)} core files)')
+    print(f'PASS Swift frontend typecheck ({len(files)} files including storage fixture)')

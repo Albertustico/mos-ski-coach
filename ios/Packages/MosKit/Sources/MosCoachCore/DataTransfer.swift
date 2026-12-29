@@ -13,6 +13,9 @@ public struct TransferRun: Codable, Sendable {
         init(_ m: TurnMetrics) { self.init(start: m.start, isRight: m.isRight, maxEdge: m.maxEdge, duration: m.duration, metrics: StoredRun.data(m)) }
     }
     /// The same for all runs between START and STOP. That of a journal is the same in all parts of it.
+    /// Readable list rows have no raw source and must never be merged into another revision.
+    public var listSource: UUID?
+    public var listRevision: UUID?
     public var session: String
     public var sessionStart: Date
     /// nil if it is not known. Then the end of the last run is taken.
@@ -37,6 +40,12 @@ public struct TransferRun: Codable, Sendable {
     }
 
     public var mark: RunMark { RunMark(summary, start: start, end: end) }
+    public var validPhoneSource: Bool {
+        guard let s = StoredRun.summary(summary), s.phone != nil, s.sensors == nil, mark.id != nil,
+              PhoneRevision.parent(summary) == nil,
+              let object = try? JSONDecoder().decode(JSONValue.self,from:summary) else { return false }
+        return object["phoneRevisionV1"] == nil || PhoneRevision.read(summary) != nil
+    }
 
     /// Whether both are the same run. The export of the first versions has neither the ID nor parts of a second.
     public static func same(_ a: RunMark, _ b: RunMark) -> Bool {
@@ -249,6 +258,8 @@ public struct DataTransfer: Sendable {
         private var journal: RunJournal?, records = [(recording: Int64, record: Int64)](), first = [Int64: Date](), numbers = [Int64: Int]()
         private var list = [(run: TransferRun, said: Said)]()
         private var cutOff: Bool?
+        private var edits = Set<UUID>()
+        private var deleted = [RunMark]()
         /// Cut off, and only in single rows of the journal.
         private var unfinished = [(recording: Int64, entry: RunJournal.Entry)]()
 
@@ -265,7 +276,10 @@ public struct DataTransfer: Sendable {
             if let u = url {
                 url = nil
                 name = u.path
-                if cutOff != nil { let j = try RunJournal(reading: u); journal = j; records = try j.finishedRuns().reversed(); if cutOff == true { unfinished = try j.unfinishedRuns().reversed() } } else { backup = try BackupFile.Reader(u) }
+                if cutOff != nil { let j = try RunJournal(reading: u); journal = j; records = try j.finishedRuns().reversed()
+                    edits = Set(try j.timelineIDs())
+                    deleted = try j.deletedRuns()
+                     if cutOff == true { unfinished = try j.unfinishedRuns().reversed() } } else { backup = try BackupFile.Reader(u) }
             }
             if let backup {
                 while let (kind, data) = try backup.next() {
@@ -280,8 +294,23 @@ public struct DataTransfer: Sendable {
                         if cutOff == true { continue }      // counted among the others
                         return (nil, Said())
                     }
+                    if let id = e.id, edits.remove(id) != nil {
+                        if cutOff == true { continue }
+                        guard var saved = try journal.timeline(id) else { throw CocoaError(.fileReadCorruptFile) }
+                        saved.session = "journal \(name) \(r.recording)"
+                        return (saved, Said())
+                    }
                     let run = transferred(e, of: r.recording)
                     if e.cutOff == cutOff { return (run, Said()) }
+                }
+                if cutOff == false {
+                    while let id = edits.min(by: { $0.uuidString < $1.uuidString }) {
+                        edits.remove(id)
+                        guard var saved = try journal.timeline(id) else { throw CocoaError(.fileReadCorruptFile) }
+                        if deleted.contains(where: { $0.covers(saved.mark,cutOff:false) }) { continue }
+                        saved.session = "journal \(name) edited \(saved.sessionStart.timeIntervalSinceReferenceDate)"
+                        return (saved,Said())
+                    }
                 }
                 return unfinished.popLast().map { (transferred($0.entry, of: $0.recording), Said()) }
             }
@@ -354,7 +383,7 @@ public struct DataTransfer: Sendable {
     /// `MosStore.export()`, also that of the first version. It has the values of each run, but neither its track nor its turns.
     static func list(_ data: Data) throws -> [(run: TransferRun, said: Said)] {
         struct Recording: Decodable { var start: Date; var skis: String?; var boots: String?; var note: String? }
-        struct Row: Decodable { var runID: UUID?; var start: Date; var end: Date; var timeZone: String?; var number: Int; var summary: JSONValue; var riderNotes: [SegmentNote]?; var recording: Recording? }
+        struct Row: Decodable { var runID: UUID?; var phoneSource: UUID?; var revisionID: UUID?; var start: Date; var end: Date; var timeZone: String?; var number: Int; var summary: JSONValue; var riderNotes: [SegmentNote]?; var recording: Recording? }
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
         guard let root = try? JSONDecoder().decode(JSONValue.self, from: data) else {
@@ -378,8 +407,11 @@ public struct DataTransfer: Sendable {
                 n.skis = r.skis ?? ""; n.boots = r.boots ?? ""; n.text = r.note ?? ""
                 said.equipment = n.isEmpty ? nil : n
             }
-            result.append((TransferRun(session: "list \(session)", sessionStart: sessionStart, sessionEnd: nil, number: row.number, start: row.start, end: row.end, summary: s,
-                                       stored: StoredRun.data(s, id: row.runID, zone: row.timeZone), track: Data(), turns: []), said))
+            var item = TransferRun(session: "list \(session)", sessionStart: sessionStart, sessionEnd: nil, number: row.number, start: row.start, end: row.end, summary: s,
+                                       stored: StoredRun.data(s, id: row.runID, zone: row.timeZone), track: Data(), turns: [])
+            item.listSource = row.phoneSource
+            item.listRevision = row.revisionID
+            result.append((item,said))
         }
         return result
     }

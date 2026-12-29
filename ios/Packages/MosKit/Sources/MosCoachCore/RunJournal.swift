@@ -114,6 +114,7 @@ public final class RunJournal {
         let journal = try RunJournal(reading: url)
         var found = false
         try journal.query("SELECT 1 FROM log WHERE kind IN ('phone','boots','run') LIMIT 1") { _ in found = true }
+        if !found { found = try !journal.timelineIDs().isEmpty }
         guard found else { throw CocoaError(.fileReadCorruptFile) }
         _ = try journal.deletedRuns()
         return journal
@@ -193,6 +194,47 @@ public final class RunJournal {
             if let b = sqlite3_column_blob(s, 0) { data = Data(bytes: b, count: Int(sqlite3_column_bytes(s, 0))) }
         }
         return data
+    }
+
+    // One current snapshot per phone source. Kept apart from raw retention and open-run boundaries.
+    // Includes original track and turns, including for runs that arrived solely via import.
+    public func timelineIDs() throws -> [UUID] {
+        var exists = false, ids = [UUID]()
+        try query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='phoneTimeline'") { _ in exists = true }
+        guard exists else { return [] }
+        try query("SELECT source FROM phoneTimeline ORDER BY source") { s in
+            guard let text = sqlite3_column_text(s,0), let id = UUID(uuidString:String(cString:text)) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            ids.append(id)
+        }
+        return ids
+    }
+
+    public func timeline(_ id: UUID) throws -> TransferRun? {
+        var found: TransferRun?
+        try query("SELECT payload FROM phoneTimeline WHERE source='\(id.uuidString)'") { s in
+            guard let bytes = sqlite3_column_blob(s,0) else { throw CocoaError(.fileReadCorruptFile) }
+            let data = Data(bytes:bytes,count:Int(sqlite3_column_bytes(s,0)))
+            let snapshot = try PropertyListDecoder().decode(TransferRun.self,from:data)
+            guard snapshot.validPhoneSource, snapshot.mark.id == id else { throw CocoaError(.fileReadCorruptFile) }
+            found = snapshot
+        }
+        return found
+    }
+
+    public func saveTimeline(_ snapshot: TransferRun) throws {
+        guard !isCopy, snapshot.validPhoneSource, let id = snapshot.mark.id else { throw CocoaError(.fileWriteUnknown) }
+        let bytes = try encoder.encode(snapshot)
+        guard bytes.count <= Int(Int32.max) else { throw CocoaError(.fileWriteOutOfSpace) }
+        try sql("CREATE TABLE IF NOT EXISTS phoneTimeline(source TEXT PRIMARY KEY, payload BLOB NOT NULL)")
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        try check(sqlite3_prepare_v2(db,"INSERT OR REPLACE INTO phoneTimeline(source,payload) VALUES('\(id.uuidString)',?)",-1,&stmt,nil))
+        try bytes.withUnsafeBytes { b in
+            try check(sqlite3_bind_blob(stmt,1,b.baseAddress,Int32(b.count),unsafeBitCast(-1,to:sqlite3_destructor_type.self)))
+            try check(sqlite3_step(stmt),SQLITE_DONE)
+        }
     }
 
     // MARK: writing

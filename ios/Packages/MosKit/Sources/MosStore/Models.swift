@@ -61,20 +61,35 @@ public final class Run {
     public var phoneRevision: PhoneRevision? {
         summary.phone == nil ? nil : PhoneRevision.read(summaryData)
     }
+    public var phoneParent: UUID? { summary.phone == nil ? nil : PhoneRevision.parent(summaryData) }
+    public var timelineSource: Run? {
+        guard let parent = phoneParent else { return self }
+        return session?.runs.first { $0.mark.id == parent && $0.phoneParent == nil }
+    }
+    public var sectionKind: PhoneDecision? {
+        guard summary.phone != nil else { return nil }
+        if summary.phone?.isLift == true { return .lift }
+        guard let root = timelineSource, let rev = root.phoneRevision else { return nil }
+        return rev.sections?.first(where: { $0.id == mark.id })?.kind ?? rev.decision
+    }
+    public var activityTitle: String {
+        if let kind = sectionKind, kind != .trim { return kind.rawValue }
+        return summary.phone?.manual == true ? "Recording" : "Run \(number)"
+    }
     public var effectiveEnd: Date {
-        guard phoneRevision?.decision == .trim else { return end }
+        guard phoneRevision != nil else { return end }
         return start.addingTimeInterval(summary.end - summary.start)
     }
     public var effectiveTurns: [TurnRecord] {
-        guard phoneRevision?.decision == .trim else { return turns }
+        guard phoneRevision != nil else { return turns }
         let s = summary
         return turns.filter { $0.start >= s.start && $0.start + $0.duration <= s.end }
     }
     public var storedTrack: StoredTrack {
         let source = StoredTrack(trackData)
-        guard phoneRevision?.decision == .trim else { return source }
+        guard let revision = phoneRevision else { return source }
         let s = summary
-        let rows = source.points.filter { $0.t >= s.start && $0.t <= s.end }
+        let rows = PhoneSection.rows(source.points,from:s.start,through:s.end,sourceEnd:revision.sections?.last?.summary.end ?? s.end)
         switch source {
         case .verified: return .verified(rows)
         case .unverified: return .unverified(rows)
@@ -155,6 +170,7 @@ public final class MosStore {
     public func restored() { UserDefaults.standard.removeObject(forKey: Self.rebuiltKey) }
 
     /// True if the database could not be opened and nothing is kept after closing the app.
+    public internal(set) var timelineNeedsRecovery = false
     public private(set) var isTemporary: Bool
     /// The container before `reopen`. A screen may still hold objects of it.
     private var replaced: ModelContainer?
@@ -315,10 +331,17 @@ public final class MosStore {
     /// `RunSummary.countsInTotals` follows it. If this returns false, nothing has changed.
     @discardableResult public func setConfirmed(_ confirmed: Bool?, for run: Run) -> Bool {
         let before = run.summaryData
-        guard run.phoneRevision == nil, !isTemporary, let data = StoredRun.summary(before, confirmed: confirmed) else { return false }
+        guard run.phoneParent == nil, run.phoneRevision == nil, !isTemporary, let data = StoredRun.summary(before, confirmed: confirmed) else { return false }
+        // An undo leaves a snapshot in the journal. A later manual answer must
+        // advance it too, or reopening would silently restore the old answer.
+        let undo: (() -> Void)?
+        if run.summary.phone != nil, run.mark.id != nil {
+            do { undo = try stagePhoneChange(run, after:data) } catch { return false }
+        } else { undo = nil }
         run.summaryData = data
         do { try context.save(); return true } catch {
             run.summaryData = before
+            undo?()
             return false
         }
     }
@@ -327,13 +350,16 @@ public final class MosStore {
     public func revisePhone(_ run: Run, from before: Data, to data: Data) -> Bool {
         guard !isTemporary, before == run.summaryData, run.summary.phone != nil,
               let next = StoredRun.summary(data), next.phone != nil,
-              PhoneRevision.read(data)?.original == before || run.phoneRevision?.original == data else { return false }
+              validPhoneChange(run, before:before, after:data) else { return false }
+        let undo: () -> Void
+        do { undo = try stagePhoneChange(run, after:data) } catch { return false }
         let columns = (run.turnCount, run.topSpeed, run.distance, run.descent)
         run.summaryData = data
         (run.turnCount, run.topSpeed, run.distance, run.descent) = (next.turnCount, next.topSpeed, next.distance, next.descent)
         do { try context.save(); return true } catch {
             run.summaryData = before
             (run.turnCount, run.topSpeed, run.distance, run.descent) = columns
+            undo()
             return false
         }
     }
@@ -374,7 +400,7 @@ public final class MosStore {
     public func export() throws -> URL {
         if let incomplete { throw incomplete }
         struct Recording: Encodable { var start: Date; var skis: String?; var boots: String?; var note: String? }
-        struct Row: Encodable { var runID: UUID?; var start: Date; var end: Date; var timeZone: String?; var number: Int; var summary: JSONValue; var phoneDecision: String?; var revisionID: UUID?; var riderNotes: [SegmentNote]?; var recording: Recording? }
+        struct Row: Encodable { var runID: UUID?; var start: Date; var end: Date; var timeZone: String?; var number: Int; var summary: JSONValue; var phoneDecision: String?; var revisionID: UUID?; var phoneSource: UUID?; var riderNotes: [SegmentNote]?; var recording: Recording? }
         let book = SkiDayBook()
         let runs = try context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start)]))
         let e = JSONEncoder()
@@ -388,7 +414,7 @@ public final class MosStore {
                 guard !n.isEmpty else { return nil }
                 return Recording(start: session.start, skis: n.skis.isEmpty ? nil : n.skis, boots: n.boots.isEmpty ? nil : n.boots, note: n.text.isEmpty ? nil : n.text)
             }
-            return Row(runID: run.mark.id, start: run.start, end: run.effectiveEnd, timeZone: StoredRun.timeZone(run.summaryData), number: run.number, summary: try run.summary.known(), phoneDecision: run.phoneRevision?.decision.rawValue, revisionID: run.phoneRevision?.revisionID, riderNotes: said.isEmpty ? nil : said, recording: recording)
+            return Row(runID: run.mark.id, start: run.start, end: run.effectiveEnd, timeZone: StoredRun.timeZone(run.summaryData), number: run.number, summary: try run.summary.known(), phoneDecision: run.sectionKind?.rawValue, revisionID: run.timelineSource?.phoneRevision?.revisionID, phoneSource: run.phoneParent ?? run.phoneRevision?.runID, riderNotes: said.isEmpty ? nil : said, recording: recording)
         })
         return try ExportFiles.shared.write([("alto-runs", "json", data)])[0]
     }

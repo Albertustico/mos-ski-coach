@@ -121,6 +121,7 @@ final class AppModel {
         let id = UUID()
         var start: Date
         var runs: Int, turns: Int, descent: Double, topSpeed: Double
+        var lifts = 0
         var check: PhoneCheck
         var whole: FinishedRun?
         /// The runs are only in the journal.
@@ -665,6 +666,7 @@ final class AppModel {
             // The normal writer can create an empty log or set a damaged log aside.
             // Neither is a valid source of history for a newly rebuilt database.
             let journal = try RunJournal(rebuilding: store.isRebuilt)
+            try store.recoverTimelines(journal)
             let entries = try journal.recover(strict: store.isRebuilt)
             // behind the runs from below, so that it finds them in the database
             defer { if store.isRebuilt, !restoringRuns { restoringRuns = true; Task { await restoreRuns(); restoringRuns = false } } }
@@ -1447,6 +1449,7 @@ final class AppModel {
         ski.onLive = { [weak self] l, p in self?.show(l, p) }
         ski.onSay = { [weak self] cues in self?.say(cues) }
         ski.onCoach = { [weak self] cue, moment in self?.say([cue],live:moment) }
+        ski.onLift = { [weak self] result in self?.saveLift(result) }
         ski.onRun = { [weak self] r in self?.counted.clear(); self?.save(r) }
         ski.onFocus = { [weak self] f in self?.focus = f }
         ski.onProblem = { [weak self] p in self?.deviceProblem = p }
@@ -1557,6 +1560,7 @@ final class AppModel {
             return
         }
         guard source.begin(chosen) else { if let s = begun.session { store.finish(s,at:now) }; storage.endSecured(); return }
+        recordedLifts = 0
         journalOnly = []; unsaved = []; journalTaken = false; closed = nil
         recordsWithPhone = chosen == .iPhone
         switchPhoneAudio(recordsWithPhone)
@@ -1747,6 +1751,21 @@ final class AppModel {
     private var isClosing = false
     /// Runs of the recording that the database did not take. The journal has them, or `unsaved`.
     @ObservationIgnored private var journalOnly = [(id: UUID, summary: RunSummary)]()
+    @ObservationIgnored private var recordedLifts = 0
+    private func saveLift(_ result: SkiSession.RunResult) {
+        let f = result.run, summary = f.summary
+        guard summary.phone?.isLift == true, !summary.countsInTotals else { return }
+        recordedLifts += 1
+        if storage.isSecuredOnly { missed(result); return }
+        guard let s = closing ?? session,
+              store.add(f, number: 0, start: MosClock.date(summary.start), end: MosClock.date(summary.end),
+                        to: s, id: result.id, zone: recordingZone) else {
+            storage.report(.recovery)
+            missed(result)
+            return
+        }
+    }
+
     private func missed(_ r: SkiSession.RunResult) {
         journalOnly.append((r.id,r.run.summary))
         if !storage.keepsJournal { unsaved.append(.init(epoch:MosClock.date(0),run:r.run,id:r.id,zone:recordingZone)) }
@@ -1762,7 +1781,7 @@ final class AppModel {
         if saved, !journalOnly.isEmpty { lastCue = "Ski day saved. Find your runs under Activity." }
         if saved { close(Set(journalOnly.map(\.id))) }
         if !saved, !journalOnly.isEmpty { lastCue = "Ski day secured. Alto adds it to your runs as soon as the database opens again." }
-        showReport(start:runs.first.map { MosClock.date($0.start) } ?? Date(),
+        showReport(start:journalOnly.map(\.summary).first.map { MosClock.date($0.start) } ?? Date(),
                    totals:(runs.count,runs.map(\.turnCount).reduce(0,+),runs.map(\.descent).reduce(0,+),runs.map(\.topSpeed).max() ?? 0),secured:!saved)
     }
     private func isStored(_ ids: [UUID]) -> Bool {
@@ -1787,11 +1806,12 @@ final class AppModel {
     }
     private func showReport(start: Date, totals: (Int, Int, Double, Double), secured: Bool) {
         guard let (check, whole) = ended else { return }
+        let lifts = recordedLifts
         Task {
             // the STOP dialog has to be gone before the next sheet can appear
             try? await Task.sleep(for: .milliseconds(700))
             ended = nil
-            report = Report(start: start, runs: totals.0, turns: totals.1, descent: totals.2, topSpeed: totals.3, check: check, whole: whole, secured: secured)
+            report = Report(start: start, runs: totals.0, turns: totals.1, descent: totals.2, topSpeed: totals.3, lifts: lifts, check: check, whole: lifts == 0 ? whole : nil, secured: secured)
         }
     }
 
@@ -1828,7 +1848,11 @@ final class AppModel {
     }
 
     func revisePhone(_ run: Run, from before: Data, to data: Data) -> Bool {
-        guard !active, !isTransferring, store.revisePhone(run, from: before, to: data) else { return false }
+        guard !active, !isSaving, !isTransferring, !store.timelineNeedsRecovery else { return false }
+        guard store.revisePhone(run, from:before, to:data) else {
+            if store.timelineNeedsRecovery { notice = "Timeline recovery pending. Reopen Alto before making further changes." }
+            return false
+        }
         updateCrew()
         updateAwards()
         return true
@@ -1914,7 +1938,8 @@ final class AppModel {
         }
         if assistant.armed && (pendingBrief != nil || voice.speaking) { assistant.finish(cancel:true) }
         feedback(l)
-        let eligible = wakeEnabled && !muted && !voice.waitsForHeadphones && mode != .track && !voice.speaking && pendingBrief == nil &&
+        let phoneReady = !recordsWithPhone || (!paused && !l.stale && hasFreshPhoneGPS(at: MosClock.now))
+        let eligible = phoneReady && wakeEnabled && !muted && !voice.waitsForHeadphones && mode != .track && !voice.speaking && pendingBrief == nil &&
             l.knownSpeed != nil && Wake.allowed(speed:l.knownSpeed,lift:l.state == .lift,wind:false)
         assistant.update(eligible) { [weak self] in self?.handlePhrase($0) }
         if !l.stale { rolls.append(l.roll) }

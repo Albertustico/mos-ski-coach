@@ -107,7 +107,7 @@ struct ActivityView: View {
         let summary = run.summary
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(summary.phone?.manual == true ? "Recording" : "Run \(run.number)")\(summary.dayUnknown == true ? "" : " · " + Show.clock(run.shownStart))").font(MosFont.of(15, .medium))
+                Text("\(run.activityTitle)\(summary.dayUnknown == true ? "" : " · " + Show.clock(run.shownStart))").font(MosFont.of(15, .medium))
                 Text("\(Show.turnText(run.turnCount)) · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))").font(MosFont.of(12)).foregroundStyle(MosColor.secondary)
                 if let open = summary.openLabel { Text(open).font(MosFont.of(12, .medium)).foregroundStyle(MosColor.deepTeal) }
             }
@@ -189,7 +189,7 @@ struct RunDetailView: View {
             }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(MosColor.tile).foregroundStyle(MosColor.text)
-        .pageTitle(summary.phone?.manual == true ? "Recording" : "Run \(run.number)", line: true, color: MosColor.tile)
+        .pageTitle(run.activityTitle, line: true, color: MosColor.tile)
         .task(id: run.summaryData) {
             second = Rescore.today(run.summary, turns: run.effectiveTurns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) })
             altitude = TracePoint.make(a.track) { $0.shownAltitude }
@@ -241,7 +241,7 @@ struct RunDetailView: View {
 
     /// The crew entry and the ski day in Health must not keep values of a deleted run. Season and trophies follow in SeasonShell.
     private func delete() {
-        guard !model.isTransferring else { deleteFailed = true; return }       // the transfer still holds the runs
+        guard run.phoneParent == nil, run.phoneRevision == nil, !model.isTransferring else { deleteFailed = true; return }       // the transfer still holds the runs
         let session = run.session, counted = run.summary.countsInTotals, mark = run.mark, held = model.comparisons(with: run)
         // first the journal, so that a crash cannot bring the run back from an open recording
         let journal: RunJournal, note: Int64
@@ -571,8 +571,12 @@ struct RunDetailView: View {
                              symbol: marks.contains(run.mark) ? "bookmark.fill" : "bookmark")
                 }
             }
-            Button("Delete run", role: .destructive) { confirmDelete = true }.font(MosFont.of(15, .medium)).foregroundStyle(MosColor.warning).frame(minHeight: 48)
-                .disabled(model.isTransferring)
+            if run.phoneParent != nil || run.phoneRevision != nil {
+                Text("Restore the original in Timeline and export before deleting this recording.").font(MosFont.of(14))
+            } else {
+                Button("Delete run", role: .destructive) { confirmDelete = true }.font(MosFont.of(15, .medium)).foregroundStyle(MosColor.warning).frame(minHeight: 48)
+                    .disabled(model.isTransferring)
+            }
         }
     }
 }

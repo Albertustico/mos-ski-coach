@@ -29,7 +29,7 @@ enum Period: Hashable {
 enum SkiTime {
     /// Time inside the detected runs. A recording started by hand may contain lifts and is left out.
     static func skiing(_ runs: [Run]) -> Double {
-        TimeSpans.covered(runs.filter { $0.summary.phone?.manual != true }.map { ($0.start, $0.end) })
+        TimeSpans.covered(runs.filter { $0.summary.countsInTotals && ($0.summary.phone?.manual != true || $0.summary.confirmed == true) }.map { ($0.start, $0.effectiveEnd) })
     }
     /// From START to END. A recording that was cut off counts up to its last saved run, one over midnight only with the days of `runs`.
     static func recording(_ runs: [Run]) -> Double {
@@ -39,7 +39,7 @@ enum SkiTime {
             guard let session = run.session, seen.insert(session.persistentModelID).inserted,
                   let end = session.end ?? session.runs.map(\.end).max() else { continue }
             let all = session.runs.filter { $0.summary.countsInTotals }
-            let parts = RecordingDays.parts(start: session.start, end: end, runs: (all.isEmpty ? [run] : all).map { ($0.start, $0.end, $0.shownStart) })
+            let parts = RecordingDays.parts(start: session.start, end: end, runs: (all.isEmpty ? [run] : all).map { ($0.start, $0.effectiveEnd, $0.shownStart) })
             spans += parts.filter { days.contains($0.day) }.map { ($0.start, $0.end) }
         }
         return TimeSpans.covered(spans)
@@ -48,12 +48,12 @@ enum SkiTime {
 
 /// Highest point of a run. The track is read once, because a season has many.
 @MainActor enum Peak {
-    private static var known: [PersistentIdentifier: Double?] = [:]
+    private static var known: [PersistentIdentifier: (revision: Data, height: Double?)] = [:]
     static func of(_ run: Run) -> Double? {
         let id = run.persistentModelID
-        if let value = known[id] { return value }
+        if let value = known[id], value.revision == run.summaryData { return value.height }
         let value = run.track.compactMap(\.shownAltitude).max()
-        known.updateValue(value, forKey: id)
+        known[id] = (run.summaryData, value)
         return value
     }
     /// Reads the tracks bit by bit, so that the screen stays responsive.

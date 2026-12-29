@@ -205,7 +205,7 @@ struct DayView: View {
     @State private var dayTrack: [TrackPoint] = []
 
     private var whole: [Run] { runs.counted.filter { !RunAnalysis.of($0).track.isEmpty } }
-    private var current: Run? { runs.first { $0.persistentModelID == spot?.run } ?? whole.first ?? runs.first }
+    private var current: Run? { whole.first { $0.persistentModelID == spot?.run } ?? whole.first ?? runs.first { $0.summary.phone == nil || $0.summary.countsInTotals } }
     /// Without a choice the first run with a track is the one on the map.
     private var chosen: Spot? {
         if let spot { return spot }
@@ -253,11 +253,20 @@ struct DayView: View {
                                             .font(MosFont.of(14,.medium)).monospacedDigit()
                                     }.padding(18).instrumentCard(26)
                                 }
-                            } else if i > 0, let climb = climb(from: runs[i - 1], to: run) { ascent(climb) }
+                            } else if i > 0, runs[i-1].summary.phone?.isLift != true, run.summary.phone?.isLift != true, let climb = climb(from: runs[i - 1], to: run) { ascent(climb) }
                             card(run)
                         }
                     } else {
                         bestByStyle
+                        let lifts = runs.filter { $0.summary.phone?.isLift == true }
+                        if !lifts.isEmpty {
+                            VStack(alignment:.leading,spacing:8) {
+                                Label("Lift rides · \(lifts.count)",systemImage:"cablecar").font(MosFont.of(18,.semibold))
+                                Text("\(Show.time(lifts.reduce(0) { $0 + ($1.summary.phone?.liftSeconds ?? 0) })) connected · \(Show.distance(lifts.reduce(0) { $0 + $1.distance }))")
+                                    .font(MosFont.of(15,.medium)).monospacedDigit()
+                                Text("Separate from downhill totals").foregroundStyle(MosColor.secondary).font(MosFont.of(13))
+                            }.frame(maxWidth:.infinity,alignment:.leading).padding(18).instrumentCard(26)
+                        }
                         DaySummary(date: date, runs: runs)
                         TrainedSkillsCard(date: date)
                         if !runs.isEmpty {
@@ -432,15 +441,27 @@ struct DayView: View {
             NavigationLink(value: Route.run(id)) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Caps(run.summary.phone?.manual == true ? "Recording (\(Show.clock(run.shownStart)))" : "Run \(run.number) (\(Show.clock(run.shownStart)))",
+                        Caps("\(run.activityTitle) (\(Show.clock(run.shownStart)))",
                              size: 12, color: MosColor.text)
                         Spacer()
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
                     }
-                    Text("\(Show.turnText(run.turnCount)) · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))")
-                        .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                    if run.summary.phone?.isLift == true {
+                        Label("\(Show.time(run.summary.phone?.liftSeconds ?? run.summary.activeSeconds)) · \(Show.distance(run.distance)) · GPS", systemImage: "cablecar")
+                            .font(MosFont.of(15,.medium))
+                    } else {
+                        Text("\(Show.turnText(run.turnCount)) · \(Show.height(run.descent)) · \(Show.topSpeed(run.topSpeed))")
+                            .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
+                    }
                 }
                 .padding(.horizontal, 8).contentShape(Rectangle())
+            }
+            if run.summary.phone != nil {
+                NavigationLink { RevisionView(run:run).pageTitle("") } label: {
+                    Label("Edit timeline", systemImage:"slider.horizontal.3")
+                        .font(MosFont.of(15,.medium)).frame(maxWidth:.infinity,minHeight:46)
+                        .background(MosColor.tile,in:Capsule())
+                }
             }
             ForEach(a.segments.indices, id: \.self) { i in pill(id, a, i) }
             if run.summary.hasQuestion { RunDecision(run: run) }

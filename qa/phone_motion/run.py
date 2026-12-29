@@ -13,11 +13,15 @@ def read(p):
         return sp.check_output(['git', 'show', '372e0c6:'+p.relative_to(repo).as_posix()],cwd=repo).decode()
     return p.read_text(encoding='utf-8')
 
+if '--old-lifts' in sys.argv and ('--old-fallback' in sys.argv or '--coach' in sys.argv or base):
+    raise SystemExit('Run --old-lifts separately to reproduce 4c26aa3.')
 pieces=['public typealias UUID = String'] if sys.platform=='win32' else []
 for p in sorted(src.glob('*.swift')):
     if p.stem in ('TrackCodec','MountRecord'):
         continue  # no file, backup or calibration persistence in this test
     text=read(p)
+    if '--old-lifts' in sys.argv and p.name in ('SessionEngine.swift','PhoneMotion.swift'):
+        text=sp.check_output(['git','show','4c26aa3:'+p.relative_to(repo).as_posix()],cwd=repo).decode()
     if '--old-fallback' in sys.argv and p.name=='SessionEngine.swift':
         text=sp.check_output(['git','show','3c4a6e3:'+p.relative_to(repo).as_posix()],cwd=repo).decode()
     if p.name=='Slope.swift':
@@ -41,6 +45,10 @@ checks=(here/'checks.swift.txt').read_text(encoding='utf-8')
 if not base and 'public func phoneLocationLost()' in read(src/'SessionEngine.swift'):
     checks=checks.replace('// GREYOUT','loss.e.phoneLocationLost()')
 pieces.append(checks)
+if '--old-lifts' in sys.argv:
+    pieces.append(read(here/'lift_before.swift.txt'))
+elif '--lifts' in sys.argv and '--coach' not in sys.argv:
+    pieces.append('func liftCheck()'+read(here/'fallback.swift.txt').split('func liftCheck()')[1])
 if '--coach' in sys.argv:
     if base: raise SystemExit('Coach is new in the Phone Edition')
     for name in ('RideSafety','LiveMoment','PhonePractice'):
@@ -69,5 +77,6 @@ with tempfile.TemporaryDirectory() as d:
     extra=['-Xfrontend','-disable-stack-protector'] if sys.platform=='win32' else []
     run=sp.run(['swift','-O',*extra,'-module-cache-path',d,str(script)],stderr=sp.PIPE)
     if run.returncode:
+        print('Swift status',run.returncode)
         print(run.stderr.decode(errors='replace')[:1900],file=sys.stderr)
         raise SystemExit(1)

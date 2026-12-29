@@ -61,7 +61,7 @@ extension MosStore {
                     guard let session = try context.fetch(FetchDescriptor<Session>(predicate: #Predicate { $0.persistentModelID == id })).first else {
                         throw CocoaError(.fileReadUnknown)
                     }
-                    for run in session.sortedRuns { try autoreleasepool { try out.add(.run, e.encode(Self.transferred(run, of: session, group: n, zone: oldZone))) } }
+                    for run in session.sortedRuns where run.phoneParent == nil { try autoreleasepool { try out.add(.run, e.encode(Self.transferred(run, of: session, group: n, zone: oldZone))) } }
                 }.value
             }
             try out.add(.settings, SettingsTransfer.data(settings))
@@ -100,7 +100,7 @@ extension MosStore {
     public func missing(_ t: DataTransfer) throws -> [RunMark] { try plan(t).new }
 
     /// The files next to the runs of this iPhone, without those the rider has deleted on it. The settings of the file replace those here if `coversHere`.
-    public func plan(_ t: DataTransfer) throws -> TransferPlan { try plan(t, here: context.fetch(FetchDescriptor<Run>())) }
+    public func plan(_ t: DataTransfer) throws -> TransferPlan { try plan(t, here: context.fetch(FetchDescriptor<Run>()).filter { $0.phoneParent == nil }) }
     private func plan(_ t: DataTransfer, here: [Run]) throws -> TransferPlan {
         t.plan(here: here.map { .init($0.mark, turns: $0.turnCount) }, deletedHere: try RunJournal().deletedRuns())
     }
@@ -109,12 +109,14 @@ extension MosStore {
     public func take(_ t: DataTransfer, waiting: SettingsTransfer.Waiting = .init(), progress: (Int) -> Void = { _ in }) async throws -> Taken {
         guard !isTemporary, !isRebuilt else { throw CocoaError(.fileWriteNoPermission) }
         var taken = Taken(), fresh = [Run](), done = 0
-        let here = try context.fetch(FetchDescriptor<Run>()), plan = try plan(t, here: here), replacing = plan.coversHere
+        let here = try context.fetch(FetchDescriptor<Run>()).filter { $0.phoneParent == nil }, plan = try plan(t, here: here), replacing = plan.coversHere
         taken.deleted = plan.deleted
         taken.unclear = plan.unclear
         taken.betterThanHere = plan.betterThanHere
         /// The run of each group of the plan, as soon as there is one.
         var runs = [Int: Run](), entry = -1
+        var sources = Set(here.compactMap(\.mark.id))
+        var projected = [UUID:UUID]()
         var open = [String: Session]()
         func save() throws {
             do { try context.save() } catch {
@@ -129,8 +131,22 @@ extension MosStore {
             var reader = source, equipment = [(note: SkiDayNote, session: Session)](), notes = [(note: SegmentNote, run: Run)]()
             while let next = try reader.next() {
                 guard var r = next.run else { continue }
+                if PhoneRevision.parent(r.summary) != nil { throw CocoaError(.fileReadCorruptFile) }
+                if let json = try? JSONDecoder().decode(JSONValue.self,from:r.summary),
+                   json["phoneRevisionV1"] != nil, !r.validPhoneSource { throw CocoaError(.fileReadCorruptFile) }
                 entry += 1
                 guard let place = plan.places[entry] else { continue }
+                if let sourceID = r.listSource {
+                    // The richest input (backup, journal, then list) wins as an entire family.
+                    guard let version = r.listRevision, !sources.contains(sourceID) else { continue }
+                    if let seen = projected[sourceID], seen != version {
+                        if !taken.problems.contains("Kept the first complete timeline version.") {
+                            taken.problems.append("Kept the first complete timeline version.")
+                        }
+                        continue
+                    }
+                    projected[sourceID] = version
+                } else if let id = r.mark.id { sources.insert(id) }
                 let group = r.session.hasPrefix("journal ") ? r.session : "\(n) \(r.session)", run: Run
                 if case .here(let n) = plan.groups[place].status { runs[place] = here[n] }
                 if let have = runs[place] {
@@ -147,6 +163,15 @@ extension MosStore {
                     if open[group] == nil { s.end = r.sessionEnd ?? r.end; context.insert(s); open[group] = s }
                     if r.sessionEnd == nil { s.end = max(s.end ?? r.end, r.end) }
                     run = insert(r, into: s)
+                    if PhoneRevision.read(r.summary) != nil {
+                        do {
+                            try materialize(run, data:r.summary)
+                            try RunJournal().saveTimeline(r)
+                        } catch {
+                            context.rollback()
+                            throw error
+                        }
+                    }
                     runs[place] = run
                     fresh.append(run)
                 }
@@ -183,6 +208,9 @@ extension MosStore {
 
     /// Only what the run does not have, or what is damaged here. A run from the list of the first version has neither track nor turns.
     private func complete(_ run: Run, from r: TransferRun, _ save: () throws -> Void) throws -> Bool {
+        // Never patch individual columns into a partition. Even a missing
+        // optional confirmation belongs to the revision that produced it.
+        guard run.phoneRevision == nil else { return false }
         let before = (run.trackData, run.summaryData), lacksTurns = run.turns.isEmpty && !r.turns.isEmpty
         let track = StoredRun.mended(track: before.0, from: r.track)
         // An imported edit is a unit. Copying just its confirmation would silently
@@ -221,6 +249,140 @@ extension MosStore {
         run.session = session
         add(r.turns, to: run)
         return run
+    }
+
+    func validPhoneChange(_ run: Run, before: Data, after: Data) -> Bool {
+        guard run.phoneParent == nil, let id = run.mark.id, StoredRun.runID(after) == id else { return false }
+        let old = run.phoneRevision
+        if let edit = PhoneRevision.read(after) {
+            return edit.original == (old?.original ?? before) && edit.parentRevision == old?.revisionID
+        }
+        return old?.original == after
+    }
+
+    /// Keep a full source for rebuilding. The journal write precedes SwiftData, so a process
+    /// interruption at either boundary can be replayed idempotently by source ID.
+    func stagePhoneChange(_ run: Run, after: Data) throws -> () -> Void {
+        guard !isRebuilt, let session = run.session, let next = StoredRun.summary(after) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if context.hasChanges { try context.save() }
+        let journal = try RunJournal()
+        let old = Self.transferred(run,of:session,group:0,zone:SkiClock.zoneOfOldRuns().identifier)
+        var new = old
+        new.summary = after
+        new.turnCount = next.turnCount
+        new.distance = next.distance
+        new.topSpeed = next.topSpeed
+        new.descent = next.descent
+        do {
+            try materialize(run,data:after)
+            try journal.saveTimeline(new)
+        } catch { context.rollback(); throw error }
+        return { [self] in
+            context.rollback()
+            do { try journal.saveTimeline(old) }
+            catch { timelineNeedsRecovery = true }
+        }
+    }
+
+    /// Only the root is backed up. These derived rows let all existing day and season
+    /// queries consume exactly the same partition without counting the original twice.
+    private func materialize(_ root: Run, data: Data) throws {
+        guard let id = root.mark.id, let session = root.session, root.phoneParent == nil,
+              root.summary.phone != nil, StoredRun.runID(data) == id else { throw CocoaError(.fileReadCorruptFile) }
+        let children = session.runs.filter { $0.phoneParent == id }
+        let edit = PhoneRevision.read(data)
+        let parts = edit?.sections ?? []
+        let needed = Set(parts.dropFirst().map(\.id))
+        if !needed.isEmpty {
+            let all = try context.fetch(FetchDescriptor<Run>())
+            guard !all.contains(where: { item in
+                guard let key = item.mark.id, needed.contains(key) else { return false }
+                return !children.contains(where: { $0 === item })
+            }) else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        for item in children where item.mark.id.map(needed.contains) != true {
+            item.session = nil
+            context.delete(item)
+        }
+        guard parts.count > 1, let first = parts.first else { return }
+        let points = StoredTrack(root.trackData).points
+        let turns = root.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }.sorted { $0.start < $1.start }
+        let zone = StoredRun.timeZone(data)
+        for part in parts.dropFirst() {
+            let s = part.summary
+            let rows = PhoneSection.rows(points,from:s.start,through:s.end,sourceEnd:parts.last?.summary.end ?? s.end)
+            let kept = turns.filter { $0.start >= s.start && $0.end <= s.end }
+            guard kept.count == s.turnCount, !rows.isEmpty || s.distance == 0 else { throw CocoaError(.fileReadCorruptFile) }
+            let f = FinishedRun(summary:s,turns:kept,jumps:[],track:rows)
+            let start = root.start.addingTimeInterval(s.start-first.summary.start)
+            let end = start.addingTimeInterval(s.end-s.start)
+            let child: Run
+            if let existing = children.first(where: { $0.mark.id == part.id }) {
+                child = existing
+                for record in child.turns { record.run = nil; context.delete(record) }
+                child.start = start
+                child.end = end
+                child.turnCount = s.turnCount
+                child.topSpeed = s.topSpeed
+                child.distance = s.distance
+                child.descent = s.descent
+                child.trackData = StoredRun.data(rows)
+            } else {
+                child = Run(number:root.number,start:start,end:end,finished:f,id:part.id,zone:zone)
+                context.insert(child)
+                child.session = session
+            }
+            child.summaryData = try PhoneRevision.childData(part,parent:id,zone:zone)
+            for turn in kept {
+                let record = TurnRecord(turn)
+                context.insert(record)
+                record.run = child
+            }
+        }
+    }
+
+    public func recoverTimelines(_ journal: RunJournal) throws {
+        let ids = try journal.timelineIDs()
+        guard !ids.isEmpty else { return }
+        let deleted = try journal.deletedRuns()
+        let existing = try context.fetch(FetchDescriptor<Run>())
+        var groups = try sessions()
+        if context.hasChanges { try context.save() }
+        for id in ids {
+            guard let saved = try journal.timeline(id) else { throw CocoaError(.fileReadCorruptFile) }
+            if deleted.contains(where: { $0.covers(saved.mark,cutOff:false) }) { continue }
+            do {
+                let root: Run
+                if let local = existing.first(where: { $0.mark.id == id }) {
+                    guard local.phoneParent == nil, local.summary.phone != nil,
+                          local.start == saved.start, local.end == saved.end else { throw CocoaError(.fileReadCorruptFile) }
+                    let needed = Set(PhoneRevision.read(saved.summary)?.sections?.dropFirst().map(\.id) ?? [])
+                    let have = Set((local.session?.runs ?? []).filter { $0.phoneParent == id }.compactMap(\.mark.id))
+                    if local.summaryData == saved.summary && have == needed { continue }
+                    root = local
+                    root.summaryData = saved.summary
+                    root.turnCount = saved.turnCount
+                    root.topSpeed = saved.topSpeed
+                    root.distance = saved.distance
+                    root.descent = saved.descent
+                } else {
+                    let group: Session
+                    if let s = groups.first(where: { $0.start == saved.sessionStart }) { group = s }
+                    else {
+                        group = Session(start:saved.sessionStart)
+                        group.end = saved.sessionEnd ?? saved.end
+                        context.insert(group)
+                        groups.append(group)
+                    }
+                    root = insert(saved,into:group)
+                }
+                try materialize(root,data:saved.summary)
+                try context.save()
+            } catch { context.rollback(); throw error }
+        }
+        timelineNeedsRecovery = false
     }
 }
 #endif

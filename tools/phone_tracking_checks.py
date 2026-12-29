@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 
 root = Path(__file__).resolve().parents[1]
 src = root / 'ios/Packages/MosKit/Sources'
@@ -13,7 +14,10 @@ def span(s, a, b):
     i = s.index(a)
     return s[i:s.index(b, i)]
 
-session = read(app)
+baseline = '--before' in sys.argv
+session = subprocess.check_output(['git','show','4c26aa3:ios/Mos/App/SkiSession.swift'],cwd=root).decode() if baseline else read(app)
+publish = span(session, '    private func publish()', '    // MARK: events')
+delay = next(line for line in read(fusion/'SessionEngine.swift').splitlines() if 'static let maxDelay =' in line)
 gate = session[session.index('private struct PhoneObservationGate'):]
 position = span(session, '    func locationManager(_ manager:', '    private static let locationDenied')
 position += span(session, '    private func report(location problem:', '\n}\n\n/// Phone only.')
@@ -24,6 +28,42 @@ height = read(fusion / 'HeightSource.swift')
 track = span(read(fusion / 'TrackPoint+Known.swift'), 'public func trackHeight', '\n}') + '\n}\n'
 fix = read(src / 'MosMapCore/FixGate.swift')
 # Exercise the exact delegate synchronously. Mock OS data, dispatch, engine/journal sinks.
+# Execute the actual rest-phase feedback and wake gates for a synthetic lift.
+# Observe announcement submission only. No AVAudioSession is used on the host.
+model = app.with_name("AppModel.swift")
+ui = subprocess.check_output(['git','show','4c26aa3:ios/Mos/App/AppModel.swift'],cwd=root).decode() if baseline else read(model)
+safety = span(read(src/'MosCoachCore/RideSafety.swift'), '    static func known(_ speed:', '\n}')
+wake = span(read(src/'MosCoachCore/Coach29.swift'), '    public static func allowed(speed:Double?,lift:', '\n}')
+delivery = r"""
+enum RideSafety {
+"""+safety+"""
+}
+enum Wake {
+"""+wake+"""
+}
+struct LiveMoment {var measured,limit:Double}
+final class LiftUI {
+    enum Mode {case flow,track}
+    let recordsWithPhone=true,gpsOK=true,gpsGoodAt=300.0
+    var voice:LiftUI {self}
+    var assistant:LiftUI {self}
+    let listening=false,speaking=false,paused=false,liftOnly=false,muted=false
+    let hasPrivateOutput=true, waitsForHeadphones=false, wakeEnabled=true
+    var mode=Mode.flow, locationProblem:String?, pendingBrief:String?
+    var phoneBrief:(line:String,at:Double)?=("test",295)
+    var submitted=0
+    func announce(_ line:String,live:LiveMoment) {submitted+=1}
+"""+span(ui,'    private func hasFreshPhoneGPS(', '    /// Summary after STOP')+"""
+    func feedback(_ l:LiveState) {
+        let now=MosClock.now
+"""+next(x for x in ui.splitlines() if 'if recordsWithPhone && (paused || l.stale || !hasFreshPhoneGPS(at: now))' in x)+'\n'+span(ui, '        if recordsWithPhone, let brief = phoneBrief', '        if let brief = pendingBrief, mode')+"""
+    }
+    func wakeEligible(_ l:LiveState)->Bool {
+"""+span(ui,'        let eligible = wakeEnabled' if baseline else '        let phoneReady = !recordsWithPhone','        assistant.update(eligible)')+"""
+        return eligible
+    }
+}
+"""
 harness = r"""
 enum MosClock { static var now = 100.0 }
 struct Date {
@@ -50,7 +90,7 @@ struct Queue {
     func async(_ f:()->Void) { MosClock.now += lag; f() }
 }
 enum Phase {case run,lift}
-struct LiveState { var state=Phase.run }
+struct LiveState { var state=Phase.run; var t=0.0,stale=false,knownSpeed:Double?=8 }
 struct TrackPoint { var t:Double,fix:LocationFix,speed:Double,alt:Double,live:LiveState }
 struct TurnMetrics {var end:Double}
 struct Row {var point:TrackPoint?,turn:TurnMetrics?,withdrawn:Double?}
@@ -60,6 +100,8 @@ class Journal {
 }
 enum Event {case turn(TurnMetrics), withdrawn(Double)}
 final class Engine {
+    struct Health {var skew:Double?}
+    var health=Health()
     var usesPhone=true,isPaused=false,live=LiveState(),points=[LocationFix](),lost=0
     func phoneLocationLost(){lost+=1}
     func barometer(altitude:Double,t:Double)->[Event] {[]}
@@ -89,7 +131,10 @@ final class Adapter {
         if delayMain { pending.append{f(self)} } else {f(self)}
     }
     func drain(){delayMain=false; pending.forEach{$0()};pending=[]}
-    func publish(){}
+    var lastLive=0.0, acceptedMotion = -Double.infinity
+    var onSkew: ((Double?) -> Void)?,onLive: ((LiveState,TrackPoint?)->Void)?
+    func push() { publish() }
+    PUBLISH
     func say(_ i:Int,about:Moment){}
     func persist(_ f:(Journal)throws->Void){try! f(journal)}
     func handle(_ events:[Event]) {
@@ -272,9 +317,74 @@ a.drain()
 check(!good)
 send(CLLocation(timestamp:Date()))
 check(good && lastSource==MosClock.now)
+// Queued motion can be current on the engine queue, stale by delivery.
+// A GPS-driven state change can advance live.t without any motion sample.
+var safety=0, faults=0
+func confirm(_ ok:Bool,_ line:Int = #line){
+    safety+=1
+    if !ok {print("MISMATCH delivery line",line);faults+=1}
+}
+for lag in [0.1,0.999,1.0,1.5,5,20] {
+    let v=Adapter()
+    var delivered:LiveState?
+    v.onLive={l,_ in delivered=l}
+    v.delayMain=true
+    MosClock.now=300
+    v.engine!.live.state = .lift
+    v.engine!.live.t=300
+    v.acceptedMotion=300
+    v.push()
+    MosClock.now+=lag
+    v.drain()
+    confirm(delivered?.stale == (lag>=1))
+    let screen=LiftUI()
+    screen.feedback(delivered!)
+    confirm(screen.submitted == (lag<1 ? 1:0))
+    confirm(screen.wakeEligible(delivered!) == (lag<1))
+    print("Synthetic lift UI lag",lag,"submitted",screen.submitted,"wake",screen.wakeEligible(delivered!))
+}
+let fresh=Adapter()
+var stale:Bool?
+fresh.onLive={l,_ in stale=l.stale}
+fresh.engine!.live.t=MosClock.now
+fresh.push()
+confirm(stale==true)
+fresh.acceptedMotion=MosClock.now-1.6
+MosClock.now+=0.2
+fresh.engine!.live.t=MosClock.now
+fresh.push()
+confirm(stale==true)
+fresh.acceptedMotion=MosClock.now+1
+MosClock.now+=0.2
+fresh.push()
+confirm(stale==true)
+fresh.acceptedMotion=MosClock.now
+fresh.engine!.live.stale=true
+MosClock.now+=0.2
+fresh.push()
+confirm(stale==true)
+fresh.engine!.usesPhone=false
+fresh.engine!.live.stale=false
+MosClock.now+=2
+fresh.push()
+confirm(stale==false)
+fresh.delayMain=true
+fresh.engine!.usesPhone=true
+MosClock.now+=1
+fresh.push()
+fresh.locationToken=2;fresh.capture=2
+fresh.drain()
+confirm(stale==false)
+private var restart=BOUNDARY
+confirm(restart.motionTime(199.9,uptime:200.1,now:340)==nil)
+confirm(restart.heightTime(199.9,uptime:200.1,now:340,processing:340)==nil)
+confirm(restart.motionTime(201,uptime:221,now:362)==342)
+print("delivery and session safety",safety-faults,"of",safety)
+if !baseline {precondition(faults==0)}
 print("PASS phone tracking \(n) Swift host checks (synthetic inputs, no device)")
 """
-code = '\n'.join([config,location,height,track,fix,gate,harness.replace('POSITION',position.replace('@MainActor (SkiSession)', '(Adapter)')).replace('EVENTS',events),checks])
+checks=checks.replace('BOUNDARY','PhoneObservationGate(from:330)' if baseline else 'PhoneObservationGate(from:330, uptime:200)')
+code = '\n'.join(['let baseline='+str(baseline).lower(),'enum SessionEngine { '+delay+' }',config,location,height,track,fix,gate,harness.replace('PUBLISH',publish).replace('POSITION',position.replace('@MainActor (SkiSession)', '(Adapter)')).replace('EVENTS',events),delivery,checks])
 with tempfile.TemporaryDirectory() as tmp:
     swift = Path(tmp)/'main.swift'
     swift.write_bytes(code.encode())

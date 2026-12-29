@@ -4,9 +4,9 @@ import SwiftUI
 
 extension RunSummary {
     /// The rider was asked about this run, or still has to be.
-    var hasQuestion: Bool { dayUnknown != true && (needsConfirmation || confirmed != nil) }
+    var hasQuestion: Bool { phone?.isLift != true && dayUnknown != true && (needsConfirmation || confirmed != nil) }
     /// Label for a run that is not part of the totals.
-    var openLabel: String? { countsInTotals ? nil : dayUnknown == true ? "Day unknown" : confirmed == false ? "Not counted" : "Unconfirmed" }
+    var openLabel: String? { phone?.isLift == true ? "Lift" : countsInTotals ? nil : dayUnknown == true ? "Day unknown" : confirmed == false ? "Not counted" : "Unconfirmed" }
 }
 
 extension Collection where Element == Run {
@@ -29,8 +29,8 @@ struct RunDecision: View {
     @State private var failed = false
 
     var body: some View {
-        if let edit = run.phoneRevision {
-            Text("Timeline · \(edit.decision.rawValue) · Undo in Timeline and export")
+        if let kind = run.sectionKind {
+            Text("Timeline · \(kind.rawValue) · Undo in Timeline and export")
                 .font(MosFont.of(14,.medium)).padding(16).instrumentCard(26)
         } else { question }
     }

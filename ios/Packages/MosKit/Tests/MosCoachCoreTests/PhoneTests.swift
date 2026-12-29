@@ -228,6 +228,27 @@ final class PhoneTests: XCTestCase {
         XCTAssertTrue(CoachChat.answer("Wie war ich heute?", runs: [s], memory: memory).contains("20 turns"))
     }
 
+    func testRecordedLiftAndLegacyLiftMetadataRoundTrip() throws {
+        let old = Data(#"{"liftsBefore":[{"start":10,"end":13,"seconds":3,"distance":12,"fixes":4}]}"#.utf8)
+        let legacy = try JSONDecoder().decode(PhoneSummary.self, from: old)
+        XCTAssertEqual(legacy.liftsBefore?.first?.seconds, 3)
+        XCTAssertNil(legacy.isLift)
+        let engine = SessionEngine(phone: true)
+        for i in 0..<90 {
+            let time = Double(i)
+            _ = engine.barometer(altitude: 1000 + time, t: time)
+            _ = engine.location(LocationFix(t: time, lat: 47 + time / 37065, lon: 12, speed: 3, course: 0, accuracy: 3))
+        }
+        _ = engine.finish()
+        let lift = try XCTUnwrap(engine.takePhoneLifts().first)
+        let copy = try JSONDecoder().decode(FinishedRun.self, from: JSONEncoder().encode(lift))
+        XCTAssertEqual(copy.summary.phone?.isLift, true)
+        XCTAssertEqual(copy.summary.phone?.liftSeconds, copy.summary.activeSeconds)
+        XCTAssertEqual(copy.summary.confirmed, false)
+        XCTAssertFalse(copy.summary.countsInTotals)
+        XCTAssertEqual(copy.track, lift.track)
+    }
+
     func testOldRunsCanStillBeRead() throws {
         var s = RunSummary()
         s.turnCount = 5; s.msi = 90
