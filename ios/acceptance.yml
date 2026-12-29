@@ -1,0 +1,28 @@
+include:
+  - visual.yml
+targets:
+  PhoneStoreChecks:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [PhoneAcceptance]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mos.skicoach.storechecks
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - package: MosKit
+        product: MosStore
+      - package: MosKit
+        product: MosFusion
+      - package: MosKit
+        product: MosCoachCore
+schemes:
+  PhoneAcceptance:
+    build:
+      targets:
+        Mos: all
+        PhoneStoreChecks: [test]
+        MotionTests: [test]
+    test:
+      targets: [PhoneStoreChecks, MotionTests]
