@@ -29,6 +29,13 @@ struct RunDecision: View {
     @State private var failed = false
 
     var body: some View {
+        if let edit = run.phoneRevision {
+            Text("Timeline · \(edit.decision.rawValue) · Undo in Timeline and export")
+                .font(MosFont.of(14,.medium)).padding(16).instrumentCard(26)
+        } else { question }
+    }
+
+    private var question: some View {
         let answer = run.summary.confirmed, damaged = run.summary.damaged == true
         VStack(alignment: .leading, spacing: 13) {
             Label(title(answer), systemImage: answer == nil ? "questionmark.circle" : answer == true ? "checkmark.circle" : "minus.circle")

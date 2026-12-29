@@ -153,6 +153,7 @@ final class AppModel {
     /// false: a session runs or is paused, its source stays and so does the choice.
     @discardableResult func prefer(phone: Bool) -> Bool {
         guard source.prefer(phone ? .iPhone : .bootSensors) else { return false }
+        switchPhoneAudio(phone)
         UserDefaults.standard.set(!phone, forKey: "skiBootSensors")
         return true
     }
@@ -443,6 +444,26 @@ final class AppModel {
     private static let settingsKey = "coachSettings.v1"
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var savedSettings = CoachSettings()
+    // Keep the boot coach configuration when the phone is chosen, even for one run only.
+    private var parkedBootAudio: (mode: SkiMode, live: Bool, choices: [SkiMode: Bool])?
+    private func switchPhoneAudio(_ phone: Bool) {
+        guard phone != (parkedBootAudio != nil) else { return }
+        voice.stop()
+        let previous = restoring
+        restoring = true
+        defer { restoring = previous }
+        if phone {
+            parkedBootAudio = (mode, liveAudio, liveChoice)
+            mode = .track
+            liveAudio = false
+        } else if let boot = parkedBootAudio {
+            mode = boot.mode
+            liveChoice = boot.choices
+            liveAudio = boot.live
+            parkedBootAudio = nil
+        }
+    }
+
     private var settings: CoachSettings {
         var s = CoachSettings()
         s.mode = mode; s.discipline = discipline; s.card = card; s.skillLevel = skillLevel; s.exercise = exercise; s.axis = axis
@@ -451,6 +472,11 @@ final class AppModel {
         s.liveAudio = liveAudio; s.streakSpeech = streakSpeech; s.rewardSounds = rewardSounds
         s.scoreOnly = scoreOnly; s.liftOnly = liftOnly; s.reportIQ = reportIQ; s.reportFocus = reportFocus; s.reportTerrain = reportTerrain
         s.reportAchievements = reportAchievements; s.reportAngles = reportAngles; s.reportSpeed = reportSpeed; s.focusOnly = focusOnly
+        if let boot = parkedBootAudio {
+            s.mode = boot.mode
+            s.liveAudio = boot.live
+            s.liveChoice = boot.choices
+        }
         return s
     }
     /// Without sound and vibration, nobody has pressed anything.
@@ -462,13 +488,14 @@ final class AppModel {
         let s = CoachSettings(stored: UserDefaults.standard.dictionary(forKey: Self.settingsKey))
         restoring = true
         // the mode comes first, because a new mode changes the audio
-        mode = s.mode == .challenge && prefersPhone ? .flow : s.mode
+        mode = s.mode
         discipline = s.discipline; exercise = s.exercise; card = s.card; axis = s.axis; focusMetric = s.focusMetric; liveChoice = s.liveChoice
         training = card.map { windows.training($0, level: s.skillLevel, finished: levels.completed($0)) } ?? SkillTraining(level: s.skillLevel)
         metric = s.metric; targetStyle = s.targetStyle; fixedGoal = s.fixedGoal; monitorIQ = s.monitorIQ
         liveAudio = s.liveAudio; streakSpeech = s.streakSpeech; rewardSounds = s.rewardSounds
         scoreOnly = s.scoreOnly; liftOnly = s.liftOnly; reportIQ = s.reportIQ; reportFocus = s.reportFocus; reportTerrain = s.reportTerrain
         reportAchievements = s.reportAchievements; reportAngles = s.reportAngles; reportSpeed = s.reportSpeed; focusOnly = s.focusOnly
+        switchPhoneAudio(prefersPhone)
         restoring = false
         savedSettings = settings
         keepSettings()
@@ -1155,11 +1182,11 @@ final class AppModel {
         }
         if !recordsWithPhone, let since = gpsSince, now-since > 10 { status("GPS accuracy is low.") }
         if recordsWithPhone, let brief = phoneBrief {
-            if now - brief.at > 90 || mode == .track || muted || paused { phoneBrief = nil }
+            if !(0..<90).contains(now - brief.at) || mode == .track || muted || paused || !voice.hasPrivateOutput { phoneBrief = nil }
             else if !assistant.listening, !voice.speaking, !liftOnly || l.state == .lift,
                     !l.stale, hasFreshPhoneGPS(at: now) {
                 phoneBrief = nil
-                announce(brief.line)
+                announce(brief.line, live: LiveMoment(measured: brief.at, limit: 90))
             }
         }
         if let brief = pendingBrief, mode != .track, !assistant.listening, !liftOnly || l.state == .lift {
@@ -1532,7 +1559,7 @@ final class AppModel {
         guard source.begin(chosen) else { if let s = begun.session { store.finish(s,at:now) }; storage.endSecured(); return }
         journalOnly = []; unsaved = []; journalTaken = false; closed = nil
         recordsWithPhone = chosen == .iPhone
-        if recordsWithPhone && mode == .challenge { mode = .flow }      // challenges need both boots
+        switchPhoneAudio(recordsWithPhone)
         phonePractice = PhonePractice()
         phoneBrief = nil
         phoneLast = nil
@@ -1686,6 +1713,7 @@ final class AppModel {
         voice.phoneSession = false
         active = false
         source.end()
+        switchPhoneAudio(prefersPhone)
         started = nil
         paused = false; pausedAt = nil; pausedSeconds = 0
         feedbackMotor.tap()
@@ -1794,6 +1822,13 @@ final class AppModel {
     /// false: not saved, nothing has changed.
     @discardableResult func setConfirmed(_ confirmed: Bool?, for run: Run) -> Bool {
         guard !isTransferring, store.setConfirmed(confirmed, for: run) else { return false }
+        updateCrew()
+        updateAwards()
+        return true
+    }
+
+    func revisePhone(_ run: Run, from before: Data, to data: Data) -> Bool {
+        guard !active, !isTransferring, store.revisePhone(run, from: before, to: data) else { return false }
         updateCrew()
         updateAwards()
         return true
@@ -2089,7 +2124,7 @@ final class AppModel {
             phoneLast = PhoneRunTiming(run.summary, turns: run.turns)
             phoneBrief = nil
             if active, !paused, !muted, mode != .track, let text = phoneLast?.debrief(phoneExercise) {
-                phoneBrief = (text, MosClock.now)
+                phoneBrief = (text, run.summary.end)
             }
         }
         updateCrew()

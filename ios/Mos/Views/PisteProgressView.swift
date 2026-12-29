@@ -19,7 +19,7 @@ enum PisteRuns {
             // turns are only read for runs that can count
             return PisteProgress.Match(PisteRunInput(id: id(run), start: run.shownStart, summary: summary,
                                                      turns: summary.altoIQ == nil ? [] : run.turns.map(\.metricsData),
-                                                     track: run.trackData, notedSnow: snow[run.persistentModelID] ?? []), directory: directory)
+                                                     track: run.phoneRevision == nil ? run.trackData : StoredRun.data(run.track), notedSnow: snow[run.persistentModelID] ?? []), directory: directory)
         }.map { $0.values.compactMap { $0 } }
     }
 

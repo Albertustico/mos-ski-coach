@@ -47,7 +47,7 @@ struct PhoneCoach: View {
                 Text(model.muted ? "Coach muted. Your turns are still recorded." :
                      model.liftOnly ? "Chairlift only is on in Audio coaching." :
                      model.liveAudio ? "Headphones required on the slope. Hints pause when readings are uncertain." :
-                     "Hear your last complete set at a stop or on the lift.")
+                     "With headphones, hear your last complete set at a stop or on the lift.")
                     .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
         }.disabled(!model.phoneCanChoose)

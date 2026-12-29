@@ -58,12 +58,34 @@ public final class Run {
         return StoredRun.remains(summaryData, columns: s)
     }
     /// Without points it says why: no GPS is something else than a damaged track.
-    public var storedTrack: StoredTrack { StoredTrack(trackData) }
+    public var phoneRevision: PhoneRevision? {
+        summary.phone == nil ? nil : PhoneRevision.read(summaryData)
+    }
+    public var effectiveEnd: Date {
+        guard phoneRevision?.decision == .trim else { return end }
+        return start.addingTimeInterval(summary.end - summary.start)
+    }
+    public var effectiveTurns: [TurnRecord] {
+        guard phoneRevision?.decision == .trim else { return turns }
+        let s = summary
+        return turns.filter { $0.start >= s.start && $0.start + $0.duration <= s.end }
+    }
+    public var storedTrack: StoredTrack {
+        let source = StoredTrack(trackData)
+        guard phoneRevision?.decision == .trim else { return source }
+        let s = summary
+        let rows = source.points.filter { $0.t >= s.start && $0.t <= s.end }
+        switch source {
+        case .verified: return .verified(rows)
+        case .unverified: return .unverified(rows)
+        default: return source
+        }
+    }
     public var track: [TrackPoint] { storedTrack.points }
     /// `start` as the clock showed it where the run was skied. For the day, month and season of the run and for labels, not for
     /// durations. See `SkiClock`.
     public var shownStart: Date { SkiClock.shown(start, recordedIn: RunZones.of(self)) }
-    public var shownEnd: Date { SkiClock.shown(end, recordedIn: RunZones.of(self)) }
+    public var shownEnd: Date { SkiClock.shown(effectiveEnd, recordedIn: RunZones.of(self)) }
     public var mark: RunMark { RunMark(summaryData, start: start, end: end) }
 }
 
@@ -293,10 +315,25 @@ public final class MosStore {
     /// `RunSummary.countsInTotals` follows it. If this returns false, nothing has changed.
     @discardableResult public func setConfirmed(_ confirmed: Bool?, for run: Run) -> Bool {
         let before = run.summaryData
-        guard !isTemporary, let data = StoredRun.summary(before, confirmed: confirmed) else { return false }
+        guard run.phoneRevision == nil, !isTemporary, let data = StoredRun.summary(before, confirmed: confirmed) else { return false }
         run.summaryData = data
         do { try context.save(); return true } catch {
             run.summaryData = before
+            return false
+        }
+    }
+
+    /// Only accept a preview made from this exact revision or its byte-for-byte undo.
+    public func revisePhone(_ run: Run, from before: Data, to data: Data) -> Bool {
+        guard !isTemporary, before == run.summaryData, run.summary.phone != nil,
+              let next = StoredRun.summary(data), next.phone != nil,
+              PhoneRevision.read(data)?.original == before || run.phoneRevision?.original == data else { return false }
+        let columns = (run.turnCount, run.topSpeed, run.distance, run.descent)
+        run.summaryData = data
+        (run.turnCount, run.topSpeed, run.distance, run.descent) = (next.turnCount, next.topSpeed, next.distance, next.descent)
+        do { try context.save(); return true } catch {
+            run.summaryData = before
+            (run.turnCount, run.topSpeed, run.distance, run.descent) = columns
             return false
         }
     }
@@ -337,7 +374,7 @@ public final class MosStore {
     public func export() throws -> URL {
         if let incomplete { throw incomplete }
         struct Recording: Encodable { var start: Date; var skis: String?; var boots: String?; var note: String? }
-        struct Row: Encodable { var runID: UUID?; var start: Date; var end: Date; var timeZone: String?; var number: Int; var summary: JSONValue; var riderNotes: [SegmentNote]?; var recording: Recording? }
+        struct Row: Encodable { var runID: UUID?; var start: Date; var end: Date; var timeZone: String?; var number: Int; var summary: JSONValue; var phoneDecision: String?; var revisionID: UUID?; var riderNotes: [SegmentNote]?; var recording: Recording? }
         let book = SkiDayBook()
         let runs = try context.fetch(FetchDescriptor<Run>(sortBy: [SortDescriptor(\.start)]))
         let e = JSONEncoder()
@@ -351,7 +388,7 @@ public final class MosStore {
                 guard !n.isEmpty else { return nil }
                 return Recording(start: session.start, skis: n.skis.isEmpty ? nil : n.skis, boots: n.boots.isEmpty ? nil : n.boots, note: n.text.isEmpty ? nil : n.text)
             }
-            return Row(runID: run.mark.id, start: run.start, end: run.end, timeZone: StoredRun.timeZone(run.summaryData), number: run.number, summary: try run.summary.known(), riderNotes: said.isEmpty ? nil : said, recording: recording)
+            return Row(runID: run.mark.id, start: run.start, end: run.effectiveEnd, timeZone: StoredRun.timeZone(run.summaryData), number: run.number, summary: try run.summary.known(), phoneDecision: run.phoneRevision?.decision.rawValue, revisionID: run.phoneRevision?.revisionID, riderNotes: said.isEmpty ? nil : said, recording: recording)
         })
         return try ExportFiles.shared.write([("alto-runs", "json", data)])[0]
     }

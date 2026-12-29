@@ -28,10 +28,10 @@ enum HealthExport {
         // a manual phone recording is no descent unless the rider says so
         let counted = session.runs.filter {
             let s = $0.summary
-            return $0.end > $0.start && s.countsInTotals && (s.phone?.manual != true || s.confirmed == true)
+            return $0.effectiveEnd > $0.start && s.countsInTotals && (s.phone?.manual != true || s.confirmed == true)
         }
         return HealthDay(start: session.start, end: end, height: counted.reduce(0) { $0 + $1.descent },
-                         runs: counted.map { .init(start: $0.start, end: $0.end, distance: $0.distance, active: $0.summary.paused == nil ? nil : $0.summary.activeSeconds) })
+                         runs: counted.map { .init(start: $0.start, end: $0.effectiveEnd, distance: $0.distance, active: $0.summary.paused == nil ? nil : $0.summary.activeSeconds) })
     }
 
     // The rules are in HealthLedger. It is stored before anything is asked of Health.

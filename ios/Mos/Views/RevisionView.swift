@@ -47,12 +47,13 @@ struct RevisionView: View {
     @State private var urls = [URL]()
     @State private var sectionURLs = [URL]()
     @State private var error = ""
+    @State private var preview: (before: Data, after: Data, title: String)?
     private var key: String { "edit.v1.\(run.start.timeIntervalSince1970)" }
     private var next: Run? { run.session?.sortedRuns.first { $0.start > run.start } }
     private var phone: Bool { run.summary.phone != nil }
 
     private func export(_ r: Run) -> RunExport {
-        let turns = r.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }.sorted { $0.start < $1.start }
+        let turns = r.effectiveTurns.compactMap { try? JSONDecoder().decode(TurnMetrics.self,from:$0.metricsData) }.sorted { $0.start < $1.start }
         let stored = r.storedTrack
         var out = RunExport(start:r.start,summary:r.summary,track:stored.points,turns:turns)
         out.trackStatus = stored.status
@@ -95,6 +96,74 @@ struct RevisionView: View {
         do { sectionURLs = try files(part,"Run-\(run.number)-section") } catch { self.error = error.localizedDescription }
     }
 
+    private func propose(_ decision: PhoneDecision) {
+        guard let original, let data = PhoneRevision.apply(decision, to: run.summaryData,
+                  track: original.track, turns: original.turns, cursor: cursor) else {
+            preview = nil
+            error = "Cannot edit this recording here. For a cut, choose a point after connected GPS fixes and before the end. Paused or incomplete recordings cannot be cut."
+            return
+        }
+        error = ""
+        preview = (run.summaryData, data, decision.rawValue)
+    }
+
+    private func impact(_ s: RunSummary) -> String {
+        guard s.countsInTotals else { return "Excluded from ski totals" }
+        return "\(Show.distance(s.distance)) · \(Show.height(s.descent)) · \(Show.time(s.activeSeconds)) · \(Show.topSpeed(s.topSpeed)) · \(s.turnCount) turns"
+    }
+
+    private func commitPreview() {
+        guard let change = preview, model.revisePhone(run, from: change.before, to: change.after) else {
+            error = "Could not save this decision. Reopen the recording and try again."
+            preview = nil
+            return
+        }
+        if let session = run.session { HealthExport.decided(session, counts: run.summary.countsInTotals) }
+        preview = nil
+        original = nil
+        replay = nil
+        sectionURLs = []
+        UserDefaults.standard.removeObject(forKey: key)
+        load()
+    }
+
+    private var corrections: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Correct recording", systemImage: "slider.horizontal.3").font(MosFont.of(19,.semibold))
+            if let change = preview, let after = StoredRun.summary(change.after) {
+                Text(change.title).font(MosFont.of(16,.medium))
+                Text("Before · " + impact(run.summary))
+                Text("After · " + impact(after))
+                Text("This changes the contribution to day and season totals. The original recording is kept.")
+                Button("Save correction") { commitPreview() }.buttonStyle(BigButtonStyle(filled:true))
+                Button("Cancel") { preview = nil }
+            } else if let edit = run.phoneRevision {
+                Text(edit.decision.rawValue)
+                Button("Undo correction") {
+                    preview = (run.summaryData, edit.original, "Restore recorded values")
+                }.buttonStyle(BigButtonStyle())
+            } else if run.mark.id == nil || run.summary.damaged == true || run.summary.dayUnknown == true {
+                Text("The original recording cannot be identified safely.")
+            } else {
+                if run.summary.turnCount == 0 || (replay?.fixes.count ?? 0) < 2 {
+                    Text("Uncertain recording. Check the route and time before counting it.")
+                }
+                Text("Choose the activity for this whole recording. Lift, pause and drive stay available for review.")
+                Menu("Change activity") {
+                    ForEach(PhoneDecision.allCases.filter { $0 != .trim }, id: \.self) { kind in
+                        Button(kind.rawValue) { propose(kind) }
+                    }
+                }
+                if replay != nil {
+                    Button("End skiing at \(Show.time(max(0,cursor-run.summary.start)))") { propose(.trim) }
+                    Text("Keeps the first part up to the cursor. Distance uses connected GPS fixes. Vertical is the height difference at the endpoints.")
+                }
+            }
+        }
+        .font(MosFont.of(14)).frame(maxWidth:.infinity,alignment:.leading)
+        .padding(18).instrumentCard(26).disabled(model.active || model.isTransferring)
+    }
+
     var body: some View {
         Screen(title:"Timeline and export") {
             if let replay {
@@ -105,8 +174,9 @@ struct RevisionView: View {
             } else {
                 Text(original?.trackStatus?.note ?? "This run has no recorded track.")
             }
+            if phone { corrections }
             Text("Split or join").font(MosFont.of(20,.semibold))
-            Text("Your own version for maps and export. The recorded data and the score of the run stay as they are.")
+            Text("Your own version for maps and export. Split and join only affect export.")
             if let original, let i = original.track.firstIndex(where:{ $0.t >= cursor }), i > 0, !merged, parts.count == 1 {
                 Button("Split at \(Show.time(cursor-original.track[0].t))") { apply(i) }.buttonStyle(BigButtonStyle())
             }
@@ -146,9 +216,22 @@ struct RevisionView: View {
                 Value(title:"Descent",value:s.descent.map { Show.int($0)+" m" } ?? "–",size:22)
             }
             HStack {
-                Value(title:"Top km/h",value:s.topSpeed.map { Show.int($0*3.6) } ?? "–",size:22)
+                if phone, let replay, let top = s.topSpeed, top > 0,
+                   let fix = replay.fixes.first(where: { section.contains($0.t) && $0.knownSpeed == top &&
+                       $0.fixTime != nil && ($0.accuracy ?? .infinity) <= 20 }) {
+                    Button { cursor = fix.t } label: {
+                        Value(title:"Top km/h ↗",value:Show.int(top*3.6),size:22)
+                    }.buttonStyle(.plain).accessibilityHint("Show the first matching GPS fix on the replay")
+                } else {
+                    Value(title:"Top km/h",value:s.topSpeed.map { Show.int($0*3.6) } ?? "–",size:22)
+                }
                 Value(title:"Turns",value:"\(turns(in:section).count)",size:22)
                 if !phone { Value(title:"Edge median",value:s.medianEdge.map { Show.int($0)+"°" } ?? "–",size:22) }
+            }
+            if phone, let replay {
+                let fixes = replay.fixes.filter { section.contains($0.t) && $0.fixTime != nil }
+                Text("\(fixes.count) timestamped GPS fixes · \(Show.int(s.coverage*100))% connected")
+                    .font(MosFont.of(13)).foregroundStyle(MosColor.secondary)
             }
             if s.coverage < 0.95 {
                 Text("GPS covers \(Show.int(s.coverage*100)) % of this section. The distance leaves out the rest.")

@@ -190,8 +190,8 @@ struct RunDetailView: View {
         }
         .background(MosColor.tile).foregroundStyle(MosColor.text)
         .pageTitle(summary.phone?.manual == true ? "Recording" : "Run \(run.number)", line: true, color: MosColor.tile)
-        .task {
-            second = Rescore.today(run.summary, turns: run.turns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) })
+        .task(id: run.summaryData) {
+            second = Rescore.today(run.summary, turns: run.effectiveTurns.compactMap { try? JSONDecoder().decode(TurnMetrics.self, from: $0.metricsData) })
             altitude = TracePoint.make(a.track) { $0.shownAltitude }
             shown = a.track.count
             path = TrackReplay(a.track, rated: a.technique)
@@ -540,7 +540,7 @@ struct RunDetailView: View {
     // MARK: Tools
 
     @ViewBuilder private func markers(_ a: RunAnalysis, _ summary: RunSummary) -> some View {
-        let dates = (UserDefaults.standard.array(forKey: "runMarkers") as? [Date] ?? []).filter { $0 >= run.start && $0 <= run.end }
+        let dates = (UserDefaults.standard.array(forKey: "runMarkers") as? [Date] ?? []).filter { $0 >= run.start && $0 <= run.effectiveEnd }
         if !dates.isEmpty {
             RowGroup(title: "Your markers") {
                 ForEach(dates, id: \.self) { date in

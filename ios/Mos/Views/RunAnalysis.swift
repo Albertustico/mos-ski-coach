@@ -45,7 +45,7 @@ struct RunAnalysis {
         let summary = run.summary
         let decoder = JSONDecoder()
         var a = RunAnalysis()
-        a.rows = run.turns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
+        a.rows = run.effectiveTurns.compactMap { try? decoder.decode(TurnMetrics.self, from: $0.metricsData) }.sorted { $0.start < $1.start }
         let stored = run.storedTrack
         (a.track, a.trackStatus) = (stored.points, stored.status)
         a.phoneTiming = PhoneRunTiming(summary, turns: a.rows)
@@ -239,7 +239,21 @@ struct DayView: View {
                     if runs.isEmpty { Text("No runs on this day.").foregroundStyle(MosColor.secondary) }
                     if page == .runs {
                         ForEach(Array(runs.enumerated()), id: \.element.persistentModelID) { i, run in
-                            if i > 0, let climb = climb(from: runs[i - 1], to: run) { ascent(climb) }
+                            if let lifts = run.summary.phone?.liftsBefore, !lifts.isEmpty {
+                                ForEach(lifts.indices, id: \.self) { j in
+                                    let lift = lifts[j]
+                                    HStack {
+                                        Image(systemName: "cablecar")
+                                        VStack(alignment: .leading) {
+                                            Text("Detected lift").font(MosFont.of(15,.medium))
+                                            Text("Observed GPS only · \(lift.fixes) fixes").font(MosFont.of(12))
+                                        }
+                                        Spacer()
+                                        Text("\(Show.time(lift.seconds)) · \(Show.distance(lift.distance))")
+                                            .font(MosFont.of(14,.medium)).monospacedDigit()
+                                    }.padding(18).instrumentCard(26)
+                                }
+                            } else if i > 0, let climb = climb(from: runs[i - 1], to: run) { ascent(climb) }
                             card(run)
                         }
                     } else {
@@ -261,7 +275,8 @@ struct DayView: View {
         .ignoresSafeArea(edges: .top)
         .mapPage()
         .foregroundStyle(MosColor.text)
-        .task(id: whole.map(\.persistentModelID)) {
+        .task(id: whole.map(\.summaryData)) {
+            if let spot, !whole.contains(where: { $0.persistentModelID == spot.run }) { self.spot = nil }
             dayTrack = DayTrack.join(whole.map { .init(start: $0.start.timeIntervalSinceReferenceDate, points: RunAnalysis.of($0).track) })
         }
     }
@@ -325,6 +340,15 @@ struct DayView: View {
                     chosenPage = .runs      // the tapped segment is marked there
                     return
                 }
+                // Phone runs have no boot technique segments. Select the nearest recorded fix.
+                var match: (id: PersistentIdentifier, distance: Double)?
+                for run in whole where run.summary.phone != nil {
+                    if let distance = RunAnalysis.of(run).replay.phoneTapDistance(lat: lat, lon: lon, within: reach),
+                       distance < (match?.distance ?? .infinity) {
+                        match = (run.persistentModelID, distance)
+                    }
+                }
+                if let match { push(.run(match.id)) }
             }
             // the map frames its track only once, so it starts again when the joined track arrives
             .id(dayTrack.count)
@@ -350,6 +374,10 @@ struct DayView: View {
                 .section(a.time(chosen?.run == id ? chosen?.segment : nil))
                 .onSelection { pin in if let i = Int(pin) { push(.segment(id, i)) } }
                 .onTap { lat, lon, reach in
+                    if run.summary.phone != nil {
+                        if a.replay.phoneTapDistance(lat: lat, lon: lon, within: reach) != nil { push(.run(id)) }
+                        return
+                    }
                     guard let turn = a.turn(lat, lon, within: reach) else { return }
                     if let i = a.segments.firstIndex(where: { $0.turnRange.contains(turn) }) { spot = Spot(run: id, segment: i) }
                 }
@@ -378,7 +406,7 @@ struct DayView: View {
     /// Height between two runs of the same recording.
     private func climb(from a: Run, to b: Run) -> Double? {
         HeightBetweenRuns.gain(
-            from: .init(session: a.session?.persistentModelID, time: a.end, altitude: RunAnalysis.of(a).track.last?.shownAltitude),
+            from: .init(session: a.session?.persistentModelID, time: a.effectiveEnd, altitude: RunAnalysis.of(a).track.last?.shownAltitude),
             to: .init(session: b.session?.persistentModelID, time: b.start, altitude: RunAnalysis.of(b).track.first?.shownAltitude))
     }
 

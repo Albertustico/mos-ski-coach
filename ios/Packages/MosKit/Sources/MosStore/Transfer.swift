@@ -134,6 +134,10 @@ extension MosStore {
                 let group = r.session.hasPrefix("journal ") ? r.session : "\(n) \(r.session)", run: Run
                 if case .here(let n) = plan.groups[place].status { runs[place] = here[n] }
                 if let have = runs[place] {
+                    if let revision = PhoneRevision.read(r.summary), have.phoneRevision?.revisionID != revision.revisionID,
+                       StoredRun.summary(have.summaryData) != nil {
+                        taken.problems.append("A duplicate recording has a different timeline correction. Kept the local decision.")
+                    }
                     if try complete(have, from: r, { try save() }), !taken.added.contains(where: { $0 === have }) { taken.completed += 1 }
                     run = have
                     if open[group] == nil { open[group] = have.session }
@@ -181,7 +185,12 @@ extension MosStore {
     private func complete(_ run: Run, from r: TransferRun, _ save: () throws -> Void) throws -> Bool {
         let before = (run.trackData, run.summaryData), lacksTurns = run.turns.isEmpty && !r.turns.isEmpty
         let track = StoredRun.mended(track: before.0, from: r.track)
-        let summary = StoredRun.mended(before.1, from: r.summary) ?? StoredRun.summary(r.summary).flatMap { StoredRun.completed(before.1, from: $0, sameID: run.mark.id != nil && run.mark.id == r.mark.id) }
+        // An imported edit is a unit. Copying just its confirmation would silently
+        // change local totals without the cut, its provenance or an undo operation.
+        let incoming = PhoneRevision.read(r.summary)
+        let summary = StoredRun.mended(before.1, from: r.summary) ?? (incoming == nil
+            ? StoredRun.summary(r.summary).flatMap { StoredRun.completed(before.1, from: $0, sameID: run.mark.id != nil && run.mark.id == r.mark.id) }
+            : nil)
         guard lacksTurns || track != nil || summary != nil else { return false }
         if let track { run.trackData = track }
         if let summary { run.summaryData = summary }

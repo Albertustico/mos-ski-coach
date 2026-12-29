@@ -39,7 +39,7 @@ struct ResortData: Sendable {
     /// nil if the task was cancelled.
     @MainActor static func load(_ runs: [Run], directory: PisteDirectory) async -> ResortData? {
         guard let seen = await RunDigests.map(runs, turns: false, { run -> Seen in
-            let track = StoredRun.track(run.trackData) ?? [], summary = run.summary
+            let track = run.track, summary = run.summary
             return Seen(start: run.start, shownStart: run.shownStart, descent: run.descent, last: track.last(where: \.hasPosition),
                         visit: summary.countsInTotals ? directory.visit(track) : nil, summary: summary)
         }) else { return nil }

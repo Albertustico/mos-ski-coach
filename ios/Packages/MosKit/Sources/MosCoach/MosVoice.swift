@@ -222,7 +222,7 @@ public final class MosVoice: NSObject {
     /// false: silence, because of the phase, a cooldown, a missing pack or a more important announcement.
     /// `text` is spoken by the system voice if no recording is installed. `live`: what the event is about, if it was just measured.
     @discardableResult public func play(_ event: VoiceEvent, otherwise text: String? = nil, live: LiveMoment? = nil) -> Bool {
-        guard !muted, let trigger = catalog[event], let phase = gate.phase, trigger.phases.contains(phase) else { return false }
+        guard !muted, !phoneSession || hasPrivateOutput, let trigger = catalog[event], let phase = gate.phase, trigger.phases.contains(phase) else { return false }
         let date = Date()
         var cue: Cue
         // a chosen iOS voice reads the text, so it does not need the recording
@@ -251,7 +251,7 @@ public final class MosVoice: NSObject {
     }
 
     public func say(_ cues: [Cue], live: LiveMoment? = nil) {
-        guard !muted, !cues.isEmpty else { return }
+        guard !muted, !cues.isEmpty, !phoneSession || hasPrivateOutput else { return }
         // what was said standing or in the lift must not run on into the descent, and the other way round
         let phases: Set<VoicePhase>? = gate.phase.map { $0 == .ride ? [.ride] : [.lift, .stopped] }
         perform(gate.submit(cues, priority: .system, phases: phases, patience: live.map(left) ?? (gate.phase == .ride ? 4 : 60), live: live != nil, now: now))
@@ -376,7 +376,7 @@ public final class MosVoice: NSObject {
         generation += 1
         let g = generation
         sentenceEnds()
-        if phoneSession && gate.phase == .ride && !hasPrivateOutput { rest = [] }
+        if phoneSession && !hasPrivateOutput { rest = [] }
         if !gate.mayStart(now) { rest = [] }        // getting the audio took too long
         guard !rest.isEmpty else {
             if let ticket = gate.active?.ticket {
@@ -534,7 +534,7 @@ public final class MosVoice: NSObject {
     }
 
     nonisolated private static func isPrivate(_ route: AVAudioSessionRouteDescription) -> Bool {
-        route.outputs.contains { [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }
+        !route.outputs.isEmpty && route.outputs.allSatisfy { [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }
     }
 
     /// Nothing is repeated after a call: it was about a turn or a lift ride that is long over.
@@ -554,7 +554,7 @@ public final class MosVoice: NSObject {
 
     private func routeChanged(lostHeadphones: Bool) {
         let here = Self.isPrivate(AVAudioSession.sharedInstance().currentRoute)
-        if phoneSession && lostHeadphones { onPhoneInterrupted?() }
+        if phoneSession && (lostHeadphones || !here) { onPhoneInterrupted?() }
         if lostHeadphones && !here {
             waitsForHeadphones = true
             endBeat()
