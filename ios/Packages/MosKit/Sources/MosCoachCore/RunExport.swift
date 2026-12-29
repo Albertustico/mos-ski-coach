@@ -116,11 +116,16 @@ public struct RunExport: Codable {
             // XML numbers have no exponent, which Swift writes near the equator and the Greenwich meridian.
             func number(_ v: Double) -> String { let s = "\(v)"; return s.contains("e") ? String(format: "%.9f", v) : s }
             var unknown = track.filter { !$0.hasPosition && $0.t.isFinite }.map(\.t).sorted()[...]
+            // A short unrecorded interval between runs can pass the GPS speed and time gates.
+            // A joined export retains those boundaries even if the coordinates are neighbours.
+            var boundaries = (joinedRuns ?? []).dropFirst().map(\.from).filter(\.isFinite).sorted()[...]
             var segments = [[String]](), last: TrackPoint?
             for p in TrackReplay(track).fixes {
                 unknown = unknown.drop { $0 <= last?.t ?? -.infinity }
                 let hole = unknown.first.map { $0 < p.t } ?? false
-                if let a = last, !hole, TrackReplay.connected(a, p) {} else { segments.append([]) }
+                boundaries = boundaries.drop { $0 <= last?.t ?? -.infinity }
+                let newRun = boundaries.first.map { $0 <= p.t } ?? false
+                if let a = last, !newRun, !hole, TrackReplay.connected(a, p) {} else { segments.append([]) }
                 segments[segments.count - 1].append(
                     "<trkpt lat=\"\(number(p.lat))\" lon=\"\(number(p.lon))\">\(p.knownAltitude.map { "<ele>\(number($0))</ele>" } ?? "")<time>\(date(p.t))</time></trkpt>")
                 last = p
