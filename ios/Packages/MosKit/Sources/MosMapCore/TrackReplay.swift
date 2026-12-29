@@ -227,6 +227,18 @@ public struct TrackReplay: Sendable {
         }
     }
 
+    /// Distance to a measured position. Never snap to a line drawn over a missing interval.
+    public func phoneTapDistance(lat: Double, lon: Double, within reach: Double) -> Double? {
+        var nearest: Double?
+        for p in fixes {
+            guard let accuracy = p.accuracy, (0...20).contains(accuracy),
+                  let time = p.fixTime, time.isFinite, time <= p.t else { continue }
+            let d = metres(lat, lon, p.lat, p.lon)
+            if d <= reach && d < (nearest ?? .infinity) { nearest = d }
+        }
+        return nearest
+    }
+
     /// Time of the track point next to a coordinate. Runs that cross themselves pass a place more than once,
     /// then the pass closest to `current` wins.
     public func time(nearLat lat: Double, lon: Double, within limit: Double, current: Double) -> Double? {

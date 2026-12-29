@@ -1,0 +1,40 @@
+func timelineChecks() {
+    var count = 0
+    func expect(_ flag: Bool) { count += 1; precondition(flag, "timeline \(count)") }
+    var s = RunSummary.phone(turns: [], config: FusionConfig())
+    s.start=100; s.end=150; s.topSpeed=33; s.descent=150; s.distance=700
+    var rows = [TrackPoint]()
+    for delta in [0,1,2,22,23,24,40,41] {
+        let i=Double(delta)
+        rows.append(TrackPoint(t:100+i,lat:47+i/11119,lon:12,speed:i>30 ? 33:9,
+                               alt:1300-i,edgeLeft:0,edgeRight:0,g:1,fixTime:100+i,accuracy:4))
+    }
+    func apply(_ kind: PhoneDecision, _ value: RunSummary, _ time: Double = 124) -> RunSummary? {
+        kind.project(value, track:rows, turns:[], cursor:time)
+    }
+    for kind in [PhoneDecision.drive,.lift,.pause] {
+        let excluded = apply(kind,s)!
+        expect(!excluded.countsInTotals)
+        expect(excluded.distance==s.distance && excluded.phone==s.phone)
+        let day=[s,excluded,s].filter(\.countsInTotals)
+        expect(day.count==2 && day.reduce(0){$0+$1.distance}==1400)
+    }
+    let cut = apply(.trim,s)!
+    expect(cut.end==124 && cut.activeSeconds==24)
+    expect(cut.topSpeed==9 && cut.descent==24)
+    expect(cut.distance > 39 && cut.distance < 41)
+    expect(cut.altoIQ == nil && s.end==150 && s.topSpeed==33)
+    expect(apply(.trim,s,110)==nil && apply(.trim,s,100)==nil)
+    var paused=s; paused.paused=6
+    expect(apply(.trim,paused)==nil)
+    var boot=s; boot.phone=nil
+    expect(PhoneDecision.allCases.allSatisfy{apply($0,boot)==nil})
+    var damaged=s; damaged.damaged=true
+    expect(apply(.lift,damaged)==nil)
+    var open=s; open.confirmed=false
+    expect(apply(.ski,open)?.countsInTotals==true)
+    rows=[]
+    expect(apply(.trim,s)==nil)
+    print("PASS timeline",count)
+}
+timelineChecks()

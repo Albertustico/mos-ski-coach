@@ -180,6 +180,15 @@ public final class SessionEngine {
     // the whole session with the phone, in case no descent is recognised
     private var all = RunSummary(), allTurns: [TurnMetrics] = [], allTrack: [TrackPoint] = []
     private var samples = 0, highest: Double?
+    private var priorLifts = [PhoneLift]()
+    private var liftObservation: PhoneLift?
+    private var previousLiftFix: LocationFix?
+
+    private func closeLiftObservation() {
+        if let liftObservation, liftObservation.seconds > 0 { priorLifts.append(liftObservation) }
+        liftObservation = nil
+        previousLiftFix = nil
+    }
 
     /// The rider has paused the recording. Inputs are ignored until `resume()`.
     public private(set) var isPaused = false
@@ -366,6 +375,9 @@ public final class SessionEngine {
         if skipped > 0 { s.paused = skipped }
         s.topSpeed = all.topSpeed; s.distance = all.distance; s.descent = all.descent
         s.phone?.manual = true
+        var observed = priorLifts
+        if let liftObservation, liftObservation.seconds > 0 { observed.append(liftObservation) }
+        if !observed.isEmpty { s.phone?.liftsBefore = observed }
         return FinishedRun(summary: s, turns: allTurns, jumps: [], track: allTrack)
     }
 
@@ -373,6 +385,7 @@ public final class SessionEngine {
     /// even when the next valid point will arrive inside the normal freshness window.
     public func phoneLocationLost() {
         guard usesPhone else { return }
+        previousLiftFix = nil
         fix = nil
         counted = nil
         speeds.removeAll(keepingCapacity: true)
@@ -434,6 +447,11 @@ public final class SessionEngine {
         }
         slopeNow = slope.update(p, altitude: abs(p.t - altitudeTime) <= cfg.speedAge ? altitude : nil)
         let events = tick(p.t)
+        if usesPhone && live.state == .lift {
+            if liftObservation == nil { liftObservation = PhoneLift(p) }
+            else { liftObservation?.record(p, after: previousLiftFix) }
+            previousLiftFix = p
+        }
         trackWithoutBoots(p)
         return events
     }
@@ -512,6 +530,7 @@ public final class SessionEngine {
         if samples > 0, skippedFrom == nil { skippedFrom = all.end }
         cancelSideCheck()
         let old = live.state
+        if usesPhone { closeLiftObservation() }
         live.state = .pause
         live.knownSpeed = nil; live.speed = 0
         live.prediction = nil; live.quality = nil
@@ -646,7 +665,12 @@ public final class SessionEngine {
                     while let last = track.last, last.t >= t, last.t - t < 60, silent.last == last.t { track.removeLast(); silent.removeLast() }
                     track.append(p)
                 }
-                if usesPhone, allTrack.count < 36000 { allTrack.append(p) }     // one hour
+                // The fallback recording must still reach STOP on a long day.
+                // Keep the detailed first hour, then at most one new measured fix per second.
+                // Full run tracks and raw journal samples are independent of this overview.
+                if usesPhone, allTrack.count < 36000 || f.t - (allTrack.last?.fixTime ?? -.infinity) >= 1 {
+                    allTrack.append(p)
+                }
             }
         }
         return events
@@ -903,6 +927,7 @@ public final class SessionEngine {
         jumper.reset()
         live.prediction = nil
         live.quality = nil
+        if usesPhone && old == .lift { closeLiftObservation() }
         live.state = new
         live.t = max(live.t, t)
         var events: [Event] = []
@@ -963,6 +988,7 @@ public final class SessionEngine {
         let count = turns.count
         turns.removeAll { $0.end >= from }
         guard turns.count != count else { return }
+        if usesPhone { allTurns.removeAll { $0.end >= from } }
         let sent = events.count
         events.removeAll { if case .turn(let m) = $0 { return m.end >= from } else { return false } }
         if count - turns.count > sent - events.count { events.append(.withdrawn(from: from)) }
@@ -1021,6 +1047,10 @@ public final class SessionEngine {
         }
         if enforceQuality && !usesPhone && (wrongSide || missingData || !enoughRated) {
             s.quality = nil; s.msi = nil; s.score = nil; s.hasGap = true
+        }
+        if usesPhone && !priorLifts.isEmpty {
+            s.phone?.liftsBefore = priorLifts
+            priorLifts.removeAll(keepingCapacity: true)
         }
         s.start = run.start
         s.end = end

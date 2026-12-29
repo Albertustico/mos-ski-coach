@@ -14,6 +14,28 @@ public struct PhoneSample: Sendable {
     }
 }
 
+/// Only the GPS-connected part observed while the detector was in the lift state.
+/// No coordinates in the summary, no extrapolation to the station or over a dropout.
+public struct PhoneLift: Codable, Equatable, Sendable {
+    public let start: Double
+    public private(set) var end: Double
+    public private(set) var seconds = 0.0
+    public private(set) var distance = 0.0
+    public private(set) var fixes = 1
+
+    init(_ first: LocationFix) { start = first.t; end = first.t }
+
+    mutating func record(_ point: LocationFix, after previous: LocationFix?) {
+        guard point.t > end else { return }
+        if let previous, previous.t == end, GPSLink.connected(previous, point) {
+            seconds += point.t - previous.t
+            distance += GPSLink.metres(previous, point)
+        }
+        fixes += 1
+        end = point.t
+    }
+}
+
 /// Results of a run that was recorded with the phone only. They are not edge angles.
 public struct PhoneSummary: Codable, Equatable, Sendable {
     /// Estimated inclination of the body in degrees, median and maximum over the turns whose speed was known. nil without any: that is
@@ -25,6 +47,8 @@ public struct PhoneSummary: Codable, Equatable, Sendable {
     public var rhythm: Double?
     /// The user saved the whole recording, because no descent was recognised.
     public var manual: Bool?
+    /// Completed lift observations preceding this run in the same recording.
+    public var liftsBefore: [PhoneLift]?
     public init() {}
 
     /// Of the turns with a known inclination.
@@ -107,7 +131,7 @@ struct PhoneMotion: Sendable {
 
 extension RunSummary {
     /// Summary of a phone run. Everything that needs the boot sensors stays empty, above all edges and the index.
-    static func phone(turns: [TurnMetrics], config: FusionConfig) -> RunSummary {
+    public static func phone(turns: [TurnMetrics], config: FusionConfig) -> RunSummary {
         var s = RunSummary(), p = PhoneSummary()
         s.turnCount = turns.count
         if !turns.isEmpty {

@@ -1,0 +1,42 @@
+func fallbackCheck() {
+    var day=Trace()
+    day.pass(5400,0,0,hz:20,turn:false)
+    day.stop()
+    let record=day.e.wholeSession()!
+    let tail=record.track.last!.fixTime!
+    print("Fallback 5400s last fix",tail,"rows",record.track.count,"runs",day.runs.count)
+    if !oldFallback {precondition(tail==5399 && day.runs.isEmpty)}
+    var trace=Trace()
+    trace.pass(60)
+    trace.pass(45,5,3)
+    trace.stop()
+    let whole=trace.e.wholeSession()!
+    let only=trace.runs.first!
+    let extra=whole.turns.filter { $0.end > only.summary.end && $0.start < only.summary.end + 15 }
+    print("After ascent",only.summary.end,"extra",extra.count)
+    if !oldFallback {precondition(extra.isEmpty)}
+    var short=Trace()
+    short.pass(40,0,0,hz:100,turn:false)
+    let shortRows=short.e.wholeSession()!.track.count
+    precondition((350...450).contains(shortRows))
+    print("PASS short fallback rows",shortRows)
+}
+fallbackCheck()
+
+func liftCheck() {
+    let rides=chair.runs[1].summary.phone?.liftsBefore ?? []
+    precondition(chair.runs[0].summary.phone?.liftsBefore == nil && rides.count==1)
+    let ride=rides[0]
+    precondition(ride.end <= chair.runs[1].summary.start && ride.start >= chair.runs[0].summary.end)
+    precondition(ride.seconds>0 && ride.seconds<=ride.end-ride.start)
+    func fix(_ t:Double)->LocationFix {LocationFix(t:t,lat:47+t/11119,lon:12,speed:10,course:0)}
+    var gap=PhoneLift(fix(1))
+    gap.record(fix(2),after:fix(1))
+    gap.record(fix(2),after:fix(2))
+    gap.record(fix(22),after:fix(2))
+    gap.record(fix(23),after:nil)
+    gap.record(fix(24),after:fix(23))
+    precondition(gap.seconds==2 && gap.fixes==5 && gap.distance>19 && gap.distance<21)
+    print("PASS lift evidence",ride.fixes,ride.seconds,"gap seconds",gap.seconds)
+}
+liftCheck()

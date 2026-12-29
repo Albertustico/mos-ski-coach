@@ -18,6 +18,8 @@ for p in sorted(src.glob('*.swift')):
     if p.stem in ('TrackCodec','MountRecord'):
         continue  # no file, backup or calibration persistence in this test
     text=read(p)
+    if '--old-fallback' in sys.argv and p.name=='SessionEngine.swift':
+        text=sp.check_output(['git','show','3c4a6e3:'+p.relative_to(repo).as_posix()],cwd=repo).decode()
     if p.name=='Slope.swift':
         # The Windows interpreter cannot link Foundation JSON decoding.
         # Supply arrays directly; keep the actual map index and matching code.
@@ -46,6 +48,16 @@ if '--coach' in sys.argv:
         if name=='RideSafety': swift=swift.split('/// What one live state')[0]
         pieces.append(swift)
     pieces.append(read(here/'coach.swift.txt'))
+    cursor = read(src.parent/'MosMapCore/RunViews.swift')
+    pieces.append(cursor[cursor.index('public enum ReplayCursor'):cursor.index('    /// The moment on screen')]+'}')
+    replay = read(src.parent/'MosMapCore/TrackReplay.swift')
+    revision = read(src.parent/'MosCoachCore/PhoneRevision.swift').split('public struct PhoneRevision:')[0]
+    for part in (replay, revision):
+        pieces.append(part.replace('import Foundation','').replace('import MosFusion','').replace('import MosMapCore',''))
+    pieces.append(read(here/'timeline.swift.txt'))
+    pieces.append('let oldFallback = '+str('--old-fallback' in sys.argv).lower())
+    fallback = read(here/'fallback.swift.txt')
+    pieces.append(fallback.split('func liftCheck()')[0] if '--old-fallback' in sys.argv else fallback)
     app = read(repo/'ios/Mos/App/AppModel.swift')
     method = app[app.index('    private func phoneTurn('):app.index('    /// Summary after STOP')]
     pieces.append(read(here/'route.swift.txt').replace('// APP_METHOD', method.replace('MosClock.now','self.now')))

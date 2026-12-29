@@ -66,6 +66,17 @@ if baseline:
 else:
     code += "precondition(actual == [2,2,2,0,0])\n"
 
+if not baseline:
+    code += r"""
+let phoneTap = TrackReplay([sample(0),sample(0.5,0),sample(20)])
+precondition(phoneTap.phoneTapDistance(lat:47,lon:12,within:1)==0)
+precondition(phoneTap.phoneTapDistance(lat:47+10/111195,lon:12,within:3)==nil)
+var coarse = sample(0); coarse.accuracy=31
+precondition(TrackReplay([coarse]).phoneTapDistance(lat:47,lon:12,within:1)==nil)
+coarse.accuracy=4; coarse.fixTime=nil
+precondition(TrackReplay([coarse]).phoneTapDistance(lat:47,lon:12,within:1)==nil)
+print("PASS phone taps 4")
+"""
 gpx = swift("MosMapCore","GPXImport")
 code += "public struct ImportedTrack {\n"+block(gpx,"    public struct Point:", "    public var id:")
 if baseline:
