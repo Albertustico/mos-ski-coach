@@ -243,7 +243,7 @@ final class AppModel {
     private func newTarget() {
         streak.interrupt()
         practised.choose(at:MosClock.now)
-        afterRun.removeAll { Self.results.contains($0) }
+        afterRun.removeAll { Self.results.contains($0) && $0 != .levelUp }       // a level that was reached is still told
     }
     var window = LevelWindow()
     var beat = BeatSession()
@@ -824,8 +824,9 @@ final class AppModel {
     /// What the turns of the running run have changed for good.
     private struct Counted {
         let card: PathSkill?, training: SkillTraining, windows: SkillWindows, window: LevelWindow, windowKey: String
-        let levels: SkillLevels, trainingDays: TrainingDays, badges: SeasonBadges, practised: PracticeRun
-        let evenBest: Int, symBest: Int, longest: Int, consistent: Int
+        let levels: SkillLevels, trainingDays: TrainingDays, practised: PracticeRun
+        let evenBest: Int, symBest: Int, longest: Int
+        var badges: SeasonBadges, consistent: Int       // a challenge may earn them later, from turns before this one
         let flowCoach: ActiveCoach, context: TrainingContext, beat: BeatSession
     }
     @ObservationIgnored private var counted = TurnMarks<Counted>()
@@ -836,8 +837,8 @@ final class AppModel {
         let gone = counted.withdraw(from:time)
         guard let first = gone.first else { return }
         streak.interrupt(); focusTarget.restart(); evenChain = 0
-        // also a result that is out already, otherwise the next live values would earn it again
-        if !challenge.isOver || challenge.lastTurn.map({ $0 >= time }) == true { challenge = Consistency(); countdown = -1 }
+        // after the 30 s only a turn that counted ends the challenge, also when its result is out already
+        if challenge.lastTurn.map({ $0 >= time }) == true || !(challenge.isOver || challenge.isSettling(MosClock.now)) { challenge = Consistency(); countdown = -1 }
         if mode == .beat { beat = first.beat; beat.pause(); voice.stopBeat() }
         if let before = gone.first(where: { $0.practised.sameChoice(as:practised) }) { 
             practised = before.practised
@@ -888,7 +889,7 @@ final class AppModel {
         // level, target and streak count a turn once, also if it is delivered twice
         guard turnOrder.admit(m) else { return }
         counted.keep(Counted(card:card,training:training,windows:windows,window:window,windowKey:windowKey,levels:levels,trainingDays:trainingDays,
-                             badges:badges,practised:practised,evenBest:evenBest,symBest:symBest,longest:longest,consistent:bestConsistency,
+                             practised:practised,evenBest:evenBest,symBest:symBest,longest:longest,badges:badges,consistent:bestConsistency,
                              flowCoach:flowCoach,context:context,beat:beat),before:m.end)
         let missing = latestTurn.map { m.start - $0.end > AltoScore.maxPause } ?? false      // a turn before this one was not measured
         latestTurn = m
@@ -1034,6 +1035,7 @@ final class AppModel {
             beat.pause(); voice.stopBeat()
         }
         if mode == .challenge && challenge.start != nil {
+            let wasOver = challenge.isOver
             if challenge.isSettling(now) {
                 _ = challenge.tick(now,settle:SessionEngine.maxDelay)
             } else if l.state != .run || now-lastTurn > 6 || (skew ?? 1) > 0.03 {
@@ -1046,7 +1048,14 @@ final class AppModel {
                 if (15..<16).contains(now-start) { voice.play(.challengeHalfway,live:LiveMoment(measured:now,limit:1)) }
                 if (20..<21).contains(now-start) { voice.play(.challengeTenSeconds,live:LiveMoment(measured:now,limit:1)) }
             }
-            if let result = challenge.score {
+            if !wasOver, let result = challenge.score {
+                // turns after the last one that counted have no part in it, taking them back leaves it as it is
+                if keepsResults, let last = challenge.lastTurn {
+                    counted.change(after:last) {
+                        if result > 0 { $0.badges.earn(.rhythm,at:Date()) }
+                        $0.consistent = max($0.consistent,result)
+                    }
+                }
                 if result > 0 { earn(.rhythm) }
                 if result > bestConsistency, keepsResults {
                     bestConsistency = result

@@ -14,6 +14,10 @@ public struct TurnMarks<State> {
         marks.removeSubrange(first...)
         return gone
     }
+    /// Something was earned by turns up to `time`: it stays when a later one is taken back.
+    public mutating func change(after time: Double, _ body: (inout State) -> Void) {
+        for i in marks.indices where marks[i].end > time { body(&marks[i].state) }
+    }
     /// The run is finished or a new recording begins.
     public mutating func clear() { marks = [] }
 }

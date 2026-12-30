@@ -106,6 +106,11 @@ final class NightCoachTests: XCTestCase {
         marks.keep(7, before: 6)
         XCTAssertEqual(marks.withdraw(from: 2), [2, 7])
         marks.clear()
+        for i in 0..<4 { marks.keep(i, before: Double(i)) }
+        marks.change(after: 1) { $0 += 10 }
+        XCTAssertEqual(marks.withdraw(from: 0), [0, 1, 12, 13], "earned by the turn at 1, it stays for the later ones")
+        marks.keep(1, before: 1)
+        marks.clear()
         XCTAssertEqual(marks.withdraw(from: 0), [])
     }
 
