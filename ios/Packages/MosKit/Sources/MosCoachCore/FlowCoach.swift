@@ -143,20 +143,24 @@ public struct ActiveCoach: Sendable {
     }
     /// "Edge Similarity" or "Balance", nil during the baseline of the recommended area.
     public var focusName: String? { metric?.rawValue ?? axis?.rawValue.capitalized }
+    /// Rounded to the side where it is certainly a hit: with a target of 62.5 a turn of 62 is a miss.
+    private func shown(_ target: Double) -> String {
+        metric?.lowerIsBetter == true ? String(format:"%.1f",((target*10+1e-6).rounded(.down))/10) : String(Int((target-1e-6).rounded(.up)))
+    }
     /// "62", "62 %" or "4.5°", with the direction: "at least 62 %", "at most 4.5°".
     public var targetText: String? {
         guard let target else { return nil }
-        guard let metric else { return "at least \(Int(target))" }
-        let number = metric.lowerIsBetter ? String(format:"%.1f",target) : String(Int(target))
+        guard let metric else { return "at least \(shown(target))" }
+        let number = shown(target)
         return "\(metric.lowerIsBetter ? "at most" : "at least") \(number)\(metric.unit == "%" ? " %" : metric.unit)"
     }
     /// Spoken once, right after the baseline.
     public var announcement: String? {
         guard count == 10, let target else { return nil }
-        if let axis { return "\(axis.rawValue) target, \(Int(target))." }
+        if let axis { return "\(axis.rawValue) target, \(shown(target))." }
         guard let metric else { return nil }
-        return metric.lowerIsBetter ? "\(metric.rawValue) target, \(String(format:"%.1f",target)) degrees or less."
-            : "\(metric.rawValue) target, \(Int(target)) percent."
+        return metric.lowerIsBetter ? "\(metric.rawValue) target, \(shown(target)) degrees or less."
+            : "\(metric.rawValue) target, \(shown(target)) percent."
     }
 }
 

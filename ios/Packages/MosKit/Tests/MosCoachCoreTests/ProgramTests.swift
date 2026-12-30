@@ -160,6 +160,23 @@ final class ProgramTests: XCTestCase {
         XCTAssertNil(c.tick(37))
         XCTAssertEqual(c.score,100)
     }
+    /// Turns reach the app up to a second after their end. They count by their own time, and the result waits for them.
+    func testChallengeWaitsForTheLastTurn() {
+        var c = Consistency()
+        c.begin(0)
+        for n in 4...32 { _ = c.tick(Double(n),duration:1,settle:1) }
+        XCTAssertFalse(c.isSettling(32.9))
+        XCTAssertNil(c.tick(33.2,settle:1))
+        XCTAssertTrue(c.isSettling(33.2) && !c.isOver)
+        _ = c.tick(32.9,duration:0.9,settle:1)
+        XCTAssertEqual(c.turnCount,30)
+        XCTAssertEqual(c.lastTurn,32.9)
+        _ = c.tick(33.5,duration:0.6,settle:1)
+        XCTAssertEqual(c.turnCount,30,"ended after the 30 s")
+        _ = c.tick(34,settle:1)
+        XCTAssertTrue(c.isOver && !c.isSettling(34))
+        XCTAssertEqual(c.score,100)
+    }
     func testExportAndSplit() throws {
         let points = (0..<4).map { TrackPoint(t:Double($0),lat:47,lon:12,speed:5,alt:800,edgeLeft:1,edgeRight:2,g:1) }
         var summary = RunSummary()

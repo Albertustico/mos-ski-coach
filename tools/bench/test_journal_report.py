@@ -94,6 +94,11 @@ class Tests(unittest.TestCase):
         p=self.build([("boots",b"x"),("raw",blob([row(1,100,1)])),("gone",b"private-marker"),("raw",blob([row(2,138,1.039)])),("end",b"1")])
         r=report(p);self.assertEqual(r["record_counts"]["deleted_run_notes"],1);self.assertNotIn("private-marker",json.dumps(r))
         self.assertEqual(r["side_aggregates"]["left"]["high_rate_contiguous_receipt_intervals"]["interval_count"],1)
+    def test_notes_are_counted_and_not_shown(self):
+        notes=[{"note":{"kind":"calibrated","side":"left","t":9.5,"after":210}},{"note":{"kind":"droppedRaw","count":3}}]
+        p=self.build([("boots",b"x"),("raw",blob([row(1,100,1)])),("data",blob(notes)),("raw",blob([row(2,138,1.039)])),("end",b"1")])
+        r=report(p);self.assertEqual(r["record_counts"]["notes"],2);self.assertEqual(r["record_counts"]["dropped_raw_records"],3)
+        self.assertEqual(r["record_counts"]["invalid_rows"],0);self.assertEqual(r["side_aggregates"]["left"]["high_rate_contiguous_receipt_intervals"]["interval_count"],1)
     def test_no_scope(self):
         p=self.build([("raw",blob([row(1,100,1)]))])
         r=report(p);self.assertEqual(r["record_counts"]["packet_outside_boot_marker"],1);self.assertEqual(r["record_counts"]["valid_packet_rows"],0)

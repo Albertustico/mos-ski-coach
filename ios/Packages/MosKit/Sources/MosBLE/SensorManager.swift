@@ -27,6 +27,8 @@ public final class SensorManager: NSObject, @unchecked Sendable {
     /// `MosClock` time at which the packet of the current `onPacket` call arrived. Needed to replay the clock alignment.
     public private(set) var packetArrival = 0.0
     public var onSamples: (([SensorSample], Side) -> Void)?
+    /// The time was sent to the sensor (`began` false), or its clock begins anew. Needed to replay the clock alignment.
+    public var onClock: ((_ side: Side, _ t: Double, _ began: Bool) -> Void)?
     public var onInfo: ((Side, SensorInfo) -> Void)?
     public var onCalibration: ((Side, MountCalibration) -> Void)?
     /// Bluetooth switched off or not allowed: text for the UI, nil when everything is fine.
@@ -105,6 +107,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
             streaming = on
             for side in Side.allCases {
                 links[side]?.restart()
+                onClock?(side, MosClock.now, true)
                 links[side]?.info.link.stream(on && links[side]?.info.connected == true)
                 if on { syncTime(side) }
                 write(on ? .start : .stop, side)
@@ -195,6 +198,7 @@ public final class SensorManager: NSObject, @unchecked Sendable {
         guard let link = links[side], link.info.connected else { return }
         link.syncedAt = MosClock.now
         link.clock.syncSent(at: link.syncedAt)
+        onClock?(side, link.syncedAt, false)
         write(.timeSync(MosClock.milliseconds), side)
     }
 
@@ -344,7 +348,7 @@ extension SensorManager: CBPeripheralDelegate {
         }
         guard service.uuid == Self.service, let new = link.gate.open(peripheral.identifier) else { return }
         link.attempt = 0
-        if new { link.info.epoch += 1; link.info.timeGaps = 0; link.info.packets = 0 }
+        if new { link.info.epoch += 1; link.info.timeGaps = 0; link.info.packets = 0; onClock?(side, MosClock.now, true) }
         link.info.connected = true
         link.info.link.stream(streaming)
         onInfo?(side, link.info)

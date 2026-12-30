@@ -150,17 +150,24 @@ public struct Consistency: Sendable {
     /// Mean similarity of the two edge angles over the counted turns, in percent.
     public var edgeMatch:Int? { matches.isEmpty ? nil : Int((matches.reduce(0,+)/Double(matches.count)).rounded(.down)) }
     public init() {}
+    /// End of the last turn that counted.
+    public private(set) var lastTurn: Double?
     public mutating func begin(_ now: Double) { self = Self(); start = now+3 }
-    public mutating func tick(_ now: Double, duration: Double? = nil, similarity: Double? = nil) -> Int? {
+    /// The 30 seconds have passed at `t`, but a turn of them may still arrive.
+    public func isSettling(_ t: Double) -> Bool { !isOver && start.map { t >= $0+30 } == true }
+    /// `now`: of a turn its end. `settle`: s to wait for turns that arrive late before the result is out.
+    public mutating func tick(_ now: Double, duration: Double? = nil, similarity: Double? = nil, settle: Double = 0) -> Int? {
         guard let start, !isOver else { return nil }
         if now < start { return Int(ceil(start-now)) }
         if now < start+30 {
             if let d = duration, now-d >= start {
                 samples.append(d)
+                lastTurn = now
                 if let similarity, similarity.isFinite { matches.append(similarity) }
             }
             return 0
         }
+        guard now >= start+30+settle else { return nil }
         isOver = true
         guard samples.count >= 5 else { return nil }
         let m = middle(samples)

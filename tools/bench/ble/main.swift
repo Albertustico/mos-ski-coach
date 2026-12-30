@@ -9,6 +9,8 @@ wipe()
 let q = DispatchQueue(label: "q"), m = SensorManager(queue: q)
 var info: [Side: SensorInfo] = [:], found: [Side: [SensorPairing.Candidate]] = [:]
 m.onInfo = { info[$0] = $1 }; m.onFound = { found[$0] = $1 }
+var clocks: [(side: Side, began: Bool)] = []
+m.onClock = { side, _, began in clocks.append((side, began)) }
 func on(_ f: () -> Void) { q.sync(execute: f) }
 m.activate(); on {}
 let c = CBCentralManager.last!
@@ -22,7 +24,11 @@ let old = make("MOS_LEFT"), new = make("MOS_LEFT"), right = make("MOS_RIGHT")
 on { m.centralManagerDidUpdateState(c); see(old); see(right); join(old); join(right); status(old, 27, side: 0); status(right, 60, side: 1) }
 check(info[.left]?.battery == 27 && info[.right]?.battery == 60, "both sides connected with status")
 let r0 = info[.right]
-m.setStreaming(true); on { check(!m.forget(.left), "refused while streaming") }; m.setStreaming(false)
+check(clocks.filter { $0.side == .left }.map(\.began) == [true, false], "a connection begins a clock, then the time is sent")
+clocks = []
+m.setStreaming(true); on { check(!m.forget(.left), "refused while streaming") }
+check(clocks.filter { $0.side == .right }.map(\.began) == [true, false], "START does the same")
+m.setStreaming(false)
 let epoch = info[.left]!.epoch
 on { check(m.forget(.left), "forgotten") }
 check(info[.left]?.connected == false && info[.left]?.power == nil && info[.left]?.identifier == nil && info[.left]?.firmware == nil, "nothing of the old sensor left")

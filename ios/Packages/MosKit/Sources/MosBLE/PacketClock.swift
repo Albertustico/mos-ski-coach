@@ -34,6 +34,7 @@ struct PacketClock {
 
     /// Shifts the samples to the phone clock and marks them as long as the offset is not reliable.
     mutating func align(_ packet: MosProtocol.ImuPacket, arrival: Double) -> MosProtocol.ImuPacket {
+        let packet = unwrapped(packet, arrival)
         guard let first = packet.samples.first, let end = packet.samples.last else { return packet }
         // repeated and late packets are for PacketRecovery, they say nothing about the clock
         if let last, packet.seq == last.seq || (packet.seq &- last.seq >= 32768 && first.t < last.raw) {
@@ -90,6 +91,17 @@ struct PacketClock {
         // Readings are missing between two packets that follow each other or inside the first one. Which of them, and so the
         // true times of the samples before, the packets do not say.
         if skipped > 0 { for i in p.samples.indices { p.samples[i].afterTimeGap = true; p.samples[i].skipped = skipped } }
+        return p
+    }
+
+    /// The sensor counts milliseconds in 32 bits and starts again after 49.7 days, `MosClock` goes on. The whole packet moves together.
+    private func unwrapped(_ packet: MosProtocol.ImuPacket, _ arrival: Double) -> MosProtocol.ImuPacket {
+        let wrap = 4_294_967.296
+        guard arrival > wrap - 1, let first = packet.samples.first else { return packet }
+        let turns = ((arrival - first.t) / wrap).rounded()
+        guard turns > 0 else { return packet }
+        var p = packet
+        for i in p.samples.indices { p.samples[i].t += turns * wrap }
         return p
     }
 

@@ -365,8 +365,8 @@ extension AppModel {
         switch mode {
         case .track: return "Recording without audio"
         case .active:
-            guard let target = flowCoach.target else { return "Baseline \(flowCoach.count) of 10 turns" }
-            return (flowCoach.axis?.rawValue ?? "").capitalized + " at least \(Int(target)), streak \(streak.count)"
+            guard let target = flowCoach.targetText else { return "Baseline \(flowCoach.count) of 10 turns" }
+            return (flowCoach.focusName ?? "") + " \(target), streak \(streak.count)"
         case .flow: return "The first valid run sets your baseline. Then one tip on the lift."
         case .restart: return "Choose a familiar slope. Balance and parallel skis."
         case .monitor:
